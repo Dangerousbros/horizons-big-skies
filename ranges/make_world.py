@@ -1,0 +1,246 @@
+"""Make a Horizon Ranges world: big terrain for far viewing.
+
+    python tools/make_world.py --world Ranges [--seed N] [--home DIR] [--resources DIR]
+    python tools/make_world.py --world Ranges --refresh     # rewrite an existing world's worldgen (new chunks only)
+    python tools/make_world.py --overlay-only DIR [--stretch F] [--jagged F] [--erosion-shift F] [--inland F]
+                                                            # just the worldgen, for tuning (see README)
+
+Horizon Ranges is the vanilla overworld, rescaled:
+  * landforms four times as wide: continents, erosion, temperature and vegetation from vanilla's Large Biomes noises,
+    and the peaks-and-valleys (ridge) pattern twice as wide;
+  * more of it mountainous: erosion lowered by EROSION_SHIFT and continentalness raised by INLAND, so ranges run
+    on for thousands of blocks between broad valleys, with lowlands, lakes and coasts between them;
+  * mountains taller: height above the lowlands is raised by STRETCH, the jagged peaks are JAGGED times as tall and
+    twice as broad, and the terrain's sky limit rises from 240-256 to TOP_SLIDE, so summits reach about y 300-315;
+  * the same biomes, caves, ores, structures and surface rules as vanilla, placed by the stretched climate.
+
+The preset is made from the vanilla worldgen data Horizon prepared from your own Minecraft (the launcher's
+.local/horizon-client/26.3/worldgen), so nothing of Mojang's is copied into this project. It is written into the
+world's `horizon-worldgen` folder, with the world's `world_gen_settings` naming it; a Horizon build with
+world-generator support (VanillaTerrain::for_level) generates it, far terrain included.
+"""
+import argparse, copy, gzip, io, json, os, random, struct, sys
+from pathlib import Path
+
+P = "horizon:ranges/"
+SETTINGS = "horizon:ranges"
+# Height above about y 83 (an offset of -0.35) is raised by this fraction.
+STRETCH = 1.4
+LOWLAND = 0.35
+# The jagged peaks' height, times this.
+JAGGED = 1.6
+# Erosion lowered (more of the land mountainous) and continentalness raised (more of it inland).
+EROSION_SHIFT = 0.2
+INLAND = 0.1
+# The terrain's top slide (vanilla 240..256): above it the ground gives way to air. A long one rounds the
+# highest summits off below the build limit (320) instead of cutting them flat.
+TOP_SLIDE = (264, 316)
+DATA_VERSION = 5023
+
+ap = argparse.ArgumentParser()
+ap.add_argument("--world", help="the world's folder name under saves/")
+ap.add_argument("--seed", type=int)
+ap.add_argument("--home", default=str(Path(os.environ.get("APPDATA", Path.home())) / "horizon-skies"),
+                help="the game home (default: the Horizon Skies instance)")
+ap.add_argument("--resources", help="prepared 26.3 resources (default: the newest the Horizon launcher prepared)")
+ap.add_argument("--refresh", action="store_true", help="rewrite an existing world's horizon-worldgen")
+ap.add_argument("--stretch", type=float, default=STRETCH, help=f"height above the lowlands raised by this fraction (default {STRETCH})")
+ap.add_argument("--jagged", type=float, default=JAGGED, help=f"jagged peaks' height times this (default {JAGGED})")
+ap.add_argument("--erosion-shift", type=float, default=EROSION_SHIFT, help=f"erosion lowered by this (default {EROSION_SHIFT})")
+ap.add_argument("--inland", type=float, default=INLAND, help=f"continentalness raised by this (default {INLAND})")
+ap.add_argument("--overlay-only", metavar="DIR", help="write just the horizon-worldgen bundles to DIR (for tuning)")
+args = ap.parse_args()
+
+
+def resources():
+    if args.resources:
+        return Path(args.resources)
+    versions = Path(os.environ.get("APPDATA", "")) / "horizon-launcher" / "versions"
+    found = sorted(versions.glob("*/.local/horizon-client/26.3"), key=lambda p: p.stat().st_mtime)
+    if not found:
+        sys.exit("No prepared 26.3 resources found: open the Horizon launcher once, or pass --resources")
+    return found[-1]
+
+
+def walk(node, fn):
+    """Apply fn to every dict in a JSON tree (fn may edit it in place)."""
+    if isinstance(node, dict):
+        fn(node)
+        for v in node.values():
+            walk(v, fn)
+    elif isinstance(node, list):
+        for v in node:
+            walk(v, fn)
+
+
+def rename(text):
+    return text.replace('"minecraft:overworld_large_biomes/', '"' + P).replace('"minecraft:overworld/', '"' + P)
+
+
+def build(worldgen):
+    bundle = lambda name: json.loads((worldgen / f"{name}.json").read_text(encoding="utf-8"))
+    noises, densities, settings = bundle("noises"), bundle("densities"), bundle("settings")
+
+    # Noises: the ridge pattern twice as wide (vanilla's large preset leaves it).
+    ridge = json.loads(noises["minecraft:ridge"])
+    ridge["base_octave"] -= 1
+    out_noises = {P + "ridge": ridge}
+
+    # Density functions: the overworld's, with the large-biomes versions where they exist, all renamed.
+    source = {}
+    for prefix in ("minecraft:overworld/", "minecraft:overworld_large_biomes/"):
+        for key, text in densities.items():
+            if key.startswith(prefix):
+                source[key[len(prefix):]] = text
+    out = {P + rest: json.loads(rename(text)) for rest, text in source.items()}
+
+    def ridge_noise(d):
+        if d.get("noise") == "minecraft:ridge":
+            d["noise"] = P + "ridge"
+    walk(out[P + "ridges"], ridge_noise)
+
+    # More mountains, further inland: the climate shifted (biomes follow, as they read the same functions).
+    def shifted(name, amount):
+        if amount:
+            out[P + name + "_base"] = out.pop(P + name)
+            out[P + name] = {"type": "minecraft:cache", "input": {
+                "type": "minecraft:add", "left": P + name + "_base", "right": amount}}
+    shifted("erosion", -args.erosion_shift)
+    shifted("continents", args.inland)
+
+    # Taller ranges: offset' = offset + STRETCH * max(offset + LOWLAND, 0).
+    out[P + "offset_base"] = out.pop(P + "offset")
+    base = P + "offset_base"
+    out[P + "offset"] = {"type": "minecraft:cache", "input": {
+        "type": "minecraft:add",
+        "left": base,
+        "right": {
+            "type": "minecraft:mul",
+            "left": args.stretch,
+            "right": {"type": "minecraft:max", "left": {"type": "minecraft:add", "left": base, "right": LOWLAND},
+                      "right": 0.0},
+        },
+    }}
+
+    # Taller peaks: jaggedness scaled.
+    if args.jagged != 1.0:
+        out[P + "jaggedness_base"] = out.pop(P + "jaggedness")
+        out[P + "jaggedness"] = {"type": "minecraft:cache", "input": {
+            "type": "minecraft:mul", "left": args.jagged, "right": P + "jaggedness_base"}}
+
+    # Broader peaks: the jagged noise at half the frequency.
+    def broad(d):
+        if d.get("noise") == "minecraft:jagged" and "xz_scale" in d:
+            d["xz_scale"] = d["xz_scale"] / 2
+    walk(out[P + "sloped_cheese"], broad)
+
+    # The top slide, raised.
+    hits = []
+
+    def slide(d):
+        if d.get("type") == "minecraft:gradient" and d.get("from_coordinate") == 240 and d.get("to_coordinate") == 256:
+            d["from_coordinate"], d["to_coordinate"] = TOP_SLIDE
+            hits.append(d)
+    walk(out[P + "final_density"], slide)
+    if not hits:
+        sys.exit("final_density has no 240..256 top slide: the prepared data changed; update make_world.py")
+
+    # Noise settings: the large-biomes settings, routed to the renamed functions.
+    noise_settings = json.loads(rename(settings["minecraft:large_biomes"]))
+    preset = {
+        "dimensions": {
+            "minecraft:overworld": {
+                "type": "minecraft:overworld",
+                "generator": {"type": "minecraft:noise", "settings": SETTINGS,
+                              "biome_source": {"type": "minecraft:multi_noise", "preset": "minecraft:overworld"}},
+            }
+        }
+    }
+    return {
+        "noises": out_noises,
+        "densities": out,
+        "settings": {SETTINGS: noise_settings},
+        "world_presets": {"horizon:ranges": preset},
+    }
+
+
+# ---- NBT (big-endian, gzip), just the tags world_gen_settings uses ----
+
+def nbt_string(s):
+    b = s.encode("utf-8")
+    return struct.pack(">H", len(b)) + b
+
+
+def nbt_payload(tag):
+    kind, value = tag
+    if kind == 1:
+        return struct.pack(">b", value)
+    if kind == 3:
+        return struct.pack(">i", value)
+    if kind == 4:
+        return struct.pack(">q", value)
+    if kind == 8:
+        return nbt_string(value)
+    if kind == 10:
+        out = b""
+        for name, child in value.items():
+            out += bytes([child[0]]) + nbt_string(name) + nbt_payload(child)
+        return out + b"\x00"
+    raise ValueError(kind)
+
+
+def compound(**items):
+    return (10, items)
+
+
+def text(s):
+    return (8, s)
+
+
+def world_gen_settings(seed):
+    def dimension(kind, settings, source):
+        return compound(type=text(kind), generator=compound(
+            type=text("minecraft:noise"), settings=text(settings), biome_source=source))
+
+    def multi(preset):
+        return compound(type=text("minecraft:multi_noise"), preset=text(preset))
+
+    dims = {
+        "minecraft:overworld": dimension("minecraft:overworld", SETTINGS, multi("minecraft:overworld")),
+        "minecraft:the_nether": dimension("minecraft:the_nether", "minecraft:nether", multi("minecraft:nether")),
+        "minecraft:the_end": dimension("minecraft:the_end", "minecraft:end", compound(type=text("minecraft:the_end"))),
+    }
+    data = compound(seed=(4, seed), generate_structures=(1, 1), bonus_chest=(1, 0), dimensions=(10, dims))
+    root = compound(data=data, DataVersion=(3, DATA_VERSION))
+    raw = bytes([10]) + nbt_string("") + nbt_payload(root)
+    buf = io.BytesIO()
+    with gzip.GzipFile(fileobj=buf, mode="wb", mtime=0) as z:
+        z.write(raw)
+    return buf.getvalue()
+
+
+if args.overlay_only:
+    folder = Path(args.overlay_only)
+    folder.mkdir(parents=True, exist_ok=True)
+    for name, entries in build(resources() / "worldgen").items():
+        (folder / f"{name}.json").write_text(json.dumps(entries, separators=(",", ":")), encoding="utf-8")
+    sys.exit(0)
+if not args.world:
+    sys.exit("--world NAME is required")
+world = Path(args.home) / "saves" / args.world
+made = (world / "level.dat").exists() or (world / "data" / "minecraft" / "world_gen_settings.dat").exists()
+if made and not args.refresh:
+    sys.exit(f"{world} already exists: pass --refresh to rewrite its horizon-worldgen (only new chunks change)")
+gen = build(resources() / "worldgen")
+folder = world / "horizon-worldgen"
+folder.mkdir(parents=True, exist_ok=True)
+for name, entries in gen.items():
+    (folder / f"{name}.json").write_text(json.dumps(entries, separators=(",", ":")), encoding="utf-8")
+if not made:
+    seed = args.seed if args.seed is not None else random.getrandbits(63) - (1 << 62)
+    path = world / "data" / "minecraft" / "world_gen_settings.dat"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(world_gen_settings(seed))
+    print(f"made {world} (Horizon Ranges, seed {seed})")
+else:
+    print(f"refreshed {folder}")

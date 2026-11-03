@@ -1,0 +1,81 @@
+# Horizon Ranges
+
+Big terrain for Horizon's far view: continents, mountain ranges and valleys
+scaled up so the distance shows mountain ranges instead of a patchwork of
+small hills.
+
+| | Vanilla | Horizon Ranges |
+|---|---|---|
+| Landform size | 1x | 4x (Large Biomes climate), peaks-and-valleys pattern 2x |
+| Land above y 150 | ~0.3% | ~10% (varies by seed: 10-20%) |
+| Highest summits | ~200-230 | ~300-315 |
+| Biomes, caves, ores, structures | vanilla | vanilla, placed by the stretched climate |
+
+## Play
+
+`play.cmd` at the top of Horizons: Big Skies makes new worlds with Ranges
+terrain (see the main README). `make_world.py` can also make one by hand:
+
+```
+python ranges/make_world.py --world Alps [--seed 12345] [--home %APPDATA%\horizon-skies]
+```
+
+The game must be closed when a world is made. Find mountains with the vanilla
+command `/locate biome minecraft:jagged_peaks` (or `stony_peaks`,
+`snowy_slopes`, `frozen_peaks`).
+
+**Smooth far terrain** is what makes the ranges read well from far away. It is
+the `farTerrain:smooth` line in `%APPDATA%\horizon-skies\horizon-graphics.txt`,
+which is already set for the Skies instance. `farTerrain:blocky` (the default)
+keeps the far view in block columns.
+
+## How it works
+
+`make_world.py` builds the preset from the vanilla worldgen that the
+Horizon launcher prepared from your own Minecraft, so nothing of Mojang's is
+copied here. It writes:
+
+- `saves/<world>/horizon-worldgen/*.json`: noises, density functions, noise
+  settings and the world preset (`horizon:ranges`), in Horizon's bundle form;
+- `saves/<world>/data/minecraft/world_gen_settings.dat`: the seed, and an
+  overworld generator naming `horizon:ranges` (Nether and End stay vanilla).
+
+The Horizon fork reads a world's `horizon-worldgen` folder over its bundled
+data (`WorldgenOverlay`, `VanillaTerrain::for_level`). Real chunks and the far
+terrain both come from the same generator, so they always agree.
+
+The changes from the vanilla overworld:
+
+- climate from vanilla's Large Biomes noises; ridge noise one octave wider;
+- `erosion` lowered by 0.2 and `continents` raised by 0.1, so more land is
+  inland and mountainous (biomes follow, as they read the same values);
+- `offset` = offset + 1.4 x max(offset + 0.35, 0): everything above about
+  y 83 is raised, lowlands and coasts are left alone;
+- `jaggedness` x 1.6, jagged noise at half frequency (broader, taller peaks);
+- the terrain's top slide moved from 240-256 to 264-316, so the highest
+  summits round off under the build limit (y 320) instead of being cut flat.
+
+## Tuning
+
+Try values without the game, on a relief map:
+
+```
+python ranges/make_world.py --overlay-only %TEMP%\ov --stretch 1.4 --jagged 1.6 --erosion-shift 0.2 --inland 0.1
+cargo run --profile fast -p horizon-world --example height_map -- <resources> --overlay %TEMP%\ov --preset horizon:ranges --seed 1 --size 256 --step 64 --out map.ppm
+```
+
+(`<resources>` is `%APPDATA%\horizon-launcher\versions\<version>\.local\horizon-client\26.3`.
+Run the second command in the `horizon-orbital` checkout.) It prints the land
+share and height percentiles and writes a shaded relief map: 256 x 256
+samples 64 blocks apart cover about 16,000 blocks square. More
+`--erosion-shift` gives more mountains, more `--stretch` makes them taller.
+Past about 0.35 / 1.6 most of the land turns to highland.
+
+`make_world.py --world NAME --refresh` rewrites an existing world's worldgen.
+Only chunks generated afterwards change, so expect seams at the old edge.
+
+## Needs
+
+- The Horizon engine with the worldgen patch (`engine/patches/0002`), which the
+  game in `bin/` has.
+- Python 3 (standard library only).
