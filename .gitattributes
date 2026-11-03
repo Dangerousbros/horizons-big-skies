@@ -1,0 +1,4 @@
+*.cmd text eol=crlf
+settings.txt text eol=crlf
+*.patch -text
+*.png binary

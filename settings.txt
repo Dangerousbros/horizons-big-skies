@@ -1,0 +1,11 @@
+# Horizons: Big Skies settings, read by play.cmd each start. Words given to play.cmd override them for that start.
+
+# The world started when play.cmd is given none.
+world=Ranges
+
+# The terrain of a world made new: ranges (wide landforms, tall mountain ranges) or vanilla.
+# A world keeps the terrain it was made with.
+terrain=ranges
+
+# The Aurora shader (bloom, a gentle colour grade and edge smoothing over the Skies picture): on or off.
+aurora=on

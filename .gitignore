@@ -1,0 +1,5 @@
+# Built by tools/build.cmd
+/bin/
+/skies/dist/
+/skies/mod/target/
+__pycache__/
