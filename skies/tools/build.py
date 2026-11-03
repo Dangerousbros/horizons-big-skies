@@ -3,11 +3,11 @@ install it.
 
     python tools/build.py                       build dist/skies
     python tools/build.py --instance HOME       also make HOME a clean Horizon game home for the weather: the mod
-                                                turned on, vanilla clouds off, LOD Distance 256; your keys, name and
+                                                turned on, vanilla clouds off, LOD Distance 512; your keys, name and
                                                 options copied from --from (default %APPDATA%/horizon) the first time
     python tools/build.py --install HOME        copy the mod into an existing game home and turn it on
 
-Run it inside the Visual Studio build environment (the tropical-island tools/env.cmd) so cargo links. Install with the
+Run it inside the Visual Studio build environment (tools\build.cmd sets it up) so cargo links. Install with the
 game closed.
 """
 import argparse, os, re, shutil, subprocess, sys, zipfile

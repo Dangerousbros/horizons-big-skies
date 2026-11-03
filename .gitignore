@@ -3,3 +3,4 @@
 /skies/dist/
 /skies/mod/target/
 __pycache__/
+/skies/mod/.cargo/config.toml

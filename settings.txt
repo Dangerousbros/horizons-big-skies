@@ -9,3 +9,6 @@ terrain=ranges
 
 # The Aurora shader (bloom, a gentle colour grade and edge smoothing over the Skies picture): on or off.
 aurora=on
+
+# The seed of a world made new: a whole number, or nothing for a random one.
+seed=

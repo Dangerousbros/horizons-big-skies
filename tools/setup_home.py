@@ -34,9 +34,9 @@ if not (home / "horizon-mods.txt").exists():
             shutil.copy(src / f, home / f)
     opts = home / "options.txt"
     # the mod draws the clouds; vanilla's would float through them
-    opts.write_text(set_option(opts.read_text() if opts.exists() else "", "renderClouds", '"false"'))
+    opts.write_text(set_option(opts.read_text(encoding="utf-8", errors="surrogateescape") if opts.exists() else "", "renderClouds", '"false"'), encoding="utf-8", errors="surrogateescape")
     gfx = home / "horizon-graphics.txt"
-    text = gfx.read_text() if gfx.exists() else ""
+    text = gfx.read_text(encoding="utf-8", errors="surrogateescape") if gfx.exists() else ""
     m = re.search(r"^lodDistance:(\d+)", text, re.M)
     if not m or int(m.group(1)) < 512:
         text = set_option(text, "lodDistance", "512")
@@ -44,11 +44,13 @@ if not (home / "horizon-mods.txt").exists():
     # the mod hazes the distance and draws the rain and snow itself
     text = set_option(text, "fog", "false")
     text = set_option(text, "weather", "false")
-    gfx.write_text(text)
+    gfx.write_text(text, encoding="utf-8", errors="surrogateescape")
     # a clean instance runs the weather alone
-    (home / "horizon-mods.txt").write_text("mod.skies:true\n")
+    (home / "horizon-mods.txt").write_text("mod.skies:true\n", encoding="utf-8")
     print(f"set up {home}")
 
+if not (MOD / "mod.wasm").exists():
+    raise SystemExit(f"Horizon Skies is not built yet ({MOD}): run tools\\build.cmd")
 dest = home / "horizon-mods" / "skies"
 files = [p.name for p in MOD.iterdir()]
 if not dest.exists() or filecmp.cmpfiles(MOD, dest, files, shallow=False)[1:] != ([], []):
@@ -57,6 +59,6 @@ if not dest.exists() or filecmp.cmpfiles(MOD, dest, files, shallow=False)[1:] !=
     shutil.copytree(MOD, dest)
     print(f"installed Horizon Skies into {dest}")
 lst = home / "horizon-mods.txt"
-lines = [l for l in lst.read_text().splitlines() if l.strip()]
+lines = [l for l in lst.read_text(encoding="utf-8", errors="surrogateescape").splitlines() if l.strip()]
 if not any(l.startswith("mod.skies:") for l in lines):
-    lst.write_text("\n".join(lines + ["mod.skies:true"]) + "\n")
+    lst.write_text("\n".join(lines + ["mod.skies:true"]) + "\n", encoding="utf-8", errors="surrogateescape")

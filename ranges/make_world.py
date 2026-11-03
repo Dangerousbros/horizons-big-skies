@@ -1,8 +1,8 @@
 """Make a Horizon Ranges world: big terrain for far viewing.
 
-    python tools/make_world.py --world Ranges [--seed N] [--home DIR] [--resources DIR]
-    python tools/make_world.py --world Ranges --refresh     # rewrite an existing world's worldgen (new chunks only)
-    python tools/make_world.py --overlay-only DIR [--stretch F] [--jagged F] [--erosion-shift F] [--inland F]
+    python ranges/make_world.py --world Ranges [--seed N] [--home DIR] [--resources DIR]
+    python ranges/make_world.py --world Ranges --refresh     # rewrite an existing world's worldgen (new chunks only)
+    python ranges/make_world.py --overlay-only DIR [--stretch F] [--jagged F] [--erosion-shift F] [--inland F]
                                                             # just the worldgen, for tuning (see README)
 
 Horizon Ranges is the vanilla overworld, rescaled:
@@ -49,6 +49,7 @@ ap.add_argument("--jagged", type=float, default=JAGGED, help=f"jagged peaks' hei
 ap.add_argument("--erosion-shift", type=float, default=EROSION_SHIFT, help=f"erosion lowered by this (default {EROSION_SHIFT})")
 ap.add_argument("--inland", type=float, default=INLAND, help=f"continentalness raised by this (default {INLAND})")
 ap.add_argument("--overlay-only", metavar="DIR", help="write just the horizon-worldgen bundles to DIR (for tuning)")
+ap.add_argument("--print-resources", action="store_true", help="print the prepared resources folder used, and stop")
 args = ap.parse_args()
 
 
@@ -56,10 +57,16 @@ def resources():
     if args.resources:
         return Path(args.resources)
     versions = Path(os.environ.get("APPDATA", "")) / "horizon-launcher" / "versions"
-    found = sorted(versions.glob("*/.local/horizon-client/26.3"), key=lambda p: p.stat().st_mtime)
+    # the most recently prepared, and only folders the launcher finished preparing
+    found = sorted(versions.glob("*/.local/horizon-client/26.3/horizon-resources.json"), key=lambda p: p.stat().st_mtime)
     if not found:
         sys.exit("No prepared 26.3 resources found: open the Horizon launcher once, or pass --resources")
-    return found[-1]
+    return found[-1].parent
+
+
+if args.print_resources:
+    print(resources())
+    sys.exit(0)
 
 
 def walk(node, fn):
