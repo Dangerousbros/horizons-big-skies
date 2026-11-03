@@ -40,6 +40,9 @@ struct Skies {
     pending: Option<(sim::Raster, f64)>,
     ticks: u64,
     since_tick: f32,
+    /// Every frame time so far, hashed: the one thing that differs between first runs (a new world's clock and
+    /// spawn are much the same each time, and a mod has no random source).
+    jitter: u32,
     on: bool,
     pass_live: bool,
     started: bool,
@@ -143,12 +146,13 @@ impl Skies {
         let u32_ = |s: &[u8]| u32::from_le_bytes(s.try_into().unwrap());
         let f32_ = |s: &[u8]| f32::from_le_bytes(s.try_into().unwrap());
         let f64_ = |s: &[u8]| f64::from_le_bytes(s.try_into().unwrap());
+        let finite = |v: f64| v.is_finite().then_some(v);
         let mut sim = Sim::new(u32_(take(4)?));
-        sim.time = f64_(take(8)?);
-        sim.drift = (f64_(take(8)?), f64_(take(8)?));
-        sim.speed = f32_(take(4)?).clamp(0.0, 60.0);
+        sim.time = finite(f64_(take(8)?))?;
+        sim.drift = (finite(f64_(take(8)?))?, finite(f64_(take(8)?))?);
+        sim.speed = (finite(f32_(take(4)?) as f64)? as f32).clamp(0.0, 60.0);
         let wf = take(1)?[0];
-        let (wa, ws) = (f32_(take(4)?), f32_(take(4)?));
+        let (wa, ws) = (finite(f32_(take(4)?) as f64)? as f32, finite(f32_(take(4)?) as f64)? as f32);
         sim.wind_fix = (wf == 1).then_some((wa, ws));
         let rf = take(1)?[0];
         sim.regime_fix = sim::REGIMES.get(rf as usize).copied();
@@ -163,6 +167,9 @@ impl Skies {
                 *k = f32_(take(4)?);
             }
             let seed = u32_(take(4)?);
+            if !(x.is_finite() && z.is_finite() && v.iter().all(|k| k.is_finite()) && v[0] > 0.0 && v[4] > 0.0) {
+                return None;
+            }
             sim.systems.push(sim::System {
                 kind,
                 x,
@@ -208,8 +215,9 @@ impl Skies {
         let s = &self.sim;
         let (wx, wz) = ((wa.cos() * ws) as f64, (wa.sin() * ws) as f64);
         let since = now - self.raster_at;
+        let real = s.real + self.since_tick.min(0.1) as f64;
         let (strike_x, strike_z, strike_age, strike_seed) = match &s.strike {
-            Some(k) => (k.x as f32, k.z as f32, ((now - k.at) / s.speed.max(0.01) as f64) as f32, (k.seed >> 8) as f32),
+            Some(k) => (k.x as f32, k.z as f32, (real - k.at) as f32, (k.seed >> 8) as f32),
             None => (0.0, 0.0, 99.0, 0.0),
         };
         let bow = (self.rainbow / RAINBOW_FOR).clamp(0.0, 1.0);
@@ -293,7 +301,7 @@ impl Skies {
     /// a low rumble at the edge of hearing, and nothing further away.
     fn thunder(&mut self) {
         let Some((px, py, pz)) = self.player else { return };
-        let now = self.sim.time;
+        let now = self.sim.real;
         let due: Vec<_> = {
             let (ready, wait): (Vec<_>, Vec<_>) = std::mem::take(&mut self.sim.thunder).into_iter().partition(|t| t.due <= now);
             self.sim.thunder = wait;
@@ -453,6 +461,7 @@ impl Mod for Skies {
             pending: None,
             ticks: 0,
             since_tick: 0.0,
+            jitter: 0,
             on: true,
             pass_live: false,
             started: false,
@@ -495,8 +504,21 @@ impl Mod for Skies {
             return;
         }
         if !self.started {
+            // A first run: seeded now, from the frame times of the title and loading screens, the world's clock and
+            // the player's place (when the mod loads there is no world yet, so every install would otherwise share
+            // one sequence of days).
             self.started = true;
+            let clock = game::get_clock().map_or(0, |c| c.game_time);
+            let place = clock ^ px.to_bits() ^ pz.to_bits().rotate_left(29);
+            let seed = hash(self.jitter) ^ place as u32 ^ (place >> 32) as u32;
+            self.sim = Sim::new(hash(seed ^ 0x5EED_5C1E));
+            self.sim.day = self.day_time as f64 / 24000.0;
+            self.sim.convection = self.convection();
             self.sim.populate(px, pz);
+        } else if self.ticks % 100 == 0 && self.sim.empty_around(px, pz) {
+            // another world (the state is kept per install), or far from where the sky was
+            self.sim.populate(px, pz);
+            self.raster();
         }
         self.fog = self.fog_now();
         self.rainbow = (self.rainbow - 0.05).max(0.0);
@@ -520,6 +542,9 @@ impl Mod for Skies {
 
     fn frame(&mut self, seconds: f32) {
         self.since_tick += seconds;
+        if !self.started {
+            self.jitter = hash(self.jitter ^ seconds.to_bits());
+        }
         if self.pass_live {
             self.push_params();
         }
@@ -528,7 +553,8 @@ impl Mod for Skies {
     fn command(&mut self, _name: &str, args: &str) -> Result<Option<String>, String> {
         let mut it = args.split_whitespace();
         let sub = it.next().unwrap_or("status");
-        let num = |s: Option<&str>| s.and_then(|v| v.parse::<f64>().ok());
+        // `parse` takes "nan" and "inf", which would poison the saved weather
+        let num = |s: Option<&str>| s.and_then(|v| v.parse::<f64>().ok()).filter(|v| v.is_finite());
         let r: Result<String, String> = match sub {
             "status" | "forecast" => Ok(self.status()),
             "storm" | "shower" | "front" | "fair" | "overcast" | "deck" => {
@@ -587,11 +613,15 @@ impl Mod for Skies {
                         "s" | "south" => 90.0,
                         "w" | "west" => 180.0,
                         "n" | "north" => 270.0,
-                        v => v.parse::<f32>().map_err(|_| "/skies wind auto | <from: n|e|s|w|degrees> [speed m/s]".to_string())?,
+                        v => v
+                            .parse::<f32>()
+                            .ok()
+                            .filter(|v| v.is_finite())
+                            .ok_or_else(|| "/skies wind auto | <from: n|e|s|w|degrees> [speed m/s]".to_string())?,
                     };
                     // "from the west" blows towards the east
                     let toward = (deg + 180.0).to_radians();
-                    let speed = speed.and_then(|s| s.parse::<f32>().ok()).unwrap_or(8.0).clamp(0.0, 40.0);
+                    let speed = speed.and_then(|s| s.parse::<f32>().ok()).filter(|v| v.is_finite()).unwrap_or(8.0).clamp(0.0, 40.0);
                     self.sim.wind_fix = Some((toward, speed));
                     Ok(format!("Wind held from {from} at {speed:.0} m/s"))
                 }
@@ -624,8 +654,8 @@ impl Mod for Skies {
                 let yaw = (p.yaw as f64).to_radians();
                 let (x, z) = (p.x - yaw.sin() * dist, p.z + yaw.cos() * dist);
                 let seed = hash(self.ticks as u32 ^ self.sim.seed);
-                self.sim.strike = Some(sim::Strike { x, z, at: self.sim.time, seed });
-                self.sim.thunder.push(sim::Thunder { due: self.sim.time + dist / 343.0, x, z });
+                self.sim.strike = Some(sim::Strike { x, z, at: self.sim.real, seed });
+                self.sim.thunder.push(sim::Thunder { due: self.sim.real + dist / 343.0, x, z });
                 self.push_params();
                 Ok(String::new())
             }
@@ -654,9 +684,9 @@ impl Mod for Skies {
             "reset" => {
                 let (px, _, pz) = self.player.ok_or("No player")?;
                 let seed = self.sim.seed;
-                let day = self.sim.day;
+                let (day, time, real, drift) = (self.sim.day, self.sim.time, self.sim.real, self.sim.drift);
                 self.sim = Sim::new(hash(seed ^ self.ticks as u32));
-                self.sim.day = day;
+                (self.sim.day, self.sim.time, self.sim.real, self.sim.drift) = (day, time, real, drift);
                 self.sim.convection = self.convection();
                 self.sim.populate(px, pz);
                 self.raster();

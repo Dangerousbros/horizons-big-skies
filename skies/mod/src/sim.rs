@@ -286,12 +286,13 @@ impl System {
 pub struct Strike {
     pub x: f64,
     pub z: f64,
-    /// Sim seconds when it struck.
+    /// Real seconds (`Sim::real`) when it struck.
     pub at: f64,
     pub seed: u32,
 }
 
 pub struct Thunder {
+    /// Real seconds (`Sim::real`) when it is heard.
     pub due: f64,
     pub x: f64,
     pub z: f64,
@@ -301,6 +302,9 @@ pub struct Sim {
     pub seed: u32,
     /// Seconds of weather since the world was first seen.
     pub time: f64,
+    /// Real seconds this session: a flash and its thunder keep real time however fast the weather runs, so sound
+    /// still crosses the distance at 343 m/s and a flash fades even with the weather held still.
+    pub real: f64,
     /// How far the wind has carried the air since then (for the clouds' fine detail), wrapped.
     pub drift: (f64, f64),
     pub systems: Vec<System>,
@@ -330,6 +334,7 @@ impl Sim {
         Sim {
             seed,
             time: 0.0,
+            real: 0.0,
             drift: (0.0, 0.0),
             systems: Vec::new(),
             rng: Rng(hash(seed) | 1),
@@ -508,6 +513,11 @@ impl Sim {
     }
 
     /// Fills the sky round a player who has just arrived: systems scattered through their lives.
+    /// Whether no system is within reach of (px, pz): a fresh world, or the sky left behind after a long journey.
+    pub fn empty_around(&self, px: f64, pz: f64) -> bool {
+        !self.systems.iter().any(|s| ((s.x - px).powi(2) + (s.z - pz).powi(2)).sqrt() < SPAWN_MAX)
+    }
+
     pub fn populate(&mut self, px: f64, pz: f64) {
         for kind in KINDS {
             let n = self.target(kind);
@@ -523,6 +533,8 @@ impl Sim {
 
     /// Advances the weather by `dt` game seconds round a player at `px, pz`.
     pub fn step(&mut self, dt: f32, px: f64, pz: f64) {
+        self.real += dt as f64;
+        let real = self.real;
         let dt = dt * self.speed;
         self.time += dt as f64;
         let (wa, ws) = self.wind();
@@ -552,11 +564,11 @@ impl Sim {
             }
         }
         for (x, z, h) in strikes {
-            self.strike = Some(Strike { x, z, at: time, seed: h });
+            self.strike = Some(Strike { x, z, at: real, seed: h });
             let d = ((x - px).powi(2) + (z - pz).powi(2)).sqrt();
             // sound covers 343 metres a second; thunder is heard within about twelve kilometres
             if d < crate::THUNDER_RANGE {
-                self.thunder.push(Thunder { due: time + d / 343.0, x, z });
+                self.thunder.push(Thunder { due: real + d / 343.0, x, z });
             }
         }
         self.systems.retain(|s| s.age < s.life && ((s.x - px).powi(2) + (s.z - pz).powi(2)).sqrt() < KEEP);

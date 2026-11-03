@@ -1,8 +1,8 @@
 [package]
 name = "horizon-skies"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
-description = "Horizon Skies: regional dynamic weather for Horizon. Storms you can watch from miles away, fronts, showers and valley fog, drawn over the distant terrain."
+description = "Horizon Skies: regional dynamic weather for Horizon. Storms you can watch from kilometres away, fronts, showers and valley fog, drawn over the distant terrain."
 license = "MIT"
 
 [lib]

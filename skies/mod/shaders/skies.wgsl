@@ -579,7 +579,7 @@ fn clouds(ro: vec3<f32>, rd: vec3<f32>, tscene: f32, jit: f32, lt: Lights) -> Cl
             }
             let step = clamp(t * grow, 40.0, 1800.0);
             let p = ro + rd * t;
-            let off = p.xz - ro.xz;
+            let off = rd.xz * t;
             let alt = p.y - dot(off, off) / (2.0 * R_PLANET);
             let c = grid(p.xz);
             let in_cloud = c.cov > 0.004 && alt > c.base - 10.0 && alt < c.top + 10.0;
@@ -723,7 +723,7 @@ fn valley_fog(ro: vec3<f32>, rd: vec3<f32>, tscene: f32, jit: f32, lt: Lights) -
     let dt = (t1 - t0) / f32(n);
     let mu = dot(rd, lt.dir);
     let light = lt.amb * 1.1 + lt.gnd_light * (0.03 + hg(mu, 0.55) * 0.6) * 0.8;
-    let dr = drift3() * 0.35;
+    let dr = drift3() * 0.375;
     let tm = wtime();
     var col = vec3<f32>(0.0);
     var tr = 1.0;
@@ -905,7 +905,7 @@ fn celestial(rd: vec3<f32>, sky: vec3<f32>) -> vec3<f32> {
             let pix = 2.0 * tan(frame.view_params.w * 0.5) * frame.resolution.w;
             let size = pix * 0.9;
             let mag = pow(fract(h * 37.31), 7.0);
-            let tw = 0.75 + 0.25 * sin(wtime() * 4.0 + h * 400.0);
+            let tw = 0.75 + 0.25 * sin(frame.time.x * 4.0 + h * 400.0);
             let tint = mix(vec3<f32>(1.0, 0.85, 0.7), vec3<f32>(0.75, 0.85, 1.0), fract(h * 91.7));
             out += tint * exp(-d2 / (size * size)) * (0.06 + 1.4 * mag) * tw * dark;
         }
@@ -926,7 +926,7 @@ fn near_precip(rd: vec3<f32>, ts: f32, rgb: vec3<f32>) -> vec3<f32> {
     }
     let snow = tailf(9u) > 0.3;
     // it falls in real time, however fast the weather runs
-    let t = wtime() / max(tailf(10u), 0.01);
+    let t = frame.time.x;
     let pix = 2.0 * tan(frame.view_params.w * 0.5) * frame.resolution.w;
     let fall = select(8.5, 1.1, snow);
     let sky = srgb_to_linear(frame.sky_color.rgb);
@@ -939,7 +939,7 @@ fn near_precip(rd: vec3<f32>, ts: f32, rgb: vec3<f32>) -> vec3<f32> {
         let th = r / hl;
         if (th < ts) {
             let p = ro + rd * th;
-            let dir = (p.xz - ro.xz) / r;
+            let dir = rd.xz / hl;
             let u0 = atan2(dir.y, dir.x) * r;
             let v = p.y + t * fall + f32(k) * 37.0;
             let slant = dot(wv, vec2<f32>(-dir.y, dir.x)) / fall;
