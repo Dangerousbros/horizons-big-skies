@@ -1,8 +1,8 @@
 From 077038599dcd0a03ab25bb6ef9008ea5ba77c935 Mon Sep 17 00:00:00 2001
 From: Dangerousbros <73591784+Dangerousbros@users.noreply.github.com>
 Date: Tue, 3 Nov 2026 14:25:49 +0000
-Subject: [PATCH 3/4] World loading: a world folder's own world_gen_settings
- seed wins over --seed
+Subject: [PATCH] World loading: a world folder's own world_gen_settings seed
+ wins over --seed
 
 A world folder made ready before its first start (a custom generator
 written by a tool) already records its seed. --seed's default of 0 was

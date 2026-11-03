@@ -1,0 +1,64 @@
+From 6fcbeae1fba79e266bc3306746323fa7307782d3 Mon Sep 17 00:00:00 2001
+From: Dangerousbros <73591784+Dangerousbros@users.noreply.github.com>
+Date: Tue, 3 Nov 2026 15:32:23 +0000
+Subject: [PATCH] Graphics: farTerrain is smooth only when it says smooth
+
+Any farTerrain value other than "blocky" (a typo, an empty value) turned
+smooth ground on, against blocky being the default. Now only "smooth"
+does. The round-trip test covers smooth_far = true, and a new test checks
+the default, the other values and that no preset changes it.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/horizon-client/src/graphics.rs | 24 ++++++++++++++++++++++--
+ 1 file changed, 22 insertions(+), 2 deletions(-)
+
+diff --git a/crates/horizon-client/src/graphics.rs b/crates/horizon-client/src/graphics.rs
+index 88d30dc..d9ef49f 100644
+--- a/crates/horizon-client/src/graphics.rs
++++ b/crates/horizon-client/src/graphics.rs
+@@ -309,7 +309,7 @@ impl Graphics {
+                 "preset" => g.preset = Preset::parse(value),
+                 "lodDistance" => g.lod_distance = number(g.lod_distance).min(1024),
+                 "farDetail" => g.far_detail = FarDetail::parse(value),
+-                "farTerrain" => g.smooth_far = value != "blocky",
++                "farTerrain" => g.smooth_far = value == "smooth",
+                 "caveCulling" => g.cave_culling = flag(g.cave_culling),
+                 "entityCulling" => g.entity_culling = flag(g.entity_culling),
+                 "chunkUpdates" => g.chunk_updates = number(g.chunk_updates).min(512),
+@@ -449,7 +449,7 @@ mod tests {
+             preset: Preset::Balanced,
+             lod_distance: 256,
+             far_detail: FarDetail::Reduced,
+-            smooth_far: false,
++            smooth_far: true,
+             cave_culling: false,
+             entity_culling: true,
+             chunk_updates: 12,
+@@ -553,6 +553,26 @@ mod tests {
+         }
+     }
+ 
++    #[test]
++    fn far_terrain_is_blocky_unless_smooth_is_picked() {
++        assert!(!Graphics::default().smooth_far);
++        assert!(Graphics::parse("farTerrain:smooth\n").smooth_far);
++        for text in [
++            "farTerrain:blocky\n",
++            "farTerrain:other\n",
++            "farTerrain:\n",
++            "",
++        ] {
++            assert!(!Graphics::parse(text).smooth_far, "{text:?}");
++        }
++        // No preset changes it.
++        for preset in Preset::ALL {
++            let mut s = crate::settings::Settings::default();
++            apply_preset(preset, &mut s);
++            assert!(!s.horizon.smooth_far, "{preset:?}");
++        }
++    }
++
+     #[test]
+     fn automatic_workers_leave_cores_for_the_render_and_server_threads() {
+         let g = Graphics::default();

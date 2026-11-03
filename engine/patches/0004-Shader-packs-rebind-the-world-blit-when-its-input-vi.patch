@@ -1,7 +1,7 @@
 From 7649539f1fee7f80260e58ea07f8ff749422e7dc Mon Sep 17 00:00:00 2001
 From: Dangerousbros <73591784+Dangerousbros@users.noreply.github.com>
 Date: Tue, 3 Nov 2026 14:25:49 +0000
-Subject: [PATCH 4/4] Shader packs: rebind the world blit when its input view
+Subject: [PATCH] Shader packs: rebind the world blit when its input view
  changes
 
 The blit that copies the world into colortex0/depthtex0 cached its bind

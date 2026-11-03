@@ -1,7 +1,7 @@
 From da1b5d05c3f42599df56a7f0d288ef03fdd60d13 Mon Sep 17 00:00:00 2001
 From: Dangerousbros <73591784+Dangerousbros@users.noreply.github.com>
 Date: Tue, 3 Nov 2026 14:25:49 +0000
-Subject: [PATCH 1/4] Far terrain: smooth ground (farTerrain:smooth), off by
+Subject: [PATCH] Far terrain: smooth ground (farTerrain:smooth), off by
  default
 
 Coarse far-terrain tiles can draw their ground as one sloped surface with

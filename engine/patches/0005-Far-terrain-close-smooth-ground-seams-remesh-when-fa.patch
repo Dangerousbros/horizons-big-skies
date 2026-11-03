@@ -1,0 +1,351 @@
+From cd8eb5caca090cf0ef0ade05d1bc88525fdb306f Mon Sep 17 00:00:00 2001
+From: Dangerousbros <73591784+Dangerousbros@users.noreply.github.com>
+Date: Tue, 3 Nov 2026 15:32:22 +0000
+Subject: [PATCH] Far terrain: close smooth-ground seams; remesh when
+ farTerrain changes
+
+Smooth ground holds dry land up to nearby water per cell, so two cells
+sharing a corner can disagree about its height and leave a crack where
+they meet. Each cell's corner heights are now worked out first, and a
+skirt is drawn on any edge whose neighbour's surface is lower there (as
+well as at tile edges and next to cells without ground).
+
+Smoothing was a process-wide flag read while meshing, so changing
+farTerrain left the tiles already drawn as they were, and a tile meshed
+mid-change could mix both. It is now the Lod's own setting, passed with
+each mesh job, and a change remeshes every drawn tile.
+
+Tests: a slope meshes to one continuous surface, and an edge whose two
+surfaces disagree gets its skirt.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/horizon-client/src/lod.rs      |  18 ++-
+ crates/horizon-client/src/lod/mesh.rs | 155 ++++++++++++++++++++------
+ 2 files changed, 135 insertions(+), 38 deletions(-)
+
+diff --git a/crates/horizon-client/src/lod.rs b/crates/horizon-client/src/lod.rs
+index 494e5e6..e2a825c 100644
+--- a/crates/horizon-client/src/lod.rs
++++ b/crates/horizon-client/src/lod.rs
+@@ -489,6 +489,7 @@ enum Job {
+         finer: FxHashMap<TileKey, Vec<TileKey>>,
+         covered: FxHashSet<(i32, i32)>,
+         bounds: Option<[i32; 4]>,
++        smooth: bool,
+     },
+ }
+ enum Done {
+@@ -534,6 +535,8 @@ pub struct Lod {
+     plan: Plan,
+     /// Reduced far detail (`set_reduced_detail`).
+     reduced_detail: bool,
++    /// Smooth far terrain (`set_smooth`).
++    smooth: bool,
+     pending: FxHashSet<TileKey>,
+     sample_nearby: bool,
+     detail_masks: FxHashMap<TileKey, [u64; 4]>,
+@@ -681,6 +684,7 @@ impl Lod {
+                             mut finer,
+                             covered,
+                             bounds,
++                            smooth,
+                         } => {
+                             let mut meshes = Vec::with_capacity(keys.len());
+                             for key in keys {
+@@ -697,6 +701,7 @@ impl Lod {
+                                     &mesh_context,
+                                     &input.neighbors,
+                                     &input.finer,
++                                    smooth,
+                                 );
+                                 mesh.sort_solid();
+                                 meshes.push((input.key, mesh));
+@@ -731,6 +736,7 @@ impl Lod {
+             invalidated: FxHashSet::default(),
+             area: None,
+             reduced_detail: false,
++            smooth: false,
+             plan: Plan::default(),
+             pending: FxHashSet::default(),
+             sample_nearby: true,
+@@ -964,10 +970,14 @@ impl Lod {
+     pub fn set_near_loading(&mut self, loading: bool) {
+         self.near_loading = loading;
+     }
+-    /// Smooth far terrain (`graphics::Graphics::smooth_far`), for the tiles
+-    /// meshed from now on.
++    /// Smooth far terrain (`graphics::Graphics::smooth_far`): when it
++    /// changes, the drawn tiles are meshed again.
+     pub fn set_smooth(&mut self, on: bool) {
+-        mesh::set_smooth(on);
++        if self.smooth != on {
++            self.smooth = on;
++            self.dirty.extend(self.active.iter().copied());
++            self.reselect = true;
++        }
+     }
+     /// Reduced far detail (`graphics::FarDetail::Reduced`): the next update
+     /// replans when it changes.
+@@ -1218,6 +1228,7 @@ impl Lod {
+                     finer,
+                     covered: self.covered.clone(),
+                     bounds: self.covered_bounds,
++                    smooth: self.smooth,
+                 });
+                 self.shared.wake.notify_all();
+             }
+@@ -1365,6 +1376,7 @@ impl Lod {
+             &self.context,
+             &input.neighbors,
+             &input.finer,
++            self.smooth,
+         )
+     }
+ }
+diff --git a/crates/horizon-client/src/lod/mesh.rs b/crates/horizon-client/src/lod/mesh.rs
+index b76b735..6128b6f 100644
+--- a/crates/horizon-client/src/lod/mesh.rs
++++ b/crates/horizon-client/src/lod/mesh.rs
+@@ -9,7 +9,6 @@ use horizon_assets::model::Direction;
+ use horizon_core::position::BlockPos;
+ use horizon_world::registry::BlockStateId;
+ use std::collections::BTreeMap;
+-use std::sync::atomic::{AtomicBool, Ordering};
+ 
+ const CELLS: usize = 16;
+ /// Tiles whose cells are at least this many blocks wide draw their ground as
+@@ -17,12 +16,9 @@ const CELLS: usize = 16;
+ const SMOOTH_STRIDE: i32 = 4;
+ /// Steeper than this (rise over run), a smooth cell shows its block's side.
+ const STEEP: f32 = 1.2;
+-static SMOOTH: AtomicBool = AtomicBool::new(false);
+-/// Smooth far terrain (`graphics::Graphics::smooth_far`): tiles meshed from
+-/// now on follow it.
+-pub(super) fn set_smooth(on: bool) {
+-    SMOOTH.store(on, Ordering::Relaxed);
+-}
++/// Neighbouring smooth cells whose shared edge differs by less than this
++/// (blocks) meet without a skirt.
++const SEAM: f32 = 1e-3;
+ 
+ pub(super) struct EdgeColumn {
+     pub start: i32,
+@@ -78,6 +74,7 @@ impl Mesher {
+         context: &WorkerContext,
+         neighbors: &[Vec<EdgeColumn>; 4],
+         finer: &[TileKey],
++        smooth: bool,
+     ) -> SectionMesh {
+         mesh_tile(
+             key,
+@@ -86,7 +83,7 @@ impl Mesher {
+             covered_bounds,
+             neighbors,
+             finer,
+-            SMOOTH.load(Ordering::Relaxed),
++            smooth,
+             |span, direction| self.material(span, direction, context),
+         )
+     }
+@@ -690,7 +687,28 @@ fn smooth_ground(
+             }
+         }
+     }
+-    let wet = |i: usize| grounds[i].is_some_and(|(_, w)| w > f32::NEG_INFINITY);
++    // Each cell's corner heights, h[0] at (x0, z0), h[1] at (x1, z0), h[2] at
++    // (x1, z1), h[3] at (x0, z1). Dry land is held up to nearby water per
++    // cell, so the cells sharing a corner can disagree about it: skirts
++    // close those edges below.
++    let tops: Vec<Option<[f32; 4]>> = (0..CELLS * CELLS)
++        .map(|i| {
++            let (x, z) = (i % CELLS, i / CELLS);
++            let (height, water) = grounds[i]?;
++            let dry = water == f32::NEG_INFINITY;
++            let h = [(x, z), (x + 1, z), (x + 1, z + 1), (x, z + 1)].map(|(cx, cz)| {
++                let (mean, near_water) = corners[cz * N + cx];
++                if dry {
++                    mean.max(near_water.min(height))
++                } else {
++                    mean
++                }
++            });
++            // Every corner of a cell with ground has that cell's own height.
++            debug_assert!(h.iter().all(|v| v.is_finite()));
++            Some(h)
++        })
++        .collect();
+     let s = stride as f32;
+     // Each corner's shade, from the slope of the corner grid around it, so
+     // neighbouring cells blend instead of showing facets: Minecraft's face
+@@ -730,22 +748,9 @@ fn smooth_ground(
+     for z in 0..CELLS {
+         for x in 0..CELLS {
+             let i = z * CELLS + x;
+-            let Some((height, water)) = grounds[i] else {
++            let Some(h) = tops[i] else {
+                 continue;
+             };
+-            let dry = water == f32::NEG_INFINITY;
+-            // h[0] at (x0, z0), h[1] at (x1, z0), h[2] at (x1, z1), h[3] at (x0, z1).
+-            let mut h = [(x, z), (x + 1, z), (x + 1, z + 1), (x, z + 1)].map(|(cx, cz)| {
+-                let (mean, near_water) = corners[cz * N + cx];
+-                if dry {
+-                    mean.max(near_water.min(height))
+-                } else {
+-                    mean
+-                }
+-            });
+-            if h.iter().any(|v| !v.is_finite()) {
+-                h = [height; 4];
+-            }
+             let low = h.iter().copied().fold(f32::INFINITY, f32::min);
+             let column = &mut prepared[i];
+             let Some(top) = column.iter().rposition(|s| s.material.fluid == 0) else {
+@@ -785,47 +790,56 @@ fn smooth_ground(
+                     shade(x, z),
+                 ],
+             );
+-            // Skirts: down from the surface's edge to the box beneath, where
+-            // the neighbouring surface may not meet this one.
+-            for (direction, border, shore, a, b, top_a, top_b) in [
++            // Skirts: down from the surface's edge to the box beneath, at the
++            // tile's border and wherever the neighbouring cell's surface (its
++            // corners `ka`, `kb` on the shared edge) lies lower than this one.
++            for (direction, neighbour, a, b, top_a, top_b, ka, kb) in [
+                 (
+                     Direction::West,
+-                    x == 0,
+-                    x > 0 && wet(i.wrapping_sub(1)),
++                    (x > 0).then(|| i - 1),
+                     [x0, z1],
+                     [x0, z0],
+                     h[3],
+                     h[0],
++                    2,
++                    1,
+                 ),
+                 (
+                     Direction::East,
+-                    x + 1 == CELLS,
+-                    x + 1 < CELLS && wet(i + 1),
++                    (x + 1 < CELLS).then(|| i + 1),
+                     [x1, z0],
+                     [x1, z1],
+                     h[1],
+                     h[2],
++                    0,
++                    3,
+                 ),
+                 (
+                     Direction::North,
+-                    z == 0,
+-                    z > 0 && wet(i.wrapping_sub(CELLS)),
++                    (z > 0).then(|| i - CELLS),
+                     [x0, z0],
+                     [x1, z0],
+                     h[0],
+                     h[1],
++                    3,
++                    2,
+                 ),
+                 (
+                     Direction::South,
+-                    z + 1 == CELLS,
+-                    z + 1 < CELLS && wet(i + CELLS),
++                    (z + 1 < CELLS).then(|| i + CELLS),
+                     [x1, z1],
+                     [x0, z1],
+                     h[2],
+                     h[3],
++                    1,
++                    0,
+                 ),
+             ] {
+-                if !(border || (shore && dry)) || top_a.max(top_b) <= low {
++                let open = match neighbour {
++                    None => true,
++                    Some(j) => tops[j].is_none_or(|n| n[ka] < top_a - SEAM || n[kb] < top_b - SEAM),
++                };
++                if !open || top_a.max(top_b) <= low {
+                     continue;
+                 }
+                 let side = material(span, direction);
+@@ -1281,6 +1295,77 @@ mod tests {
+             material,
+         )
+     }
++    /// A level-2 tile (cells 4 blocks wide) meshed with smooth ground.
++    fn smooth_mesh(columns: &[Column]) -> SectionMesh {
++        mesh_tile(
++            TileKey {
++                x: 0,
++                z: 0,
++                level: 2,
++            },
++            columns,
++            &FxHashSet::default(),
++            None,
++            &Default::default(),
++            &[],
++            true,
++            material,
++        )
++    }
++    #[test]
++    fn smooth_ground_is_one_surface_over_a_slope() {
++        let mut columns = columns();
++        for (i, column) in columns.iter_mut().enumerate() {
++            column.spans = vec![span(0, 40 + 2 * (i % CELLS) as i16, 1)];
++        }
++        let mesh = smooth_mesh(&columns);
++        // Every point of the ground surface has one height: no steps.
++        let mut heights: FxHashMap<(i32, i32), f32> = FxHashMap::default();
++        let mut tops = 0;
++        for q in mesh.solid.as_chunks::<4>().0 {
++            // A skirt rising from nothing at one end is a triangle, whose
++            // first edge has no length: its normal is NaN.
++            let n = normal(q).normalize();
++            if n.is_nan() || n.y < 0.5 {
++                continue;
++            }
++            tops += 1;
++            for v in q {
++                let at = (v.pos[0] as i32, v.pos[2] as i32);
++                let y = *heights.entry(at).or_insert(v.pos[1]);
++                assert!((y - v.pos[1]).abs() < 1e-3, "{at:?}: {y} and {}", v.pos[1]);
++            }
++        }
++        assert_eq!(tops, CELLS * CELLS);
++        // It rises with x, not in flat steps.
++        assert!(heights[&(4, 32)] < heights[&(8, 32)]);
++    }
++    #[test]
++    fn smooth_cells_close_an_edge_their_surfaces_disagree_on() {
++        // Two dry cells side by side next to a lake: the land is held up to
++        // the water's level in the higher one (A) only, so at the corner they
++        // share with the lake A's surface stands at 80 and B's at 75.
++        let mut columns = columns();
++        for column in &mut columns {
++            column.spans = vec![span(0, 90, 1)];
++        }
++        let cell = |x: usize, z: usize| z * CELLS + x;
++        for z in [5, 6] {
++            columns[cell(5, z)].spans = vec![span(0, 40, 1), span(40, 80, 2)];
++        }
++        for x in 6..CELLS {
++            columns[cell(x, 6)].spans = vec![span(0, 75, 1)];
++        }
++        let mesh = smooth_mesh(&columns);
++        // A skirt on A's south edge (z = 24, x 24..28) up to A's surface there
++        // (82.5 at x 28); A's box beneath stops at 80.
++        let skirt = mesh.solid.as_chunks::<4>().0.iter().any(|q| {
++            q.iter()
++                .all(|v| v.pos[2] == 24.0 && (24.0..=28.0).contains(&v.pos[0]))
++                && q.iter().any(|v| v.pos[1] >= 82.5 - 1e-3)
++        });
++        assert!(skirt, "the edge between A and B is left open");
++    }
+     fn tiled_uv(v: &TerrainVertex) -> [f32; 2] {
+         v.uv.map(|u| f32::from(u) / crate::mesher::TILED_UV_STEPS)
+     }

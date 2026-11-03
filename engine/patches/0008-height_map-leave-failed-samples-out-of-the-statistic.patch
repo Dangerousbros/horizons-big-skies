@@ -1,0 +1,54 @@
+From 8ab8c7af2a11c01de7f5b095514ed521bbae9b7e Mon Sep 17 00:00:00 2001
+From: Dangerousbros <73591784+Dangerousbros@users.noreply.github.com>
+Date: Tue, 3 Nov 2026 15:32:23 +0000
+Subject: [PATCH] height_map: leave failed samples out of the statistics
+
+A sample that failed kept its starting ground height of 0 and counted as
+land at y 0 in the percentiles. Failed samples now start at i32::MIN, are
+left out of the land statistics and are drawn black on the map.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/horizon-world/examples/height_map.rs | 15 +++++++++++----
+ 1 file changed, 11 insertions(+), 4 deletions(-)
+
+diff --git a/crates/horizon-world/examples/height_map.rs b/crates/horizon-world/examples/height_map.rs
+index d6da1cc..4b79cd1 100644
+--- a/crates/horizon-world/examples/height_map.rs
++++ b/crates/horizon-world/examples/height_map.rs
+@@ -76,8 +76,9 @@ fn main() -> Result<(), Error> {
+ 
+     let start = Instant::now();
+     let half = size as i32 / 2;
+-    // (ground height, water surface or i32::MIN) per sample, row by row (z).
+-    let mut grid = vec![(0i32, i32::MIN); size * size];
++    // (ground height or i32::MIN where sampling failed, water surface or
++    // i32::MIN) per sample, row by row (z).
++    let mut grid = vec![(i32::MIN, i32::MIN); size * size];
+     let rows: Vec<&mut [(i32, i32)]> = grid.chunks_mut(size).collect();
+     let per = rows.len().div_ceil(threads.max(1));
+     std::thread::scope(|scope| {
+@@ -103,7 +104,11 @@ fn main() -> Result<(), Error> {
+         start.elapsed()
+     );
+ 
+-    let mut land: Vec<i32> = grid.iter().filter(|c| c.1 < c.0).map(|c| c.0).collect();
++    let mut land: Vec<i32> = grid
++        .iter()
++        .filter(|c| c.0 != i32::MIN && c.1 < c.0)
++        .map(|c| c.0)
++        .collect();
+     land.sort_unstable();
+     let pct = |p: f64| {
+         land.get(((land.len() as f64 - 1.0) * p) as usize)
+@@ -131,7 +136,9 @@ fn main() -> Result<(), Error> {
+     for j in 0..size {
+         for i in 0..size {
+             let (h, water) = grid[j * size + i];
+-            let rgb = if water >= h {
++            let rgb = if h == i32::MIN {
++                [0, 0, 0]
++            } else if water >= h {
+                 let depth = ((water - h) as f32 / 40.0).clamp(0.0, 1.0);
+                 [
+                     (60.0 - 40.0 * depth) as u8,

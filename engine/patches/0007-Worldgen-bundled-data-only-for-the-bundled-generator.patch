@@ -1,0 +1,229 @@
+From 32112e42832e178e8491e3108ee4a406a4859ab5 Mon Sep 17 00:00:00 2001
+From: Dangerousbros <73591784+Dangerousbros@users.noreply.github.com>
+Date: Tue, 3 Nov 2026 15:32:23 +0000
+Subject: [PATCH] Worldgen: bundled data only for the bundled generator, biome
+ source included
+
+A dimension used the shared bundled data whenever its noise settings
+were the bundled ones, so a world with the overworld's settings but its
+own biome source (single biome, say) got the bundled biomes. The check
+(bundled_generator) now also matches the biome source type and preset.
+A world's own world presets no longer count as replacing the bundle:
+world_gen_settings already names the generator.
+
+shared_data's doc comment had drifted onto tag_json and is back. Tests
+for bundled_generator and for reading a world's horizon-worldgen folder
+(objects or JSON text, missing files, invalid JSON).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ .../horizon-client/src/game/world_loading.rs  |   5 +-
+ crates/horizon-client/src/vanillagen.rs       | 121 +++++++++++++++---
+ .../horizon-world/src/worldgen/generator.rs   |  31 +++++
+ 3 files changed, 136 insertions(+), 21 deletions(-)
+
+diff --git a/crates/horizon-client/src/game/world_loading.rs b/crates/horizon-client/src/game/world_loading.rs
+index 85ddda4..db853ef 100644
+--- a/crates/horizon-client/src/game/world_loading.rs
++++ b/crates/horizon-client/src/game/world_loading.rs
+@@ -70,8 +70,9 @@ impl WorldRequest {
+         let level = existing.unwrap_or_else(|| Level {
+             name: name.unwrap_or(&folder).to_owned(),
+             // A world folder made ready with its own world_gen_settings (a
+-            // custom generator) keeps that seed over --seed's default;
+-            // otherwise WorldOptions.randomSeed when no seed was given.
++            // custom generator) keeps that seed over --seed (whose default of
++            // 0 cannot be told from a chosen 0); otherwise
++            // WorldOptions.randomSeed when no seed was given.
+             seed: match horizon_client::save::world_gen_settings(&save_root)
+                 .and_then(|w| w.get("seed").cloned())
+             {
+diff --git a/crates/horizon-client/src/vanillagen.rs b/crates/horizon-client/src/vanillagen.rs
+index 0d97a41..977cb45 100644
+--- a/crates/horizon-client/src/vanillagen.rs
++++ b/crates/horizon-client/src/vanillagen.rs
+@@ -317,8 +317,6 @@ impl VanillaTerrain {
+         self.generator.ring_positions(set)
+     }
+ }
+-/// The worldgen bundle at `dir`, loaded once and shared by every generator
+-/// and by live feature placement (sapling growth, bone meal).
+ /// NBT as JSON: compounds, lists, strings and numbers, as a codec reads them.
+ fn tag_json(tag: &Tag) -> serde_json::Value {
+     use serde_json::Value;
+@@ -362,23 +360,7 @@ fn level_data(
+     if generator["type"].as_str() != Some("minecraft:noise") {
+         return Ok(None);
+     }
+-    let bundled = match dimension {
+-        "minecraft:overworld" => "minecraft:overworld",
+-        "minecraft:the_nether" => "minecraft:nether",
+-        "minecraft:the_end" => "minecraft:end",
+-        _ => "",
+-    };
+-    // A bundled dimension keeps the shared data unless the world's worldgen
+-    // replaces some of the bundle's own (`minecraft:`) entries.
+-    let replaces_bundled = [
+-        &overlay.noises,
+-        &overlay.densities,
+-        &overlay.settings,
+-        &overlay.world_presets,
+-    ]
+-    .iter()
+-    .any(|bundle| bundle.keys().any(|id| id.starts_with("minecraft:")));
+-    if !replaces_bundled && generator["settings"].as_str() == Some(bundled) {
++    if bundled_generator(dimension, &generator, &overlay) {
+         return Ok(None);
+     }
+     let kind = entry
+@@ -410,6 +392,41 @@ fn level_data(
+     cache.push((dir.to_owned(), overlay, data.clone()));
+     Ok(Some(data))
+ }
++/// Whether a dimension's generator is the bundled one for `dimension` (its
++/// noise settings and biome source), with no `minecraft:` worldgen of the
++/// world's own replacing the bundle's: then the shared data serves it.
++fn bundled_generator(
++    dimension: &str,
++    generator: &serde_json::Value,
++    overlay: &WorldgenOverlay,
++) -> bool {
++    let (settings, biomes, preset) = match dimension {
++        "minecraft:overworld" => (
++            "minecraft:overworld",
++            "minecraft:multi_noise",
++            Some("minecraft:overworld"),
++        ),
++        "minecraft:the_nether" => (
++            "minecraft:nether",
++            "minecraft:multi_noise",
++            Some("minecraft:nether"),
++        ),
++        "minecraft:the_end" => ("minecraft:end", "minecraft:the_end", None),
++        _ => return false,
++    };
++    // World presets are left out: world_gen_settings already names the
++    // generator, so a replaced preset changes nothing here.
++    let replaces_bundled = [&overlay.noises, &overlay.densities, &overlay.settings]
++        .iter()
++        .any(|bundle| bundle.keys().any(|id| id.starts_with("minecraft:")));
++    let source = &generator["biome_source"];
++    !replaces_bundled
++        && generator["settings"].as_str() == Some(settings)
++        && source["type"].as_str() == Some(biomes)
++        && source["preset"].as_str() == preset
++}
++/// The worldgen bundle at `dir`, loaded once and shared by every generator
++/// and by live feature placement (sapling growth, bone meal).
+ pub fn shared_data(
+     dir: &Path,
+     registry: &'static BlockRegistry,
+@@ -661,3 +678,69 @@ impl ChunkGenerator for VanillaTerrain {
+         out
+     }
+ }
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use serde_json::json;
++
++    fn overworld(settings: &str, biome_source: serde_json::Value) -> serde_json::Value {
++        json!({ "type": "minecraft:noise", "settings": settings, "biome_source": biome_source })
++    }
++
++    #[test]
++    fn bundled_generators_share_the_bundle() {
++        let none = WorldgenOverlay::default();
++        let normal = overworld(
++            "minecraft:overworld",
++            json!({ "type": "minecraft:multi_noise", "preset": "minecraft:overworld" }),
++        );
++        assert!(bundled_generator("minecraft:overworld", &normal, &none));
++        let nether = json!({
++            "settings": "minecraft:nether",
++            "biome_source": { "type": "minecraft:multi_noise", "preset": "minecraft:nether" },
++        });
++        assert!(bundled_generator("minecraft:the_nether", &nether, &none));
++        let end =
++            json!({ "settings": "minecraft:end", "biome_source": { "type": "minecraft:the_end" } });
++        assert!(bundled_generator("minecraft:the_end", &end, &none));
++        // Only new ids of the world's own: still the bundle.
++        let mut added = WorldgenOverlay::default();
++        added.settings.insert("horizon:ranges".into(), "{}".into());
++        added
++            .world_presets
++            .insert("minecraft:normal".into(), "{}".into());
++        assert!(bundled_generator("minecraft:overworld", &normal, &added));
++    }
++
++    #[test]
++    fn other_generators_build_their_own_data() {
++        let none = WorldgenOverlay::default();
++        // Single biome: the bundled settings with a fixed biome source.
++        let single = overworld(
++            "minecraft:overworld",
++            json!({ "type": "minecraft:fixed", "biome": "minecraft:plains" }),
++        );
++        assert!(!bundled_generator("minecraft:overworld", &single, &none));
++        let amplified = overworld(
++            "minecraft:amplified",
++            json!({ "type": "minecraft:multi_noise", "preset": "minecraft:overworld" }),
++        );
++        assert!(!bundled_generator("minecraft:overworld", &amplified, &none));
++        // The bundle's own density functions replaced.
++        let normal = overworld(
++            "minecraft:overworld",
++            json!({ "type": "minecraft:multi_noise", "preset": "minecraft:overworld" }),
++        );
++        let mut replaced = WorldgenOverlay::default();
++        replaced
++            .densities
++            .insert("minecraft:overworld/erosion".into(), "{}".into());
++        assert!(!bundled_generator(
++            "minecraft:overworld",
++            &normal,
++            &replaced
++        ));
++        assert!(!bundled_generator("minecraft:custom", &normal, &none));
++    }
++}
+diff --git a/crates/horizon-world/src/worldgen/generator.rs b/crates/horizon-world/src/worldgen/generator.rs
+index e4e7e3c..7d29fd3 100644
+--- a/crates/horizon-world/src/worldgen/generator.rs
++++ b/crates/horizon-world/src/worldgen/generator.rs
+@@ -3133,3 +3133,34 @@ mod tests {
+         }
+     }
+ }
++
++#[cfg(test)]
++mod overlay_tests {
++    use super::*;
++
++    #[test]
++    fn overlay_reads_a_worlds_bundles() {
++        let dir = std::env::temp_dir().join(format!(
++            "horizon-overlay-{}-{:?}",
++            std::process::id(),
++            std::thread::current().id()
++        ));
++        fs::create_dir_all(&dir).unwrap();
++        assert!(WorldgenOverlay::from_dir(&dir).unwrap().is_empty());
++        // A definition as an object or as its JSON text; files left out add nothing.
++        fs::write(
++            dir.join("noises.json"),
++            r#"{"horizon:a": {"firstOctave": -9, "amplitudes": [1.0]}, "horizon:b": "{\"firstOctave\":-7}"}"#,
++        )
++        .unwrap();
++        let overlay = WorldgenOverlay::from_dir(&dir).unwrap();
++        assert_eq!(overlay.noises.len(), 2);
++        let a: Value = serde_json::from_str(&overlay.noises["horizon:a"]).unwrap();
++        assert_eq!(a["firstOctave"], -9);
++        assert_eq!(overlay.noises["horizon:b"], r#"{"firstOctave":-7}"#);
++        assert!(overlay.densities.is_empty() && overlay.settings.is_empty());
++        fs::write(dir.join("settings.json"), "not json").unwrap();
++        assert!(WorldgenOverlay::from_dir(&dir).is_err());
++        let _ = fs::remove_dir_all(&dir);
++    }
++}

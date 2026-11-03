@@ -1,8 +1,8 @@
 From abad042f42b5d0319cd87008bc40ed473d7ede90 Mon Sep 17 00:00:00 2001
 From: Dangerousbros <73591784+Dangerousbros@users.noreply.github.com>
 Date: Tue, 3 Nov 2026 14:25:49 +0000
-Subject: [PATCH 2/4] Worldgen: a world's horizon-worldgen folder adds or
- replaces worldgen data
+Subject: [PATCH] Worldgen: a world's horizon-worldgen folder adds or replaces
+ worldgen data
 
 A world can carry its own noises, density functions, noise settings and
 world presets in saves/<world>/horizon-worldgen/*.json (bundle form), read
