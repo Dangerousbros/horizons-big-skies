@@ -1,6 +1,7 @@
 # Horizons: Big Skies
 
-Big weather over big terrain for Horizon (the Rust rewrite of Minecraft: Java Edition, mod-API fork). Four pieces,
+Big weather over big terrain for [Horizon](https://github.com/horizon-rust/horizon), the Rust rewrite of
+Minecraft: Java Edition 26.3, built from Stink-O's mod-API fork plus the patches in `engine/patches`. Four pieces,
 started together from one launcher:
 
 | Piece | Folder | What it does | Turn it off |
@@ -14,8 +15,9 @@ started together from one launcher:
 
 ## Play
 
-Build once (see [Build](#build)), then double-click `play.cmd`. The first time it makes a world called **Ranges**
-with a random seed; after that it opens the same world. Keep the game closed while a world is being made.
+Once it is built (see [First-time setup](#first-time-setup)), double-click `play.cmd`. The first time it makes a
+world called **Ranges** with a random seed; after that it opens the same world. Keep the game closed while a world is
+being made. New worlds open in Creative mode.
 
 ```
 play.cmd                       the world in settings.txt (Ranges)
@@ -25,11 +27,26 @@ play.cmd Alps seed 12345       ...made with seed 12345
 play.cmd noaurora              this start without Aurora (aurora turns it on)
 ```
 
-Words can go in any order. `settings.txt` holds the defaults: the world, the terrain for new worlds, and Aurora on
-or off. A world keeps the terrain it was made with.
+Words can go in any order; a world named `ranges`, `vanilla`, `aurora`, `noaurora` or `seed` can only be chosen in
+`settings.txt`. `settings.txt` holds the defaults: the world, the terrain for new worlds, Aurora on or off, and
+optionally a seed for new worlds. A world keeps the terrain it was made with.
 
-In game: `/skies` shows the forecast (`/skies storm`, `/skies front`, `/skies dawn`, `/skies speed 10`). Find
-mountains with `/locate biome minecraft:jagged_peaks` (or `stony_peaks`, `snowy_slopes`, `frozen_peaks`).
+In game: `/skies` shows the forecast (`/skies storm`, `/skies front`, `/skies dawn`, `/skies speed 10`; all commands
+are in `skies/README.md`). Find mountains with `/locate biome minecraft:jagged_peaks` (or `stony_peaks`,
+`snowy_slopes`, `frozen_peaks`).
+
+## Status
+
+A hobby project, tested on one Windows 11 PC with an RTX 3080.
+
+- Windows only (cmd launchers). There are no prebuilt binaries: you build the engine fork yourself.
+- Pinned to Stink-O/horizon `mod-api-input-ui-render-world` at the commit in `engine/BASE.txt`; newer Horizon needs
+  the patches rebased.
+- Skies is a client mod: in multiplayer, each player sees their own sky.
+- Ranges applies to new worlds and the Overworld only (the Nether and End stay vanilla).
+- Integrated GPUs get a shorter far-terrain cap, so less of the ranges shows.
+- Vanilla rain sounds still play under Skies. Aurora's edge smoothing slightly softens texture detail.
+- Shader packs are chosen only through `play.cmd`; the engine has no in-game pack menu yet.
 
 ## How the pieces fit
 
@@ -42,13 +59,13 @@ play.cmd ──► tools/setup_home.py        game home ready; Skies mod copied 
 frame:  world + far terrain ──► Skies post pass (sky, clouds, fog, rain) ──► Aurora (composite, final) ──► HUD
 ```
 
-- **The game** (`bin/`, not in git) is the Horizon fork built with the four patches in `engine/patches`:
-  1. smooth far terrain (`farTerrain:smooth`, off by default in the engine; this package turns it on), and no pale
-     water curtain where far terrain meets loaded chunks;
-  2. a world's `horizon-worldgen` folder adds or replaces worldgen data, for chunks and far terrain alike. Ranges
-     depends on this;
-  3. a world folder's own saved seed beats `--seed`'s default of 0;
-  4. a shader pack reads the picture a mod's post pass drew. Without this, Aurora would hide the Skies sky.
+- **The game** (`bin/`, not in git) is the Horizon fork built with the patches in `engine/patches`, which add:
+  - smooth far terrain (`farTerrain:smooth`, off by default in the engine; this package turns it on), and no pale
+    water curtain where far terrain meets loaded chunks (0001, with seam and settings fixes in 0005 and 0006);
+  - a world's `horizon-worldgen` folder adding or replacing worldgen data, for chunks and far terrain alike. Ranges
+    depends on this (0002, with fixes in 0007, and the `height_map` tuning tool, fixed in 0008);
+  - a world folder's own saved seed beating `--seed`'s default of 0 (0003);
+  - a shader pack reading the picture a mod's post pass drew. Without this, Aurora would hide the Skies sky (0004).
 - **Skies** draws in a mod post pass and owns the weather. Aurora only reads the finished colour picture: it never
   reads or writes Skies' weather, and uses no depth, so it works the same over smooth or blocky far terrain.
 - **Ranges** is data, not code: the vanilla worldgen, rescaled, written into each new world. Nothing of Mojang's is
@@ -56,50 +73,59 @@ frame:  world + far terrain ──► Skies post pass (sky, clouds, fog, rain) �
 
 ## Where things live
 
-- **Game home:** `%APPDATA%\horizon-skies` (worlds, options, logs). `COLLECTION_HOME` points `play.cmd` at another
-  one, for tests. If the home does not exist, the first start makes it: options, keys and name copied from
-  `%APPDATA%\horizon`, vanilla clouds and the game's own fog and rain off (Skies draws its own), far terrain 512 blocks
-  and smooth. After that your settings are left as you set them.
+- **Game home:** `%APPDATA%\horizon-skies` (worlds in `saves\`, settings, logs in `logs\`). `COLLECTION_HOME` points
+  `play.cmd` at another one, for tests. If the home does not exist, the first start makes it: options, keys and name
+  copied from `%APPDATA%\horizon`, vanilla clouds and the game's own fog and rain off (Skies draws its own), far
+  terrain at 512 chunks (about 8 km) and smooth. After that your settings are left as you set them.
 - **Engine source:** the fork checkout `%USERPROFILE%\horizon-orbital`, local branch `big-skies`, on top of
-  `Stink-O/horizon` branch `mod-api-input-ui-render-world` at the commit in `engine/BASE.txt`. The fork's GitHub
-  repo is not yours to push to, so the changes are kept here as patches.
-- **Aurora source:** made by ChatGPT (Codex) in `Documents\Codex\2026-11-03\id-like-you-to-build-a`, which also holds
-  its fuller pack for newer Horizon builds. `aurora/` is a copy of its Skies edition.
+  `Stink-O/horizon` branch `mod-api-input-ui-render-world` at the commit in `engine/BASE.txt`. That GitHub repo is
+  not ours to push to, so the changes are kept here as patches.
+- **Aurora source:** a separate ChatGPT (Codex) project, not in this repo; `aurora/` is a copy of its Skies edition.
 
-## Build
+## First-time setup
 
-Needs Rust, the Visual Studio build tools and Python 3, and the Horizon launcher run once (so the 26.3 resources
-are prepared).
+1. **Minecraft and Horizon.** You need Minecraft: Java Edition. Install the Horizon launcher and open it once, so it
+   prepares the 26.3 resources from your copy of the game. A GPU with Vulkan or DirectX 12 is needed.
+2. **Tools.** Git; Rust from rustup (stable, 1.85 or newer, MSVC toolchain) plus
+   `rustup target add wasm32-unknown-unknown`; Visual Studio Build Tools with "Desktop development with C++";
+   Python 3 from python.org with "Add to PATH" ticked.
+3. **The engine**, cloned next to this repo in your user folder:
+   ```
+   cd %USERPROFILE%
+   git clone -b mod-api-input-ui-render-world https://github.com/Stink-O/horizon horizon-orbital
+   cd horizon-orbital
+   set /p BASE=<"<this repo>\engine\BASE.txt"
+   git switch -c big-skies %BASE%
+   for %f in ("<this repo>\engine\patches\*.patch") do git am "%f"
+   ```
+4. **Build:** `tools\build.cmd`. It finds the Visual Studio tools itself; the first build takes a while.
+5. **Play:** double-click `play.cmd`.
 
-```
-tools\build.cmd
-```
+## Troubleshooting
 
-It builds the fork checkout (default `%USERPROFILE%\horizon-orbital`, which should be on `big-skies`) and copies
-the game into `bin/`, then builds the Skies mod into `skies/dist/skies`. To set the engine up somewhere new:
-
-```
-git clone -b mod-api-input-ui-render-world https://github.com/Stink-O/horizon horizon-orbital
-cd horizon-orbital
-git switch -c big-skies <commit in engine/BASE.txt>
-git am <this repo>\engine\patches\*.patch
-```
+- **"The game is not built yet"** or **"Horizon Skies is not built yet"**: run `tools\build.cmd` and read its first
+  error. The usual causes are a missing `wasm32-unknown-unknown` target or missing C++ build tools.
+- **"No prepared 26.3 resources found"**: open the Horizon launcher and let it finish preparing 26.3, or set
+  `HORIZON_RESOURCES` to `%APPDATA%\horizon-launcher\versions\<version>\.local\horizon-client\26.3`.
+- **"Python 3 is needed"**, or the Microsoft Store opens: install Python from python.org with "Add to PATH", or turn
+  off the `python.exe` App execution alias in Windows settings.
+- **"... is on X, not big-skies"**: `git -C %USERPROFILE%\horizon-orbital switch big-skies`.
+- **The game will not start or closes**: see `%APPDATA%\horizon-skies\logs\latest.log`. Extra game arguments go in
+  `HORIZON_EXTRA`, for example `set HORIZON_EXTRA=--render-distance 16`.
+- **Starting over**: delete `saves\<world>` in the game home to make that world again, or rename the whole game home
+  to get the first-run settings back. `python ranges\make_world.py --world NAME --refresh` re-applies Ranges to an
+  existing world's new chunks only.
+- **Skies turned off** (`mod.skies:false`) leaves vanilla clouds, fog and weather off; turn them back on in Options.
 
 ## Working on it
 
 - **Engine changes:** commit them on `big-skies` in the fork, then run `engine\export.cmd` and commit here, so this
   repo's history shows every engine change. Rebuild with `tools\build.cmd`.
-- **Skies:** edit `skies/mod`, then `tools\build.cmd` (or `python skies\tools\build.py`).
-  `skies/mod/.cargo/config.toml` builds against the local fork checkout.
+- **Skies:** edit `skies/mod`, then `tools\build.cmd` (or `python skies\tools\build.py` in a Visual Studio prompt).
+  `tools\build.cmd` writes `skies/mod/.cargo/config.toml` so the mod builds against the local engine checkout.
 - **Ranges tuning:** see `ranges/README.md` (relief maps without starting the game).
 - **Aurora:** changes belong in its own project first; copy its Skies edition into `aurora/` after.
-- `git status` here shows source changes only: `bin/` and `skies/dist/` are build output and ignored.
-
-## Notes
-
-- Aurora is a light finishing pass. Its edge smoothing also softens fine texture detail a little.
-- The older launchers (`%USERPROFILE%\horizon-skies\play-skies.cmd`, `%USERPROFILE%\horizon-terrain\play-ranges.cmd`)
-  still run the fork's own build folder. This repo now holds the source of Skies and Ranges.
+- `git status` here shows source changes only: `bin/`, `skies/dist/` and the generated cargo config are ignored.
 
 ## Credits
 

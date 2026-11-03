@@ -26,8 +26,8 @@ command `/locate biome minecraft:jagged_peaks` (or `stony_peaks`,
 
 **Smooth far terrain** is what makes the ranges read well from far away. It is
 the `farTerrain:smooth` line in `%APPDATA%\horizon-skies\horizon-graphics.txt`,
-which is already set for the Skies instance. `farTerrain:blocky` (the default)
-keeps the far view in block columns.
+which `play.cmd` sets when it first makes the game home. `farTerrain:blocky`
+(the engine's default) keeps the far view in block columns.
 
 ## How it works
 
@@ -76,6 +76,6 @@ Only chunks generated afterwards change, so expect seams at the old edge.
 
 ## Needs
 
-- The Horizon engine with the worldgen patch (`engine/patches/0002`), which the
-  game in `bin/` has.
+- The Horizon engine with the worldgen and saved-seed patches
+  (`engine/patches/0002` and `0003`), which the game in `bin/` has.
 - Python 3 (standard library only).

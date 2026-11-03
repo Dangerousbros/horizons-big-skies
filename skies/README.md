@@ -27,18 +27,13 @@ decks as broad layers. Cloud heights follow the weather (dry, clear days lift th
 
 ## Install
 
-Build the mod and set up its own clean game home with the game closed. The instance runs the weather mod alone.
+In Horizons: Big Skies there is nothing to install by hand: `tools\build.cmd` builds the mod and `play.cmd` keeps
+it installed in its game home (`%APPDATA%\horizon-skies`), with the settings below already made.
+
+To add the mod to another Horizon game home, from the repo root, with the game closed:
 
 ```
-python tools\build.py --instance "%APPDATA%\horizon-skies"
-```
-
-Then start it with `play-skies.cmd [WORLD]`.
-
-To add the mod to a game home you already have:
-
-```
-python tools\build.py --install "C:\path\to\home"
+python skies\tools\build.py --install "C:\path\to\home"
 ```
 
 The `--install` route leaves your settings alone, so in that game's options:
@@ -50,9 +45,10 @@ The `--install` route leaves your settings alone, so in that game's options:
 
 Turn **LOD Distance** up to at least 512 so the terrain reaches the haze.
 
-`--instance` makes all of these settings for you, in that instance only.
+`--instance HOME` instead sets up HOME as a clean game home for the weather with all of these settings made, as
+`play.cmd` does the first time.
 
-Run `build.py` inside the Visual Studio build environment so that cargo can link.
+Run `build.py` inside the Visual Studio build environment so that cargo can link (`tools\build.cmd` does this).
 
 ## Commands
 
@@ -89,4 +85,4 @@ The project has three parts:
 ## Credits
 
 See [NOTICE](NOTICE). The techniques come from published work by Sébastien Hillaire, Christian Schüler, Andrew
-Schneider and Nathan Vos, and Magnus Wrenninge. The code is written afresh.
+Schneider and Nathan Vos, and Magnus Wrenninge, among others. The code is written afresh.

@@ -1,12 +1,18 @@
 # Notices
 
-- **Horizon** (`bin/`): built from a fork of Horizon, MIT License, Copyright (c) 2026 Ludovic. The fork's own
-  third-party notices are in `bin/THIRD_PARTY_NOTICES-horizon.md`, its license in `bin/LICENSE-horizon.txt`.
-- **Horizon Skies** (`skies/`): Copyright (c) 2026 James Vickers. Original code; the published techniques it
-  implements are credited in `skies/NOTICE`.
-- **Horizon Ranges** (`ranges/`): original. It builds its preset from the vanilla worldgen the Horizon
+- **Horizon** (`bin/`, built locally): Horizon by Ludovic, MIT License, built from Stink-O's mod-API fork
+  (https://github.com/Stink-O/horizon, branch `mod-api-input-ui-render-world`). `tools/build.cmd` copies the
+  fork's license and third-party notices into `bin/` (`LICENSE-horizon.txt`, `THIRD_PARTY_NOTICES-horizon.md`).
+- **Engine patches** (`engine/patches`): changes to Horizon, under Horizon's MIT License.
+- **Horizon Skies** (`skies/`): Copyright (c) 2026 James Vickers, MIT License. Original code; the published
+  techniques it implements are credited in `skies/NOTICE`.
+- **Horizon Ranges** (`ranges/`): original, MIT License. It builds its preset from the vanilla worldgen the Horizon
   launcher prepared from your own copy of Minecraft, so no Mojang data is included here.
-- **Aurora** (`aurora/`): made with ChatGPT (Codex); original effects, MIT License. No code from Complementary or other
-  shader packs is used.
+- **Aurora** (`aurora/`): original effects, MIT License (this repo's `LICENSE`). No code from Complementary or
+  other shader packs is used.
 
-Minecraft is a trademark of Mojang Synergies AB. Horizons: Big Skies is not affiliated with Mojang or Microsoft.
+Horizon Skies, Ranges, the engine patches and the tooling were written with Claude (Anthropic); Aurora with ChatGPT
+(Codex).
+
+Horizon is unofficial and not affiliated with Mojang or Microsoft; playing needs your own copy of Minecraft: Java
+Edition. Minecraft is a trademark of Mojang Synergies AB.

@@ -1,22 +1,17 @@
-# Aurora Skies compatibility edition
+# Aurora (Skies edition)
 
-This is the loadable compatibility edition for the installed horizon-orbital
-fork. It uses that fork's GLSL-to-wgpu pack loader. Its native WGSL API crate is
-not wired into the running game; the earlier .hshader compatibility artifact
-was validator-only and must not be used here.
+A light finishing shader for Horizons: Big Skies, in two passes:
 
-Two passes add bloom, gentle colour grading and spatial edge antialiasing after
-Skies. They do not replace Skies' clouds, fog, precipitation or weather simulation.
-Without Skies, they process the vanilla world instead. These are finishing
-effects, not the advanced native pack's shadows and reflective materials.
+- `composite`: a soft glow around bright areas (sun, snow, cloud tops) and a gentle saturation lift;
+- `final`: directional edge smoothing.
 
-This fork selects packs through HORIZON_SHADER_PACK, not a native pack menu.
-Use the provided test launcher or set HORIZON_SHADER_PACK to this extracted
-folder's absolute path before launching Skies. The loader also supports ZIPs.
+It runs after the Skies post pass and reads only the finished colour picture (no depth), so it leaves Skies' sky,
+clouds, fog and rain alone and works the same over smooth or blocky far terrain. Without Skies it processes the
+vanilla picture.
 
-## In Horizons: Big Skies
+The engine loads GLSL packs (`shaders/*.fsh`, `*.vsh`, `shaders.properties`) named by the `HORIZON_SHADER_PACK`
+environment variable; there is no in-game pack menu yet. `play.cmd` sets it to this folder when `aurora=on` in
+`settings.txt`. Engine patch 0004 is what lets a pack see the picture a mod drew.
 
-`play.cmd` sets HORIZON_SHADER_PACK to this folder when `aurora=on` in
-`settings.txt`. This is a copy: the source project, with build and test tools
-and the fuller native pack, is ChatGPT's (Codex) workspace in
-`Documents\Codex\2026-11-03\id-like-you-to-build-a` (`pack-skies-legacy/`).
+Made with ChatGPT (Codex). This folder is a copy of the Skies edition (`pack-skies-legacy/`) from that project,
+which stays its source and also holds a fuller pack (shadows, reflections, wet surfaces) for newer Horizon builds.
