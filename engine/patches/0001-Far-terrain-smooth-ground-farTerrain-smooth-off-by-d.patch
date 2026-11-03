@@ -1,0 +1,520 @@
+From da1b5d05c3f42599df56a7f0d288ef03fdd60d13 Mon Sep 17 00:00:00 2001
+From: Dangerousbros <73591784+Dangerousbros@users.noreply.github.com>
+Date: Tue, 3 Nov 2026 14:25:49 +0000
+Subject: [PATCH 1/4] Far terrain: smooth ground (farTerrain:smooth), off by
+ default
+
+Coarse far-terrain tiles can draw their ground as one sloped surface with
+per-vertex shading instead of flat-topped block columns, so distant hills
+and mountain ranges read as landforms rather than stair steps. It is the
+`farTerrain:smooth|blocky` line in horizon-graphics.txt; blocky stays the
+default because smooth changes the look. Costs about the same as blocky.
+
+Also stops water's side faces being drawn where a tile meets the loaded
+chunks: they showed through the sea as a pale curtain (in blocky too).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/horizon-client/src/game.rs     |   1 +
+ crates/horizon-client/src/graphics.rs |  10 +-
+ crates/horizon-client/src/lod.rs      |   5 +
+ crates/horizon-client/src/lod/mesh.rs | 341 +++++++++++++++++++++++++-
+ 4 files changed, 352 insertions(+), 5 deletions(-)
+
+diff --git a/crates/horizon-client/src/game.rs b/crates/horizon-client/src/game.rs
+index 7531fd0..8b95850 100644
+--- a/crates/horizon-client/src/game.rs
++++ b/crates/horizon-client/src/game.rs
+@@ -10747,6 +10747,7 @@ impl Game<'_> {
+             if let (Some(lod), Some(player)) = (&mut self.lod, &self.player) {
+                 let lod_distance = self.settings.horizon.lod_distance_on(&renderer.info);
+                 lod.set_near_loading(self.streaming.busy());
++                lod.set_smooth(self.settings.horizon.smooth_far);
+                 lod.set_reduced_detail(
+                     self.settings.horizon.far_detail
+                         == horizon_client::graphics::FarDetail::Reduced,
+diff --git a/crates/horizon-client/src/graphics.rs b/crates/horizon-client/src/graphics.rs
+index 3cf1402..88d30dc 100644
+--- a/crates/horizon-client/src/graphics.rs
++++ b/crates/horizon-client/src/graphics.rs
+@@ -225,6 +225,10 @@ pub struct Graphics {
+     pub lod_distance: u32,
+     /// How finely far terrain is drawn; Full unless the player picks Reduced.
+     pub far_detail: FarDetail,
++    /// Far terrain's coarse tiles draw their ground as smooth slopes rather
++    /// than flat-topped columns (`farTerrain:smooth|blocky`). Off by default:
++    /// it changes the look.
++    pub smooth_far: bool,
+     /// Skip sections hidden behind closed ones (vanilla's occlusion graph).
+     pub cave_culling: bool,
+     /// Skip drawing entities hidden behind opaque terrain.
+@@ -259,6 +263,7 @@ impl Default for Graphics {
+             preset: Preset::Custom,
+             lod_distance: 0,
+             far_detail: FarDetail::Full,
++            smooth_far: false,
+             cave_culling: true,
+             entity_culling: false,
+             chunk_updates: 0,
+@@ -304,6 +309,7 @@ impl Graphics {
+                 "preset" => g.preset = Preset::parse(value),
+                 "lodDistance" => g.lod_distance = number(g.lod_distance).min(1024),
+                 "farDetail" => g.far_detail = FarDetail::parse(value),
++                "farTerrain" => g.smooth_far = value != "blocky",
+                 "caveCulling" => g.cave_culling = flag(g.cave_culling),
+                 "entityCulling" => g.entity_culling = flag(g.entity_culling),
+                 "chunkUpdates" => g.chunk_updates = number(g.chunk_updates).min(512),
+@@ -339,10 +345,11 @@ impl Graphics {
+     }
+     pub fn serialize(&self) -> String {
+         format!(
+-            "preset:{}\nlodDistance:{}\nfarDetail:{}\ncaveCulling:{}\nentityCulling:{}\nchunkUpdates:{}\nuploadBudgetKiB:{}\nsky:{}\nfog:{}\nweather:{}\nanimatedTextures:{}\npresentMode:{}\nframePacing:{}\nworkers:{}\noverlay:{}\nresolutionScale:{}\nfxaa:{}\nbatteryMode:{}\ngraphicsApi:{}\n",
++            "preset:{}\nlodDistance:{}\nfarDetail:{}\nfarTerrain:{}\ncaveCulling:{}\nentityCulling:{}\nchunkUpdates:{}\nuploadBudgetKiB:{}\nsky:{}\nfog:{}\nweather:{}\nanimatedTextures:{}\npresentMode:{}\nframePacing:{}\nworkers:{}\noverlay:{}\nresolutionScale:{}\nfxaa:{}\nbatteryMode:{}\ngraphicsApi:{}\n",
+             self.preset.name(),
+             self.lod_distance,
+             self.far_detail.name(),
++            if self.smooth_far { "smooth" } else { "blocky" },
+             bool_text(self.cave_culling),
+             bool_text(self.entity_culling),
+             self.chunk_updates,
+@@ -442,6 +449,7 @@ mod tests {
+             preset: Preset::Balanced,
+             lod_distance: 256,
+             far_detail: FarDetail::Reduced,
++            smooth_far: false,
+             cave_culling: false,
+             entity_culling: true,
+             chunk_updates: 12,
+diff --git a/crates/horizon-client/src/lod.rs b/crates/horizon-client/src/lod.rs
+index 48c9d42..494e5e6 100644
+--- a/crates/horizon-client/src/lod.rs
++++ b/crates/horizon-client/src/lod.rs
+@@ -964,6 +964,11 @@ impl Lod {
+     pub fn set_near_loading(&mut self, loading: bool) {
+         self.near_loading = loading;
+     }
++    /// Smooth far terrain (`graphics::Graphics::smooth_far`), for the tiles
++    /// meshed from now on.
++    pub fn set_smooth(&mut self, on: bool) {
++        mesh::set_smooth(on);
++    }
+     /// Reduced far detail (`graphics::FarDetail::Reduced`): the next update
+     /// replans when it changes.
+     pub fn set_reduced_detail(&mut self, reduced: bool) {
+diff --git a/crates/horizon-client/src/lod/mesh.rs b/crates/horizon-client/src/lod/mesh.rs
+index 852f45e..b76b735 100644
+--- a/crates/horizon-client/src/lod/mesh.rs
++++ b/crates/horizon-client/src/lod/mesh.rs
+@@ -9,8 +9,20 @@ use horizon_assets::model::Direction;
+ use horizon_core::position::BlockPos;
+ use horizon_world::registry::BlockStateId;
+ use std::collections::BTreeMap;
++use std::sync::atomic::{AtomicBool, Ordering};
+ 
+ const CELLS: usize = 16;
++/// Tiles whose cells are at least this many blocks wide draw their ground as
++/// a smooth surface (`smooth_ground`) when smoothing is on.
++const SMOOTH_STRIDE: i32 = 4;
++/// Steeper than this (rise over run), a smooth cell shows its block's side.
++const STEEP: f32 = 1.2;
++static SMOOTH: AtomicBool = AtomicBool::new(false);
++/// Smooth far terrain (`graphics::Graphics::smooth_far`): tiles meshed from
++/// now on follow it.
++pub(super) fn set_smooth(on: bool) {
++    SMOOTH.store(on, Ordering::Relaxed);
++}
+ 
+ pub(super) struct EdgeColumn {
+     pub start: i32,
+@@ -67,13 +79,14 @@ impl Mesher {
+         neighbors: &[Vec<EdgeColumn>; 4],
+         finer: &[TileKey],
+     ) -> SectionMesh {
+-        mesh_columns_with_edges(
++        mesh_tile(
+             key,
+             columns,
+             covered,
+             covered_bounds,
+             neighbors,
+             finer,
++            SMOOTH.load(Ordering::Relaxed),
+             |span, direction| self.material(span, direction, context),
+         )
+     }
+@@ -286,6 +299,7 @@ fn mesh_columns_with_neighbors(
+     });
+     mesh_columns_with_edges(key, columns, covered, covered_bounds, &edges, &[], material)
+ }
++#[cfg(test)]
+ fn mesh_columns_with_edges(
+     key: TileKey,
+     columns: &[Column],
+@@ -293,6 +307,30 @@ fn mesh_columns_with_edges(
+     covered_bounds: Option<[i32; 4]>,
+     neighbors: &[Vec<EdgeColumn>; 4],
+     finer: &[TileKey],
++    material: impl FnMut(&Span, Direction) -> Material,
++) -> SectionMesh {
++    mesh_tile(
++        key,
++        columns,
++        covered,
++        covered_bounds,
++        neighbors,
++        finer,
++        false,
++        material,
++    )
++}
++/// `smooth`: coarse tiles clear of finer terrain draw their ground as a
++/// smooth surface (`smooth_ground`).
++#[allow(clippy::too_many_arguments)]
++fn mesh_tile(
++    key: TileKey,
++    columns: &[Column],
++    covered: &FxHashSet<(i32, i32)>,
++    covered_bounds: Option<[i32; 4]>,
++    neighbors: &[Vec<EdgeColumn>; 4],
++    finer: &[TileKey],
++    smooth: bool,
+     mut material: impl FnMut(&Span, Direction) -> Material,
+ ) -> SectionMesh {
+     assert_eq!(columns.len(), CELLS * CELLS);
+@@ -327,7 +365,7 @@ fn mesh_columns_with_edges(
+         |x, z| cell_step(x, z) == stride,
+         |span| material(span, Direction::Up).fluid != 0,
+     );
+-    let prepared: Vec<Vec<Segment<'_>>> = filled
++    let mut prepared: Vec<Vec<Segment<'_>>> = filled
+         .iter()
+         .map(|column| &**column)
+         .chain(neighbors.iter().flatten().map(|edge| &edge.column))
+@@ -367,6 +405,21 @@ fn mesh_columns_with_edges(
+                 .collect()
+         })
+         .collect();
++    let mut ground = SectionMesh::default();
++    if smooth
++        && stride >= SMOOTH_STRIDE
++        && finer.is_empty()
++        && (0..CELLS * CELLS).all(|i| cell_step(i % CELLS, i / CELLS) == stride)
++    {
++        smooth_ground(
++            &mut prepared,
++            neighbors,
++            &edge_offsets,
++            stride,
++            &mut material,
++            &mut ground,
++        );
++    }
+     let mut faces = Faces::new();
+     let finer_keys: FxHashSet<_> = finer.iter().copied().collect();
+     let mut finer_levels: Vec<_> = finer.iter().map(|key| key.level).collect();
+@@ -472,8 +525,12 @@ fn mesh_columns_with_edges(
+                         ] {
+                             let side = material(segment.span, direction);
+                             // Near meshes may have culled against the real neighbor.
+-                            // Keep a finite seal where their full-detail area begins.
++                            // Keep a finite seal where their full-detail area begins;
++                            // water's would show through the sea as a pale curtain.
+                             if is_covered(nw[0], nw[1]) {
++                                if segment.material.fluid == 1 {
++                                    continue;
++                                }
+                                 add_side(
+                                     &mut faces,
+                                     direction,
+@@ -551,7 +608,7 @@ fn mesh_columns_with_edges(
+             }
+         }
+     }
+-    let mut mesh = SectionMesh::default();
++    let mut mesh = ground;
+     for (key, mut rects) in faces {
+         merge(&mut rects);
+         for rect in rects {
+@@ -561,6 +618,282 @@ fn mesh_columns_with_edges(
+     mesh
+ }
+ 
++/// A column's ground: the top of its highest solid segment, and the top of
++/// any fluid over it (`NEG_INFINITY` without).
++fn ground_of(column: &[Segment<'_>]) -> Option<(f32, f32)> {
++    let solid = column.iter().rposition(|s| s.material.fluid == 0)?;
++    let water = column[solid + 1..]
++        .iter()
++        .filter(|s| s.material.fluid != 0)
++        .map(|s| s.max)
++        .fold(f32::NEG_INFINITY, f32::max);
++    Some((column[solid].max, water))
++}
++
++/// Far ground as a surface rather than flat-topped boxes: each cell's top is
++/// a quad through its corners, each corner the mean ground of the cells
++/// around it, so coarse cells (tens of blocks wide) make slopes instead of
++/// tall steps. The boxes beneath are cut down below the surface and their
++/// top faces left out; fluid keeps its flat top. Land meets water no lower
++/// than the water's surface, and skirts close the cell edges that may not
++/// meet a neighbour's surface (tile edges, shores).
++fn smooth_ground(
++    prepared: &mut [Vec<Segment<'_>>],
++    neighbors: &[Vec<EdgeColumn>; 4],
++    edge_offsets: &[usize; 4],
++    stride: i32,
++    material: &mut impl FnMut(&Span, Direction) -> Material,
++    mesh: &mut SectionMesh,
++) {
++    const N: usize = CELLS + 1;
++    let grounds: Vec<_> = (0..CELLS * CELLS)
++        .map(|i| ground_of(&prepared[i]))
++        .collect();
++    // The mean ground of the neighbouring tile's columns along a side, by row.
++    let edge = |side: usize, row: usize| -> Option<(f32, f32)> {
++        let (start, end) = (row as i32 * stride, (row as i32 + 1) * stride);
++        let (mut sum, mut water, mut n) = (0.0, f32::NEG_INFINITY, 0.0);
++        for (i, column) in neighbors[side].iter().enumerate() {
++            if column.start < end
++                && start < column.end
++                && let Some((h, w)) = ground_of(&prepared[edge_offsets[side] + i])
++            {
++                sum += h;
++                water = water.max(w);
++                n += 1.0;
++            }
++        }
++        (n > 0.0).then(|| (sum / n, water))
++    };
++    let cell = |x: i32, z: i32| -> Option<(f32, f32)> {
++        let inside = |v: i32| (0..CELLS as i32).contains(&v);
++        match (inside(x), inside(z)) {
++            (true, true) => grounds[z as usize * CELLS + x as usize],
++            (false, true) => edge(if x < 0 { 0 } else { 1 }, z as usize),
++            (true, false) => edge(if z < 0 { 2 } else { 3 }, x as usize),
++            (false, false) => None,
++        }
++    };
++    let mut corners = [(f32::NAN, f32::NEG_INFINITY); N * N];
++    for cz in 0..N as i32 {
++        for cx in 0..N as i32 {
++            let (mut sum, mut water, mut n) = (0.0, f32::NEG_INFINITY, 0.0);
++            for (x, z) in [(cx - 1, cz - 1), (cx, cz - 1), (cx - 1, cz), (cx, cz)] {
++                if let Some((h, w)) = cell(x, z) {
++                    sum += h;
++                    water = water.max(w);
++                    n += 1.0;
++                }
++            }
++            if n > 0.0 {
++                corners[cz as usize * N + cx as usize] = (sum / n, water);
++            }
++        }
++    }
++    let wet = |i: usize| grounds[i].is_some_and(|(_, w)| w > f32::NEG_INFINITY);
++    let s = stride as f32;
++    // Each corner's shade, from the slope of the corner grid around it, so
++    // neighbouring cells blend instead of showing facets: Minecraft's face
++    // shades (up 1, north and south 0.8, east and west 0.6) mixed by the
++    // normal.
++    let height = |cx: usize, cz: usize| corners[cz * N + cx].0;
++    let slope = |a: f32, b: f32, c: f32, run: f32| {
++        // central difference, or one-sided where a neighbour is missing
++        match (a.is_finite(), c.is_finite()) {
++            (true, true) => (c - a) / (2.0 * run),
++            (true, false) => (b - a) / run,
++            (false, true) => (c - b) / run,
++            (false, false) => 0.0,
++        }
++    };
++    let shades: Vec<f32> = (0..N * N)
++        .map(|i| {
++            let (cx, cz) = (i % N, i / N);
++            let b = height(cx, cz);
++            if !b.is_finite() {
++                return 1.0;
++            }
++            let get = |x: isize, z: isize| {
++                if (0..N as isize).contains(&x) && (0..N as isize).contains(&z) {
++                    height(x as usize, z as usize)
++                } else {
++                    f32::NAN
++                }
++            };
++            let (x, z) = (cx as isize, cz as isize);
++            let dx = slope(get(x - 1, z), b, get(x + 1, z), s);
++            let dz = slope(get(x, z - 1), b, get(x, z + 1), s);
++            let n = glam::Vec3::new(-dx, 1.0, -dz).normalize();
++            n.y * n.y + 0.6 * n.x * n.x + 0.8 * n.z * n.z
++        })
++        .collect();
++    for z in 0..CELLS {
++        for x in 0..CELLS {
++            let i = z * CELLS + x;
++            let Some((height, water)) = grounds[i] else {
++                continue;
++            };
++            let dry = water == f32::NEG_INFINITY;
++            // h[0] at (x0, z0), h[1] at (x1, z0), h[2] at (x1, z1), h[3] at (x0, z1).
++            let mut h = [(x, z), (x + 1, z), (x + 1, z + 1), (x, z + 1)].map(|(cx, cz)| {
++                let (mean, near_water) = corners[cz * N + cx];
++                if dry {
++                    mean.max(near_water.min(height))
++                } else {
++                    mean
++                }
++            });
++            if h.iter().any(|v| !v.is_finite()) {
++                h = [height; 4];
++            }
++            let low = h.iter().copied().fold(f32::INFINITY, f32::min);
++            let column = &mut prepared[i];
++            let Some(top) = column.iter().rposition(|s| s.material.fluid == 0) else {
++                continue;
++            };
++            let span = column[top].span;
++            for segment in column.iter_mut().filter(|s| s.material.fluid == 0) {
++                if segment.max > low {
++                    segment.max = low.max(segment.min);
++                }
++            }
++            column[top].top = false;
++            let (x0, z0) = (x as f32 * s, z as f32 * s);
++            let (x1, z1) = (x0 + s, z0 + s);
++            let dx = (h[1] + h[2] - h[0] - h[3]) / (2.0 * s);
++            let dz = (h[3] + h[2] - h[0] - h[1]) / (2.0 * s);
++            let (face, base) = if dx.abs().max(dz.abs()) > STEEP {
++                (material(span, Direction::North), 0.8)
++            } else {
++                (material(span, Direction::Up), 1.0)
++            };
++            let shade = |cx: usize, cz: usize| shades[cz * N + cx] / base;
++            push_quad(
++                mesh,
++                [
++                    [x0, h[3], z1],
++                    [x1, h[2], z1],
++                    [x1, h[1], z0],
++                    [x0, h[0], z0],
++                ],
++                |p| [p[0], -p[2]],
++                face,
++                [
++                    shade(x, z + 1),
++                    shade(x + 1, z + 1),
++                    shade(x + 1, z),
++                    shade(x, z),
++                ],
++            );
++            // Skirts: down from the surface's edge to the box beneath, where
++            // the neighbouring surface may not meet this one.
++            for (direction, border, shore, a, b, top_a, top_b) in [
++                (
++                    Direction::West,
++                    x == 0,
++                    x > 0 && wet(i.wrapping_sub(1)),
++                    [x0, z1],
++                    [x0, z0],
++                    h[3],
++                    h[0],
++                ),
++                (
++                    Direction::East,
++                    x + 1 == CELLS,
++                    x + 1 < CELLS && wet(i + 1),
++                    [x1, z0],
++                    [x1, z1],
++                    h[1],
++                    h[2],
++                ),
++                (
++                    Direction::North,
++                    z == 0,
++                    z > 0 && wet(i.wrapping_sub(CELLS)),
++                    [x0, z0],
++                    [x1, z0],
++                    h[0],
++                    h[1],
++                ),
++                (
++                    Direction::South,
++                    z + 1 == CELLS,
++                    z + 1 < CELLS && wet(i + CELLS),
++                    [x1, z1],
++                    [x0, z1],
++                    h[2],
++                    h[3],
++                ),
++            ] {
++                if !(border || (shore && dry)) || top_a.max(top_b) <= low {
++                    continue;
++                }
++                let side = material(span, direction);
++                let across_x = matches!(direction, Direction::West | Direction::East);
++                push_quad(
++                    mesh,
++                    [
++                        [a[0], top_a, a[1]],
++                        [b[0], top_b, b[1]],
++                        [b[0], low, b[1]],
++                        [a[0], low, a[1]],
++                    ],
++                    move |p| {
++                        if across_x {
++                            [p[2], -p[1]]
++                        } else {
++                            [p[0], -p[1]]
++                        }
++                    },
++                    side,
++                    [1.0; 4],
++                );
++            }
++        }
++    }
++}
++
++/// One free quad (any four points, wound like `emit_quad`'s), its UVs tiled
++/// per block from `uv`, each point's colour scaled by its `shades`.
++fn push_quad(
++    mesh: &mut SectionMesh,
++    points: [[f32; 3]; 4],
++    uv: impl Fn([f32; 3]) -> [f32; 2],
++    material: Material,
++    shades: [f32; 4],
++) {
++    let uvs = points.map(&uv);
++    let corner = [0, 1].map(|i| {
++        uvs.iter()
++            .map(|uv| uv[i])
++            .fold(f32::INFINITY, f32::min)
++            .floor()
++    });
++    for paint in material.faces.into_iter().flatten() {
++        let color = |shade: f32| {
++            let channel = |shift: u32| {
++                let value = ((paint.color >> shift) & 255) as f32 * shade;
++                (value.round().clamp(0.0, 255.0) as u32) << shift
++            };
++            channel(0) | channel(8) | channel(16) | (paint.color & 0xff00_0000)
++        };
++        let out = if paint.translucent {
++            &mut mesh.translucent
++        } else {
++            &mut mesh.solid
++        };
++        out.extend((0..4).map(|k| {
++            TerrainVertex::tiled(
++                points[k],
++                [uvs[k][0] - corner[0], uvs[k][1] - corner[1]],
++                paint.layer,
++                color(shades[k]),
++                paint.light,
++            )
++        }));
++    }
++}
++
+ #[cfg(test)]
+ mod refinement_tests {
+     use super::*;

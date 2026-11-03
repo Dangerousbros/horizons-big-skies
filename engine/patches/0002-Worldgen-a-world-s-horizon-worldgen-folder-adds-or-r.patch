@@ -1,0 +1,489 @@
+From abad042f42b5d0319cd87008bc40ed473d7ede90 Mon Sep 17 00:00:00 2001
+From: Dangerousbros <73591784+Dangerousbros@users.noreply.github.com>
+Date: Tue, 3 Nov 2026 14:25:49 +0000
+Subject: [PATCH 2/4] Worldgen: a world's horizon-worldgen folder adds or
+ replaces worldgen data
+
+A world can carry its own noises, density functions, noise settings and
+world presets in saves/<world>/horizon-worldgen/*.json (bundle form), read
+over the bundled vanilla data (WorldgenOverlay, GeneratorData::load_with).
+VanillaTerrain::for_level builds the preset its world_gen_settings names,
+and far terrain uses the same preset instead of always minecraft:normal,
+so chunks and the far view agree. An overlay that only adds new ids leaves
+vanilla worlds on the bundled fast path.
+
+examples/height_map samples a preset's surface on a grid, prints land share
+and height percentiles and writes a shaded relief map, for tuning presets
+without starting the game.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/horizon-client/src/vanillagen.rs       | 137 +++++++++++++-
+ crates/horizon-client/src/vanillagen/lod.rs   |   2 +-
+ crates/horizon-world/examples/height_map.rs   | 170 ++++++++++++++++++
+ .../horizon-world/src/worldgen/generator.rs   |  65 ++++++-
+ 4 files changed, 366 insertions(+), 8 deletions(-)
+ create mode 100644 crates/horizon-world/examples/height_map.rs
+
+diff --git a/crates/horizon-client/src/vanillagen.rs b/crates/horizon-client/src/vanillagen.rs
+index c44e1f5..0d97a41 100644
+--- a/crates/horizon-client/src/vanillagen.rs
++++ b/crates/horizon-client/src/vanillagen.rs
+@@ -18,6 +18,7 @@ use horizon_world::{
+     worldgen::{
+         generator::{
+             GeneratorData, GeneratorWorker, OverworldGenerator, ProtoChunk, SurfaceSample,
++            WorldgenOverlay,
+         },
+         terrain::PreLightChunkStage,
+     },
+@@ -41,7 +42,13 @@ pub struct VanillaTerrain {
+     tick_states: Vec<u32>,
+     seed: i64,
+     dimension: String,
++    /// The world preset the generator was built from: `minecraft:normal`, or
++    /// `LEVEL_PRESET` for a world with its own generator.
++    preset: String,
+ }
++/// The world preset made for a world whose dimension generator or worldgen
++/// differ from the bundled normal preset (`VanillaTerrain::for_level`).
++const LEVEL_PRESET: &str = "horizon:level";
+ /// A proto chunk, or the position of one whose generation failed.
+ enum VanillaProto {
+     Ready(Box<ProtoChunk>),
+@@ -88,14 +95,46 @@ impl VanillaTerrain {
+         dimension: &str,
+         structures: bool,
+     ) -> crate::Result<Self> {
+-        let data: Arc<GeneratorData> = shared_data(dir, registry)?;
++        Self::for_level(dir, registry, biomes, seed, dimension, structures, None)
++    }
++    /// [`VanillaTerrain::for_world`] for the saved world at `world`: a
++    /// dimension generator of its own in `world_gen_settings` (other noise
++    /// settings, such as Amplified or Large Biomes) and the worldgen in its
++    /// `horizon-worldgen` folder (`WorldgenOverlay`) take the place of the
++    /// bundled normal preset's. Worlds with neither keep the shared data.
++    pub fn for_level(
++        dir: &Path,
++        registry: &'static BlockRegistry,
++        biomes: &Biomes,
++        seed: i64,
++        dimension: &str,
++        structures: bool,
++        world: Option<&Path>,
++    ) -> crate::Result<Self> {
++        let mut preset = "minecraft:normal";
++        let mut data: Option<Arc<GeneratorData>> = None;
++        if let Some(world) = world {
++            match level_data(dir, registry, world, dimension) {
++                Ok(Some(own)) => {
++                    preset = LEVEL_PRESET;
++                    data = Some(own);
++                }
++                Ok(None) => {}
++                Err(error) => log::warn!(
++                    "Horizon: the world's own generator for {dimension} failed ({error}); using the normal one"
++                ),
++            }
++        }
++        let data: Arc<GeneratorData> = match data {
++            Some(data) => data,
++            None => shared_data(dir, registry)?,
++        };
+         let biome_map = data
+             .biome_names()
+             .iter()
+             .map(|name| biomes.id(name))
+             .collect();
+-        let generator =
+-            OverworldGenerator::for_world(data, seed, "minecraft:normal", dimension, structures)?;
++        let generator = OverworldGenerator::for_world(data, seed, preset, dimension, structures)?;
+         let unsupported = generator.unsupported_features();
+         if !unsupported.is_empty() {
+             log::warn!(
+@@ -139,6 +178,7 @@ impl VanillaTerrain {
+             tick_states,
+             seed,
+             dimension: dimension.to_owned(),
++            preset: preset.to_owned(),
+         })
+     }
+     /// A proto chunk's blocks, biomes, scheduled ticks and post-processing
+@@ -279,6 +319,97 @@ impl VanillaTerrain {
+ }
+ /// The worldgen bundle at `dir`, loaded once and shared by every generator
+ /// and by live feature placement (sapling growth, bone meal).
++/// NBT as JSON: compounds, lists, strings and numbers, as a codec reads them.
++fn tag_json(tag: &Tag) -> serde_json::Value {
++    use serde_json::Value;
++    match tag {
++        Tag::Byte(v) => Value::from(*v),
++        Tag::Short(v) => Value::from(*v),
++        Tag::Int(v) => Value::from(*v),
++        Tag::Long(v) => Value::from(*v),
++        Tag::Float(v) => Value::from(f32::from_bits(*v)),
++        Tag::Double(v) => Value::from(f64::from_bits(*v)),
++        Tag::String(v) => Value::from(v.to_string_lossy()),
++        Tag::List(v) => Value::Array(v.iter().map(tag_json).collect()),
++        Tag::Compound(v) => Value::Object(
++            v.iter()
++                .map(|(k, v)| (k.to_string_lossy(), tag_json(v)))
++                .collect(),
++        ),
++        Tag::ByteArray(v) => Value::Array(v.iter().map(|b| Value::from(*b as i8)).collect()),
++        Tag::IntArray(v) => Value::Array(v.iter().map(|i| Value::from(*i)).collect()),
++        Tag::LongArray(v) => Value::Array(v.iter().map(|i| Value::from(*i)).collect()),
++        Tag::End => Value::Null,
++    }
++}
++/// The generator data for a world with a dimension generator or worldgen of
++/// its own (`VanillaTerrain::for_level`), with `LEVEL_PRESET`
++/// holding its dimension; `None` when the bundled normal preset serves.
++fn level_data(
++    dir: &Path,
++    registry: &'static BlockRegistry,
++    world: &Path,
++    dimension: &str,
++) -> crate::Result<Option<Arc<GeneratorData>>> {
++    let mut overlay = WorldgenOverlay::from_dir(&world.join("horizon-worldgen"))
++        .map_err(|e| format!("horizon-worldgen: {e}"))?;
++    let Some(entry) = crate::save::world_gen_settings(world)
++        .and_then(|s| s.get("dimensions")?.get(dimension).cloned())
++    else {
++        return Ok(None);
++    };
++    let generator = entry.get("generator").map(tag_json).unwrap_or_default();
++    if generator["type"].as_str() != Some("minecraft:noise") {
++        return Ok(None);
++    }
++    let bundled = match dimension {
++        "minecraft:overworld" => "minecraft:overworld",
++        "minecraft:the_nether" => "minecraft:nether",
++        "minecraft:the_end" => "minecraft:end",
++        _ => "",
++    };
++    // A bundled dimension keeps the shared data unless the world's worldgen
++    // replaces some of the bundle's own (`minecraft:`) entries.
++    let replaces_bundled = [
++        &overlay.noises,
++        &overlay.densities,
++        &overlay.settings,
++        &overlay.world_presets,
++    ]
++    .iter()
++    .any(|bundle| bundle.keys().any(|id| id.starts_with("minecraft:")));
++    if !replaces_bundled && generator["settings"].as_str() == Some(bundled) {
++        return Ok(None);
++    }
++    let kind = entry
++        .get("type")
++        .map(tag_json)
++        .and_then(|t| t.as_str().map(str::to_owned))
++        .unwrap_or_else(|| dimension.to_owned());
++    let mut dimensions = serde_json::Map::new();
++    dimensions.insert(
++        dimension.to_owned(),
++        serde_json::json!({ "type": kind, "generator": generator }),
++    );
++    overlay.world_presets.insert(
++        LEVEL_PRESET.to_owned(),
++        serde_json::json!({ "dimensions": dimensions }).to_string(),
++    );
++    // Kept like `shared_data`'s, by bundle and overlay: a world's dimensions
++    // and its reopening build their generators from the same data.
++    type Cached = (std::path::PathBuf, WorldgenOverlay, Arc<GeneratorData>);
++    static CACHE: std::sync::Mutex<Vec<Cached>> = std::sync::Mutex::new(Vec::new());
++    let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
++    if let Some((_, _, data)) = cache.iter().find(|(d, o, _)| d == dir && *o == overlay) {
++        return Ok(Some(data.clone()));
++    }
++    let data = GeneratorData::load_with(dir, registry, &overlay)?;
++    if cache.len() >= 4 {
++        cache.remove(0);
++    }
++    cache.push((dir.to_owned(), overlay, data.clone()));
++    Ok(Some(data))
++}
+ pub fn shared_data(
+     dir: &Path,
+     registry: &'static BlockRegistry,
+diff --git a/crates/horizon-client/src/vanillagen/lod.rs b/crates/horizon-client/src/vanillagen/lod.rs
+index 7cce03a..1a37294 100644
+--- a/crates/horizon-client/src/vanillagen/lod.rs
++++ b/crates/horizon-client/src/vanillagen/lod.rs
+@@ -67,7 +67,7 @@ impl Builder {
+                 let generator = match OverworldGenerator::for_dimension(
+                     terrain.generator.data().clone(),
+                     terrain.seed,
+-                    "minecraft:normal",
++                    &terrain.preset,
+                     &terrain.dimension,
+                 ) {
+                     Ok(generator) => generator,
+diff --git a/crates/horizon-world/examples/height_map.rs b/crates/horizon-world/examples/height_map.rs
+new file mode 100644
+index 0000000..d6da1cc
+--- /dev/null
++++ b/crates/horizon-world/examples/height_map.rs
+@@ -0,0 +1,170 @@
++//! A shaded relief map of a world preset's terrain, for tuning worldgen.
++//!
++//! height_map <client resource dir> [--overlay <horizon-worldgen dir>]
++//!     [--preset ID] [--seed S] [--center X Z] [--size N] [--step B]
++//!     [--threads T] [--out PATH.ppm]
++//!
++//! Samples the noise surface (no features) every `step` blocks on an N x N
++//! grid, prints height statistics and writes a PPM: water blue by depth,
++//! land coloured by height and lit from the north-west.
++use horizon_world::{
++    DATA_VERSION,
++    nbt::Tag,
++    registry::BlockRegistry,
++    worldgen::generator::{GeneratorData, OverworldGenerator, WorldgenOverlay},
++};
++use serde_json::Value;
++use std::{fs, path::PathBuf, time::Instant};
++
++type Error = Box<dyn std::error::Error + Send + Sync>;
++
++fn tag(v: &Value) -> Tag {
++    match v {
++        Value::String(s) => Tag::String(s.as_str().into()),
++        Value::Number(n) => Tag::Int(n.as_i64().unwrap() as i32),
++        Value::Array(a) => Tag::List(a.iter().map(tag).collect()),
++        Value::Object(o) => {
++            Tag::Compound(o.iter().map(|(k, v)| (k.as_str().into(), tag(v))).collect())
++        }
++        _ => panic!("invalid registry metadata"),
++    }
++}
++
++fn main() -> Result<(), Error> {
++    let mut args = std::env::args().skip(1);
++    let resources = PathBuf::from(args.next().ok_or("usage: height_map <resources> ...")?);
++    let (mut overlay, mut preset, mut seed) = (None, "minecraft:normal".to_owned(), 0i64);
++    let (mut center, mut size, mut step, mut threads) = ((0, 0), 256usize, 32i32, 8usize);
++    let mut out = PathBuf::from("height_map.ppm");
++    while let Some(arg) = args.next() {
++        let mut next = || args.next().ok_or(format!("{arg} needs a value"));
++        match arg.as_str() {
++            "--overlay" => overlay = Some(PathBuf::from(next()?)),
++            "--preset" => preset = next()?,
++            "--seed" => seed = next()?.parse()?,
++            "--center" => center = (next()?.parse()?, next()?.parse()?),
++            "--size" => size = next()?.parse()?,
++            "--step" => step = next()?.parse()?,
++            "--threads" => threads = next()?.parse()?,
++            "--out" => out = PathBuf::from(next()?),
++            _ => return Err(format!("unknown argument {arg}").into()),
++        }
++    }
++    let facts: Value = serde_json::from_str(&fs::read_to_string(resources.join("facts.json"))?)?;
++    let registry: &'static BlockRegistry =
++        Box::leak(Box::new(BlockRegistry::from_nbt(&Tag::compound([
++            ("DataVersion", Tag::Int(DATA_VERSION)),
++            (
++                "states",
++                Tag::List(
++                    facts["states"]
++                        .as_array()
++                        .unwrap()
++                        .iter()
++                        .map(|v| tag(&v[4]))
++                        .collect(),
++                ),
++            ),
++            ("defaults", tag(&facts["defaults"])),
++        ]))?));
++    let overlay = match overlay {
++        Some(dir) => WorldgenOverlay::from_dir(&dir)?,
++        None => WorldgenOverlay::default(),
++    };
++    let data = GeneratorData::load_with(&resources.join("worldgen"), registry, &overlay)?;
++    let generator = OverworldGenerator::for_dimension(data, seed, &preset, "minecraft:overworld")?;
++
++    let start = Instant::now();
++    let half = size as i32 / 2;
++    // (ground height, water surface or i32::MIN) per sample, row by row (z).
++    let mut grid = vec![(0i32, i32::MIN); size * size];
++    let rows: Vec<&mut [(i32, i32)]> = grid.chunks_mut(size).collect();
++    let per = rows.len().div_ceil(threads.max(1));
++    std::thread::scope(|scope| {
++        let mut rows = rows.into_iter().enumerate().collect::<Vec<_>>();
++        while !rows.is_empty() {
++            let batch: Vec<_> = rows.drain(..per.min(rows.len())).collect();
++            let mut worker = generator.worker();
++            scope.spawn(move || {
++                for (j, row) in batch {
++                    let z = center.1 + (j as i32 - half) * step;
++                    for (i, cell) in row.iter_mut().enumerate() {
++                        let x = center.0 + (i as i32 - half) * step;
++                        if let Some(s) = worker.surface_sample(x, z) {
++                            *cell = (s.height, s.water.map_or(i32::MIN, |(top, _)| top));
++                        }
++                    }
++                }
++            });
++        }
++    });
++    println!(
++        "{preset} seed {seed}: {size}x{size} samples every {step} blocks in {:.1?}",
++        start.elapsed()
++    );
++
++    let mut land: Vec<i32> = grid.iter().filter(|c| c.1 < c.0).map(|c| c.0).collect();
++    land.sort_unstable();
++    let pct = |p: f64| {
++        land.get(((land.len() as f64 - 1.0) * p) as usize)
++            .copied()
++            .unwrap_or(0)
++    };
++    println!(
++        "land {:.0}%  heights p10 {} p50 {} p90 {} p99 {} max {}",
++        100.0 * land.len() as f64 / grid.len() as f64,
++        pct(0.1),
++        pct(0.5),
++        pct(0.9),
++        pct(0.99),
++        land.last().copied().unwrap_or(0)
++    );
++    for band in [100, 150, 200, 250, 300] {
++        let n = land.iter().filter(|&&h| h >= band).count();
++        print!("  >={band}: {:.2}%", 100.0 * n as f64 / grid.len() as f64);
++    }
++    println!();
++
++    // Shaded relief.
++    let at = |i: usize, j: usize| grid[j.min(size - 1) * size + i.min(size - 1)].0 as f32;
++    let mut ppm = format!("P6 {size} {size} 255\n").into_bytes();
++    for j in 0..size {
++        for i in 0..size {
++            let (h, water) = grid[j * size + i];
++            let rgb = if water >= h {
++                let depth = ((water - h) as f32 / 40.0).clamp(0.0, 1.0);
++                [
++                    (60.0 - 40.0 * depth) as u8,
++                    (110.0 - 60.0 * depth) as u8,
++                    (190.0 - 60.0 * depth) as u8,
++                ]
++            } else {
++                let dx = at(i + 1, j) - at(i.saturating_sub(1), j);
++                let dz = at(i, j + 1) - at(i, j.saturating_sub(1));
++                let light = (1.0 - (dx + dz) / (2.0 * step as f32) * 0.9).clamp(0.35, 1.5);
++                // green lowlands, brown hills, grey rock, white above 250
++                let t = ((h - 63) as f32 / 230.0).clamp(0.0, 1.0);
++                let stops = [
++                    (0.0, [70.0, 130.0, 60.0]),
++                    (0.3, [150.0, 140.0, 90.0]),
++                    (0.6, [130.0, 125.0, 120.0]),
++                    (0.8, [235.0, 235.0, 240.0]),
++                    (1.0, [255.0, 255.0, 255.0]),
++                ];
++                let k = stops
++                    .windows(2)
++                    .position(|w| t <= w[1].0)
++                    .unwrap_or(stops.len() - 2);
++                let (a, b) = (stops[k], stops[k + 1]);
++                let f = (t - a.0) / (b.0 - a.0);
++                std::array::from_fn(|c| {
++                    ((a.1[c] + (b.1[c] - a.1[c]) * f) * light).clamp(0.0, 255.0) as u8
++                })
++            };
++            ppm.extend_from_slice(&rgb);
++        }
++    }
++    fs::write(&out, ppm)?;
++    println!("wrote {}", out.display());
++    Ok(())
++}
+diff --git a/crates/horizon-world/src/worldgen/generator.rs b/crates/horizon-world/src/worldgen/generator.rs
+index 2595173..e4e7e3c 100644
+--- a/crates/horizon-world/src/worldgen/generator.rs
++++ b/crates/horizon-world/src/worldgen/generator.rs
+@@ -192,6 +192,55 @@ type RingCacheEntry = ((i64, String), Arc<OnceLock<super::structure::start::Ring
+ /// Generators whose ring positions are kept: the dimensions of a few worlds.
+ const RING_CACHE_LIMIT: usize = 8;
+ type Bundle = BTreeMap<String, String>;
++/// Worldgen a world adds to the bundled data, in the bundle's own form:
++/// `noises`, `densities`, `settings` (noise settings) and `world_presets`
++/// maps of id to definition. Entries replace the bundled ones of the same id.
++#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
++pub struct WorldgenOverlay {
++    pub noises: Bundle,
++    pub densities: Bundle,
++    pub settings: Bundle,
++    pub world_presets: Bundle,
++}
++impl WorldgenOverlay {
++    pub fn is_empty(&self) -> bool {
++        self.noises.is_empty()
++            && self.densities.is_empty()
++            && self.settings.is_empty()
++            && self.world_presets.is_empty()
++    }
++    /// The `<name>.json` bundles in `dir` (a world's `horizon-worldgen`),
++    /// each an object of id to definition (an object, or its JSON text).
++    /// Missing files add nothing.
++    pub fn from_dir(dir: &Path) -> Result<Self, GeneratorError> {
++        let mut overlay = Self::default();
++        for (name, bundle) in [
++            ("noises", &mut overlay.noises),
++            ("densities", &mut overlay.densities),
++            ("settings", &mut overlay.settings),
++            ("world_presets", &mut overlay.world_presets),
++        ] {
++            let path = dir.join(format!("{name}.json"));
++            let Ok(text) = fs::read_to_string(&path) else {
++                continue;
++            };
++            let entries: BTreeMap<String, Value> = serde_json::from_str(&text)
++                .map_err(|e| resource(format!("{}: {e}", path.display())))?;
++            for (id, value) in entries {
++                let text = match value {
++                    Value::String(text) => text,
++                    value => value.to_string(),
++                };
++                bundle.insert(id, text);
++            }
++        }
++        Ok(overlay)
++    }
++}
++fn merged(mut bundle: Bundle, overlay: &Bundle) -> Bundle {
++    bundle.extend(overlay.iter().map(|(k, v)| (k.clone(), v.clone())));
++    bundle
++}
+ fn read_bundle(dir: &Path, name: &str) -> Result<Bundle, GeneratorError> {
+     let path = dir.join(format!("{name}.json"));
+     let text =
+@@ -282,6 +331,14 @@ impl GeneratorData {
+     /// block behavior files in `blocks/` (see `generator_blocks`). Integer block properties are derived from
+     /// the registry: properties whose every value is a decimal integer.
+     pub fn load(dir: &Path, registry: &'static BlockRegistry) -> Result<Arc<Self>, GeneratorError> {
++        Self::load_with(dir, registry, &WorldgenOverlay::default())
++    }
++    /// [`GeneratorData::load`] with a world's own worldgen over the bundle's.
++    pub fn load_with(
++        dir: &Path,
++        registry: &'static BlockRegistry,
++        overlay: &WorldgenOverlay,
++    ) -> Result<Arc<Self>, GeneratorError> {
+         let flags: Vec<(bool, bool)> =
+             serde_json::from_str(&fs::read_to_string(dir.join("block_flags.json"))?)?;
+         if flags.len() != registry.len() {
+@@ -447,11 +504,11 @@ impl GeneratorData {
+             registry,
+             states: GenBlockStates(states.into()),
+             integers,
+-            noises: read_bundle(dir, "noises")?,
+-            densities: read_bundle(dir, "densities")?,
++            noises: merged(read_bundle(dir, "noises")?, &overlay.noises),
++            densities: merged(read_bundle(dir, "densities")?, &overlay.densities),
+             rules: read_bundle(dir, "rules")?,
+-            settings: read_bundle(dir, "settings")?,
+-            world_presets: read_bundle(dir, "world_presets")?,
++            settings: merged(read_bundle(dir, "settings")?, &overlay.settings),
++            world_presets: merged(read_bundle(dir, "world_presets")?, &overlay.world_presets),
+             presets,
+             conditions,
+             source_catalog,

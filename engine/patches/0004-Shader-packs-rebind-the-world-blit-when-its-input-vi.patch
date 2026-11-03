@@ -1,0 +1,69 @@
+From 7649539f1fee7f80260e58ea07f8ff749422e7dc Mon Sep 17 00:00:00 2001
+From: Dangerousbros <73591784+Dangerousbros@users.noreply.github.com>
+Date: Tue, 3 Nov 2026 14:25:49 +0000
+Subject: [PATCH 4/4] Shader packs: rebind the world blit when its input view
+ changes
+
+The blit that copies the world into colortex0/depthtex0 cached its bind
+group by size only. With a mod's post pass on, its input is the mod's
+picture rather than the world target, so the pack kept reading the stale
+view and the mod's sky, clouds and fog vanished under the pack. The cache
+is now keyed on the size and both views.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/horizon-client/src/gfx/pack_post.rs | 20 +++++++++++++++-----
+ 1 file changed, 15 insertions(+), 5 deletions(-)
+
+diff --git a/crates/horizon-client/src/gfx/pack_post.rs b/crates/horizon-client/src/gfx/pack_post.rs
+index d5aa9fb..811b93c 100644
+--- a/crates/horizon-client/src/gfx/pack_post.rs
++++ b/crates/horizon-client/src/gfx/pack_post.rs
+@@ -91,8 +91,14 @@ pub struct PackPost {
+     blit_clears: Vec<usize>,
+     /// Buffers cleared in passes of their own (more than the blit's eight attachments).
+     other_clears: Vec<usize>,
+-    /// The blit's bindings, for the world target of this size.
+-    blit_group: Option<([u32; 2], wgpu::BindGroup)>,
++    /// The blit's bindings, for the world target of this size and these views (the world's own target, or a mod's
++    /// post pass's picture drawn over it).
++    blit_group: Option<(
++        [u32; 2],
++        wgpu::TextureView,
++        wgpu::TextureView,
++        wgpu::BindGroup,
++    )>,
+     /// Shows colortex0 when the pack has no `final` (OQ-5).
+     copy: (wgpu::RenderPipeline, wgpu::BindGroupLayout),
+     uniforms: FrameUniforms,
+@@ -729,7 +735,11 @@ impl PackPost {
+         }
+ 
+         // The world into colortex0 and depthtex0, flipped to GL's rows, and the clears.
+-        if self.blit_group.as_ref().is_none_or(|g| g.0 != size) {
++        if self
++            .blit_group
++            .as_ref()
++            .is_none_or(|g| g.0 != size || g.1 != *world || g.2 != *world_depth)
++        {
+             let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                 label: Some("Shader pack world"),
+                 layout: &self.blit.1,
+@@ -744,7 +754,7 @@ impl PackPost {
+                     },
+                 ],
+             });
+-            self.blit_group = Some((size, group));
++            self.blit_group = Some((size, world.clone(), world_depth.clone(), group));
+         }
+         {
+             let mut attachments = vec![attach(
+@@ -766,7 +776,7 @@ impl PackPost {
+                 ..Default::default()
+             });
+             pass.set_pipeline(&self.blit.0);
+-            pass.set_bind_group(0, self.blit_group.as_ref().map(|g| &g.1), &[]);
++            pass.set_bind_group(0, self.blit_group.as_ref().map(|g| &g.3), &[]);
+             pass.draw(0..3, 0..1);
+         }
+ 
