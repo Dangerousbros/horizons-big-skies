@@ -1,0 +1,677 @@
+//! Horizon Skies: regional dynamic weather.
+//!
+//! The mod keeps a simulation of weather systems that live and drift across the world round the player (sim.rs), at
+//! the real world's scale (a block is a metre), draws them into a grid of cells 65 kilometres across, and hands the
+//! grid to a post pass (shaders/skies.wgsl) that draws a physically based sky, volumetric clouds, distant rain shafts,
+//! rainbows, cloud shadows, lightning and valley fog over the world and Horizon's distant terrain. Vanilla's own
+//! weather follows whatever is overhead, so the rain you stand in, its sound and snow in the cold are vanilla's.
+
+mod noise;
+mod sim;
+
+use horizon_mod_sdk::{Mod, Registration, chat, game, render, storage, world};
+use noise::{hash, smooth};
+use sim::{DATA, G, Kind, NOISE_AT, Regime, Sim, WORDS};
+
+const SHADER: &str = include_str!("../shaders/skies.wgsl");
+/// Ticks between grid redraws; the shader carries the clouds on with the wind in between.
+const RASTER_EVERY: u64 = 20;
+/// Grid rows drawn a tick: the grid takes eight ticks to draw.
+const RASTER_ROWS: usize = 16;
+/// How far away thunder is heard, metres.
+pub const THUNDER_RANGE: f64 = 12_000.0;
+/// Seconds a rainbow lingers after the rain stops.
+const RAINBOW_FOR: f32 = 150.0;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Vanilla {
+    Clear,
+    Rain,
+    Thunder,
+}
+
+struct Skies {
+    sim: Sim,
+    words: Vec<u32>,
+    origin: (f64, f64),
+    /// Sim time when the grid was drawn.
+    raster_at: f64,
+    /// The grid being drawn, and when it was begun.
+    pending: Option<(sim::Raster, f64)>,
+    ticks: u64,
+    since_tick: f32,
+    on: bool,
+    pass_live: bool,
+    started: bool,
+    vanilla: Option<Vanilla>,
+    /// Keep vanilla's weather in step with the sky overhead.
+    sync: bool,
+    player: Option<(f64, f64, f64)>,
+    day_time: u64,
+    fog: (f32, f32),
+    /// The coming morning's fog, forced on.
+    fog_forced: Option<u64>,
+    quality: u32,
+    /// Seconds of rainbow left after rain stopped here.
+    rainbow: f32,
+    /// Whether the ground round the player is snowy (so what falls is snow), 0..1.
+    snowy: f32,
+}
+
+fn say(text: &str) {
+    chat::show(text);
+}
+
+fn compass(dx: f64, dz: f64) -> &'static str {
+    // +x east, +z south
+    let a = dz.atan2(dx).to_degrees();
+    let a = (a + 360.0 + 22.5) % 360.0;
+    ["east", "south-east", "south", "south-west", "west", "north-west", "north", "north-east"][(a / 45.0) as usize % 8]
+}
+
+impl Skies {
+    fn day_fraction(&self) -> f32 {
+        (self.day_time % 24000) as f32 / 24000.0
+    }
+
+    /// Valley fog: (amount, lift). It gathers in the small hours on some mornings (likelier after clear or rainy
+    /// days, rare under an overcast) and lifts off the valleys in the two hours after sunrise.
+    fn fog_now(&mut self) -> (f32, f32) {
+        let f = self.day_fraction();
+        let morning = (self.day_time + 12000) / 24000;
+        let eve = self.sim.regime_of(morning as i64 - 1);
+        let roll = (hash(self.sim.seed ^ (morning as u32).wrapping_mul(0x9E37_79B1)) & 0xffff) as f32 / 65536.0;
+        let foggy = self.fog_forced == Some(morning) || roll < eve.fog_chance();
+        if !foggy {
+            return (0.0, 0.0);
+        }
+        if f >= 0.5 {
+            (smooth(0.6, 0.86, f), 0.0)
+        } else {
+            (1.0 - smooth(0.07, 0.15, f), smooth(0.0, 0.14, f))
+        }
+    }
+
+    /// Heaped cloud builds through the morning, peaks in the afternoon and sinks away in the evening.
+    fn convection(&self) -> f32 {
+        let f = self.day_fraction();
+        if f < 0.62 { smooth(0.04, 0.3, f) * (1.0 - smooth(0.48, 0.62, f)) } else { 0.0 }
+    }
+
+    fn save(&self) {
+        let s = &self.sim;
+        let mut b = Vec::with_capacity(64 + s.systems.len() * 52);
+        b.extend_from_slice(b"SKY2");
+        b.extend_from_slice(&s.seed.to_le_bytes());
+        b.extend_from_slice(&s.time.to_le_bytes());
+        b.extend_from_slice(&s.drift.0.to_le_bytes());
+        b.extend_from_slice(&s.drift.1.to_le_bytes());
+        b.extend_from_slice(&s.speed.to_le_bytes());
+        let (wf, wa, ws) = match s.wind_fix {
+            Some((a, v)) => (1u8, a, v),
+            None => (0, 0.0, 0.0),
+        };
+        b.push(wf);
+        b.extend_from_slice(&wa.to_le_bytes());
+        b.extend_from_slice(&ws.to_le_bytes());
+        b.push(s.regime_fix.map_or(255, |r| r.index()));
+        b.extend_from_slice(&self.quality.to_le_bytes());
+        b.push(self.sync as u8);
+        b.extend_from_slice(&(s.systems.len() as u32).to_le_bytes());
+        for y in &s.systems {
+            b.push(y.kind as u8);
+            b.extend_from_slice(&y.x.to_le_bytes());
+            b.extend_from_slice(&y.z.to_le_bytes());
+            for v in [y.r, y.stretch, y.angle, y.age, y.life, y.power, y.base, y.vx, y.vz] {
+                b.extend_from_slice(&v.to_le_bytes());
+            }
+            b.extend_from_slice(&y.seed.to_le_bytes());
+        }
+        let _ = storage::set("state", &b);
+    }
+
+    fn load(&mut self, b: &[u8]) -> Option<()> {
+        let mut at = 0usize;
+        let mut take = |n: usize| -> Option<&[u8]> {
+            let s = b.get(at..at + n)?;
+            at += n;
+            Some(s)
+        };
+        if take(4)? != b"SKY2" {
+            return None;
+        }
+        let u32_ = |s: &[u8]| u32::from_le_bytes(s.try_into().unwrap());
+        let f32_ = |s: &[u8]| f32::from_le_bytes(s.try_into().unwrap());
+        let f64_ = |s: &[u8]| f64::from_le_bytes(s.try_into().unwrap());
+        let mut sim = Sim::new(u32_(take(4)?));
+        sim.time = f64_(take(8)?);
+        sim.drift = (f64_(take(8)?), f64_(take(8)?));
+        sim.speed = f32_(take(4)?).clamp(0.0, 60.0);
+        let wf = take(1)?[0];
+        let (wa, ws) = (f32_(take(4)?), f32_(take(4)?));
+        sim.wind_fix = (wf == 1).then_some((wa, ws));
+        let rf = take(1)?[0];
+        sim.regime_fix = sim::REGIMES.get(rf as usize).copied();
+        let quality = u32_(take(4)?);
+        let sync = take(1)?[0] != 0;
+        let n = u32_(take(4)?) as usize;
+        for _ in 0..n.min(400) {
+            let kind = Kind::from_u8(take(1)?[0]);
+            let (x, z) = (f64_(take(8)?), f64_(take(8)?));
+            let mut v = [0f32; 9];
+            for k in &mut v {
+                *k = f32_(take(4)?);
+            }
+            let seed = u32_(take(4)?);
+            sim.systems.push(sim::System {
+                kind,
+                x,
+                z,
+                r: v[0],
+                stretch: v[1],
+                angle: v[2],
+                age: v[3],
+                life: v[4],
+                power: v[5],
+                base: v[6],
+                seed,
+                vx: v[7],
+                vz: v[8],
+                strike_in: 5.0,
+                told: true,
+            });
+        }
+        sim.rng = noise::Rng(hash(sim.seed ^ sim.time as u32) | 1);
+        self.sim = sim;
+        self.quality = quality.min(2);
+        self.sync = sync;
+        Some(())
+    }
+
+    fn start_pass(&mut self) {
+        render::set_post(SHADER);
+        self.pass_live = true;
+        self.push_params();
+    }
+
+    fn stop_pass(&mut self) {
+        if self.pass_live {
+            render::clear_post();
+            self.pass_live = false;
+        }
+    }
+
+    fn push_params(&mut self) {
+        let dt = (self.since_tick.min(0.1) * self.sim.speed) as f64;
+        let now = self.sim.time + dt;
+        let (wa, ws) = self.sim.wind();
+        let s = &self.sim;
+        let (wx, wz) = ((wa.cos() * ws) as f64, (wa.sin() * ws) as f64);
+        let since = now - self.raster_at;
+        let (strike_x, strike_z, strike_age, strike_seed) = match &s.strike {
+            Some(k) => (k.x as f32, k.z as f32, ((now - k.at) / s.speed.max(0.01) as f64) as f32, (k.seed >> 8) as f32),
+            None => (0.0, 0.0, 99.0, 0.0),
+        };
+        let bow = (self.rainbow / RAINBOW_FOR).clamp(0.0, 1.0);
+        render::set_params(&[
+            self.origin.0 as f32,
+            self.origin.1 as f32,
+            (wx * since) as f32,
+            (wz * since) as f32,
+            (s.drift.0 + wx * dt).rem_euclid(sim::DRIFT_WRAP) as f32,
+            (s.drift.1 + wz * dt).rem_euclid(sim::DRIFT_WRAP) as f32,
+            (now % 20000.0) as f32,
+            // the moon's phase (0 full, as vanilla counts them) and the valley fog
+            ((self.day_time / 24000) % 8) as f32 + self.fog.0 * 0.999,
+            strike_x,
+            strike_z,
+            strike_age,
+            strike_seed,
+            self.fog.1,
+            ws,
+            // quality in the whole part, the lingering rainbow in the fraction
+            self.quality as f32 + bow * 0.99,
+            wa,
+        ]);
+    }
+
+    /// Starts redrawing the grid; each tick draws a band of it, and the whole goes to the shader when done.
+    fn raster(&mut self) {
+        let Some((px, _, pz)) = self.player else { return };
+        self.pending = Some((self.sim.raster_begin(px, pz), self.sim.time));
+    }
+
+    fn raster_step(&mut self) {
+        let Some((mut r, at)) = self.pending.take() else { return };
+        self.sim.convection = self.convection();
+        if !self.sim.raster_rows(&mut r, RASTER_ROWS, self.fog.0, &mut self.words) {
+            self.pending = Some((r, at));
+            return;
+        }
+        self.origin = r.origin;
+        self.raster_at = at;
+        // for the shader's own rain close by: snow or rain, and how fast the weather runs (it falls in real time)
+        self.words[WORDS + 9] = self.snowy.to_bits();
+        self.words[WORDS + 10] = self.sim.speed.to_bits();
+        render::set_data(&self.words);
+        if !self.pass_live {
+            self.start_pass();
+        }
+    }
+
+    /// Vanilla weather follows the sky overhead (with some give, so the edge of a shower does not flicker).
+    fn sync_vanilla(&mut self) {
+        let Some((px, _, pz)) = self.player else { return };
+        let here = self.sim.at(px, pz);
+        let was = self.vanilla.unwrap_or(Vanilla::Clear);
+        let raining = matches!(was, Vanilla::Rain | Vanilla::Thunder);
+        let rain = if raining { here.precip > 0.14 } else { here.precip > 0.26 };
+        let thunder = rain && if was == Vanilla::Thunder { here.storm > 0.3 } else { here.storm > 0.5 };
+        let want = if thunder {
+            Vanilla::Thunder
+        } else if rain {
+            Vanilla::Rain
+        } else {
+            Vanilla::Clear
+        };
+        if self.vanilla != Some(want) {
+            if raining && want == Vanilla::Clear {
+                // the shower has passed: a rainbow, if the sun is out behind you
+                self.rainbow = RAINBOW_FOR;
+            }
+            self.vanilla = Some(want);
+            let cmd = match want {
+                Vanilla::Clear => "weather clear 1000000",
+                Vanilla::Rain => "weather rain 1000000",
+                Vanilla::Thunder => "weather thunder 1000000",
+            };
+            world::run_commands(&[cmd.to_string()]);
+        }
+    }
+
+    /// Thunder, softened by distance: the crack and roar of a strike close by, a long grumble a few kilometres off,
+    /// a low rumble at the edge of hearing, and nothing further away.
+    fn thunder(&mut self) {
+        let Some((px, py, pz)) = self.player else { return };
+        let now = self.sim.time;
+        let due: Vec<_> = {
+            let (ready, wait): (Vec<_>, Vec<_>) = std::mem::take(&mut self.sim.thunder).into_iter().partition(|t| t.due <= now);
+            self.sim.thunder = wait;
+            ready
+        };
+        for t in due {
+            let (dx, dz) = (t.x - px, t.z - pz);
+            let d = (dx * dx + dz * dz).sqrt().max(1.0);
+            if d > THUNDER_RANGE {
+                continue;
+            }
+            // 0 overhead .. 1 at the edge of hearing
+            let far = (d / THUNDER_RANGE) as f32;
+            let at = (px + dx / d * 3.0, py + 2.0, pz + dz / d * 3.0);
+            let vol = (1.3 * (-(d as f32) / 2600.0).exp()).max(0.07 * (1.0 - far));
+            // distance takes the top off the sound: further thunder is lower
+            let pitch = 0.95 - 0.42 * smooth(0.0, 1.0, far.sqrt());
+            world::play_sound("minecraft:entity.lightning_bolt.thunder", Some(at), vol, pitch);
+            if d < 900.0 {
+                world::play_sound("minecraft:entity.lightning_bolt.impact", Some(at), (1.2 - d as f32 / 900.0).max(0.3), 0.9 + 0.2 * (1.0 - far));
+            }
+        }
+    }
+
+    /// Whether it snows rather than rains here, from the ground round the player: snow and ice lie where it is cold
+    /// enough to snow (the mod has no word of biomes). Asked every few seconds, answered a tick or two later.
+    fn look_for_snow(&mut self) {
+        const TAG: u32 = 0x5_0057;
+        for ans in world::poll_columns() {
+            if ans.tag != TAG {
+                continue;
+            }
+            let cold: Vec<bool> = ans.palette.iter().map(|n| n.contains("snow") || n.ends_with("ice")).collect();
+            let seen = ans.bases.iter().filter(|b| b.is_some()).count().max(1);
+            let n = ans.blocks.chunks(2).filter(|c| c.iter().any(|&b| cold.get(b as usize).copied().unwrap_or(false))).count();
+            self.snowy = n as f32 / seen as f32;
+        }
+        if self.ticks % 100 == 30 {
+            if let Some((px, _, pz)) = self.player {
+                let (x, z) = (px.floor() as i32, pz.floor() as i32);
+                let cols: Vec<(i32, i32)> = (-2..=2).flat_map(|i| (-2..=2).map(move |j| (x + i * 6, z + j * 6))).collect();
+                world::read_columns(TAG, &cols, world::Heightmap::WorldSurface, 1, 1);
+            }
+        }
+    }
+
+    /// A word in chat when a storm or front is on its way.
+    fn tell(&mut self) {
+        let Some((px, _, pz)) = self.player else { return };
+        let (wa, ws) = self.sim.wind();
+        let (wx, wz) = (wa.cos() * ws, wa.sin() * ws);
+        let speed = self.sim.speed.max(0.01) as f64;
+        for s in &mut self.sim.systems {
+            if s.told || !matches!(s.kind, Kind::Storm | Kind::Front) || s.envelope() < 0.4 {
+                continue;
+            }
+            let (dx, dz) = (s.x - px, s.z - pz);
+            let d = (dx * dx + dz * dz).sqrt();
+            if d > 30_000.0 || d < s.r as f64 {
+                continue;
+            }
+            let closing = -((wx + s.vx) as f64 * dx + (wz + s.vz) as f64 * dz) / d;
+            if closing < 1.0 {
+                continue;
+            }
+            s.told = true;
+            let edge = s.r as f64 * if s.kind == Kind::Front { 1.5 } else { 0.8 };
+            let eta = ((d - edge).max(0.0) / closing / speed / 60.0).ceil();
+            let what = if s.kind == Kind::Storm { "A thunderstorm" } else { "A rain front" };
+            say(&format!("{what} {:.0} km to the {}, heading this way (about {eta} min)", d / 1000.0, compass(dx, dz)));
+            break;
+        }
+    }
+
+    fn status(&mut self) -> String {
+        let Some((px, _, pz)) = self.player else { return "No player".into() };
+        let here = self.sim.at(px, pz);
+        let (wa, ws) = self.sim.wind();
+        let from = compass(-(wa.cos() as f64), -(wa.sin() as f64));
+        let (today, tomorrow, _) = self.sim.regimes();
+        let mut lines = vec![format!(
+            "Today {}, tomorrow {}. Overhead: cloud {:.0}% (base {:.0} m), rain {:.0}%, storm {:.0}%. Wind from the {from} at {:.0} m/s. {} systems.",
+            today.name(),
+            tomorrow.name(),
+            here.cov * 100.0,
+            here.base,
+            here.precip * 100.0,
+            here.storm * 100.0,
+            ws,
+            self.sim.systems.len()
+        )];
+        let mut near: Vec<_> = self
+            .sim
+            .systems
+            .iter()
+            .filter(|s| s.kind != Kind::Fair && s.envelope() > 0.15)
+            .map(|s| {
+                let (dx, dz) = (s.x - px, s.z - pz);
+                ((dx * dx + dz * dz).sqrt(), s, compass(dx, dz))
+            })
+            .collect();
+        near.sort_by(|a, b| a.0.total_cmp(&b.0));
+        for (d, s, dir) in near.into_iter().take(4) {
+            let stage = match s.age / s.life {
+                a if a < 0.2 => "growing",
+                a if a < 0.72 => "mature",
+                _ => "dying",
+            };
+            lines.push(format!("{} ({stage}) {:.0} km {dir}", s.kind.name(), d / 1000.0));
+        }
+        let (fog, lift) = self.fog;
+        if fog > 0.01 {
+            lines.push(format!("Valley fog {:.0}%{}", fog * 100.0, if lift > 0.01 { ", lifting" } else { "" }));
+        }
+        lines.join("\n")
+    }
+
+    /// A system of `kind`, `dist` metres upwind (so the wind brings it over), or right overhead with dist 0.
+    fn summon(&mut self, kind: Kind, dist: f64) -> Result<String, String> {
+        let (px, _, pz) = self.player.ok_or("No player")?;
+        let (wx, wz) = self.sim.wind_dir();
+        let (x, z) = (px - wx as f64 * dist, pz - wz as f64 * dist);
+        let phase = if dist <= 0.0 { 0.35 } else { 0.12 };
+        self.sim.add(kind, x, z, phase);
+        let ws = self.sim.wind().1.max(0.5) as f64;
+        if let Some(s) = self.sim.systems.last_mut() {
+            s.told = true;
+            // it lives long enough to reach you and pass over
+            let need = (dist / ws) as f32 * 1.4 + 900.0;
+            if s.life * (1.0 - phase) < need {
+                s.life = need / (1.0 - phase);
+                s.age = s.life * phase;
+            }
+        }
+        self.raster();
+        Ok(if dist > 0.0 {
+            format!(
+                "A {} is building {:.0} km to the {}; the wind brings it over in about {:.0} min",
+                kind.name(),
+                dist / 1000.0,
+                compass(x - px, z - pz),
+                (dist / ws / self.sim.speed.max(0.01) as f64 / 60.0).max(0.1)
+            )
+        } else {
+            format!("A {} right overhead", kind.name())
+        })
+    }
+}
+
+impl Mod for Skies {
+    fn init() -> Result<(Self, Registration), String> {
+        let mut m = Skies {
+            sim: Sim::new(1),
+            words: vec![0; DATA],
+            origin: (0.0, 0.0),
+            raster_at: 0.0,
+            pending: None,
+            ticks: 0,
+            since_tick: 0.0,
+            on: true,
+            pass_live: false,
+            started: false,
+            vanilla: None,
+            sync: true,
+            player: None,
+            day_time: 0,
+            fog: (0.0, 0.0),
+            fog_forced: None,
+            quality: 1,
+            rainbow: 0.0,
+            snowy: 0.0,
+        };
+        let vol = noise::volume(0x5C1E_5C1E);
+        m.words[NOISE_AT..].copy_from_slice(&vol);
+        let loaded = storage::get("state").and_then(|b| m.load(&b));
+        if loaded.is_none() {
+            let seed = game::get_clock().map(|c| c.game_time as u32).unwrap_or(0) ^ 0x5EED_5C1E;
+            m.sim = Sim::new(hash(seed));
+        } else {
+            m.started = true;
+        }
+        Ok((m, Registration::new().command("skies").on_tick().on_frame()))
+    }
+
+    fn tick(&mut self, _tick: u64) {
+        self.ticks += 1;
+        self.since_tick = 0.0;
+        let p = game::get_player();
+        let overworld = p.as_ref().is_some_and(|p| p.dimension == "minecraft:overworld");
+        self.player = p.map(|p| (p.x, p.y, p.z));
+        if let Some(c) = game::get_clock() {
+            self.day_time = c.day_time;
+        }
+        self.sim.day = self.day_time as f64 / 24000.0;
+        self.sim.convection = self.convection();
+        let Some((px, _, pz)) = self.player else { return };
+        if !self.on || !overworld {
+            self.stop_pass();
+            return;
+        }
+        if !self.started {
+            self.started = true;
+            self.sim.populate(px, pz);
+        }
+        self.fog = self.fog_now();
+        self.rainbow = (self.rainbow - 0.05).max(0.0);
+        self.sim.step(0.05, px, pz);
+        if self.pending.is_none() && (self.ticks % RASTER_EVERY == 0 || !self.pass_live) {
+            self.raster();
+        }
+        self.raster_step();
+        self.thunder();
+        self.look_for_snow();
+        if self.sync && self.ticks % 20 == 5 {
+            self.sync_vanilla();
+        }
+        if self.ticks % 100 == 50 {
+            self.tell();
+        }
+        if self.ticks % 1200 == 0 {
+            self.save();
+        }
+    }
+
+    fn frame(&mut self, seconds: f32) {
+        self.since_tick += seconds;
+        if self.pass_live {
+            self.push_params();
+        }
+    }
+
+    fn command(&mut self, _name: &str, args: &str) -> Result<Option<String>, String> {
+        let mut it = args.split_whitespace();
+        let sub = it.next().unwrap_or("status");
+        let num = |s: Option<&str>| s.and_then(|v| v.parse::<f64>().ok());
+        let r: Result<String, String> = match sub {
+            "status" | "forecast" => Ok(self.status()),
+            "storm" | "shower" | "front" | "fair" | "overcast" | "deck" => {
+                let kind = match sub {
+                    "storm" => Kind::Storm,
+                    "shower" => Kind::Shower,
+                    "front" => Kind::Front,
+                    "overcast" | "deck" => Kind::Deck,
+                    _ => Kind::Fair,
+                };
+                let arg = it.next();
+                // distances in kilometres
+                let km = if arg == Some("here") {
+                    0.0
+                } else {
+                    num(arg).unwrap_or(match kind {
+                        Kind::Front | Kind::Deck => 30.0,
+                        Kind::Storm => 16.0,
+                        _ => 8.0,
+                    })
+                };
+                self.summon(kind, km.clamp(0.0, 45.0) * 1000.0)
+            }
+            "clear" => {
+                self.sim.systems.retain(|s| s.kind == Kind::Fair);
+                self.sim.regime_fix = Some(Regime::Clear);
+                self.raster();
+                Ok("Cleared the sky; the weather stays clear (/skies weather auto to let the days run on)".into())
+            }
+            "weather" | "mood" | "day" => match it.next() {
+                Some("auto") | None => {
+                    self.sim.regime_fix = None;
+                    let (a, b, _) = self.sim.regimes();
+                    Ok(format!("The days run their course: today {}, tomorrow {}", a.name(), b.name()))
+                }
+                Some(v) => {
+                    let r = match v {
+                        "calm" | "settled" => Some(Regime::Clear),
+                        "mixed" => Some(Regime::Showery),
+                        "stormy" | "wild" => Some(Regime::Thundery),
+                        v => Regime::parse(v),
+                    }
+                    .ok_or("/skies weather auto|clear|fair|showery|thundery|overcast|rainy")?;
+                    self.sim.regime_fix = Some(r);
+                    Ok(format!("The weather holds {} (systems come and go to match)", r.name()))
+                }
+            },
+            "wind" => match (it.next(), it.next()) {
+                (Some("auto"), _) | (None, _) => {
+                    self.sim.wind_fix = None;
+                    Ok("The wind follows the weather".into())
+                }
+                (Some(from), speed) => {
+                    let deg = match from.to_ascii_lowercase().as_str() {
+                        "e" | "east" => 0.0,
+                        "s" | "south" => 90.0,
+                        "w" | "west" => 180.0,
+                        "n" | "north" => 270.0,
+                        v => v.parse::<f32>().map_err(|_| "/skies wind auto | <from: n|e|s|w|degrees> [speed m/s]".to_string())?,
+                    };
+                    // "from the west" blows towards the east
+                    let toward = (deg + 180.0).to_radians();
+                    let speed = speed.and_then(|s| s.parse::<f32>().ok()).unwrap_or(8.0).clamp(0.0, 40.0);
+                    self.sim.wind_fix = Some((toward, speed));
+                    Ok(format!("Wind held from {from} at {speed:.0} m/s"))
+                }
+            },
+            "speed" | "timelapse" => {
+                let v = num(it.next()).unwrap_or(1.0).clamp(0.0, 60.0) as f32;
+                self.sim.speed = v;
+                Ok(format!("Weather runs at {v}x"))
+            }
+            "dawn" => {
+                // the small hours of a foggy morning, to watch the fog lift
+                let target = self.day_time / 24000 * 24000 + 22600;
+                self.fog_forced = Some((target + 12000) / 24000);
+                world::run_commands(&[format!("time set {target}")]);
+                Ok("Set the clock to just before dawn on a foggy morning; watch the valleys from high ground".into())
+            }
+            "fog" => {
+                let morning = (self.day_time + 12000) / 24000;
+                self.fog_forced = Some(morning);
+                Ok("The coming morning will be foggy".into())
+            }
+            "rainbow" => {
+                self.rainbow = RAINBOW_FOR;
+                Ok("A rainbow, if the sun is out and low enough behind you".into())
+            }
+            "bolt" => {
+                // a strike where you look, `dist` metres away (default 2000), with its thunder
+                let p = game::get_player().ok_or("No player")?;
+                let dist = num(it.next()).unwrap_or(2000.0).clamp(20.0, 30_000.0);
+                let yaw = (p.yaw as f64).to_radians();
+                let (x, z) = (p.x - yaw.sin() * dist, p.z + yaw.cos() * dist);
+                let seed = hash(self.ticks as u32 ^ self.sim.seed);
+                self.sim.strike = Some(sim::Strike { x, z, at: self.sim.time, seed });
+                self.sim.thunder.push(sim::Thunder { due: self.sim.time + dist / 343.0, x, z });
+                self.push_params();
+                Ok(String::new())
+            }
+            "sync" => {
+                self.sync = !matches!(it.next(), Some("off"));
+                self.vanilla = None;
+                Ok(format!("Vanilla weather {} the sky overhead", if self.sync { "follows" } else { "no longer follows" }))
+            }
+            "quality" => {
+                self.quality = match it.next() {
+                    Some("low") => 0,
+                    Some("high") => 2,
+                    _ => 1,
+                };
+                Ok(format!("Sky quality: {}", ["low", "medium", "high"][self.quality as usize]))
+            }
+            "off" => {
+                self.on = false;
+                self.stop_pass();
+                Ok("Horizon Skies paused (vanilla weather is left as it is)".into())
+            }
+            "on" => {
+                self.on = true;
+                Ok("Horizon Skies running".into())
+            }
+            "reset" => {
+                let (px, _, pz) = self.player.ok_or("No player")?;
+                let seed = self.sim.seed;
+                let day = self.sim.day;
+                self.sim = Sim::new(hash(seed ^ self.ticks as u32));
+                self.sim.day = day;
+                self.sim.convection = self.convection();
+                self.sim.populate(px, pz);
+                self.raster();
+                Ok("A fresh sky".into())
+            }
+            _ => Err("/skies status | storm [km|here] | shower | front | overcast | fair | clear | weather auto|clear|fair|showery|thundery|overcast|rainy | wind auto|<from> [m/s] | speed <x> | dawn | fog | rainbow | bolt [m] | sync on|off | quality low|medium|high | on | off | reset".into()),
+        };
+        if matches!(sub, "weather" | "mood" | "day" | "wind" | "speed" | "timelapse" | "quality" | "sync" | "clear") {
+            self.save();
+        }
+        r.map(|m| if m.is_empty() { None } else { Some(m) })
+    }
+}
+
+#[allow(dead_code)]
+const _: () = assert!(G * G * 3 == WORDS && DATA <= 262_144);
+
+horizon_mod_sdk::export_mod!(Skies);

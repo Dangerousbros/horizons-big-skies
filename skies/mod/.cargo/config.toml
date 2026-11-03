@@ -1,0 +1,3 @@
+# Local development: build against the fork checkout on this machine instead of fetching it from GitHub.
+[patch."https://github.com/Stink-O/horizon"]
+horizon-mod-sdk = { path = "C:/Users/James Vickers/horizon-orbital/crates/horizon-mod-sdk" }
