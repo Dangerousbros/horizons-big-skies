@@ -1,0 +1,62 @@
+From 12e49e8d4f24a03ce976b93d7a5bafd0e08a5b38 Mon Sep 17 00:00:00 2001
+From: Dangerousbros <73591784+Dangerousbros@users.noreply.github.com>
+Date: Wed, 4 Nov 2026 10:20:23 +0000
+Subject: [PATCH] height_map: --raw writes the sampled grid, for drainage and
+ other analysis
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/horizon-world/examples/height_map.rs | 17 +++++++++++++++--
+ 1 file changed, 15 insertions(+), 2 deletions(-)
+
+diff --git a/crates/horizon-world/examples/height_map.rs b/crates/horizon-world/examples/height_map.rs
+index 4b79cd1..97a52f5 100644
+--- a/crates/horizon-world/examples/height_map.rs
++++ b/crates/horizon-world/examples/height_map.rs
+@@ -2,11 +2,14 @@
+ //!
+ //! height_map <client resource dir> [--overlay <horizon-worldgen dir>]
+ //!     [--preset ID] [--seed S] [--center X Z] [--size N] [--step B]
+-//!     [--threads T] [--out PATH.ppm]
++//!     [--threads T] [--out PATH.ppm] [--raw PATH]
+ //!
+ //! Samples the noise surface (no features) every `step` blocks on an N x N
+ //! grid, prints height statistics and writes a PPM: water blue by depth,
+-//! land coloured by height and lit from the north-west.
++//! land coloured by height and lit from the north-west. `--raw` also writes
++//! the grid itself, row by row (z) from the north-west corner: per sample
++//! the ground height and the water surface (i32::MIN for none or a failed
++//! sample), as little-endian i32s.
+ use horizon_world::{
+     DATA_VERSION,
+     nbt::Tag,
+@@ -36,6 +39,7 @@ fn main() -> Result<(), Error> {
+     let (mut overlay, mut preset, mut seed) = (None, "minecraft:normal".to_owned(), 0i64);
+     let (mut center, mut size, mut step, mut threads) = ((0, 0), 256usize, 32i32, 8usize);
+     let mut out = PathBuf::from("height_map.ppm");
++    let mut raw = None;
+     while let Some(arg) = args.next() {
+         let mut next = || args.next().ok_or(format!("{arg} needs a value"));
+         match arg.as_str() {
+@@ -47,6 +51,7 @@ fn main() -> Result<(), Error> {
+             "--step" => step = next()?.parse()?,
+             "--threads" => threads = next()?.parse()?,
+             "--out" => out = PathBuf::from(next()?),
++            "--raw" => raw = Some(PathBuf::from(next()?)),
+             _ => return Err(format!("unknown argument {arg}").into()),
+         }
+     }
+@@ -173,5 +178,13 @@ fn main() -> Result<(), Error> {
+     }
+     fs::write(&out, ppm)?;
+     println!("wrote {}", out.display());
++    if let Some(raw) = raw {
++        let bytes: Vec<u8> = grid
++            .iter()
++            .flat_map(|&(h, w)| h.to_le_bytes().into_iter().chain(w.to_le_bytes()))
++            .collect();
++        fs::write(&raw, bytes)?;
++        println!("wrote {}", raw.display());
++    }
+     Ok(())
+ }

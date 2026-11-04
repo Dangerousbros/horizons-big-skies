@@ -4,6 +4,7 @@
     python ranges/make_world.py --world Ranges --refresh     # rewrite an existing world's worldgen (new chunks only)
     python ranges/make_world.py --overlay-only DIR [--stretch F] [--jagged F] [--erosion-shift F] [--inland F]
                                                             # just the worldgen, for tuning (see README)
+    python ranges/make_world.py --pack ranges.zip           # Ranges as a data pack, for upstream Horizon (below)
 
 Horizon Ranges is the vanilla overworld, rescaled:
   * landforms four times as wide: continents, erosion, temperature and vegetation from vanilla's Large Biomes noises,
@@ -23,6 +24,11 @@ The preset is made from the vanilla worldgen data Horizon prepared from your own
 .local/horizon-client/26.3/worldgen), so nothing of Mojang's is copied into this project. It is written into the
 world's `horizon-worldgen` folder, with the world's `world_gen_settings` naming it; a Horizon build with
 world-generator support (VanillaTerrain::for_level) generates it, far terrain included.
+
+`--pack` writes the same worldgen as an ordinary data pack instead (a .zip, or a folder), for upstream Horizon, which
+reads a world's data packs into its generator: add it on Create World > More > Data Packs and the world's overworld
+is Ranges (its `dimension/overworld.json`). It is made from your own Minecraft's data in the same way, so keep it
+for yourself rather than sharing it.
 """
 import argparse, copy, gzip, io, json, os, random, struct, sys
 from pathlib import Path
@@ -71,6 +77,7 @@ ap.add_argument("--river-depth", type=float, default=RIVER_DEPTH,
 ap.add_argument("--great-depth", type=float, default=GREAT_DEPTH,
                 help=f"the great rivers' deepest cut (default {GREAT_DEPTH}; 0 for none)")
 ap.add_argument("--overlay-only", metavar="DIR", help="write just the horizon-worldgen bundles to DIR (for tuning)")
+ap.add_argument("--pack", metavar="OUT", help="write Ranges as a data pack: OUT.zip, or a folder")
 ap.add_argument("--print-resources", action="store_true", help="print the prepared resources folder used, and stop")
 args = ap.parse_args()
 
@@ -280,6 +287,46 @@ def world_gen_settings(seed):
     return buf.getvalue()
 
 
+# ---- the data pack (--pack) ----
+
+PACK_FORMAT = 121  # 26.3's data pack format (WorldVersion.packVersion(SERVER_DATA))
+PACK_KINDS = {"noises": "worldgen/noise", "densities": "worldgen/density_function",
+              "settings": "worldgen/noise_settings"}
+
+
+def pack_files(gen):
+    """The data pack's files, path -> JSON text: the worldgen entries under data/<ns>/<kind>/, and the overworld's
+    level stem, so a world the pack is enabled in generates Ranges."""
+    meta = {"pack": {"description": "Horizon Ranges: big terrain (made from your own Minecraft's worldgen)",
+                     "min_format": PACK_FORMAT, "max_format": PACK_FORMAT}}
+    files = {"pack.mcmeta": json.dumps(meta, indent=2)}
+    for bundle, kind in PACK_KINDS.items():
+        for key, value in gen[bundle].items():
+            ns, path = key.split(":", 1)
+            files[f"data/{ns}/{kind}/{path}.json"] = json.dumps(value, separators=(",", ":"))
+    stem = gen["world_presets"]["horizon:ranges"]["dimensions"]["minecraft:overworld"]
+    files["data/minecraft/dimension/overworld.json"] = json.dumps(stem, indent=2)
+    return files
+
+
+if args.pack:
+    import shutil, zipfile
+    files = pack_files(build(resources() / "worldgen"))
+    out = Path(args.pack)
+    if out.suffix.lower() == ".zip":
+        out.parent.mkdir(parents=True, exist_ok=True)
+        with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+            for path, body in files.items():
+                z.writestr(path, body)
+    else:
+        if (out / "pack.mcmeta").exists():
+            shutil.rmtree(out)
+        for path, body in files.items():
+            p = out / path
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text(body, encoding="utf-8")
+    print(f"wrote the Ranges data pack {out} ({len(files)} files)")
+    sys.exit(0)
 if args.overlay_only:
     folder = Path(args.overlay_only)
     folder.mkdir(parents=True, exist_ok=True)

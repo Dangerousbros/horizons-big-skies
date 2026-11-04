@@ -30,6 +30,22 @@ the `farTerrain:smooth` line in `%APPDATA%\horizon-skies\horizon-graphics.txt`,
 which `play.cmd` sets when it first makes the game home. `farTerrain:blocky`
 (the engine's default) keeps the far view in block columns.
 
+### As a data pack, on upstream Horizon
+
+Upstream Horizon (the official launcher's game) reads a world's data packs into
+its world generator, far terrain included, so Ranges needs no engine changes
+there:
+
+```
+python ranges/make_world.py --pack ranges.zip
+```
+
+On Create World, choose More > Data Packs, drop `ranges.zip` in and move it to
+the selected side: the new world's overworld is Ranges (the pack replaces
+`dimension/overworld.json`). Seed 1 gives the same land as `play.cmd`'s Ranges.
+The pack is made from your own Minecraft's worldgen, like the worlds above, so
+keep it for yourself rather than sharing it. Upstream has no smooth far terrain.
+
 ## How it works
 
 `make_world.py` builds the preset from the vanilla worldgen that the
