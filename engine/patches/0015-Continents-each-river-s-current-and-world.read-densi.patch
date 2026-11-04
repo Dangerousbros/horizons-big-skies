@@ -1,0 +1,631 @@
+From cb90f523738d3bc1fa2bce2f2326c25ea37ef320 Mon Sep 17 00:00:00 2001
+From: Dangerousbros <73591784+Dangerousbros@users.noreply.github.com>
+Date: Wed, 4 Nov 2026 21:27:10 +0000
+Subject: [PATCH] Continents: each river's current, and world.read-density for
+ mods
+
+The map gives every river column its current: downstream along the river at its designed
+speed (about 2 blocks a second on the big lowland rivers, up to 4 in the mountains), a
+little slower at the banks, and turned through the domain warp so it runs along the channel
+cut in the world. horizon:continents gains the fields current_x and current_z (blocks a
+second); lakes and the sea are still.
+
+world.read-density(tag, name, positions) and poll-density() let a mod read one of the
+world's own density functions (not vanilla's minecraft: ones) at up to 4,096 positions a
+query, from the generator, loaded or not, answered a tick or two later as read-climate is
+(none on a remote server). A river mod reads the current through it and pushes the player
+or their boat with push-player.
+
+continents_map's zoom reports the current: how many wet columns flow, how fast, and how
+many stay in the water six blocks downstream. The mod API reference is regenerated (it
+also picks up push-player's boat note).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/cargo-horizon-mod/src/check.rs         |  1 +
+ crates/horizon-client/src/game/mods.rs        | 51 +++++++++++++++++++
+ crates/horizon-client/src/vanillagen.rs       |  6 +++
+ crates/horizon-core/src/continents/mod.rs     | 49 ++++++++++++++++--
+ crates/horizon-core/src/density/continents.rs | 15 +++++-
+ crates/horizon-mod-sdk/wit/horizon.wit        | 19 +++++++
+ crates/horizon-mods/src/runtime.rs            | 46 ++++++++++++++++-
+ .../horizon-world/examples/continents_map.rs  | 31 +++++++++++
+ .../horizon-world/src/worldgen/generator.rs   | 25 +++++++++
+ docs/api/mods-reference.md                    | 13 ++++-
+ docs/mods.md                                  |  2 +-
+ 11 files changed, 249 insertions(+), 9 deletions(-)
+
+diff --git a/crates/cargo-horizon-mod/src/check.rs b/crates/cargo-horizon-mod/src/check.rs
+index 2732cb3..a4e3f20 100644
+--- a/crates/cargo-horizon-mod/src/check.rs
++++ b/crates/cargo-horizon-mod/src/check.rs
+@@ -232,6 +232,7 @@ fn play(path: &Path, report: &mut Report) -> Result<(), String> {
+             Output::Surface { .. } => "surface heights asked".to_owned(),
+             Output::Columns { .. } => "columns read".to_owned(),
+             Output::Climate { .. } => "climate read".to_owned(),
++            Output::Density { .. } => "densities read".to_owned(),
+         });
+     }
+     match failed(&mods) {
+diff --git a/crates/horizon-client/src/game/mods.rs b/crates/horizon-client/src/game/mods.rs
+index cd6b34a..3e48189 100644
+--- a/crates/horizon-client/src/game/mods.rs
++++ b/crates/horizon-client/src/game/mods.rs
+@@ -66,6 +66,9 @@ pub(super) struct ModsState {
+     /// Answers to the mods' `world.read-climate` queries, read on the world's thread, for their next tick.
+     #[cfg(feature = "mods")]
+     climate: std::sync::Arc<std::sync::Mutex<Vec<(String, horizon_mods::BiomeClimate)>>>,
++    /// Answers to the mods' `world.read-density` queries, read on the world's thread, for their next tick.
++    #[cfg(feature = "mods")]
++    density: std::sync::Arc<std::sync::Mutex<Vec<(String, horizon_mods::DensityValues)>>>,
+ }
+ impl ModsState {
+     /// The chat's command tree: vanilla's, plus the running mods' commands.
+@@ -439,6 +442,15 @@ impl Game<'_> {
+             for (id, answer) in answers {
+                 self.mods.mods.push_climate(&id, answer);
+             }
++            let answers = self
++                .mods
++                .density
++                .lock()
++                .map(|mut a| std::mem::take(&mut *a))
++                .unwrap_or_default();
++            for (id, answer) in answers {
++                self.mods.mods.push_density(&id, answer);
++            }
+             let snapshot = self.mod_snapshot();
+             self.mods.mods.set_snapshot(snapshot);
+             let ticks = self.ticks;
+@@ -587,6 +599,15 @@ impl Game<'_> {
+                     self.run_mod_columns(id, tag, columns, heightmap, (below, above));
+                     continue;
+                 }
++                Output::Density {
++                    id,
++                    tag,
++                    name,
++                    positions,
++                } => {
++                    self.run_mod_density(id, tag, name, positions);
++                    continue;
++                }
+                 Output::Climate { id, tag, columns } => {
+                     self.run_mod_climate(id, tag, columns);
+                     continue;
+@@ -1019,6 +1040,36 @@ impl Game<'_> {
+         }
+         answer(self.read_climate(&columns));
+     }
++    /// `world.read-density`: asked of the world's generator where the world is, the answer queued for the mod's next
++    /// tick.
++    fn run_mod_density(&mut self, id: String, tag: u32, name: String, positions: Vec<[i32; 3]>) {
++        let answers = self.mods.density.clone();
++        let answer = move |values: Vec<Option<f32>>| {
++            if let Ok(mut a) = answers.lock() {
++                a.push((id, horizon_mods::DensityValues { tag, values }));
++            }
++        };
++        if let Some(server) = &self.integrated {
++            server.execute(move |g| {
++                let values = g.in_owner_level(|g| g.read_density(&name, &positions));
++                answer(values);
++            });
++            return;
++        }
++        if self.remote.is_some() {
++            answer(vec![None; positions.len()]);
++            return;
++        }
++        answer(self.read_density(&name, &positions));
++    }
++    /// The world's own density function `name` at each position, from its generator, generated or not; none where
++    /// this dimension has no generator or no such function.
++    pub(super) fn read_density(&self, name: &str, positions: &[[i32; 3]]) -> Vec<Option<f32>> {
++        let Some(terrain) = self.end.locator() else {
++            return vec![None; positions.len()];
++        };
++        horizon_client::spans::time("mod_read_density", || terrain.sample_densities(name, positions))
++    }
+     /// The biome of each column at sea level from the world's generator, generated or not (`BiomeSource
+     /// .getNoiseBiome`, as a map's preview reads it), with the temperature and downfall of each biome met; none where
+     /// this dimension has no generator to ask.
+diff --git a/crates/horizon-client/src/vanillagen.rs b/crates/horizon-client/src/vanillagen.rs
+index 977cb45..48e1555 100644
+--- a/crates/horizon-client/src/vanillagen.rs
++++ b/crates/horizon-client/src/vanillagen.rs
+@@ -299,6 +299,12 @@ impl VanillaTerrain {
+         let worker = worker.get_or_insert_with(|| self.generator.worker());
+         worker.noise_biomes(quarts)
+     }
++    /// `world.read-density`: the world's own density function `name` at `positions` (none where it has none).
++    pub fn sample_densities(&self, name: &str, positions: &[[i32; 3]]) -> Vec<Option<f32>> {
++        let mut worker = self.query.lock().unwrap_or_else(|e| e.into_inner());
++        let worker = worker.get_or_insert_with(|| self.generator.worker());
++        worker.sample_densities(name, positions)
++    }
+     /// `/place jigsaw`: `JigsawPlacement.addPieces`.
+     pub fn jigsaw_pieces(
+         &self,
+diff --git a/crates/horizon-core/src/continents/mod.rs b/crates/horizon-core/src/continents/mod.rs
+index f6f99d4..6c39ae4 100644
+--- a/crates/horizon-core/src/continents/mod.rs
++++ b/crates/horizon-core/src/continents/mod.rs
+@@ -34,6 +34,8 @@ const LAKE_SLOPE: f64 = 8.0;
+ const LAKE_RIM: f64 = 3.0;
+ const RIM: f64 = 0.15;
+ const RIM_DROP: f64 = 14.0;
++/// A river's current at its banks, as a share less than at its middle.
++const CURRENT_EDGE: f32 = 0.6;
+ /// No water, as a level.
+ pub const DRY: f32 = -10000.0;
+ 
+@@ -54,6 +56,9 @@ pub struct Column {
+     /// Water fills air under this height (blocks y < water), down to `bottom` (DRY where none).
+     pub water: f32,
+     pub bottom: f32,
++    /// The river's current at the surface, blocks a second east (x) and south (z): downstream along its channel at
++    /// the river's speed, slower toward its banks; nothing in a lake or out of the water.
++    pub current: [f32; 2],
+ }
+ 
+ pub struct World {
+@@ -147,6 +152,7 @@ impl World {
+             bank: DRY,
+             water: DRY,
+             bottom: DRY,
++            current: [0.0; 2],
+         }
+     }
+ 
+@@ -167,6 +173,36 @@ impl World {
+         *self.home.get_or_init(|| find_home(self.tile(0, 0).get().expect("tile 0 0")))
+     }
+ 
++    /// A map direction `v` at the world point `x z` (home added), turned into the world's: the warp bends the map's
++    /// straight river segments into the channels cut in the world, so a current along a segment is carried through
++    /// the inverse of the warp's local Jacobian to run along the channel. Its length (the river's speed) is kept.
++    fn unwarp_direction(&self, x: f64, z: f64, v: [f32; 2]) -> [f32; 2] {
++        let speed = v[0].hypot(v[1]);
++        if speed == 0.0 {
++            return v;
++        }
++        const H: f64 = 2.0;
++        let s = self.seed;
++        let w = |x: f64, z: f64| {
++            [WARP * ops::fbm(s ^ 0x57A1, x, z, WARP_PERIOD, 2), WARP * ops::fbm(s ^ 0x57A2, x, z, WARP_PERIOD, 2)]
++        };
++        let (ex, wx) = (w(x + H, z), w(x - H, z));
++        let (ez, wz) = (w(x, z + H), w(x, z - H));
++        // J = d(map)/d(world) = I + dW
++        let a = 1.0 + (ex[0] - wx[0]) / (2.0 * H);
++        let b = (ez[0] - wz[0]) / (2.0 * H);
++        let c = (ex[1] - wx[1]) / (2.0 * H);
++        let d = 1.0 + (ez[1] - wz[1]) / (2.0 * H);
++        let det = a * d - b * c;
++        if det.abs() < 1e-6 {
++            return v;
++        }
++        let (vx, vz) = (v[0] as f64, v[1] as f64);
++        let (ux, uz) = ((d * vx - b * vz) / det, (a * vz - c * vx) / det);
++        let len = ux.hypot(uz).max(1e-9);
++        [(ux / len) as f32 * speed, (uz / len) as f32 * speed]
++    }
++
+     pub fn column(&self, x: i32, z: i32) -> Column {
+         let [hx, hz] = self.home();
+         let (x, z) = (x as f64 + hx, z as f64 + hz);
+@@ -198,6 +234,7 @@ impl World {
+             bank: DRY,
+             water: DRY,
+             bottom: DRY,
++            current: [0.0; 2],
+         };
+         let mut height = ops::bicubic(&tile.height, N, mi, mj);
+         // a lake round the four cells about this column: how much of it is lake, and the lake's level
+@@ -227,7 +264,7 @@ impl World {
+         let (a, b) = (tile.start[cidx] as usize, tile.start[cidx + 1] as usize);
+         let mut detail = 1.0 - lakeness;
+         let mut valley = 0.0f64;
+-        let mut wet: Option<(f32, f32)> = None; // (level, bed) of the highest water here
++        let mut wet: Option<(f32, f32, [f32; 2])> = None; // (level, bed, current) of the highest water here
+         let mut walls = f64::MAX;
+         let mut bank = DRY as f64;
+         for &k in &tile.index[a..b] {
+@@ -237,8 +274,11 @@ impl World {
+             let level = sg.level as f64;
+             if d < half {
+                 let bed = level - sg.depth as f64 * (1.0 - (d / half).powi(2)).max(0.0).sqrt().max(0.25);
+-                if wet.is_none_or(|(l, _)| sg.level > l) {
+-                    wet = Some((sg.level, bed.floor() as f32));
++                if wet.is_none_or(|(l, _, _)| sg.level > l) {
++                    let (dx, dz) = (sg.b[0] - sg.a[0], sg.b[1] - sg.a[1]);
++                    let len = dx.hypot(dz).max(1e-3);
++                    let speed = sg.speed * (1.0 - CURRENT_EDGE * (d / half).powi(2) as f32);
++                    wet = Some((sg.level, bed.floor() as f32, [dx / len * speed, dz / len * speed]));
+                 }
+             } else {
+                 // below a fall the gorge ends in a headwall under the lip: no cut behind the segment's start
+@@ -255,11 +295,12 @@ impl World {
+             detail = detail.min(smooth(half + 8.0, half + 70.0, d));
+         }
+         match wet {
+-            Some((level, bed)) => {
++            Some((level, bed, current)) => {
+                 c.floor = bed;
+                 if level > c.water {
+                     c.water = level;
+                     c.bottom = bed;
++                    c.current = self.unwarp_direction(x, z, current);
+                 }
+             }
+             None => {
+diff --git a/crates/horizon-core/src/density/continents.rs b/crates/horizon-core/src/density/continents.rs
+index 36f25d4..9f9ef64 100644
+--- a/crates/horizon-core/src/density/continents.rs
++++ b/crates/horizon-core/src/density/continents.rs
+@@ -4,7 +4,9 @@ use crate::continents::{self, World};
+ /// What `horizon:continents` reads from the continents map (crate::continents) at a column. The climate values
+ /// are vanilla's (for the biome choice); `offset` is the terrain's, as vanilla's overworld offset is (the ground at
+ /// y = 128 + 128 * offset); `carve` and `bank` are densities, for the channel cut down to a river's bed and walls,
+-/// and the ground kept up to its banks; `water_level` and `water_bottom` say where a river or lake's water fills.
++/// and the ground kept up to its banks; `water_level` and `water_bottom` say where a river or lake's water fills,
++/// and `current_x` and `current_z` how fast its current runs there (blocks a second; for mods, through
++/// `world.read-density`).
+ #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+ pub enum ContinentsField {
+     Offset,
+@@ -17,9 +19,11 @@ pub enum ContinentsField {
+     Bank,
+     WaterLevel,
+     WaterBottom,
++    CurrentX,
++    CurrentZ,
+ }
+ impl ContinentsField {
+-    pub const ALL: [Self; 10] = [
++    pub const ALL: [Self; 12] = [
+         Self::Offset,
+         Self::Continentalness,
+         Self::Erosion,
+@@ -30,6 +34,8 @@ impl ContinentsField {
+         Self::Bank,
+         Self::WaterLevel,
+         Self::WaterBottom,
++        Self::CurrentX,
++        Self::CurrentZ,
+     ];
+     pub fn name(self) -> &'static str {
+         match self {
+@@ -43,6 +49,8 @@ impl ContinentsField {
+             Self::Bank => "bank",
+             Self::WaterLevel => "water_level",
+             Self::WaterBottom => "water_bottom",
++            Self::CurrentX => "current_x",
++            Self::CurrentZ => "current_z",
+         }
+     }
+     pub fn parse(name: &str) -> Option<Self> {
+@@ -61,6 +69,7 @@ impl ContinentsField {
+             Self::Continentalness => (-1.2, 1.0),
+             Self::Carve | Self::Bank => (-64.0, 64.0),
+             Self::WaterLevel | Self::WaterBottom => (continents::DRY, 400.0),
++            Self::CurrentX | Self::CurrentZ => (-8.0, 8.0),
+             _ => (-1.0, 1.0),
+         };
+         Interval::new(a, b).unwrap()
+@@ -99,6 +108,8 @@ impl ContinentsSampler {
+             ContinentsField::Bank => ((c.bank - y).min(y - (c.bank - BANK_BAND)) / 16.0).clamp(-64.0, 64.0),
+             ContinentsField::WaterLevel => c.water,
+             ContinentsField::WaterBottom => c.bottom,
++            ContinentsField::CurrentX => c.current[0],
++            ContinentsField::CurrentZ => c.current[1],
+         }
+     }
+ }
+diff --git a/crates/horizon-mod-sdk/wit/horizon.wit b/crates/horizon-mod-sdk/wit/horizon.wit
+index bf244bd..63b708e 100644
+--- a/crates/horizon-mod-sdk/wit/horizon.wit
++++ b/crates/horizon-mod-sdk/wit/horizon.wit
+@@ -392,6 +392,25 @@ interface %world {
+     /// The answers to `read-climate` queries that came back since the last
+     /// call, oldest first.
+     poll-climate: func() -> list<biome-climate>;
++    /// The answer to a `read-density` query: its `tag`, and for each of its
++    /// positions, in order, the density function's value there, or none
++    /// where the world cannot say (no such function, a remote server).
++    record density-values {
++        tag: u32,
++        values: list<option<f32>>,
++    }
++    /// Asks the world's generator for the value of one of the world's own
++    /// density functions, `name` (`horizon:continents/current_x`; not one of
++    /// vanilla's `minecraft:` ones), at each of `positions` (x, y, z),
++    /// generated or not: what a data-pack world defines for its mods to read.
++    /// Answered through `poll-density` with the `tag` given here, a tick or
++    /// two later in single player (the game never waits on it). At most
++    /// 4,096 positions a call; a query with more is left out (logged). On a
++    /// remote server every value is none, answered at once.
++    read-density: func(tag: u32, name: string, positions: list<tuple<s32, s32, s32>>);
++    /// The answers to `read-density` queries that came back since the last
++    /// call, oldest first.
++    poll-density: func() -> list<density-values>;
+ }
+ 
+ /// What the game calls. Only the hooks `init` asks for are ever called.
+diff --git a/crates/horizon-mods/src/runtime.rs b/crates/horizon-mods/src/runtime.rs
+index cd0dca8..f87a3ce 100644
+--- a/crates/horizon-mods/src/runtime.rs
++++ b/crates/horizon-mods/src/runtime.rs
+@@ -22,7 +22,7 @@ pub use bindings::horizon::mods::{
+     hud::{Corner, Line},
+     input::{Click, Event as InputEvent, HeldItem, ItemUse, Typed},
+     ui::{Draw, Point, Rect},
+-    world::{BiomeClimate, BlockEdit, BlockRun, ColumnBlocks, Heightmap, Hit, SurfaceHeights},
++    world::{BiomeClimate, BlockEdit, BlockRun, ColumnBlocks, DensityValues, Heightmap, Hit, SurfaceHeights},
+ };
+ use bindings::{
+     HorizonMod,
+@@ -87,6 +87,9 @@ const COLUMNS_KEPT: usize = 16;
+ /// `world.read-climate`: the columns one query may ask about, and the answers kept for a mod that does not poll them.
+ pub const CLIMATE_COLUMNS: usize = 1 << 14;
+ const CLIMATE_KEPT: usize = 16;
++/// `world.read-density`: the positions one query may ask about, and the answers kept for a mod that does not poll them.
++pub const DENSITY_POSITIONS: usize = 4096;
++const DENSITY_KEPT: usize = 16;
+ /// How far `world.raycast` sees: through the loaded chunks, then across the distant terrain (LOD Distance).
+ pub const RAYCAST_MAX: f32 = 1024.0;
+ /// The fastest flying speed `world.set-flying-speed` gives (vanilla's is 0.05).
+@@ -145,6 +148,14 @@ pub enum Output {
+         tag: u32,
+         columns: Vec<(i32, i32)>,
+     },
++    /// `world.read-density`: the world's density function `name` at `positions` to ask the world's generator for, and
++    /// give back to mod `id` with [`Mods::push_density`] (with `tag`).
++    Density {
++        id: String,
++        tag: u32,
++        name: String,
++        positions: Vec<[i32; 3]>,
++    },
+     /// `input.register-key`: the game lists the mods' keybinds again.
+     Keys,
+     /// `world.play-sound`.
+@@ -256,6 +267,8 @@ struct State {
+     columns: Vec<ColumnBlocks>,
+     /// Capability `world`: answers to its `read-climate` queries, for its next `poll-climate`.
+     climate: Vec<BiomeClimate>,
++    /// Capability `world`: answers to its `read-density` queries, for its next `poll-density`.
++    density: Vec<DensityValues>,
+     /// Capability `world`: the flying speed it wants the player to have.
+     flying_speed: Option<f32>,
+     /// Feature `fuel-trace` (the soak harness): the call's fuel, and what was left of it as the mod last called the
+@@ -415,6 +428,7 @@ impl Mods {
+             surface: Vec::new(),
+             columns: Vec::new(),
+             climate: Vec::new(),
++            density: Vec::new(),
+             flying_speed: None,
+             #[cfg(feature = "fuel-trace")]
+             fuel_call: FUEL_INIT,
+@@ -713,6 +727,16 @@ impl Mods {
+             queue.push(answer);
+         }
+     }
++    /// The answer to mod `id`'s `read-density` query, for its next `poll-density`.
++    pub fn push_density(&mut self, id: &str, answer: DensityValues) {
++        if let Some(run) = self.running_mut(id) {
++            let queue = &mut run.store.data_mut().density;
++            if queue.len() >= DENSITY_KEPT {
++                queue.remove(0);
++            }
++            queue.push(answer);
++        }
++    }
+     /// What mod `id`'s screen draws, while it is open.
+     pub fn screen(&self, id: &str) -> Option<&[Draw]> {
+         self.running(id)?.store.data().screen.as_deref()
+@@ -1194,6 +1218,26 @@ impl world::Host for State {
+     fn poll_climate(&mut self) -> Vec<BiomeClimate> {
+         std::mem::take(&mut self.climate)
+     }
++    fn read_density(&mut self, tag: u32, name: String, positions: Vec<(i32, i32, i32)>) {
++        if positions.len() > DENSITY_POSITIONS {
++            log::warn!(
++                "[mod {}] read-density over {DENSITY_POSITIONS} positions; left out",
++                self.id
++            );
++            return;
++        }
++        let id = self.id.clone();
++        let positions = positions.into_iter().map(|(x, y, z)| [x, y, z]).collect();
++        self.out.push(Output::Density {
++            id,
++            tag,
++            name,
++            positions,
++        });
++    }
++    fn poll_density(&mut self) -> Vec<DensityValues> {
++        std::mem::take(&mut self.density)
++    }
+     fn push_player(&mut self, x: f32, y: f32, z: f32) {
+         if x.is_finite() && y.is_finite() && z.is_finite() {
+             self.out.push(Output::Push {
+diff --git a/crates/horizon-world/examples/continents_map.rs b/crates/horizon-world/examples/continents_map.rs
+index 3d4db5b..3002a4f 100644
+--- a/crates/horizon-world/examples/continents_map.rs
++++ b/crates/horizon-world/examples/continents_map.rs
+@@ -117,6 +117,8 @@ fn main() {
+         let t1 = Instant::now();
+         let mut rgb = vec![0u8; size * size * 3];
+         let (mut wet, mut cut) = (0, 0);
++        // the river current (blocks a second) over the wet columns: how many flow, their mean and fastest
++        let (mut flowing, mut sum, mut fastest, mut along) = (0, 0.0f32, 0.0f32, 0);
+         for i in 0..size {
+             for j in 0..size {
+                 let (x, z) = (x0 - size as i32 / 2 + j as i32, z0 - size as i32 / 2 + i as i32);
+@@ -124,6 +126,18 @@ fn main() {
+                 let top = c.ground.min(c.floor);
+                 let col = if c.water > top && c.water > continents::DRY {
+                     wet += 1;
++                    let speed = c.current[0].hypot(c.current[1]);
++                    if speed > 0.0 {
++                        flowing += 1;
++                        sum += speed;
++                        fastest = fastest.max(speed);
++                        // six blocks downstream: still in the river (a current along the channel), or at its bank
++                        let (ux, uz) = (c.current[0] / speed, c.current[1] / speed);
++                        let ahead = world.cached_column(x + (6.0 * ux).round() as i32, z + (6.0 * uz).round() as i32);
++                        if ahead.water > continents::DRY {
++                            along += 1;
++                        }
++                    }
+                     let d = ((c.water - top) / 8.0).clamp(0.0, 1.0);
+                     [(70.0 - 40.0 * d) as u8, (140.0 - 50.0 * d) as u8, (230.0 - 30.0 * d) as u8]
+                 } else if top < 63.0 {
+@@ -148,6 +162,23 @@ fn main() {
+             size * size,
+             t1.elapsed().as_secs_f64()
+         );
++        println!(
++            "  current: {flowing} of the wet columns flow, {:.2} blocks a second on average, {fastest:.2} at most; \
++             {:.0}% still in the water six blocks downstream",
++            sum / flowing.max(1) as f32,
++            along as f32 * 100.0 / flowing.max(1) as f32
++        );
++        // the current at the zoom's centre, and a row across it
++        for dx in [-8, -4, 0, 4, 8] {
++            let c = world.cached_column(x0 + dx, z0);
++            println!(
++                "  at x {} z {z0}: water {:.0}, current {:.2} {:.2}",
++                x0 + dx,
++                c.water,
++                c.current[0],
++                c.current[1]
++            );
++        }
+         ppm(&out.join("zoom.ppm"), size, size, &rgb);
+     }
+ }
+diff --git a/crates/horizon-world/src/worldgen/generator.rs b/crates/horizon-world/src/worldgen/generator.rs
+index 6bd7592..d5b66b2 100644
+--- a/crates/horizon-world/src/worldgen/generator.rs
++++ b/crates/horizon-world/src/worldgen/generator.rs
+@@ -698,6 +698,9 @@ struct Pipeline<R: RandomSource> {
+     climate: ClimateSampler,
+     aquifer: Option<[Arc<dyn DensitySampler>; 6]>,
+     surface_water: Option<SurfaceWaterFields>,
++    /// The density functions the world's own data defines outside the `minecraft` namespace (a preset's or a data
++    /// pack's), compiled for `sample_densities`: what a mod may read with `world.read-density`.
++    named: BTreeMap<String, Arc<dyn DensitySampler>>,
+     rule: MaterialRule,
+     preliminary: Arc<dyn DensitySampler>,
+     source: ResolvedBiomeSource,
+@@ -895,6 +898,12 @@ where
+             (Ok(level), Ok(bottom), Some(water)) => Some(SurfaceWaterFields { level, bottom, water }),
+             _ => None,
+         };
++        let named = data
++            .densities
++            .keys()
++            .filter(|name| !name.starts_with("minecraft:"))
++            .filter_map(|name| library.named_density(name).ok().map(|d| (name.clone(), d)))
++            .collect();
+         let rule_name = settings_json["material_rule"]
+             .as_str()
+             .ok_or_else(|| resource("material_rule"))?;
+@@ -988,6 +997,7 @@ where
+             climate,
+             aquifer,
+             surface_water,
++            named,
+             rule,
+             preliminary,
+             source,
+@@ -1793,6 +1803,7 @@ trait SeededPipeline: Send + Sync {
+     ) -> Option<(String, [i32; 3])>;
+     /// `BiomeSource.getNoiseBiome` at each quart position (unloaded chunks).
+     fn noise_biomes(&self, worker: &mut WorkerState, quarts: &[[i32; 3]]) -> Vec<Option<String>>;
++    fn sample_densities(&self, worker: &mut WorkerState, name: &str, positions: &[[i32; 3]]) -> Vec<Option<f32>>;
+     fn jigsaw_pieces(
+         &self,
+         worker: &mut WorkerState,
+@@ -2254,6 +2265,15 @@ where
+         }
+         Ok(result)
+     }
++    fn sample_densities(&self, worker: &mut WorkerState, name: &str, positions: &[[i32; 3]]) -> Vec<Option<f32>> {
++        let Some(density) = self.named.get(name) else {
++            return vec![None; positions.len()];
++        };
++        positions
++            .iter()
++            .map(|&p| density.sample_value(&mut worker.carver_context, p).ok().filter(|v| v.is_finite()))
++            .collect()
++    }
+     fn noise_biomes(&self, worker: &mut WorkerState, quarts: &[[i32; 3]]) -> Vec<Option<String>> {
+         let mut resolver = self.source.resolver(
+             &self.climate,
+@@ -2602,6 +2622,11 @@ impl GeneratorWorker {
+     pub fn noise_biomes(&mut self, quarts: &[[i32; 3]]) -> Vec<Option<String>> {
+         self.pipeline.noise_biomes(&mut self.state, quarts)
+     }
++    /// The values of the density function `name` at `positions`, if the world's own data defines it outside the
++    /// `minecraft` namespace; none for each where it does not, or a sample fails.
++    pub fn sample_densities(&mut self, name: &str, positions: &[[i32; 3]]) -> Vec<Option<f32>> {
++        self.pipeline.sample_densities(&mut self.state, name, positions)
++    }
+     /// `BiomeSource.findClosestBiome3d`: the first sampled position whose
+     /// noise biome passes `allowed`, spiralling out from the origin.
+     pub fn find_closest_biome(&mut self, search: &BiomeSearch<'_>) -> Option<(String, [i32; 3])> {
+diff --git a/docs/api/mods-reference.md b/docs/api/mods-reference.md
+index 54403db..ad84dd1 100644
+--- a/docs/api/mods-reference.md
++++ b/docs/api/mods-reference.md
+@@ -320,13 +320,22 @@ The answer to a `read-climate` query: its `tag`; the biomes it met (`minecraft:p
+ | `downfalls` | `list<f32>` |  |
+ | `columns` | `list<option<u16>>` |  |
+ 
++### record `density-values`
++
++The answer to a `read-density` query: its `tag`, and for each of its positions, in order, the density function's value there, or none where the world cannot say (no such function, a remote server).
++
++| Field | Type | |
++| --- | --- | --- |
++| `tag` | `u32` |  |
++| `values` | `list<option<f32>>` |  |
++
+ | Function | Signature | What it does |
+ | --- | --- | --- |
+ | `raycast` | `func(distance: f32) -> option<hit>` | The first block along the player's view (fluids pass), up to `distance` blocks (at most 1024; past the loaded chunks, across the distant terrain when LOD Distance is on), as of this tick. |
+ | `run-commands` | `func(commands: list<string>)` | Runs commands as the server would (operator level, no chat feedback), in order, right after this call returns, all in this tick. |
+ | `play-sound` | `func(event: string, at: option<tuple<f64, f64, f64>>, volume: f32, pitch: f32)` | A sound event (vanilla's or a resource pack's) at a point, or following the player when `at` is none. |
+ | `set-flying-speed` | `func(speed: option<f32>)` | The local player's flying speed (creative flight), as vanilla's abilities hold it: 0.05 is vanilla's, sprinting doubles it, at most 50. The game keeps it until the mod changes it or stops, through respawns, game mode changes and other worlds; none (or a value that is not a number) puts vanilla's back. A spectator keeps the scroll wheel's speed. On a remote server it is ignored and logged. |
+-| `push-player` | `func(x: f32, y: f32, z: f32)` | Adds to the local player's velocity, in blocks a tick (`x`, `y`, `z`), as an explosion's knockback does: the player is thrown and falls back under gravity, flying or not, colliding as they move. Each component is clamped to -4..4 a call; a spectator, or a value that is not a number, is left alone. |
++| `push-player` | `func(x: f32, y: f32, z: f32)` | Adds to the local player's velocity, in blocks a tick (`x`, `y`, `z`), as an explosion's knockback does: the player is thrown and falls back under gravity, flying or not, colliding as they move. Each component is clamped to -4..4 a call; a spectator, or a value that is not a number, is left alone. A player in a boat sits in it, so the boat is pushed instead (and carries them): a current. |
+ | `edit-blocks` | `func(edit: block-edit)` | Sets many blocks at once, far faster than `fill` and `setblock`: a run per span of a column, each block its own palette entry if need be. Made on the world's thread right after this call returns, in order with `run-commands`, as `fill ... strict` makes them: nothing round them is told (no neighbour or shape updates, no drops, sand and gravel stay up, water and lava keep still), and a block entity goes with its block. Light is worked out again once for each chunk changed, off the world's thread, each chunk is remeshed once, and the players who see a chunk are sent it whole. Heights (`surface`) are read before any of the edit's changes. Only loaded chunks change, within the world's height; the rest of a run is left out. At most 1,048,576 runs and 4,096 palette entries and filters a call. A block or filter that does not parse, or an index past the end, leaves the whole edit out (logged). On a remote server it is ignored and logged. |
+ | `surface-height` | `func(tag: u32, columns: list<tuple<s32, s32>>, heightmap: heightmap)` | Asks the world for the height of each of `columns` (x, z) on `heightmap`. The world is read where `edit-blocks` changes it, on its own thread, in order with `run-commands` and `edit-blocks` (a query made after an edit sees it), and the answer comes back through `poll-surface-heights`, with the `tag` given here: a tick or two later in single player (the world answers between two of its ticks; the mod never waits on it). Chunks a mod keeps loaded (`forceload`) are read as any other. At most 65,536 columns a call; a query with more is left out (logged). On a remote server every height is none, answered at once. |
+ | `poll-surface-heights` | `func() -> list<surface-heights>` | The answers to `surface-height` queries that came back since the last call, oldest first. |
+@@ -334,6 +343,8 @@ The answer to a `read-climate` query: its `tag`; the biomes it met (`minecraft:p
+ | `poll-columns` | `func() -> list<column-blocks>` | The answers to `read-columns` queries that came back since the last call, oldest first. |
+ | `read-climate` | `func(tag: u32, columns: list<tuple<s32, s32>>)` | Asks the world's generator for the biome of each of `columns` (x, z) at sea level, generated or not: the climate far past the loaded chunks. Answered through `poll-climate` with the `tag` given here, a tick or two later in single player (the game never waits on it). At most 16,384 columns a call; a query with more is left out (logged). On a remote server every column is none, answered at once. |
+ | `poll-climate` | `func() -> list<biome-climate>` | The answers to `read-climate` queries that came back since the last call, oldest first. |
++| `read-density` | `func(tag: u32, name: string, positions: list<tuple<s32, s32, s32>>)` | Asks the world's generator for the value of one of the world's own density functions, `name` (`horizon:continents/current_x`; not one of vanilla's `minecraft:` ones), at each of `positions` (x, y, z), generated or not: what a data-pack world defines for its mods to read. Answered through `poll-density` with the `tag` given here, a tick or two later in single player (the game never waits on it). At most 4,096 positions a call; a query with more is left out (logged). On a remote server every value is none, answered at once. |
++| `poll-density` | `func() -> list<density-values>` | The answers to `read-density` queries that came back since the last call, oldest first. |
+ 
+ ## `events`
+ 
+diff --git a/docs/mods.md b/docs/mods.md
+index f1fef60..1ecb650 100644
+--- a/docs/mods.md
++++ b/docs/mods.md
+@@ -92,7 +92,7 @@ folder, loads no runtime and plays exactly like vanilla 26.3.
+ | `input` | `input` | `claim-items(ids)`: right-clicks with those items are the mod's (`use-start`, `use-stop` with the ticks held; no zoom, placing or swing); `register-key(name, label, key)`: listed in Options > Controls under the mod's name, rebindable (saved in horizon-mod-keys.txt); `held()`; `poll()`: the events since the last call (at most 256 kept); `poll-typed()`: what was typed on its screen since the last call, as text and the names of the keys that type none (Backspace, Enter, the arrows, ...) |
+ | `ui` | `ui` | `show(draws)`: opens the mod's screen (or redraws it) from fills, quads, sprites, items and text in GUI pixels from the centre, up to 4096; `close()`; `cursor()`. Clicks, typing and Escape come back through `input`; the screen does not pause |
+ | `render` | `render` | `set-post(wgsl)`: a post-processing pass (WGSL after the [mod pass prelude](#a-mods-post-pass)), drawn over the world before a shader pack's post-processing; `set-params(16 floats)`, read as `frame.mod_params`; `set-data(words)`: up to 262,144 `u32` words (1 MiB), read as the storage buffer `mod_data`, uploaded only when they change; `clear-post()` (the source, the parameters and the data); `shake(strength, seconds)`: a camera jolt that fades out (jolts add up; scaled by Distortion Effects) |
+-| `world` | `world` | `raycast(distance)`: the first block along the view, up to 1024 blocks (past the render distance only across the distant terrain, with LOD Distance on); `run-commands(list)`: at operator level, silently, this tick (up to 8192 per call; single player and LAN hosts only); `play-sound(event, at, volume, pitch)`; `edit-blocks(edit)`: many blocks at once, straight into the chunk sections (a palette of block states, filters, and runs up columns, each from a height or a heightmap; as `fill ... strict`, in order with `run-commands`; each chunk changed is lit again once off the world's thread, remeshed once and sent whole; up to 1,048,576 runs a call; single player and LAN hosts only); `surface-height(tag, columns, heightmap)` and `poll-surface-heights()`: the height of up to 65,536 columns a query on a heightmap (the one `edit-blocks` counts from; none where a chunk is not loaded), read on the world's thread in order with `run-commands` and `edit-blocks`, answered a tick or two later with its `tag` (the mod never waits on the world; on a remote server every height is none); `read-columns(tag, columns, heightmap, below, above)` and `poll-columns()`: the blocks of up to 65,536 columns a query round their height on a heightmap, `below` under it and `above` from it up (at most 64 a column and 1,048,576 in all), as indices into the names of the blocks seen (`minecraft:snow`, no properties), with each column's height (none, and air, where a chunk is not loaded) and its biome's grass, foliage and water tints, read and answered as `surface-height` is; `read-climate(tag, columns)` and `poll-climate()`: the biome of up to 16,384 columns a query at sea level from the world's generator, loaded or not (the climate far past the loaded chunks, as a map's preview reads it), with each biome's temperature and downfall, answered a tick or two later with its `tag` (none where the dimension has no generator to ask, and on a remote server); `set-flying-speed(speed)`: the player's creative flying speed (vanilla's 0.05, at most 50), kept through respawns, game mode changes and other worlds until the mod changes it or stops (single player and LAN hosts only); `push-player(x, y, z)`: adds to the local player's velocity, blocks a tick (each at most 4), as an explosion's knockback does: thrown, colliding, falling back under gravity (not a spectator) |
++| `world` | `world` | `raycast(distance)`: the first block along the view, up to 1024 blocks (past the render distance only across the distant terrain, with LOD Distance on); `run-commands(list)`: at operator level, silently, this tick (up to 8192 per call; single player and LAN hosts only); `play-sound(event, at, volume, pitch)`; `edit-blocks(edit)`: many blocks at once, straight into the chunk sections (a palette of block states, filters, and runs up columns, each from a height or a heightmap; as `fill ... strict`, in order with `run-commands`; each chunk changed is lit again once off the world's thread, remeshed once and sent whole; up to 1,048,576 runs a call; single player and LAN hosts only); `surface-height(tag, columns, heightmap)` and `poll-surface-heights()`: the height of up to 65,536 columns a query on a heightmap (the one `edit-blocks` counts from; none where a chunk is not loaded), read on the world's thread in order with `run-commands` and `edit-blocks`, answered a tick or two later with its `tag` (the mod never waits on the world; on a remote server every height is none); `read-columns(tag, columns, heightmap, below, above)` and `poll-columns()`: the blocks of up to 65,536 columns a query round their height on a heightmap, `below` under it and `above` from it up (at most 64 a column and 1,048,576 in all), as indices into the names of the blocks seen (`minecraft:snow`, no properties), with each column's height (none, and air, where a chunk is not loaded) and its biome's grass, foliage and water tints, read and answered as `surface-height` is; `read-climate(tag, columns)` and `poll-climate()`: the biome of up to 16,384 columns a query at sea level from the world's generator, loaded or not (the climate far past the loaded chunks, as a map's preview reads it), with each biome's temperature and downfall, answered a tick or two later with its `tag` (none where the dimension has no generator to ask, and on a remote server); `read-density(tag, name, positions)` and `poll-density()`: one of the world's own (non-`minecraft:`) density functions at up to 4,096 positions a query, from the world's generator, loaded or not (what a data-pack world defines for its mods, such as `horizon:continents/current_x`), answered as `read-climate` is; `set-flying-speed(speed)`: the player's creative flying speed (vanilla's 0.05, at most 50), kept through respawns, game mode changes and other worlds until the mod changes it or stops (single player and LAN hosts only); `push-player(x, y, z)`: adds to the local player's velocity, blocks a tick (each at most 4), as an explosion's knockback does: thrown, colliding, falling back under gravity (not a spectator) |
+ 
+ | Hook (export) | When |
+ |---|---|

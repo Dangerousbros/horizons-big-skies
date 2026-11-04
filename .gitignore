@@ -4,3 +4,6 @@
 /skies/mod/target/
 __pycache__/
 /skies/mod/.cargo/config.toml
+/rivers/dist/
+/rivers/mod/target/
+/rivers/mod/.cargo/config.toml

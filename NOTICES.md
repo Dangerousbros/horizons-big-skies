@@ -8,12 +8,13 @@
   techniques it implements are credited in `skies/NOTICE`. Its native build (`skies/native/`) adapts Orbital
   Laser's native glue, SDK and post pass (https://github.com/Stink-O/orbital-laser, MIT License, Copyright (c)
   Stink-O); the license text is in `skies/NOTICE`.
+- **Horizon Rivers** (`rivers/`): Copyright (c) 2026 James Vickers, MIT License. Original code.
 - **Horizon Ranges** (`ranges/`): original, MIT License. It builds its preset from the vanilla worldgen the Horizon
   launcher prepared from your own copy of Minecraft, so no Mojang data is included here.
 - **Aurora** (`aurora/`): original effects, MIT License (this repo's `LICENSE`). No code from Complementary or
   other shader packs is used.
 
-Horizon Skies, Ranges, the engine patches and the tooling were written with Claude (Anthropic); Aurora with ChatGPT
+Horizon Skies, Rivers, Ranges, the engine patches and the tooling were written with Claude (Anthropic); Aurora with ChatGPT
 (Codex).
 
 Horizon is unofficial and not affiliated with Mojang or Microsoft; playing needs your own copy of Minecraft: Java

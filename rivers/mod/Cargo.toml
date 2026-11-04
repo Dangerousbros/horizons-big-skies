@@ -1,0 +1,18 @@
+[package]
+name = "horizon-rivers"
+version = "0.1.0"
+edition = "2024"
+description = "Horizon Rivers: the current of a Continents world's rivers, carrying boats and swimmers downstream."
+license = "MIT"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+# The Horizon mod SDK (the Stink-O/horizon fork, as Skies). .cargo/config.toml points it at a local checkout when
+# there is one; world.read-density needs the big-skies engine (patch 0015).
+horizon-mod-sdk = { git = "https://github.com/Stink-O/horizon", branch = "mod-api-input-ui-render-world" }
+
+[profile.release]
+opt-level = "s"
+lto = true

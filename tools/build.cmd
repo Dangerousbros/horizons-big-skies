@@ -1,6 +1,6 @@
 @echo off
-rem Builds Horizons: Big Skies: the game (the Horizon fork with engine\patches applied) into bin\, and the Skies mod
-rem into skies\dist\skies. Keep the game closed while it copies.
+rem Builds Horizons: Big Skies: the game (the Horizon fork with engine\patches applied) into bin\, the Skies mod
+rem into skies\dist\skies and the Rivers mod into rivers\dist\rivers. Keep the game closed while it copies.
 rem   tools\build.cmd [ENGINE]     ENGINE: the fork checkout on its big-skies branch (default %USERPROFILE%\horizon-orbital)
 rem Needs Rust (with the wasm32-unknown-unknown target), the Visual Studio C++ build tools and Python 3. The C++
 rem tools are found with vswhere; HORIZON_ENV names a script to call instead. ANY_BRANCH=1 builds another branch.
@@ -33,7 +33,7 @@ for %%F in (horizon-client.exe horizon-ctl.exe) do (
 copy /y "%ENGINE%\LICENSE" "%HERE%\bin\LICENSE-horizon.txt" >nul
 copy /y "%ENGINE%\THIRD_PARTY_NOTICES.md" "%HERE%\bin\THIRD_PARTY_NOTICES-horizon.md" >nul
 
-rem The mod builds against this checkout's mod SDK (machine-specific, so not in git).
+rem The mods build against this checkout's mod SDK (machine-specific, so not in git).
 if not exist "%HERE%\skies\mod\.cargo" mkdir "%HERE%\skies\mod\.cargo"
 set "SDK=%ENGINE:\=/%/crates/horizon-mod-sdk"
 > "%HERE%\skies\mod\.cargo\config.toml" (
@@ -42,7 +42,10 @@ set "SDK=%ENGINE:\=/%/crates/horizon-mod-sdk"
   echo horizon-mod-sdk = { path = "%SDK%" }
 )
 python "%HERE%\skies\tools\build.py" --cargo-horizon-mod "%ENGINE%\target\release\cargo-horizon-mod.exe" || goto fail
-echo Built bin\ and skies\dist\skies.
+if not exist "%HERE%\rivers\mod\.cargo" mkdir "%HERE%\rivers\mod\.cargo"
+copy /y "%HERE%\skies\mod\.cargo\config.toml" "%HERE%\rivers\mod\.cargo\config.toml" >nul
+python "%HERE%\rivers\tools\build.py" --cargo-horizon-mod "%ENGINE%\target\release\cargo-horizon-mod.exe" || goto fail
+echo Built bin\, skies\dist\skies and rivers\dist\rivers.
 exit /b 0
 
 :vs

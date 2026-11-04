@@ -261,7 +261,8 @@ def build_continents(worldgen):
     `horizon:continents` density): the ground's height (offset), continentalness, erosion, weirdness (ridges),
     temperature and humidity (vegetation), so vanilla's biomes, caves, ores and surface follow the map. The rivers'
     channels are cut into the final density to the block, their banks built up, and their water (and the lakes')
-    named in `horizon:continents/water_level` and `water_bottom`, which the engine fills."""
+    named in `horizon:continents/water_level` and `water_bottom`, which the engine fills; their current in
+    `current_x` and `current_z`."""
     bundle = lambda name: json.loads((worldgen / f"{name}.json").read_text(encoding="utf-8"))
     densities, settings = bundle("densities"), bundle("settings")
     prefix = "minecraft:overworld/"
@@ -287,7 +288,8 @@ def build_continents(worldgen):
     out[P + "final_density"] = {"type": "minecraft:max", "right": {"type": "horizon:continents", "field": "bank"},
                                 "left": {"type": "minecraft:min", "left": P + "terrain",
                                          "right": {"type": "horizon:continents", "field": "carve"}}}
-    for name in ("water_level", "water_bottom"):
+    # (the river current, blocks a second downstream, for the Rivers mod to read with world.read-density)
+    for name in ("water_level", "water_bottom", "current_x", "current_z"):
         out[P + name] = {"type": "horizon:continents", "field": name}
     # 1 in a lake or river, 0 on dry land (water_level is -10000 where there is no water)
     out[P + "wet"] = {"type": "minecraft:clamp", "min": 0.0, "max": 1.0, "input": {

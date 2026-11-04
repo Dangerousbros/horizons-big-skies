@@ -1,13 +1,14 @@
 # Horizons: Big Skies
 
 Big weather over big terrain for [Horizon](https://github.com/horizon-rust/horizon), the Rust rewrite of
-Minecraft: Java Edition 26.3, built from Stink-O's mod-API fork plus the patches in `engine/patches`. Four pieces,
+Minecraft: Java Edition 26.3, built from Stink-O's mod-API fork plus the patches in `engine/patches`. Five pieces,
 started together from one launcher:
 
 | Piece | Folder | What it does | Turn it off |
 |---|---|---|---|
 | **Horizon Skies** | `skies/` | Regional weather: a physical sky, volumetric clouds, storms you can watch arrive from kilometres away, fronts, showers, valley fog, distance-aware thunder, mist and spray rainbows at waterfalls; clouds that suit the biomes under them, snow on the peaks and rain in the valleys | `mod.skies:false` in the game home's `horizon-mods.txt` |
 | **Horizon Ranges** | `ranges/` | Big terrain for new worlds: landforms 4x wider, long mountain ranges, summits around y 300, great rivers in deep valleys. Or **Continents** (`terrain=continents`): great continents in an open ocean, made rivers first, with rivers, lakes and waterfalls that run with water | `terrain=vanilla` in `settings.txt` (new worlds only) |
+| **Horizon Rivers** | `rivers/` | The current of a Continents world's rivers: boats and swimmers drift downstream at each river's own speed, and over the falls | `mod.rivers:false` in the game home's `horizon-mods.txt` |
 | **Smooth far terrain** | `engine/` | The far view drawn as smooth, shaded slopes instead of block columns | `farTerrain:blocky` in the game home's `horizon-graphics.txt` |
 | **Aurora** | `aurora/` | Bloom, a gentle colour grade and edge smoothing, drawn over the Skies picture | `aurora=off` in `settings.txt` |
 
@@ -33,7 +34,8 @@ Words can go in any order; a world named `ranges`, `continents`, `vanilla`, `aur
 optionally a seed for new worlds. A world keeps the terrain it was made with.
 
 In game: `/skies` shows the forecast (`/skies storm`, `/skies front`, `/skies dawn`, `/skies speed 10`; all commands
-are in `skies/README.md`). Find mountains with `/locate biome minecraft:jagged_peaks` (or `stony_peaks`,
+are in `skies/README.md`); `/rivers` gives the current where you are (`/rivers off`, `/rivers strength 2`). Find
+mountains with `/locate biome minecraft:jagged_peaks` (or `stony_peaks`,
 `snowy_slopes`, `frozen_peaks`).
 
 ## Status
@@ -46,7 +48,7 @@ A hobby project, tested on one Windows 11 PC with an RTX 3080.
 - Skies is a client mod: in multiplayer, each player sees their own sky.
 - Ranges applies to new worlds and the Overworld only (the Nether and End stay vanilla).
 - Continents: each 256 km tile of the map takes about 9 seconds to make the first time it is needed, every start
-  (it is not saved yet). Its rivers are still water: the boat current is not in yet.
+  (it is not saved yet).
 - Integrated GPUs get a shorter far-terrain cap, so less of the ranges shows.
 - Vanilla rain sounds still play under Skies. Aurora's edge smoothing slightly softens texture detail.
 - Shader packs are chosen only through `play.cmd`; the engine has no in-game pack menu yet.
@@ -54,7 +56,7 @@ A hobby project, tested on one Windows 11 PC with an RTX 3080.
 ## How the pieces fit
 
 ```
-play.cmd ──► tools/setup_home.py        game home ready; Skies mod copied in from skies/dist/skies
+play.cmd ──► tools/setup_home.py        game home ready; Skies and Rivers copied in from skies/dist, rivers/dist
         ├──► ranges/make_world.py       new world: writes its own worldgen into saves/<world>/horizon-worldgen
         └──► bin/horizon-ctl launch     starts bin/horizon-client.exe
                  HORIZON_SHADER_PACK=aurora (when on)
@@ -75,11 +77,15 @@ frame:  world + far terrain ──► Skies post pass (sky, clouds, fog, rain) �
   - a mod pass's `frame.time.x` running in real time, as documented; it was always 0, freezing Skies' near rain (0010).
   - `world.push-player` pushing the boat a player rides, so a mod can make a river's current (0013);
   - the Continents map in the engine: the `horizon:continents` density function, which reads the map's height,
-    climate and river channels, and the generator filling its rivers and lakes with water (0014).
+    climate and river channels, and the generator filling its rivers and lakes with water (0014);
+  - each Continents river's current in the map, and `world.read-density` for mods: any of a world's own density
+    functions at any positions, which Rivers reads the current through (0015).
 - **Skies** draws in a mod post pass and owns the weather. Aurora only reads the finished colour picture: it never
   reads or writes Skies' weather, and uses no depth, so it works the same over smooth or blocky far terrain.
 - **Continents** is a map the engine makes (patch 0014), read by a preset `make_world.py --preset continents`
   writes. See `ranges/continents/README.md`.
+- **Rivers** reads each river's current from the map where the player is (patch 0015) and pushes the player, or
+  the boat they ride, downstream (patch 0013). Outside a Continents world it does nothing.
 - **Ranges** is data, not code: the vanilla worldgen, rescaled, written into each new world. Nothing of Mojang's is
   in this repo; `make_world.py` builds it from the resources the Horizon launcher prepared from your own Minecraft.
 
@@ -127,6 +133,7 @@ frame:  world + far terrain ──► Skies post pass (sky, clouds, fog, rain) �
 - **Starting over**: delete `saves\<world>` in the game home to make that world again, or rename the whole game home
   to get the first-run settings back. `python ranges\make_world.py --world NAME --refresh` re-applies Ranges to an
   existing world's new chunks only.
+- **Rivers turned off** (`mod.rivers:false`, or `/rivers off` until the next start) leaves the rivers still water.
 - **Skies turned off** (`mod.skies:false`) leaves vanilla clouds, fog and weather off; turn them back on in Options.
 
 ## Working on it
@@ -135,11 +142,13 @@ frame:  world + far terrain ──► Skies post pass (sky, clouds, fog, rain) �
   repo's history shows every engine change. Rebuild with `tools\build.cmd`.
 - **Skies:** edit `skies/mod`, then `tools\build.cmd` (or `python skies\tools\build.py` in a Visual Studio prompt).
   `tools\build.cmd` writes `skies/mod/.cargo/config.toml` so the mod builds against the local engine checkout.
+- **Rivers:** edit `rivers/mod`, then `tools\build.cmd` (or `python rivers\tools\build.py`).
 - **Ranges tuning:** see `ranges/README.md` (relief maps without starting the game).
 - **Aurora:** changes belong in its own project first; copy its Skies edition into `aurora/` after.
 - **Skies on upstream Horizon:** `python skies\tools\build_native.py` makes `skies\dist\skies.hnmod`, a native mod
   for the official launcher (weather only; see `skies/README.md`, "On native Horizon").
-- `git status` here shows source changes only: `bin/`, `skies/dist/` and the generated cargo config are ignored.
+- `git status` here shows source changes only: `bin/`, `skies/dist/`, `rivers/dist/` and the generated cargo
+  configs are ignored.
 
 ## Credits
 

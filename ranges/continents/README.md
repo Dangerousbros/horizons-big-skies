@@ -145,12 +145,18 @@ continents` makes such a world on its own.
 - **Lakes** fill to the map's lake level inside a natural shoreline drawn through their cells, over a bed that
   deepens from the shore, with a low rim outside it so no water spills. They take vanilla's river biome (or a
   swamp), with beaches round them, rather than an ocean's coral, wrecks and monuments.
-- **The current** is not in yet: the rivers are still water until the Rivers mod reads this map.
+- **The current.** Each river column also carries its current, downstream along the river at its designed speed
+  and a little slower at the banks (`current_x` and `current_z`, blocks a second; still in lakes and the sea). The
+  Rivers mod (`rivers/`) reads it where the player is, through `world.read-density` (engine patch 0015), and carries
+  swimmers and boats along.
 
 Tested in the game on seed 1: the tallest waterfall (39 blocks, at x 21287 z -95950) pours from a bamboo jungle
 stream over its headwall into a gorge, with Skies' mist at its pool; the home lake has a clean shore, its outlet
 river leaving from the south end; the spawn is on savanna 1 km from the origin. `continents_map` lists the five
-tallest falls of a seed, at their in-game positions.
+tallest falls of a seed, at their in-game positions. In the stream above that fall the Rivers mod carried a player
+southwest at about 3 blocks a second, over the lip and on down the river below, and pushed a boat downstream.
+`continents_map --zoom` reports the current: on seed 1's falls about 9 in 10 of the flowing columns are still in
+the river six blocks downstream.
 
 `continents_map` (an engine example) draws a tile and zooms on any waterfall, from the same code the game runs:
 

@@ -1,0 +1,8 @@
+id = "rivers"
+name = "Horizon Rivers"
+version = "0.1.0"
+description = "The current of a Continents world's rivers: boats and swimmers drift downstream at each river's own speed, about 2 blocks a second on the big lowland rivers and up to 4 in the mountains, and over the falls. /rivers for the current where you are, on, off and strength."
+authors = ["James Vickers", "Claude"]
+api = "0.2"
+side = "client"
+capabilities = ["game-read", "world"]
