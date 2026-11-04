@@ -12,6 +12,11 @@ Horizon Ranges is the vanilla overworld, rescaled:
     on for thousands of blocks between broad valleys, with lowlands, lakes and coasts between them;
   * mountains taller: height above the lowlands is raised by STRETCH, the jagged peaks are JAGGED times as tall and
     twice as broad, and the terrain's sky limit rises from 240-256 to TOP_SLIDE, so summits reach about y 300-315;
+  * rivers that matter. Great rivers follow the zero line of a broad noise (great_river) for tens of kilometres:
+    near it the peaks-and-valleys pattern is squeezed into one valley (so vanilla places river biomes and no
+    jagged peaks there), and the ground is cut right down to a bed below sea level, with banks sloping up for
+    hundreds of blocks either side, so a great river runs broad through the lowlands and carves a canyon through
+    the ranges. Every other valley is cut a little deeper (RIVER_DEPTH), so its river runs wider and deeper;
   * the same biomes, caves, ores, structures and surface rules as vanilla, placed by the stretched climate.
 
 The preset is made from the vanilla worldgen data Horizon prepared from your own Minecraft (the launcher's
@@ -29,6 +34,19 @@ STRETCH = 1.4
 LOWLAND = 0.35
 # The jagged peaks' height, times this.
 JAGGED = 1.6
+# Rivers: the bed (an offset; y = 128 + 128 * offset, so -0.58 is about y 54, nine blocks under sea level).
+RIVER_BED = -0.58
+# Every valley: the deepest cut (0.2 is about 26 blocks), and how much of it across the valley, by its
+# peaks-and-valleys value (-1 the valley's line, 1 a ridge): the channel, then the banks.
+RIVER_DEPTH = 0.2
+RIVER_PROFILE = [(-1.0, 1.0), (-0.84, 0.9), (-0.64, 0.35), (-0.42, 0.0)]
+# Great rivers: the noise (the ridge noise's octaves, GREAT_SCALE times as broad); the deepest cut (2.4: down to the
+# bed from the highest summit); how much of it by the noise's distance from zero (the channel, then the banks); and
+# out to where the peaks-and-valleys pattern is squeezed into the river's valley.
+GREAT_SCALE = 4
+GREAT_DEPTH = 2.4
+GREAT_PROFILE = [(0.0, 1.0), (0.025, 0.97), (0.07, 0.5), (0.14, 0.12), (0.22, 0.0)]
+GREAT_SQUEEZE = 0.12
 # Erosion lowered (more of the land mountainous) and continentalness raised (more of it inland).
 EROSION_SHIFT = 0.2
 INLAND = 0.1
@@ -48,6 +66,10 @@ ap.add_argument("--stretch", type=float, default=STRETCH, help=f"height above th
 ap.add_argument("--jagged", type=float, default=JAGGED, help=f"jagged peaks' height times this (default {JAGGED})")
 ap.add_argument("--erosion-shift", type=float, default=EROSION_SHIFT, help=f"erosion lowered by this (default {EROSION_SHIFT})")
 ap.add_argument("--inland", type=float, default=INLAND, help=f"continentalness raised by this (default {INLAND})")
+ap.add_argument("--river-depth", type=float, default=RIVER_DEPTH,
+                help=f"every valley's deepest cut, as an offset (default {RIVER_DEPTH}; 0 leaves them vanilla's)")
+ap.add_argument("--great-depth", type=float, default=GREAT_DEPTH,
+                help=f"the great rivers' deepest cut (default {GREAT_DEPTH}; 0 for none)")
 ap.add_argument("--overlay-only", metavar="DIR", help="write just the horizon-worldgen bundles to DIR (for tuning)")
 ap.add_argument("--print-resources", action="store_true", help="print the prepared resources folder used, and stop")
 args = ap.parse_args()
@@ -91,7 +113,8 @@ def build(worldgen):
     # Noises: the ridge pattern twice as wide (vanilla's large preset leaves it).
     ridge = json.loads(noises["minecraft:ridge"])
     ridge["base_octave"] -= 1
-    out_noises = {P + "ridge": ridge}
+    great = dict(ridge, base_octave=ridge["base_octave"] - (GREAT_SCALE.bit_length() - 1))
+    out_noises = {P + "ridge": ridge, P + "great_river": great}
 
     # Density functions: the overworld's, with the large-biomes versions where they exist, all renamed.
     source = {}
@@ -128,6 +151,37 @@ def build(worldgen):
                       "right": 0.0},
         },
     }}
+
+    # Rivers: offset'' = offset' - max(every valley's cut, the great rivers' cut), each a profile times the height
+    # over the bed (at most its depth).
+    def spline(coordinate, points):
+        return {"type": "minecraft:spline", "spline": {
+            "coordinate": coordinate,
+            "points": [{"location": at, "value": v, "derivative": 0.0} for at, v in points]}}
+    cuts = []
+    if args.great_depth > 0:
+        # how far from a great river's line, in the noise
+        out[P + "great_river"] = {"type": "minecraft:cache", "input": {"type": "minecraft:abs", "input": {
+            "type": "minecraft:noise", "noise": P + "great_river", "shift_x": "minecraft:shift_x",
+            "shift_z": "minecraft:shift_z", "xz_scale": 0.25, "y_scale": 0.0}}}
+        # the peaks and valleys squeezed into the river's valley near it
+        out[P + "ridges_base"] = out.pop(P + "ridges")
+        out[P + "ridges"] = {"type": "minecraft:cache", "input": {
+            "type": "minecraft:mul", "left": P + "ridges_base",
+            "right": spline(P + "great_river", [(0.0, 0.0), (GREAT_SQUEEZE, 1.0)])}}
+        cuts.append((spline(P + "great_river", GREAT_PROFILE), args.great_depth))
+    if args.river_depth > 0:
+        cuts.append((spline(P + "ridges_folded", RIVER_PROFILE), args.river_depth))
+    if cuts:
+        out[P + "offset_stretched"] = out.pop(P + "offset")
+        high = P + "offset_stretched"
+        above = {"type": "minecraft:max", "left": {"type": "minecraft:add", "left": high, "right": -RIVER_BED},
+                 "right": 0.0}
+        parts = [{"type": "minecraft:mul", "left": profile,
+                  "right": {"type": "minecraft:min", "left": above, "right": depth}} for profile, depth in cuts]
+        cut = parts[0] if len(parts) == 1 else {"type": "minecraft:max", "left": parts[0], "right": parts[1]}
+        out[P + "offset"] = {"type": "minecraft:cache", "input": {
+            "type": "minecraft:add", "left": high, "right": {"type": "minecraft:mul", "left": -1.0, "right": cut}}}
 
     # Taller peaks: jaggedness scaled.
     if args.jagged != 1.0:

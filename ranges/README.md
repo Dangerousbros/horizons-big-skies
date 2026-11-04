@@ -9,6 +9,7 @@ small hills.
 | Landform size | 1x | 4x (Large Biomes climate), peaks-and-valleys pattern 2x |
 | Land above y 150 | ~0.3% | ~10% (varies by seed: 10-20%) |
 | Highest summits | ~200-230 | ~300-315 |
+| Rivers | narrow, in lowland valleys | every valley's river wider and deeper, and great rivers about 100 blocks wide that run for tens of kilometres and cut canyons through the ranges |
 | Biomes, caves, ores, structures | vanilla | vanilla, placed by the stretched climate |
 
 ## Play
@@ -53,7 +54,19 @@ The changes from the vanilla overworld:
   y 83 is raised, lowlands and coasts are left alone;
 - `jaggedness` x 1.6, jagged noise at half frequency (broader, taller peaks);
 - the terrain's top slide moved from 240-256 to 264-316, so the highest
-  summits round off under the build limit (y 320) instead of being cut flat.
+  summits round off under the build limit (y 320) instead of being cut flat;
+- rivers. Great rivers follow the zero line of their own broad noise
+  (`great_river`, the ridge noise's octaves four times as broad), so each runs
+  on for tens of kilometres. Near the line, `ridges` is squeezed towards zero,
+  so the peaks-and-valleys pattern becomes the river's valley: vanilla places
+  river biomes there and no jagged peaks. `offset` is then cut right down to a
+  bed at about y 54, with banks sloping up for a few hundred blocks either side,
+  so a great river runs broad through the lowlands and carves a canyon where it
+  meets a range. Every other valley is cut up to 26 blocks deeper towards the
+  same bed, so the ordinary rivers run wider and deeper too.
+
+New worlds get the rivers. A world made before keeps its own saved worldgen
+(see `--refresh` below).
 
 ## Tuning
 
@@ -69,7 +82,9 @@ Run the second command in the `horizon-orbital` checkout.) It prints the land
 share and height percentiles and writes a shaded relief map: 256 x 256
 samples 64 blocks apart cover about 16,000 blocks square. More
 `--erosion-shift` gives more mountains, more `--stretch` makes them taller.
-Past about 0.35 / 1.6 most of the land turns to highland.
+Past about 0.35 / 1.6 most of the land turns to highland. Rivers show best at
+`--step 32`. `--great-depth 0` turns the great rivers off, and
+`--river-depth 0` leaves the other valleys as vanilla cuts them.
 
 `make_world.py --world NAME --refresh` rewrites an existing world's worldgen.
 Only chunks generated afterwards change, so expect seams at the old edge.
