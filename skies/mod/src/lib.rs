@@ -9,13 +9,18 @@
 //! The world's biomes, asked of its generator for 50 kilometres round (`world.read-climate`), shape the weather: how
 //! wet and warm the air is over them, and so what clouds form, and the freezing level, above which what falls is
 //! snow.
+//!
+//! Waterfalls (water falling ten blocks or more into a pool, vanilla's or a generator's) are found in the blocks round
+//! the player (falls.rs); the shader draws mist and a spray rainbow over their pools, and the mod adds spray and
+//! bubbles.
 
+mod falls;
 mod noise;
 mod sim;
 
 use horizon_mod_sdk::{Mod, Registration, chat, game, render, storage, world};
 use noise::{hash, smooth};
-use sim::{DATA, G, Kind, NOISE_AT, Regime, Sim, WORDS};
+use sim::{DATA, FALLS_AT, G, Kind, NOISE_AT, Regime, Sim, WORDS};
 
 const SHADER: &str = include_str!("../shaders/skies.wgsl");
 /// Ticks between grid redraws; the shader carries the clouds on with the wind in between.
@@ -67,6 +72,7 @@ struct Skies {
     climate_asked: Option<(f64, f64, u64)>,
     /// The tick the climate was last asked for.
     climate_at: u64,
+    falls: falls::Falls,
 }
 
 fn say(text: &str) {
@@ -350,9 +356,9 @@ impl Skies {
 
     /// Whether it snows rather than rains here, from the ground round the player: snow and ice lie where it is cold
     /// enough to snow (the mod has no word of biomes). Asked every few seconds, answered a tick or two later.
-    fn look_for_snow(&mut self) {
+    fn look_for_snow(&mut self, answers: &[world::ColumnBlocks]) {
         const TAG: u32 = 0x5_0057;
-        for ans in world::poll_columns() {
+        for ans in answers {
             if ans.tag != TAG {
                 continue;
             }
@@ -549,9 +555,10 @@ impl Mod for Skies {
             snowy: 0.0,
             climate_asked: None,
             climate_at: 0,
+            falls: falls::Falls::default(),
         };
         let vol = noise::volume(0x5C1E_5C1E);
-        m.words[NOISE_AT..].copy_from_slice(&vol);
+        m.words[NOISE_AT..FALLS_AT].copy_from_slice(&vol);
         let loaded = storage::get("state").and_then(|b| m.load(&b));
         if loaded.is_none() {
             let seed = game::get_clock().map(|c| c.game_time as u32).unwrap_or(0) ^ 0x5EED_5C1E;
@@ -605,7 +612,18 @@ impl Mod for Skies {
         }
         self.raster_step();
         self.thunder();
-        self.look_for_snow();
+        // (the answers to every column query come back together)
+        let answers = world::poll_columns();
+        self.look_for_snow(&answers);
+        if let Some(p) = self.player {
+            if self.falls.step(&answers, p, self.ticks) {
+                self.falls.write(&mut self.words[FALLS_AT..FALLS_AT + falls::WORDS]);
+            }
+            let cmds = self.falls.particles(p, self.ticks);
+            if !cmds.is_empty() {
+                world::run_commands(&cmds);
+            }
+        }
         self.ask_climate();
         if self.sync && self.ticks % 20 == 5 {
             self.sync_vanilla();
@@ -721,6 +739,26 @@ impl Mod for Skies {
                 self.fog_forced = Some(morning);
                 Ok("The coming morning will be foggy".into())
             }
+            "falls" | "waterfalls" => {
+                let (px, _, pz) = self.player.ok_or("No player")?;
+                let near = &self.falls.near;
+                if near.is_empty() {
+                    Ok(format!("No waterfalls within about 140 blocks (water falling {} or more into a pool)", falls::MIN_DROP))
+                } else {
+                    let lines: Vec<String> = near
+                        .iter()
+                        .map(|f| {
+                            let (dx, dz) = (f.x as f64 - px, f.z as f64 - pz);
+                            format!(
+                                "a {:.0}-block fall, {:.0} wide, into the pool at {:.0} {:.0} {:.0} ({:.0} blocks {})",
+                                f.drop, f.width, f.x.floor(), f.pool, f.z.floor(), (dx * dx + dz * dz).sqrt(), compass(dx, dz)
+                            )
+                        })
+                        .collect();
+                    Ok(lines.join("
+"))
+                }
+            }
             "rainbow" => {
                 self.rainbow = RAINBOW_FOR;
                 Ok("A rainbow, if the sun is out and low enough behind you".into())
@@ -770,7 +808,7 @@ impl Mod for Skies {
                 self.raster();
                 Ok("A fresh sky".into())
             }
-            _ => Err("/skies status | storm [km|here] | shower | front | overcast | fair | clear | weather auto|clear|fair|showery|thundery|overcast|rainy | wind auto|<from> [m/s] | speed <x> | dawn | fog | rainbow | bolt [m] | sync on|off | quality low|medium|high | on | off | reset".into()),
+            _ => Err("/skies status | storm [km|here] | shower | front | overcast | fair | clear | weather auto|clear|fair|showery|thundery|overcast|rainy | wind auto|<from> [m/s] | speed <x> | dawn | fog | rainbow | falls | bolt [m] | sync on|off | quality low|medium|high | on | off | reset".into()),
         };
         if matches!(sub, "weather" | "mood" | "day" | "wind" | "speed" | "timelapse" | "quality" | "sync" | "clear") {
             self.save();
@@ -780,7 +818,7 @@ impl Mod for Skies {
 }
 
 #[allow(dead_code)]
-// (the shader's TAIL_AT and NOISE_AT are WORDS and NOISE_AT here)
-const _: () = assert!(G * G * 4 == WORDS && WORDS == 65_536 && NOISE_AT == 65_552 && DATA <= 262_144);
+// (the shader's TAIL_AT, NOISE_AT and FALLS_AT are WORDS, NOISE_AT and FALLS_AT here)
+const _: () = assert!(G * G * 4 == WORDS && WORDS == 65_536 && NOISE_AT == 65_552 && FALLS_AT == 98_320 && DATA <= 262_144);
 
 horizon_mod_sdk::export_mod!(Skies);

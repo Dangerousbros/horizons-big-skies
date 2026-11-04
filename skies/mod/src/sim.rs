@@ -25,7 +25,9 @@ pub const WORDS: usize = G * G * 4;
 /// After the grid: a summary of the sky beyond it (TAIL words), then the clouds' noise volume.
 pub const TAIL: usize = 16;
 pub const NOISE_AT: usize = WORDS + TAIL;
-pub const DATA: usize = NOISE_AT + crate::noise::VOL * crate::noise::VOL * crate::noise::VOL;
+/// Then the waterfalls round the player (falls.rs).
+pub const FALLS_AT: usize = NOISE_AT + crate::noise::VOL * crate::noise::VOL * crate::noise::VOL;
+pub const DATA: usize = FALLS_AT + crate::falls::WORDS;
 
 /// Systems further than this from the player are dropped; new ones are born between the two spawn radii.
 const KEEP: f64 = 50_000.0;

@@ -114,7 +114,7 @@ python ranges/continents/rivers.py OUT_DIR
 On seed 1 there are about 2,000 km of river, with 348 waterfalls (83 of 30 blocks or more, the tallest
 49), 673 cascades and 862 rapids. Every continent has waterfalls. The flattest has 6, the most mountainous
 about 100. Each waterfall is listed in `rivers.json` with its place, height, lip height and flow, for the
-generator and for Skies.
+generator. Skies finds falls in the world's blocks by itself and draws mist and a spray rainbow at each pool.
 
 ![Rivers by their current (deep blue slow, pale fast), waterfalls white, cascades orange](falls.png)
 

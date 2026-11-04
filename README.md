@@ -6,7 +6,7 @@ started together from one launcher:
 
 | Piece | Folder | What it does | Turn it off |
 |---|---|---|---|
-| **Horizon Skies** | `skies/` | Regional weather: a physical sky, volumetric clouds, storms you can watch arrive from kilometres away, fronts, showers, valley fog, distance-aware thunder; clouds that suit the biomes under them, snow on the peaks and rain in the valleys | `mod.skies:false` in the game home's `horizon-mods.txt` |
+| **Horizon Skies** | `skies/` | Regional weather: a physical sky, volumetric clouds, storms you can watch arrive from kilometres away, fronts, showers, valley fog, distance-aware thunder, mist and spray rainbows at waterfalls; clouds that suit the biomes under them, snow on the peaks and rain in the valleys | `mod.skies:false` in the game home's `horizon-mods.txt` |
 | **Horizon Ranges** | `ranges/` | Big terrain for new worlds: landforms 4x wider, long mountain ranges, summits around y 300, great rivers in deep valleys | `terrain=vanilla` in `settings.txt` (new worlds only) |
 | **Smooth far terrain** | `engine/` | The far view drawn as smooth, shaded slopes instead of block columns | `farTerrain:blocky` in the game home's `horizon-graphics.txt` |
 | **Aurora** | `aurora/` | Bloom, a gentle colour grade and edge smoothing, drawn over the Skies picture | `aurora=off` in `settings.txt` |

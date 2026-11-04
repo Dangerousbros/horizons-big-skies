@@ -26,6 +26,10 @@ storm seen building on the horizon in the morning arrives by evening, and a day 
   low rumble. Close in it is louder and sharper, and directly under the storm you get the crack. The sound arrives
   after the flash at the speed of sound.
 - **Morning valley fog.** On calm, damp mornings, fog pools in the valleys and lifts as the sun warms them.
+- **Mist at waterfalls.** Wherever water falls 10 blocks or more through open air into a pool at least 2 deep, spray
+  billows up off the pool and climbs the foot of the fall. With the sun behind you, a spray rainbow shows in it, at 42°
+  round the shadow of your head. Splashes, mist puffs and bubbles rise from the pool too. The mod finds the falls in the world's
+  own blocks, about 140 blocks round you, so vanilla's falls count, and so do falls you build or a generator makes.
 - **Clouds that suit the land.** The mod asks the world's generator for the biomes 50 km round (the engine's
   `world.read-climate`), and their temperature and rainfall decide what forms over them: jungles, swamps and the sea
   breed showers and thunderstorms, deserts and savannas keep high, fair skies, and cold country and the sea take grey
@@ -77,6 +81,7 @@ Run `build.py` inside the Visual Studio build environment so that cargo can link
 | `/skies dawn` | Jumps to just before a foggy dawn, to watch the fog lift. |
 | `/skies fog` | Makes the coming morning foggy. |
 | `/skies rainbow` | Shows a rainbow, if the sun is out and low behind you. |
+| `/skies falls` | Lists the waterfalls the mod has found near you. |
 | `/skies bolt [m]` | Strikes lightning where you look (default 2,000 m), with its thunder. |
 | `/skies sync on\|off` | Sets whether vanilla rain follows the sky overhead (default on). |
 | `/skies quality low\|medium\|high` | Sets the number of cloud steps (default medium). |

@@ -1,6 +1,7 @@
 // Horizon Skies: the weather over the world and Horizon's distant terrain, drawn at the real world's scale (a block
 // is a metre): a physically based sky, volumetric clouds from fair-weather cumulus to ten-kilometre thunderstorms,
-// distant rain shafts, cloud shadows, rainbows, lightning, valley fog, the sun, the moon and the stars.
+// distant rain shafts, cloud shadows, rainbows, lightning, valley fog, the sun, the moon and the stars, and the mist
+// and spray rainbows of waterfalls.
 //
 // mod_data, from the mod (src/sim.rs):
 //   a grid of 128 x 128 cells, 512 m each, centred on the player, three words a cell: [cloud cover, high cloud cover,
@@ -8,7 +9,9 @@
 //   .. 1 stratus), high cloud height / 16 km, humidity] as bytes;
 //   then sixteen floats: the sky past the grid's edge (cover, base, top, layered, rain, high cover, high cloud height,
 //   humidity) and the tallest cloud top in the grid;
-//   then a 32^3 cloud-noise volume that repeats in every direction (Perlin-Worley, and Worley at three frequencies).
+//   then a 32^3 cloud-noise volume that repeats in every direction (Perlin-Worley, and Worley at three frequencies);
+//   then the waterfalls round the player (src/falls.rs): a count, three spare words, and for each of up to eight, eight
+//   floats: the plunge point x, the pool's surface y, z; the drop; the width in columns; the mist's strength; a seed.
 // mod_params:
 //   [0] grid corner x, z; how far the wind has carried the air since the grid was drawn, x, z
 //   [1] the wind's total drift x, z (for the clouds' noise); weather seconds (repeating every 20000); the moon's phase
@@ -36,6 +39,8 @@ const CELL: f32 = 512.0;
 // (four words a cell)
 const TAIL_AT: u32 = 65536u;
 const NOISE_AT: u32 = 65552u;
+const FALLS_AT: u32 = 98320u;
+const MAX_FALLS: u32 = 8u;
 const VOL: i32 = 32;
 const SKY_LD: f32 = 1.0e7;
 
@@ -767,13 +772,8 @@ fn bow_colour(x: f32) -> vec3<f32> {
     let b = max(1.0 - pow((x - 0.18) / 0.3, 2.0), 0.0);
     return vec3<f32>(r + 0.35 * b * smoothstep(0.2, 0.0, x), g, b);
 }
-fn rainbow(rd: vec3<f32>, lt: Lights, rain: f32, sun_t: f32, ts: f32) -> vec3<f32> {
-    let amt = rainbow_amount();
-    let up = smoothstep(0.0, 0.06, lt.sun.y) * (1.0 - smoothstep(0.6, 0.75, lt.sun.y));
-    if (amt < 0.01 || up <= 0.0) {
-        return vec3<f32>(0.0);
-    }
-    let ang = degrees(acos(clamp(dot(rd, -lt.sun), -1.0, 1.0)));
+// The bows at `ang` degrees from the point opposite the light.
+fn bows(ang: f32) -> vec3<f32> {
     let p1 = (ang - 40.6) / 1.8;
     let p2 = (53.4 - ang) / 3.0;
     var c = vec3<f32>(0.0);
@@ -784,6 +784,15 @@ fn rainbow(rd: vec3<f32>, lt: Lights, rain: f32, sun_t: f32, ts: f32) -> vec3<f3
         c += bow_colour(p2) * 0.2 * smoothstep(-0.1, 0.1, p2) * (1.0 - smoothstep(0.9, 1.1, p2));
     }
     c += vec3<f32>(0.08) * smoothstep(30.0, 40.0, ang) * (1.0 - smoothstep(40.0, 41.0, ang));
+    return c;
+}
+fn rainbow(rd: vec3<f32>, lt: Lights, rain: f32, sun_t: f32, ts: f32) -> vec3<f32> {
+    let amt = rainbow_amount();
+    let up = smoothstep(0.0, 0.06, lt.sun.y) * (1.0 - smoothstep(0.6, 0.75, lt.sun.y));
+    if (amt < 0.01 || up <= 0.0) {
+        return vec3<f32>(0.0);
+    }
+    let c = bows(degrees(acos(clamp(dot(rd, -lt.sun), -1.0, 1.0))));
     // the drops between the eye and the ground in front: few, against nearby land
     let drops = max(1.0 - exp(-rain * 2.0), 0.45) * (1.0 - exp(-min(ts, 1.0e5) / 2500.0));
     return c * lt.gnd_light * amt * up * sun_t * drops * 0.14;
@@ -796,6 +805,121 @@ fn far_ground(alt: f32, rd: vec3<f32>, tg: f32, lt: Lights) -> vec3<f32> {
     let sun = lt.sun;
     let lit = light_trans(p, sun, lt.haze) * max(dot(n, sun), 0.0) + light_trans(p, -sun, lt.haze) * max(dot(n, -sun), 0.0) * moon_e();
     return vec3<f32>(0.09, 0.1, 0.07) / PI * lit + lt.amb * 0.03;
+}
+
+// ---- waterfalls ----
+
+struct Fall {
+    // the plunge point, on the pool's surface
+    p: vec3<f32>,
+    drop: f32,
+    width: f32,
+    power: f32,
+    seed: f32,
+}
+fn fall_count() -> u32 {
+    if (FALLS_AT + 4u + MAX_FALLS * 8u > arrayLength(&mod_data)) {
+        return 0u;
+    }
+    return min(mod_data[FALLS_AT], MAX_FALLS);
+}
+fn fall_at(i: u32) -> Fall {
+    let k = FALLS_AT + 4u + i * 8u;
+    var f: Fall;
+    f.p = vec3<f32>(bitcast<f32>(mod_data[k]), bitcast<f32>(mod_data[k + 1u]), bitcast<f32>(mod_data[k + 2u]));
+    f.drop = bitcast<f32>(mod_data[k + 3u]);
+    f.width = bitcast<f32>(mod_data[k + 4u]);
+    f.power = bitcast<f32>(mod_data[k + 5u]);
+    f.seed = bitcast<f32>(mod_data[k + 6u]);
+    return f;
+}
+// The spray of one fall at `q` (from its plunge point), `r` across: a cloud of fine drops boiling up off the pool where
+// the water strikes it, rolling outwards and upwards and climbing the fall's foot. As the clouds are drawn: billows a
+// few blocks across, the more of them the nearer the foot, their edges eaten into wisps.
+fn spray(f: Fall, q: vec3<f32>, r: f32, tm: f32) -> f32 {
+    let h = q.y / r;
+    if (h < -0.05 || h > 1.5) {
+        return 0.0;
+    }
+    let rh = length(q.xz) / r;
+    // where the spray reaches: a cloud over the pool, thinning upwards, and a sheath round the foot of the fall
+    let k = length(q.xz) / (1.2 + 0.5 * f.width);
+    let reach = exp(-rh * rh * 2.0) * exp(-max(h, 0.0) * 2.0) + 0.8 * exp(-k * k) * exp(-max(q.y, 0.0) / (1.5 + 0.3 * f.drop));
+    if (reach < 0.02) {
+        return 0.0;
+    }
+    // boiling up and out from the foot
+    let rise = tm * (0.7 + 0.03 * f.drop);
+    let spread = 1.0 / (1.0 + 0.3 * max(h, 0.0));
+    let p = vec3<f32>(q.x * spread, q.y - rise, q.z * spread) + vec3<f32>(f.seed * 2.9, 0.0, f.seed * 1.7);
+    let sh = vol(p / 0.8);
+    let base = clamp(remap(sh.x, sh.y - 1.0, 1.0, 0.0, 1.0), 0.0, 1.0);
+    // (no stray puffs far out: the cloud holds together round the foot)
+    let thr = 1.0 - 1.05 * sqrt(min(reach, 1.0));
+    var d = clamp(remap(base, thr, 1.0, 0.0, 1.0), 0.0, 1.0) * smoothstep(0.03, 0.15, reach);
+    if (d > 0.0) {
+        let dn = vol(p / 0.3 + vec3<f32>(0.0, tm * 0.6, 0.0));
+        let fbm = dn.y * 0.625 + dn.z * 0.25 + dn.w * 0.125;
+        d = clamp(remap(d, fbm * 0.45, 1.0, 0.0, 1.0), 0.0, 1.0);
+    }
+    return (d + 0.15 * reach) * smoothstep(-0.05, 0.1, h) * f.power;
+}
+// The mist of the falls near enough to see: light laid over the world (rgb) and what shows through (a). In sunlight
+// from behind you, a bow in the spray at 42 degrees round your shadow's head.
+fn falls_mist(ro: vec3<f32>, rd: vec3<f32>, tscene: f32, jit: f32, lt: Lights) -> vec4<f32> {
+    let nf = fall_count();
+    if (nf == 0u) {
+        return vec4<f32>(0.0, 0.0, 0.0, 1.0);
+    }
+    let tm = frame.time.x;
+    let mu = dot(rd, lt.dir);
+    // drops scatter forward strongly; many scatterings flatten that
+    let lit = lt.gnd_light * lt.sun_cam;
+    let light = lt.amb * 1.1 + lt.bounce + lit * (hg(mu, 0.72) * 0.45 + hg(mu, -0.15) * 0.35 + 0.05);
+    // (by sunlight only: a moonbow is too faint to show its colours)
+    let bow = bows(degrees(acos(clamp(-mu, -1.0, 1.0)))) * lit * smoothstep(-0.02, 0.08, lt.sun.y) * 0.65;
+    let q = quality();
+    let steps = select(select(24, 32, q == 2u), 14, q == 0u);
+    var col = vec3<f32>(0.0);
+    var tr = 1.0;
+    for (var i = 0u; i < nf; i += 1u) {
+        let f = fall_at(i);
+        let r = clamp(3.5 + 0.35 * f.drop + 0.6 * f.width, 5.0, 24.0);
+        // a sphere round the cloud
+        let c = f.p + vec3<f32>(0.0, r * 0.5, 0.0);
+        let rad = r * 1.6;
+        let oc = ro - c;
+        if (dot(oc, oc) > 400.0 * 400.0) {
+            continue;
+        }
+        let b = dot(oc, rd);
+        let disc = b * b - (dot(oc, oc) - rad * rad);
+        if (disc <= 0.0) {
+            continue;
+        }
+        let sq = sqrt(disc);
+        let t0 = max(-b - sq, 0.0);
+        let t1 = min(-b + sq, tscene);
+        if (t1 <= t0) {
+            continue;
+        }
+        let dt = (t1 - t0) / f32(steps);
+        for (var s = 0; s < steps; s += 1) {
+            let t = t0 + (f32(s) + jit) * dt;
+            let d = spray(f, ro + rd * t - f.p, r, tm);
+            if (d < 1.0e-3) {
+                continue;
+            }
+            let a = 1.0 - exp(-d * 0.42 * dt);
+            // (the bow shows in the billows, not in the thin haze round them)
+            col += tr * a * (light + bow * smoothstep(0.08, 0.45, d / max(f.power, 0.1)));
+            tr *= 1.0 - a;
+        }
+        if (tr < 0.02) {
+            break;
+        }
+    }
+    return vec4<f32>(col, tr);
 }
 
 fn ray_dir(uv: vec2<f32>) -> vec3<f32> {
@@ -847,11 +971,15 @@ fn shade(uv: vec2<f32>, depth: f32, jit: f32) -> Half {
     add = fg.rgb + fg.a * add;
     through *= fg.a;
     add += rainbow(rd, lt, cl.rain, lt.sun_cam, ts) * fg.a;
+    // the mist of waterfalls, close by and so in front of the rest
+    let ms = falls_mist(ro, rd, ts, jit, lt);
+    add = ms.rgb + ms.a * add;
+    through *= ms.a;
     let exposure = EXPOSURE * lt.adapt;
     let col = aces(add * exposure);
     var shows = 0.0;
     if (sky && air.ground < 0.0) {
-        shows = cl.tr * fg.a * luminance(air.t);
+        shows = cl.tr * fg.a * ms.a * luminance(air.t);
     }
     if (sky) {
         through = vec3<f32>(0.0);
