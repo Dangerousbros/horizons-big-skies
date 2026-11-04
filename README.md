@@ -6,8 +6,8 @@ started together from one launcher:
 
 | Piece | Folder | What it does | Turn it off |
 |---|---|---|---|
-| **Horizon Skies** | `skies/` | Regional weather: a physical sky, volumetric clouds, storms you can watch arrive from kilometres away, fronts, showers, valley fog, distance-aware thunder | `mod.skies:false` in the game home's `horizon-mods.txt` |
-| **Horizon Ranges** | `ranges/` | Big terrain for new worlds: landforms 4x wider, long mountain ranges, summits around y 300 | `terrain=vanilla` in `settings.txt` (new worlds only) |
+| **Horizon Skies** | `skies/` | Regional weather: a physical sky, volumetric clouds, storms you can watch arrive from kilometres away, fronts, showers, valley fog, distance-aware thunder; clouds that suit the biomes under them, snow on the peaks and rain in the valleys | `mod.skies:false` in the game home's `horizon-mods.txt` |
+| **Horizon Ranges** | `ranges/` | Big terrain for new worlds: landforms 4x wider, long mountain ranges, summits around y 300, great rivers in deep valleys | `terrain=vanilla` in `settings.txt` (new worlds only) |
 | **Smooth far terrain** | `engine/` | The far view drawn as smooth, shaded slopes instead of block columns | `farTerrain:blocky` in the game home's `horizon-graphics.txt` |
 | **Aurora** | `aurora/` | Bloom, a gentle colour grade and edge smoothing, drawn over the Skies picture | `aurora=off` in `settings.txt` |
 
@@ -65,7 +65,10 @@ frame:  world + far terrain ──► Skies post pass (sky, clouds, fog, rain) �
   - a world's `horizon-worldgen` folder adding or replacing worldgen data, for chunks and far terrain alike. Ranges
     depends on this (0002, with fixes in 0007, and the `height_map` tuning tool, fixed in 0008);
   - a world folder's own saved seed beating `--seed`'s default of 0 (0003);
-  - a shader pack reading the picture a mod's post pass drew. Without this, Aurora would hide the Skies sky (0004).
+  - a shader pack reading the picture a mod's post pass drew. Without this, Aurora would hide the Skies sky (0004);
+  - `world.read-climate` for mods: the world generator's biome, temperature and rainfall for any columns, which Skies'
+    clouds and snow line follow (0009);
+  - a mod pass's `frame.time.x` running in real time, as documented; it was always 0, freezing Skies' near rain (0010).
 - **Skies** draws in a mod post pass and owns the weather. Aurora only reads the finished colour picture: it never
   reads or writes Skies' weather, and uses no depth, so it works the same over smooth or blocky far terrain.
 - **Ranges** is data, not code: the vanilla worldgen, rescaled, written into each new world. Nothing of Mojang's is
@@ -125,6 +128,8 @@ frame:  world + far terrain ──► Skies post pass (sky, clouds, fog, rain) �
   `tools\build.cmd` writes `skies/mod/.cargo/config.toml` so the mod builds against the local engine checkout.
 - **Ranges tuning:** see `ranges/README.md` (relief maps without starting the game).
 - **Aurora:** changes belong in its own project first; copy its Skies edition into `aurora/` after.
+- **Skies on upstream Horizon:** `python skies\tools\build_native.py` makes `skies\dist\skies.hnmod`, a native mod
+  for the official launcher (weather only; see `skies/README.md`, "On native Horizon").
 - `git status` here shows source changes only: `bin/`, `skies/dist/` and the generated cargo config are ignored.
 
 ## Credits

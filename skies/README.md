@@ -9,6 +9,9 @@ Everything is at real scale, one block to one metre: fair-weather cumulus a few 
 1 to 1.5 km, showers towering to 4 to 5 km, thunderstorms reaching 12 km with an anvil spread downwind, and fronts and
 decks as broad layers. Cloud heights follow the weather (dry, clear days lift the bases; damp, rainy days lower them).
 
+The weather moves at about three times the game clock's own pace (a Minecraft day is only twenty minutes), so a
+storm seen building on the horizon in the morning arrives by evening, and a day sees the changes a real one would.
+
 ## What you get
 
 - **A physical sky.** Rayleigh, Mie and ozone scattering over a curved planet, so blue noon, golden sunsets and violet
@@ -23,7 +26,17 @@ decks as broad layers. Cloud heights follow the weather (dry, clear days lift th
   low rumble. Close in it is louder and sharper, and directly under the storm you get the crack. The sound arrives
   after the flash at the speed of sound.
 - **Morning valley fog.** On calm, damp mornings, fog pools in the valleys and lifts as the sun warms them.
-- **Rain and snow** near you. Snow falls where the ground is snowy.
+- **Clouds that suit the land.** The mod asks the world's generator for the biomes 50 km round (the engine's
+  `world.read-climate`), and their temperature and rainfall decide what forms over them: jungles, swamps and the sea
+  breed showers and thunderstorms, deserts and savannas keep high, fair skies, and cold country and the sea take grey
+  decks. Thunderstorms need warm air.
+- **Snow on the peaks, rain in the valleys.** The freezing level follows the air under it (low over cold land, high
+  over warm, higher on a sultry day and lower behind a front, lower at night). Above it a shower's shaft is snow,
+  whiter, softer and slower, leaning further in the wind, melting into rain through the 150 m below, so one storm
+  snows on the summits and rains in the valleys. Near you, it snows above the freezing level and where snow lies;
+  where vanilla would rain instead, the mod keeps vanilla's weather clear and draws the snow itself.
+  `/skies` says where the snow line is.
+- **Rain and snow** near you, falling in real time however fast the weather runs.
 
 ## Install
 
@@ -60,7 +73,7 @@ Run `build.py` inside the Visual Studio build environment so that cargo can link
 | `/skies clear` | Clears the sky and holds it clear. |
 | `/skies weather auto\|clear\|fair\|showery\|thundery\|overcast\|rainy` | Holds a kind of day, or `auto` lets the days run on. |
 | `/skies wind auto\|<from> [m/s]` | Holds the wind, e.g. `/skies wind w 10`. `<from>` is n, e, s, w or degrees. |
-| `/skies speed <x>` | Runs the weather faster (up to 60×), as a timelapse. |
+| `/skies speed <x>` | Runs the weather faster (up to 60×) or slower, as a timelapse; 1 is the usual pace (about three times the clock's). |
 | `/skies dawn` | Jumps to just before a foggy dawn, to watch the fog lift. |
 | `/skies fog` | Makes the coming morning foggy. |
 | `/skies rainbow` | Shows a rainbow, if the sun is out and low behind you. |
@@ -80,9 +93,29 @@ The project has three parts:
 
 - `mod/src`: the weather simulation (Rust, built to WebAssembly);
 - `mod/shaders/skies.wgsl`: the sky;
-- `tools/build.py`: packages `dist/skies` and installs it.
+- `tools/build.py`: packages `dist/skies` and installs it;
+- `native/` and `tools/build_native.py`: the native build (below).
+
+## On native Horizon
+
+Upstream Horizon (horizon-rust/horizon) has no WebAssembly mods; its mods are native, compiled into the game by its
+launcher. `python skies\tools\build_native.py` packages Skies as one, `dist\skies.hnmod`, the way Orbital Laser
+does: the mod's code unchanged on a native build of the mod SDK (`native/engine/horizon_sdk.rs`), driven by glue
+(`native/glue.rs`) through Horizon's native hooks, with the fork's post pass rebuilt on Horizon's render hooks
+(`native/post.rs`). The glue's server half keeps vanilla's weather in step (the world's host only), reads the snow
+round the player, and answers the climate from the world's generator.
+
+The bundle is pinned to one upstream commit (`HORIZON` in `build_native.py`, a Nightly's), since it reads the
+game's own internals for the climate. Install it from the launcher's Mods page (Open folder, then drop the file in
+`horizon-native-mods/`) and build: native mods are not sandboxed, so trusting and building one is your decision.
+It brings the weather only: Ranges terrain, smooth far terrain and the Aurora pack still need this package's game.
+
+Turn vanilla's clouds, fog and weather off in the game's options, as with `--install` above.
 
 ## Credits
 
 See [NOTICE](NOTICE). The techniques come from published work by Sébastien Hillaire, Christian Schüler, Andrew
 Schneider and Nathan Vos, and Magnus Wrenninge, among others. The code is written afresh.
+
+The native build's method, and the glue, native SDK and post pass it starts from, are from Orbital Laser
+(github.com/Stink-O/orbital-laser, MIT License, Copyright (c) 2026 Stink-O).
