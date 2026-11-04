@@ -498,5 +498,10 @@ rr = np.clip(rain / rain[land].max(), 0, 1)
 save("rain.png", np.where(land[..., None], np.stack([255 * (1 - rr), 200 * (1 - rr) + 55, 255 * rr], -1), ocean_rgb * 0.5))
 np.savez_compressed(out / "world.npz", height=h_final.astype(np.float32), warmth=warm.astype(np.float32),
                     rain=rain.astype(np.float32), flow=Q.astype(np.float32), lake=lake, owner=owner.astype(np.int8),
-                    land=land)
+                    land=land,
+                    # the drainage: each cell's downhill neighbour (its index; itself at sea), the surface water
+                    # fills hollows to (a lake's level), and the area it drains, km2
+                    receiver=rec.astype(np.int32), filled=filled.reshape(N, N).astype(np.float32),
+                    area=q_area.reshape(N, N).astype(np.float32), cell=np.float32(CELL),
+                    spawn=np.array([sz, sx], np.int32))
 log("wrote", out)

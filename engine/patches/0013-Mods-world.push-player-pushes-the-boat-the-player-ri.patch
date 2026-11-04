@@ -1,0 +1,49 @@
+From f89492da6376bf99ddfe12fa9dca5914e6596ecd Mon Sep 17 00:00:00 2001
+From: Dangerousbros <73591784+Dangerousbros@users.noreply.github.com>
+Date: Wed, 4 Nov 2026 14:28:43 +0000
+Subject: [PATCH] Mods: world.push-player pushes the boat the player rides, so
+ a mod can make a current
+
+The rider is set in the seat each tick, so a push given to them was lost. Tested: a push of 0.02 a tick carries a boat at 3.6 blocks a second.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/horizon-client/src/game/mods.rs | 10 +++++++++-
+ crates/horizon-mod-sdk/wit/horizon.wit |  3 ++-
+ 2 files changed, 11 insertions(+), 2 deletions(-)
+
+diff --git a/crates/horizon-client/src/game/mods.rs b/crates/horizon-client/src/game/mods.rs
+index f3bf6f4..cd6b34a 100644
+--- a/crates/horizon-client/src/game/mods.rs
++++ b/crates/horizon-client/src/game/mods.rs
+@@ -608,7 +608,15 @@ impl Game<'_> {
+                 // (the window's player moves itself, as vanilla's client does: an explosion's knockback is added
+                 // to its motion here too)
+                 Output::Push { velocity: [x, y, z] } => {
+-                    if let Some(p) = self.player.as_mut()
++                    // In a boat the rider only sits (tick_riding sets them in the seat each tick), so the boat
++                    // is pushed: a river's current carries the boat and its rider.
++                    let spectator = self.player.as_ref().is_none_or(|p| p.spectator);
++                    let boat = self.riding.and_then(|id| self.boats.iter_mut().find(|b| b.id == id));
++                    if let Some(b) = boat
++                        && !spectator
++                    {
++                        b.velocity = horizon_core::geometry::Vec3::new(b.velocity.x + f64::from(x), b.velocity.y + f64::from(y), b.velocity.z + f64::from(z));
++                    } else if let Some(p) = self.player.as_mut()
+                         && !p.spectator
+                     {
+                         p.velocity = horizon_core::geometry::Vec3::new(p.velocity.x + f64::from(x), p.velocity.y + f64::from(y), p.velocity.z + f64::from(z));
+diff --git a/crates/horizon-mod-sdk/wit/horizon.wit b/crates/horizon-mod-sdk/wit/horizon.wit
+index f2b0709..bf244bd 100644
+--- a/crates/horizon-mod-sdk/wit/horizon.wit
++++ b/crates/horizon-mod-sdk/wit/horizon.wit
+@@ -261,7 +261,8 @@ interface %world {
+     /// `z`), as an explosion's knockback does: the player is thrown and
+     /// falls back under gravity, flying or not, colliding as they move.
+     /// Each component is clamped to -4..4 a call; a spectator, or a value
+-    /// that is not a number, is left alone.
++    /// that is not a number, is left alone. A player in a boat sits in it,
++    /// so the boat is pushed instead (and carries them): a current.
+     push-player: func(x: f32, y: f32, z: f32);
+     /// Which of a column's heights a run's `y` counts from (vanilla's
+     /// heightmaps): one above the highest block that is not air, that blocks

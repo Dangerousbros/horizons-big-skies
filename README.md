@@ -70,6 +70,7 @@ frame:  world + far terrain ──► Skies post pass (sky, clouds, fog, rain) �
   - `world.read-climate` for mods: the world generator's biome, temperature and rainfall for any columns, which Skies'
     clouds and snow line follow (0009);
   - a mod pass's `frame.time.x` running in real time, as documented; it was always 0, freezing Skies' near rain (0010).
+  - `world.push-player` pushing the boat a player rides, so a mod can make a river's current (0013).
 - **Skies** draws in a mod post pass and owns the weather. Aurora only reads the finished colour picture: it never
   reads or writes Skies' weather, and uses no depth, so it works the same over smooth or blocky far terrain.
 - **Ranges** is data, not code: the vanilla worldgen, rescaled, written into each new world. Nothing of Mojang's is

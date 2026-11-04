@@ -87,6 +87,39 @@ So there are two guarantees:
 The second makes the spawn pleasant. The first is the safety net, in case a generator can't move the
 origin.
 
+## Rivers you can float down
+
+Minecraft water is level. A pool of source blocks is still, and water flows only for a few blocks over an edge.
+So `rivers.py` designs each river as a chain of level pools, each a whole block or more below the one upstream:
+
+```
+python ranges/continents/rivers.py OUT_DIR
+```
+
+- **The drops gather into knickpoints, as at a band of hard rock.** A pool keeps its level upstream, cutting
+  down into the rising land, until the land stands a step above it. Then the river falls the whole step at
+  once, leaving a gorge below the fall, as at Niagara. The step size depends on the slope and the rock:
+  - steeper than 1 in 50: a waterfall of 10 to 35 blocks;
+  - a moderate slope: a cascade of 3 to 8;
+  - a gentle one: 1-block rapids.
+- **Mountain brooks** from 1 km² of rain count as rivers where the land is steep, and run on to their river.
+  Most of the waterfalls are where they leave the high country: hanging valleys.
+- **Every river** reaches the sea or a lake and never rises on the way (the script checks this).
+- **The current** is the Rivers mod's, because pool water is still. The mod pushes boats downstream at a speed
+  set by the river's size and slope: about 2 blocks a second on the big lowland rivers, up to 4 in the
+  mountains. This already works in Horizon. Engine patch 0013 makes `world.push-player` push the boat a
+  player rides. In a test, a test mod's push of 0.02 a tick carried a boat 38 blocks in 10 seconds. With
+  the push off, the boat drifted 2 blocks and stopped. You float down; you can't float up a fall.
+
+On seed 1 there are about 2,000 km of river, with 348 waterfalls (83 of 30 blocks or more, the tallest
+49), 673 cascades and 862 rapids. Every continent has waterfalls. The flattest has 6, the most mountainous
+about 100. Each waterfall is listed in `rivers.json` with its place, height, lip height and flow, for the
+generator and for Skies.
+
+![Rivers by their current (deep blue slow, pale fast), waterfalls white, cascades orange](falls.png)
+
+![Two long profiles: the land along each river and the water's stair](profile.png)
+
 Not done yet: putting it in the game. Minecraft worlds go on forever, so the continents must be laid
 out tile by tile, each tile the same wherever generation starts. The generator has to read the map: the
 height, and the climate for vanilla's biome choice. A data pack can't do that, so it would be a native
