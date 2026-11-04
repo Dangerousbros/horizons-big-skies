@@ -5,6 +5,10 @@
 //! grid to a post pass (shaders/skies.wgsl) that draws a physically based sky, volumetric clouds, distant rain shafts,
 //! rainbows, cloud shadows, lightning and valley fog over the world and Horizon's distant terrain. Vanilla's own
 //! weather follows whatever is overhead, so the rain you stand in, its sound and snow in the cold are vanilla's.
+//!
+//! The world's biomes, asked of its generator for 50 kilometres round (`world.read-climate`), shape the weather: how
+//! wet and warm the air is over them, and so what clouds form, and the freezing level, above which what falls is
+//! snow.
 
 mod noise;
 mod sim;
@@ -57,8 +61,12 @@ struct Skies {
     quality: u32,
     /// Seconds of rainbow left after rain stopped here.
     rainbow: f32,
-    /// Whether the ground round the player is snowy (so what falls is snow), 0..1.
+    /// Whether the ground round the player is snowy (so vanilla snows here), 0..1.
     snowy: f32,
+    /// A climate query on its way: the grid's corner, and the tick it was asked.
+    climate_asked: Option<(f64, f64, u64)>,
+    /// The tick the climate was last asked for.
+    climate_at: u64,
 }
 
 fn say(text: &str) {
@@ -209,7 +217,7 @@ impl Skies {
     }
 
     fn push_params(&mut self) {
-        let dt = (self.since_tick.min(0.1) * self.sim.speed) as f64;
+        let dt = (self.since_tick.min(0.1) * self.sim.rate()) as f64;
         let now = self.sim.time + dt;
         let (wa, ws) = self.sim.wind();
         let s = &self.sim;
@@ -259,12 +267,22 @@ impl Skies {
         self.origin = r.origin;
         self.raster_at = at;
         // for the shader's own rain close by: snow or rain, and how fast the weather runs (it falls in real time)
-        self.words[WORDS + 9] = self.snowy.to_bits();
-        self.words[WORDS + 10] = self.sim.speed.to_bits();
+        self.words[WORDS + 9] = self.snow_here().to_bits();
+        self.words[WORDS + 10] = self.sim.rate().to_bits();
         render::set_data(&self.words);
         if !self.pass_live {
             self.start_pass();
         }
+    }
+
+    /// How much what falls here is snow, 0..1: above the freezing level, or where snow lies on the ground.
+    fn snow_here(&mut self) -> f32 {
+        let Some((px, py, pz)) = self.player else { return self.snowy };
+        if self.sim.climate.cells.is_empty() {
+            return self.snowy;
+        }
+        let level = self.sim.freezing_level(px, pz) as f64;
+        self.snowy.max(smooth(-20.0, 20.0, (py - level) as f32))
     }
 
     /// Vanilla weather follows the sky overhead (with some give, so the edge of a shower does not flicker).
@@ -275,7 +293,11 @@ impl Skies {
         let raining = matches!(was, Vanilla::Rain | Vanilla::Thunder);
         let rain = if raining { here.precip > 0.14 } else { here.precip > 0.26 };
         let thunder = rain && if was == Vanilla::Thunder { here.storm > 0.3 } else { here.storm > 0.5 };
-        let want = if thunder {
+        // snow above the freezing level where vanilla's biome would rain: the shader's snow, and vanilla quiet
+        let silent = rain && self.snowy < 0.3 && self.snow_here() > 0.5;
+        let want = if silent {
+            Vanilla::Clear
+        } else if thunder {
             Vanilla::Thunder
         } else if rain {
             Vanilla::Rain
@@ -283,7 +305,7 @@ impl Skies {
             Vanilla::Clear
         };
         if self.vanilla != Some(want) {
-            if raining && want == Vanilla::Clear {
+            if raining && want == Vanilla::Clear && !silent {
                 // the shower has passed: a rainbow, if the sun is out behind you
                 self.rainbow = RAINBOW_FOR;
             }
@@ -348,12 +370,48 @@ impl Skies {
         }
     }
 
+    /// Asks the world for the climate round the player: when there is none, the player has gone far from where it was
+    /// asked, or every few minutes (another world). Answered a tick or two later.
+    fn ask_climate(&mut self) {
+        const TAG: u32 = 0x5_C11A;
+        for ans in world::poll_climate() {
+            if ans.tag != TAG {
+                continue;
+            }
+            let Some((ox, oz, _)) = self.climate_asked.take() else { continue };
+            self.sim.climate = sim::Climate::from_answer((ox, oz), &ans.biomes, &ans.temperatures, &ans.downfalls, &ans.columns);
+            self.raster();
+        }
+        if let Some((_, _, at)) = self.climate_asked {
+            if self.ticks.saturating_sub(at) < 400 {
+                return;
+            }
+            // never answered
+            self.climate_asked = None;
+        }
+        let Some((px, _, pz)) = self.player else { return };
+        let since = self.ticks.saturating_sub(self.climate_at);
+        let far = self.sim.climate.centre().is_none_or(|(cx, cz)| (px - cx).abs().max((pz - cz).abs()) > 16_000.0);
+        if !(far && since > 100 || since > 3000) {
+            return;
+        }
+        let (n, c) = (sim::CLIMATE_N, sim::CLIMATE_CELL);
+        let ox = (px / c).round() * c - c * n as f64 / 2.0;
+        let oz = (pz / c).round() * c - c * n as f64 / 2.0;
+        let cols: Vec<(i32, i32)> = (0..n)
+            .flat_map(|j| (0..n).map(move |i| ((ox + (i as f64 + 0.5) * c) as i32, (oz + (j as f64 + 0.5) * c) as i32)))
+            .collect();
+        world::read_climate(TAG, &cols);
+        self.climate_asked = Some((ox, oz, self.ticks));
+        self.climate_at = self.ticks;
+    }
+
     /// A word in chat when a storm or front is on its way.
     fn tell(&mut self) {
         let Some((px, _, pz)) = self.player else { return };
         let (wa, ws) = self.sim.wind();
         let (wx, wz) = (wa.cos() * ws, wa.sin() * ws);
-        let speed = self.sim.speed.max(0.01) as f64;
+        let speed = self.sim.rate().max(0.01) as f64;
         for s in &mut self.sim.systems {
             if s.told || !matches!(s.kind, Kind::Storm | Kind::Front) || s.envelope() < 0.4 {
                 continue;
@@ -412,6 +470,21 @@ impl Skies {
             };
             lines.push(format!("{} ({stage}) {:.0} km {dir}", s.kind.name(), d / 1000.0));
         }
+        if !self.sim.climate.cells.is_empty() {
+            let (warmth, sea) = self.sim.air(px, pz);
+            let wet = self.sim.humidity(px, pz);
+            let air = match warmth {
+                t if t < 0.15 => "freezing",
+                t if t < 0.5 => "cold",
+                t if t < 0.95 => "mild",
+                t if t < 1.5 => "warm",
+                _ => "hot",
+            };
+            let damp = if wet > 0.62 { "humid" } else if wet < 0.38 { "dry" } else { "fair" };
+            let over = if sea > 0.5 { ", over the sea" } else { "" };
+            let level = self.sim.freezing_level(px, pz);
+            lines.push(format!("Air {air} and {damp}{over}; snow above about y {level:.0}"));
+        }
         let (fog, lift) = self.fog;
         if fog > 0.01 {
             lines.push(format!("Valley fog {:.0}%{}", fog * 100.0, if lift > 0.01 { ", lifting" } else { "" }));
@@ -443,7 +516,7 @@ impl Skies {
                 kind.name(),
                 dist / 1000.0,
                 compass(x - px, z - pz),
-                (dist / ws / self.sim.speed.max(0.01) as f64 / 60.0).max(0.1)
+                (dist / ws / self.sim.rate().max(0.01) as f64 / 60.0).max(0.1)
             )
         } else {
             format!("A {} right overhead", kind.name())
@@ -474,6 +547,8 @@ impl Mod for Skies {
             quality: 1,
             rainbow: 0.0,
             snowy: 0.0,
+            climate_asked: None,
+            climate_at: 0,
         };
         let vol = noise::volume(0x5C1E_5C1E);
         m.words[NOISE_AT..].copy_from_slice(&vol);
@@ -517,6 +592,8 @@ impl Mod for Skies {
             self.sim.populate(px, pz);
         } else if self.ticks % 100 == 0 && self.sim.empty_around(px, pz) {
             // another world (the state is kept per install), or far from where the sky was
+            self.sim.climate = sim::Climate::default();
+            self.climate_at = 0;
             self.sim.populate(px, pz);
             self.raster();
         }
@@ -529,6 +606,7 @@ impl Mod for Skies {
         self.raster_step();
         self.thunder();
         self.look_for_snow();
+        self.ask_climate();
         if self.sync && self.ticks % 20 == 5 {
             self.sync_vanilla();
         }
@@ -702,6 +780,7 @@ impl Mod for Skies {
 }
 
 #[allow(dead_code)]
-const _: () = assert!(G * G * 3 == WORDS && DATA <= 262_144);
+// (the shader's TAIL_AT and NOISE_AT are WORDS and NOISE_AT here)
+const _: () = assert!(G * G * 4 == WORDS && WORDS == 65_536 && NOISE_AT == 65_552 && DATA <= 262_144);
 
 horizon_mod_sdk::export_mod!(Skies);

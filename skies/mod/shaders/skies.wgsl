@@ -33,8 +33,9 @@
 const PI: f32 = 3.14159265;
 const G: i32 = 128;
 const CELL: f32 = 512.0;
-const TAIL_AT: u32 = 49152u;
-const NOISE_AT: u32 = 49168u;
+// (four words a cell)
+const TAIL_AT: u32 = 65536u;
+const NOISE_AT: u32 = 65552u;
 const VOL: i32 = 32;
 const SKY_LD: f32 = 1.0e7;
 
@@ -164,6 +165,8 @@ struct Cell {
     layered: f32,
     high_y: f32,
     hum: f32,
+    // the freezing level (y): above it what falls is snow
+    freeze: f32,
 }
 struct Raw {
     a: vec4<f32>,
@@ -179,20 +182,21 @@ fn tailf(k: u32) -> f32 {
 }
 // The sky past the grid's edge: how its outer ring was, on average.
 fn far_raw() -> Raw {
-    return Raw(vec4<f32>(tailf(0u), tailf(5u), tailf(4u), 0.0), vec4<f32>(tailf(1u), tailf(2u), 0.0, 0.0),
+    return Raw(vec4<f32>(tailf(0u), tailf(5u), tailf(4u), 0.0), vec4<f32>(tailf(1u), tailf(2u), tailf(12u), 0.0),
         vec4<f32>(0.0, tailf(3u), tailf(6u), tailf(7u)));
 }
 fn raw(i: i32, j: i32) -> Raw {
     if (i < 0 || j < 0 || i >= G || j >= G) {
         return far_raw();
     }
-    let k = u32(j * G + i) * 3u;
-    if (k + 2u >= arrayLength(&mod_data)) {
+    let k = u32(j * G + i) * 4u;
+    if (k + 3u >= arrayLength(&mod_data)) {
         return far_raw();
     }
     let w1 = mod_data[k + 1u];
     let c = unpack4(mod_data[k + 2u]) / 255.0;
-    return Raw(unpack4(mod_data[k]) / 255.0, vec4<f32>(f32(w1 & 0xffffu), f32(w1 >> 16u), 0.0, 0.0),
+    let freeze = f32(mod_data[k + 3u] & 0xffffu) - 64.0;
+    return Raw(unpack4(mod_data[k]) / 255.0, vec4<f32>(f32(w1 & 0xffffu), f32(w1 >> 16u), freeze, 0.0),
         vec4<f32>(c.x, c.y, c.z * 16000.0, c.w));
 }
 // The weather over a point of the world, now: the grid was drawn a moment ago, and the air has moved on since.
@@ -217,7 +221,7 @@ fn grid(xz: vec2<f32>) -> Cell {
         b = mix(b, r.b, fade);
         c = mix(c, r.c, fade);
     }
-    return Cell(a.x, a.y, a.z, a.w, b.x, b.y, c.x, c.y, c.z, c.w);
+    return Cell(a.x, a.y, a.z, a.w, b.x, b.y, c.x, c.y, c.z, c.w, b.z);
 }
 
 // ---- the atmosphere ----
@@ -600,18 +604,24 @@ fn clouds(ro: vec3<f32>, rd: vec3<f32>, tscene: f32, jit: f32, lt: Lights) -> Cl
                     lc = cloud_light(lt, mu, c, air, alt, h, lsteps, p);
                 }
             }
-            // rain shafts under the cloud base, leaning with the wind; near the eye vanilla's rain takes over
+            // rain shafts under the cloud base, leaning with the wind; near the eye vanilla's rain takes over. Above
+            // the freezing level it falls as snow: slower (so it leans further), softer, whiter, and thicker to see
+            // through; it melts to rain through the 150 m below.
             if (in_rain) {
-                let lean = wv * (c.base - alt) / 9.0;
+                let sn = smoothstep(c.freeze - 150.0, c.freeze, alt);
+                let lean = wv * (c.base - alt) / mix(9.0, 3.0, sn);
                 let ra = air.xz - lean;
-                let curtain = vol(vec3<f32>(ra.x / 128.0, tm * 0.0128, ra.y / 128.0)).x;
-                let shafts = smoothstep(0.35, 0.75, curtain * 0.7 + c.precip * 0.4);
-                let r = c.precip * shafts * 0.0009 * (1.0 + 2.0 * c.storm) * (1.0 - smoothstep(c.base - 200.0, c.base + 10.0, alt));
+                let scale = mix(128.0, 220.0, sn);
+                let curtain = vol(vec3<f32>(ra.x / scale, tm * 0.0128, ra.y / scale)).x;
+                let shafts = smoothstep(mix(0.35, 0.2, sn), 0.75, curtain * 0.7 + c.precip * 0.4);
+                let r = c.precip * shafts * 0.0009 * (1.0 + 2.0 * c.storm) * (1.0 - smoothstep(c.base - 200.0, c.base + 10.0, alt))
+                    * (1.0 + 1.5 * sn);
                 out.rain += r * step;
                 let rn = r * smoothstep(150.0, 600.0, t);
                 if (rn > 0.0) {
-                    let rcol = lt.amb * 0.9 * (1.0 - 0.6 * c.storm) + lt.gnd_light * hg(mu, 0.6) * 0.25 * (1.0 - c.cov)
-                        + vec3<f32>(0.75, 0.8, 1.0) * flash_at(p) * 0.3;
+                    let wet = lt.amb * 0.9 * (1.0 - 0.6 * c.storm) + lt.gnd_light * hg(mu, 0.6) * 0.25 * (1.0 - c.cov);
+                    let flake = lt.amb * 1.25 * (1.0 - 0.4 * c.storm) + lt.gnd_light * (hg(mu, 0.3) * 0.35 + 0.1) * (1.0 - 0.6 * c.cov);
+                    let rcol = mix(wet, flake, sn) + vec3<f32>(0.75, 0.8, 1.0) * flash_at(p) * 0.3;
                     lc = (lc * sig + rcol * rn) / (sig + rn);
                     sig += rn;
                 }

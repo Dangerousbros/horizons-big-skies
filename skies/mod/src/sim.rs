@@ -10,14 +10,18 @@
 //! Each in-game day has a character (clear, fair, showery, thundery, overcast or rainy) that follows from the day
 //! before, so a rainy day gives way to clearing showers, a run of fair days builds to thunder, and so on. The day's
 //! character sets which systems are born, the wind, and how high the clouds sit.
+//!
+//! The ground shapes the sky too: the world's biomes (their temperature and how wet they are) say how moist and warm
+//! the air is over them, so jungles and the sea breed showers and storms, deserts keep high, fair skies, cold country
+//! takes grey decks, and the freezing level (low over cold land, high over warm) decides where what falls is snow.
 
 use crate::noise::{Rng, hash, smooth, vnoise1, vnoise2};
 
 /// A grid cell's width in metres, and the grid's width in cells: 128 x 512 m, 65 km across.
 pub const CELL: f32 = 512.0;
 pub const G: usize = 128;
-/// Three words a cell.
-pub const WORDS: usize = G * G * 3;
+/// Four words a cell.
+pub const WORDS: usize = G * G * 4;
 /// After the grid: a summary of the sky beyond it (TAIL words), then the clouds' noise volume.
 pub const TAIL: usize = 16;
 pub const NOISE_AT: usize = WORDS + TAIL;
@@ -27,6 +31,23 @@ pub const DATA: usize = NOISE_AT + crate::noise::VOL * crate::noise::VOL * crate
 const KEEP: f64 = 50_000.0;
 const SPAWN_MIN: f64 = 9_000.0;
 const SPAWN_MAX: f64 = 34_000.0;
+/// Storms are born nearer than other systems, within sight: a tower building on the horizon in the morning comes over
+/// by evening.
+const STORM_SPAWN_MAX: f64 = 22_000.0;
+
+/// Weather seconds a game second at `/skies speed 1`. A Minecraft day is twenty minutes, so weather at the clock's
+/// own pace took days of them to change; three times as fast, a storm seen building in the morning arrives by evening
+/// and a day sees the changes of a real one. Lightning and thunder keep real time.
+pub const PACE: f32 = 3.0;
+
+/// The climate grid: cells this wide (metres), this many a side (98 km across, past where systems are kept).
+pub const CLIMATE_CELL: f64 = 2048.0;
+pub const CLIMATE_N: usize = 48;
+/// How fast the air cools with height, in vanilla's biome temperature a block: about a degree Celsius every 100
+/// blocks (the real world's is 0.65 a hundred metres, but the world's mountains are lower than the real world's).
+const LAPSE: f32 = 0.0043;
+/// Vanilla's temperature where rain turns to snow.
+const SNOW_TEMPERATURE: f32 = 0.15;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Kind {
@@ -135,11 +156,22 @@ impl Regime {
     fn wind(self) -> (f32, f32) {
         match self {
             Regime::Clear => (180.0, 4.0),
-            Regime::Fair => (190.0, 6.0),
-            Regime::Showery => (225.0, 10.0),
-            Regime::Thundery => (200.0, 7.0),
-            Regime::Overcast => (160.0, 6.0),
-            Regime::Rainy => (135.0, 13.0),
+            Regime::Fair => (190.0, 5.0),
+            Regime::Showery => (225.0, 8.0),
+            Regime::Thundery => (200.0, 6.0),
+            Regime::Overcast => (160.0, 5.0),
+            Regime::Rainy => (135.0, 10.0),
+        }
+    }
+    /// How the day's air mass moves the freezing level (blocks): warm and humid before thunder, cold behind fronts.
+    fn freeze_shift(self) -> f32 {
+        match self {
+            Regime::Clear => 0.0,
+            Regime::Fair => 10.0,
+            Regime::Showery => -25.0,
+            Regime::Thundery => 35.0,
+            Regime::Overcast => -10.0,
+            Regime::Rainy => -20.0,
         }
     }
     /// The chance of valley fog the next morning.
@@ -193,6 +225,99 @@ pub struct Sample {
     pub high_y: f32,
     /// 0 heaped cumulus .. 1 layered stratus.
     pub layered: f32,
+}
+
+/// The climate under the sky, from the world's biomes (`world.read-climate`): a grid of CLIMATE_N cells a side round
+/// `origin` (its north-west corner); empty until the world has answered.
+#[derive(Clone, Default)]
+pub struct Climate {
+    pub origin: (f64, f64),
+    /// Per cell: the air's temperature (vanilla's biome temperature, of the lowland round it), how wet the land is
+    /// (0..1), and how much of it is sea (0..1).
+    pub cells: Vec<[f32; 3]>,
+}
+
+/// Biomes that are cold for their height, not their air: peaks and high slopes. The air over them is the lowland's.
+fn alpine(name: &str) -> bool {
+    ["peaks", "slopes", "grove", "meadow", "windswept"].iter().any(|k| name.contains(k))
+}
+
+impl Climate {
+    /// The climate from the world's answer: `names`, `temperatures` and `downfalls` per biome met, and each column's
+    /// biome (cells in rows, north to south).
+    pub fn from_answer(origin: (f64, f64), names: &[String], temperatures: &[f32], downfalls: &[f32], columns: &[Option<u16>]) -> Climate {
+        let n = CLIMATE_N;
+        let mut known = 0;
+        // (temperature, or none for alpine land or the unknown; wetness; sea)
+        let raw: Vec<(Option<f32>, f32, f32)> = (0..n * n)
+            .map(|i| {
+                let Some(b) = columns.get(i).copied().flatten().map(usize::from) else {
+                    return (None, 0.5, 0.0);
+                };
+                known += 1;
+                let name = names.get(b).map_or("", |s| s.as_str());
+                let t = temperatures.get(b).copied().unwrap_or(0.7);
+                let sea = name.contains("ocean") as u8 as f32;
+                // the sea's own air is moist, whatever its biome's downfall
+                let wet = if sea > 0.0 { 0.75 } else { downfalls.get(b).copied().unwrap_or(0.5).clamp(0.0, 1.0) };
+                (if alpine(name) { None } else { Some(t.clamp(-1.0, 2.0)) }, wet, sea)
+            })
+            .collect();
+        if known == 0 {
+            return Climate::default();
+        }
+        // smoothed over the cells round each (about 10 km), the alpine ones taking the lowland's air
+        let mut cells = vec![[0.0; 3]; n * n];
+        for j in 0..n {
+            for i in 0..n {
+                let (mut ts, mut tw, mut ws, mut ss, mut w) = (0.0, 0.0, 0.0, 0.0, 0.0);
+                for dj in -2i32..=2 {
+                    for di in -2i32..=2 {
+                        let (a, b) = (i as i32 + di, j as i32 + dj);
+                        if a < 0 || b < 0 || a >= n as i32 || b >= n as i32 {
+                            continue;
+                        }
+                        let (t, wet, sea) = raw[b as usize * n + a as usize];
+                        let k = 1.0 / (1.0 + (di * di + dj * dj) as f32);
+                        if let Some(t) = t {
+                            ts += t * k;
+                            tw += k;
+                        }
+                        ws += wet * k;
+                        ss += sea * k;
+                        w += k;
+                    }
+                }
+                cells[j * n + i] = [if tw > 0.0 { ts / tw } else { 0.6 }, ws / w, ss / w];
+            }
+        }
+        Climate { origin, cells }
+    }
+
+    /// The climate at `x, z` (blended between cells), if the world has said.
+    pub fn at(&self, x: f64, z: f64) -> Option<[f32; 3]> {
+        if self.cells.is_empty() {
+            return None;
+        }
+        let n = CLIMATE_N as f64;
+        let gx = ((x - self.origin.0) / CLIMATE_CELL - 0.5).clamp(0.0, n - 1.001);
+        let gz = ((z - self.origin.1) / CLIMATE_CELL - 0.5).clamp(0.0, n - 1.001);
+        let (i, j) = (gx.floor() as usize, gz.floor() as usize);
+        let (fx, fz) = ((gx - i as f64) as f32, (gz - j as f64) as f32);
+        let c = |i: usize, j: usize| self.cells[j * CLIMATE_N + i];
+        let (a, b, c0, d) = (c(i, j), c(i + 1, j), c(i, j + 1), c(i + 1, j + 1));
+        Some(std::array::from_fn(|k| {
+            let top = a[k] + (b[k] - a[k]) * fx;
+            let bot = c0[k] + (d[k] - c0[k]) * fx;
+            top + (bot - top) * fz
+        }))
+    }
+
+    /// The middle of the grid: where it was asked for.
+    pub fn centre(&self) -> Option<(f64, f64)> {
+        let half = CLIMATE_CELL * CLIMATE_N as f64 / 2.0;
+        (!self.cells.is_empty()).then_some((self.origin.0 + half, self.origin.1 + half))
+    }
 }
 
 impl System {
@@ -321,6 +446,8 @@ pub struct Sim {
     pub day: f64,
     /// How much the hour stirs up cumulus, 0..1 (set by the caller from the time of day).
     pub convection: f32,
+    /// The climate under the sky (asked of the world by the caller; not saved).
+    pub climate: Climate,
     spawn_wait: [f32; 5],
     /// The regimes of the days so far, worked out once.
     chain: Vec<Regime>,
@@ -345,6 +472,7 @@ impl Sim {
             thunder: Vec::new(),
             day: 0.0,
             convection: 1.0,
+            climate: Climate::default(),
             spawn_wait: [0.0; 5],
             chain: vec![Regime::Fair],
         }
@@ -407,11 +535,47 @@ impl Sim {
         (a.cos(), a.sin())
     }
 
-    /// How wet the air is over `x, z`, 0..1: wet regions breed storms and fog, dry ones keep fair skies.
+    /// Weather seconds a game second: the pace times `/skies speed`.
+    pub fn rate(&self) -> f32 {
+        self.speed * PACE
+    }
+
+    /// How wet the air is over `x, z`, 0..1: wet regions breed storms and fog, dry ones keep fair skies. Over land the
+    /// world has described, half of it is the land's own (jungle and swamp wet, desert and savanna dry, the sea moist),
+    /// the rest the day's moist and dry tongues of air wandering over it.
     pub fn humidity(&self, x: f64, z: f64) -> f32 {
         let a = vnoise2(x / 40_000.0, z / 40_000.0, self.seed ^ 0xabc);
         let b = vnoise2(x / 12_000.0, z / 12_000.0, self.seed ^ 0xdef);
-        (a * 0.7 + b * 0.3).clamp(0.0, 1.0)
+        let air = (a * 0.7 + b * 0.3).clamp(0.0, 1.0);
+        match self.climate.at(x, z) {
+            Some([_, wet, _]) => (0.5 * wet + 0.5 * air).clamp(0.0, 1.0),
+            None => air,
+        }
+    }
+
+    /// The air's warmth over `x, z` in vanilla's biome temperature (snow below 0.15, plains 0.8, desert 2), and how
+    /// much of the ground is sea. Mild until the world has said.
+    pub fn air(&self, x: f64, z: f64) -> (f32, f32) {
+        match self.climate.at(x, z) {
+            Some([t, _, sea]) => (t, sea),
+            None => (0.7, 0.0),
+        }
+    }
+
+    /// The height (y) of the freezing level over `x, z`: above it what falls is snow, below it rain. Low over cold
+    /// land, high over warm; the day's air mass moves it, and it sinks a little at night.
+    pub fn freezing_level(&mut self, x: f64, z: f64) -> f32 {
+        let shift = self.freeze_shift();
+        freeze_at(self.air(x, z).0, shift)
+    }
+
+    /// What the day's air mass and the hour do to the freezing level, in blocks.
+    fn freeze_shift(&mut self) -> f32 {
+        let (a, b, f) = self.regimes();
+        let shift = a.freeze_shift() + (b.freeze_shift() - a.freeze_shift()) * f;
+        let hour = self.day.rem_euclid(1.0) as f32;
+        // coldest before dawn, warmest in the afternoon
+        shift - 20.0 * (1.0 - smooth(0.0, 0.25, hour) * (1.0 - smooth(0.55, 0.95, hour)))
     }
 
     /// Everything above `x, z`, combined.
@@ -432,19 +596,22 @@ impl Sim {
     pub fn add(&mut self, kind: Kind, x: f64, z: f64, phase: f32) {
         let wa = self.wind().0;
         let h = self.humidity(x, z);
+        let (warmth, _) = self.air(x, z);
         let (_, base_bg) = self.background();
         let r = &mut self.rng;
         // (radius m, stretch, life s, angle)
         let (radius, stretch, life, angle) = match kind {
             Kind::Fair => (r.range(3000.0, 7000.0), r.range(1.0, 1.8), r.range(1500.0, 3000.0), r.range(0.0, 6.283)),
             Kind::Shower => (r.range(1500.0, 3000.0), r.range(1.0, 1.4), r.range(700.0, 1300.0), r.range(0.0, 6.283)),
-            Kind::Storm => (r.range(3000.0, 5500.0), r.range(1.0, 1.3), r.range(1500.0, 2600.0), r.range(0.0, 6.283)),
+            Kind::Storm => (r.range(3000.0, 5500.0), r.range(1.0, 1.3), r.range(2400.0, 3800.0), r.range(0.0, 6.283)),
             // a front lies across the wind
             Kind::Front => (r.range(10_000.0, 16_000.0), r.range(3.0, 5.0), r.range(4000.0, 7000.0), wa + 1.5708 + r.range(-0.3, 0.3)),
             Kind::Deck => (r.range(14_000.0, 26_000.0), r.range(1.0, 2.0), r.range(4000.0, 8000.0), r.range(0.0, 6.283)),
         };
-        // cloud bases: lower in wet air
-        let base = match kind {
+        // cloud bases: lower in wet air, higher over hot, dry land
+        let lift = 500.0 * (warmth - 0.8).clamp(0.0, 1.2) * (1.0 - h);
+        let base = lift
+            + match kind {
             Kind::Fair => base_bg + 300.0 * (0.5 - h) + r.range(-120.0, 120.0),
             Kind::Shower => base_bg * 0.85 + r.range(-80.0, 80.0),
             Kind::Storm => 650.0 + 350.0 * (1.0 - h) + r.range(-80.0, 80.0),
@@ -508,7 +675,8 @@ impl Sim {
             self.rng.range(0.0, std::f32::consts::TAU) as f64
         };
         let lo = if kind == Kind::Fair { 3000.0 } else { SPAWN_MIN };
-        let d = lo + (SPAWN_MAX - lo) * (self.rng.f() as f64).sqrt();
+        let hi = if kind == Kind::Storm { STORM_SPAWN_MAX } else { SPAWN_MAX };
+        let d = lo + (hi - lo) * (self.rng.f() as f64).sqrt();
         (px + ang.cos() * d, pz + ang.sin() * d)
     }
 
@@ -535,7 +703,9 @@ impl Sim {
     pub fn step(&mut self, dt: f32, px: f64, pz: f64) {
         self.real += dt as f64;
         let real = self.real;
-        let dt = dt * self.speed;
+        // lightning keeps real time (it stops with the weather held, and does not hurry in a time-lapse)
+        let flash_dt = dt * self.speed.min(1.0);
+        let dt = dt * self.rate();
         self.time += dt as f64;
         let (wa, ws) = self.wind();
         let (wx, wz) = (wa.cos() * ws, wa.sin() * ws);
@@ -551,7 +721,7 @@ impl Sim {
             if s.kind == Kind::Storm {
                 let e = s.envelope() * s.power;
                 if e > 0.3 {
-                    s.strike_in -= dt;
+                    s.strike_in -= flash_dt;
                     if s.strike_in <= 0.0 {
                         let h = hash(s.seed ^ (time as u32).wrapping_mul(2654435761));
                         let a = (h & 0xffff) as f32 / 65536.0 * std::f32::consts::TAU;
@@ -581,14 +751,19 @@ impl Sim {
             }
             let have = self.systems.iter().filter(|s| s.kind == kind).count();
             if have < self.target(kind) {
-                // try a few places; wet air takes storms and showers, dry air keeps fair skies
+                // try a few places; wet air takes storms and showers, dry air keeps fair skies; thunderstorms need
+                // warm air, and cold land and the sea take grey decks
                 for _ in 0..4 {
                     let (x, z) = self.spawn_point(px, pz, kind);
                     let h = self.humidity(x, z);
+                    let (t, sea) = self.air(x, z);
+                    let cold = 1.0 - smooth(0.0, 0.5, t);
                     let want = match kind {
-                        Kind::Fair => 0.5 + 0.5 * (1.0 - h),
-                        Kind::Front | Kind::Deck => 0.6 + 0.4 * h,
-                        _ => smooth(0.2, 0.75, h),
+                        Kind::Fair => (0.5 + 0.5 * (1.0 - h)) * (1.0 - 0.5 * cold),
+                        Kind::Front => 0.6 + 0.4 * h,
+                        Kind::Deck => ((0.6 + 0.4 * h) * (0.7 + 0.6 * cold + 0.5 * sea)).min(1.0),
+                        Kind::Storm => smooth(0.2, 0.75, h) * smooth(0.15, 0.7, t),
+                        Kind::Shower => smooth(0.2, 0.75, h),
                     };
                     if self.rng.f() < want {
                         self.add(kind, x, z, 0.0);
@@ -624,6 +799,7 @@ impl Sim {
         let wind = self.wind_dir();
         let (bg_cov, bg_base) = self.background();
         let mut acc = vec![Acc::default(); (jb - ja) * G];
+        let freeze_shift = self.freeze_shift();
         for s in &self.systems {
             let reach = s.reach() as f64;
             let i0 = (((s.x - reach - ox) / c).floor().max(0.0)) as usize;
@@ -659,10 +835,16 @@ impl Sim {
                 let fogc = (fog * smooth(0.25, 0.7, h) + s.precip * 0.35).min(1.0);
                 let q = |v: f32| (v.clamp(0.0, 1.0) * 255.0 + 0.5) as u32;
                 let m = |v: f32| (v.clamp(0.0, 65535.0) + 0.5) as u32;
-                let k = (j * G + i) * 3;
+                let k = (j * G + i) * 4;
                 words[k] = q(s.cov) | q(s.high) << 8 | q(s.precip) << 16 | q(s.storm) << 24;
                 words[k + 1] = m(s.base) | m(s.top) << 16;
                 words[k + 2] = q(fogc) | q(s.layered) << 8 | q(s.high_y / 16000.0) << 16 | q(h) << 24;
+                // the freezing level (64 under y 0 .. ), the air's warmth and the sea
+                let (warmth, sea) = self.air(x, z);
+                let freeze = freeze_at(warmth, freeze_shift);
+                words[k + 3] = m(freeze + 64.0) | q(warmth / 2.0) << 16 | q(sea) << 24;
+                r.freeze += freeze;
+                r.warm += warmth;
                 if s.cov > 0.01 {
                     r.max_top = r.max_top.max(s.top);
                 }
@@ -688,6 +870,8 @@ impl Sim {
         if jb < G {
             return false;
         }
+        // (the freezing level's average over the whole grid, for the sky past it)
+        let freeze = r.freeze / (G * G) as f32;
         let (n, w, g) = (r.n.max(1.0), r.wsum.max(1e-3), &r.ring);
         let vals = [g[0] / n, g[1] / w, g[2] / w, g[3] / w, g[4] / n, g[5] / n, g[6] / n, g[7] / n, r.max_top.max(bg_base + 1000.0)];
         for (t, v) in words[WORDS..WORDS + TAIL].iter_mut().zip(vals) {
@@ -696,8 +880,16 @@ impl Sim {
         // the height of the high cloud, one for all of it (anvils and cirrus), weighted by its cover
         let high_y = if r.high_w > 0.01 { r.high_sum / r.high_w } else { 9000.0 };
         words[WORDS + 11] = high_y.to_bits();
+        words[WORDS + 12] = freeze.to_bits();
+        words[WORDS + 13] = (r.warm / (G * G) as f32).to_bits();
         true
     }
+}
+
+/// The freezing level (y) over air of warmth `t` (vanilla's biome temperature, at sea level), moved `shift` blocks by
+/// the day and hour: plains air (0.8) freezes about y 230, a snowy taiga's (-0.5) under the sea.
+pub fn freeze_at(t: f32, shift: f32) -> f32 {
+    (63.0 + (t - SNOW_TEMPERATURE) / LAPSE + shift).clamp(-64.0, 2000.0)
 }
 
 /// A grid being drawn, and the sums for the summary of the sky past its edge.
@@ -711,6 +903,8 @@ pub struct Raster {
     max_top: f32,
     high_sum: f32,
     high_w: f32,
+    freeze: f32,
+    warm: f32,
 }
 
 /// Systems over one place, combined: coverage as a union, cloud base and layering weighted by coverage, the tallest
