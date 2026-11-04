@@ -1,0 +1,45 @@
+From f02b34230ce458d9538d242744ed1aaf45492397 Mon Sep 17 00:00:00 2001
+From: Dangerousbros <73591784+Dangerousbros@users.noreply.github.com>
+Date: Wed, 4 Nov 2026 08:56:18 +0000
+Subject: [PATCH] Mod passes: frame.time.x is the seconds since the game
+ started, as documented
+
+It was always 0, so a pass's own real-time animation (Skies' near rain, its star twinkle) stood still.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/horizon-client/src/gfx.rs          | 3 ++-
+ crates/horizon-client/src/gfx/mod_post.rs | 6 ++++++
+ 2 files changed, 8 insertions(+), 1 deletion(-)
+
+diff --git a/crates/horizon-client/src/gfx.rs b/crates/horizon-client/src/gfx.rs
+index 611c791..a23a23a 100644
+--- a/crates/horizon-client/src/gfx.rs
++++ b/crates/horizon-client/src/gfx.rs
+@@ -4020,7 +4020,8 @@ impl Renderer {
+                         (frame.camera.z + f64::from(eye.z)) as f32,
+                         0.0,
+                     ],
+-                    time: [0.0, 0.0, mp.day_fraction, mp.partial_tick],
++                    // (seconds since the game started, as mod_post.wgsl says: a pass's own animation in real time)
++                    time: [mod_post::seconds(), 0.0, mp.day_fraction, mp.partial_tick],
+                     sun: [sun.x, sun.y, sun.z, sun_angle],
+                     sky_color: [sky[0], sky[1], sky[2], 1.0],
+                     fog_color,
+diff --git a/crates/horizon-client/src/gfx/mod_post.rs b/crates/horizon-client/src/gfx/mod_post.rs
+index a65d7e9..2ca3746 100644
+--- a/crates/horizon-client/src/gfx/mod_post.rs
++++ b/crates/horizon-client/src/gfx/mod_post.rs
+@@ -22,6 +22,12 @@ use std::time::{Duration, Instant};
+ /// What a mod's pass is given before its own source.
+ pub const PRELUDE: &str = include_str!("mod_post.wgsl");
+ 
++/// Seconds since the game started (the first frame a pass was drawn): the pass's `frame.time.x`.
++pub fn seconds() -> f32 {
++    static START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
++    START.get_or_init(Instant::now).elapsed().as_secs_f32()
++}
++
+ /// The `Frame` uniform of `mod_post.wgsl`.
+ #[repr(C)]
+ #[derive(Clone, Copy, Default, Pod, Zeroable)]
