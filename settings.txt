@@ -3,7 +3,8 @@
 # The world started when play.cmd is given none.
 world=Ranges
 
-# The terrain of a world made new: ranges (wide landforms, tall mountain ranges) or vanilla.
+# The terrain of a world made new: ranges (wide landforms, tall mountain ranges), continents (great continents in an
+# open ocean, with rivers, lakes and waterfalls that run with water) or vanilla.
 # A world keeps the terrain it was made with.
 terrain=ranges
 

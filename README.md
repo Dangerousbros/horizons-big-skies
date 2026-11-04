@@ -7,7 +7,7 @@ started together from one launcher:
 | Piece | Folder | What it does | Turn it off |
 |---|---|---|---|
 | **Horizon Skies** | `skies/` | Regional weather: a physical sky, volumetric clouds, storms you can watch arrive from kilometres away, fronts, showers, valley fog, distance-aware thunder, mist and spray rainbows at waterfalls; clouds that suit the biomes under them, snow on the peaks and rain in the valleys | `mod.skies:false` in the game home's `horizon-mods.txt` |
-| **Horizon Ranges** | `ranges/` | Big terrain for new worlds: landforms 4x wider, long mountain ranges, summits around y 300, great rivers in deep valleys | `terrain=vanilla` in `settings.txt` (new worlds only) |
+| **Horizon Ranges** | `ranges/` | Big terrain for new worlds: landforms 4x wider, long mountain ranges, summits around y 300, great rivers in deep valleys. Or **Continents** (`terrain=continents`): great continents in an open ocean, made rivers first, with rivers, lakes and waterfalls that run with water | `terrain=vanilla` in `settings.txt` (new worlds only) |
 | **Smooth far terrain** | `engine/` | The far view drawn as smooth, shaded slopes instead of block columns | `farTerrain:blocky` in the game home's `horizon-graphics.txt` |
 | **Aurora** | `aurora/` | Bloom, a gentle colour grade and edge smoothing, drawn over the Skies picture | `aurora=off` in `settings.txt` |
 
@@ -23,11 +23,12 @@ being made. New worlds open in Creative mode.
 play.cmd                       the world in settings.txt (Ranges)
 play.cmd Alps                  another world, made with Ranges terrain if it does not exist
 play.cmd Plains vanilla        a new world with vanilla terrain
+play.cmd Isles continents      a new world of continents, rivers and waterfalls
 play.cmd Alps seed 12345       ...made with seed 12345
 play.cmd noaurora              this start without Aurora (aurora turns it on)
 ```
 
-Words can go in any order; a world named `ranges`, `vanilla`, `aurora`, `noaurora` or `seed` can only be chosen in
+Words can go in any order; a world named `ranges`, `continents`, `vanilla`, `aurora`, `noaurora` or `seed` can only be chosen in
 `settings.txt`. `settings.txt` holds the defaults: the world, the terrain for new worlds, Aurora on or off, and
 optionally a seed for new worlds. A world keeps the terrain it was made with.
 
@@ -44,6 +45,8 @@ A hobby project, tested on one Windows 11 PC with an RTX 3080.
   the patches rebased.
 - Skies is a client mod: in multiplayer, each player sees their own sky.
 - Ranges applies to new worlds and the Overworld only (the Nether and End stay vanilla).
+- Continents: each 256 km tile of the map takes about 9 seconds to make the first time it is needed, every start
+  (it is not saved yet). Its rivers are still water: the boat current is not in yet.
 - Integrated GPUs get a shorter far-terrain cap, so less of the ranges shows.
 - Vanilla rain sounds still play under Skies. Aurora's edge smoothing slightly softens texture detail.
 - Shader packs are chosen only through `play.cmd`; the engine has no in-game pack menu yet.
@@ -70,9 +73,13 @@ frame:  world + far terrain ──► Skies post pass (sky, clouds, fog, rain) �
   - `world.read-climate` for mods: the world generator's biome, temperature and rainfall for any columns, which Skies'
     clouds and snow line follow (0009);
   - a mod pass's `frame.time.x` running in real time, as documented; it was always 0, freezing Skies' near rain (0010).
-  - `world.push-player` pushing the boat a player rides, so a mod can make a river's current (0013).
+  - `world.push-player` pushing the boat a player rides, so a mod can make a river's current (0013);
+  - the Continents map in the engine: the `horizon:continents` density function, which reads the map's height,
+    climate and river channels, and the generator filling its rivers and lakes with water (0014).
 - **Skies** draws in a mod post pass and owns the weather. Aurora only reads the finished colour picture: it never
   reads or writes Skies' weather, and uses no depth, so it works the same over smooth or blocky far terrain.
+- **Continents** is a map the engine makes (patch 0014), read by a preset `make_world.py --preset continents`
+  writes. See `ranges/continents/README.md`.
 - **Ranges** is data, not code: the vanilla worldgen, rescaled, written into each new world. Nothing of Mojang's is
   in this repo; `make_world.py` builds it from the resources the Horizon launcher prepared from your own Minecraft.
 

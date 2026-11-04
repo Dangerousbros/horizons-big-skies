@@ -1,7 +1,7 @@
 @echo off
 rem Horizons: Big Skies. The Horizon Skies weather mod, Horizon Ranges big terrain with smooth far terrain, and the
 rem Aurora shader, started from one place. Defaults are in settings.txt; words here override them for this start:
-rem   play.cmd [WORLD] [ranges or vanilla] [aurora or noaurora] [seed N]
+rem   play.cmd [WORLD] [ranges, continents or vanilla] [aurora or noaurora] [seed N]
 rem A missing world is made with the chosen terrain (a random seed unless given). Keep the game closed while
 rem this sets up its home, %APPDATA%\horizon-skies, the first time.
 setlocal
@@ -27,6 +27,7 @@ for %%V in (%cfg_seed%) do set "cfg_seed=%%V"
 :args
 if "%~1"=="" goto ready
 if /i "%~1"=="ranges"   ( set "cfg_terrain=ranges" & shift & goto args )
+if /i "%~1"=="continents" ( set "cfg_terrain=continents" & shift & goto args )
 if /i "%~1"=="vanilla"  ( set "cfg_terrain=vanilla" & shift & goto args )
 if /i "%~1"=="aurora"   ( set "cfg_aurora=on" & shift & goto args )
 if /i "%~1"=="noaurora" ( set "cfg_aurora=off" & shift & goto args )
@@ -36,8 +37,8 @@ shift
 goto args
 
 :ready
-if /i not "%cfg_terrain%"=="ranges" if /i not "%cfg_terrain%"=="vanilla" (
-  echo settings.txt: terrain must be ranges or vanilla, not "%cfg_terrain%".
+if /i not "%cfg_terrain%"=="ranges" if /i not "%cfg_terrain%"=="continents" if /i not "%cfg_terrain%"=="vanilla" (
+  echo settings.txt: terrain must be ranges, continents or vanilla, not "%cfg_terrain%".
   goto fail
 )
 if /i not "%cfg_aurora%"=="on" if /i not "%cfg_aurora%"=="off" (
@@ -66,8 +67,8 @@ if defined MADE goto launch
 if not defined cfg_seed for /f %%S in ('python -c "import random; print(random.getrandbits(63) - (1 << 62))"') do set "cfg_seed=%%S"
 python -c "import sys; assert -2**63 <= int(sys.argv[1]) < 2**63" "%cfg_seed%" >nul 2>nul || ( echo The seed must be a whole number, not "%cfg_seed%". & goto fail )
 echo Making a new %cfg_terrain% world "%cfg_world%" (seed %cfg_seed%).
-if /i "%cfg_terrain%"=="ranges" (
-  python "%HERE%ranges\make_world.py" --world "%cfg_world%" --home "%HORIZON_HOME%" --resources "%HORIZON_RESOURCES%" --seed %cfg_seed% || goto fail
+if /i not "%cfg_terrain%"=="vanilla" (
+  python "%HERE%ranges\make_world.py" --preset %cfg_terrain% --world "%cfg_world%" --home "%HORIZON_HOME%" --resources "%HORIZON_RESOURCES%" --seed %cfg_seed% || goto fail
 ) else (
   rem The game makes a command-line world with seed 0 unless told otherwise.
   set "SEEDARG=--seed %cfg_seed%"

@@ -5,6 +5,8 @@
     python ranges/make_world.py --overlay-only DIR [--stretch F] [--jagged F] [--erosion-shift F] [--inland F]
                                                             # just the worldgen, for tuning (see README)
     python ranges/make_world.py --pack ranges.zip           # Ranges as a data pack, for upstream Horizon (below)
+    python ranges/make_world.py --preset continents --world Isles [--seed N]
+                                                            # a Continents world instead (ranges/continents/README.md)
 
 Horizon Ranges is the vanilla overworld, rescaled:
   * landforms four times as wide: continents, erosion, temperature and vegetation from vanilla's Large Biomes noises,
@@ -69,6 +71,9 @@ TOP_SLIDE = (264, 316)
 DATA_VERSION = 5023
 
 ap = argparse.ArgumentParser()
+ap.add_argument("--preset", choices=["ranges", "continents"], default="ranges",
+                help="ranges (default), or continents: large continents made rivers first, with rivers, lakes and "
+                     "waterfalls that run with water (needs a Horizon build with the horizon:continents density)")
 ap.add_argument("--world", help="the world's folder name under saves/")
 ap.add_argument("--seed", type=int)
 ap.add_argument("--home", default=str(Path(os.environ.get("APPDATA", Path.home())) / "horizon-skies"),
@@ -87,6 +92,11 @@ ap.add_argument("--overlay-only", metavar="DIR", help="write just the horizon-wo
 ap.add_argument("--pack", metavar="OUT", help="write Ranges as a data pack: OUT.zip, or a folder")
 ap.add_argument("--print-resources", action="store_true", help="print the prepared resources folder used, and stop")
 args = ap.parse_args()
+if args.preset == "continents":
+    P = "horizon:continents/"
+    SETTINGS = "horizon:continents"
+# Continents: the jagged peaks' height times this (the map already has its mountains; these are their crags).
+CONTINENTS_JAGGED = 0.4
 
 
 def resources():
@@ -246,6 +256,58 @@ def build(worldgen):
     }
 
 
+def build_continents(worldgen):
+    """Continents: vanilla's overworld with its terrain and climate read from the continents map (the engine's
+    `horizon:continents` density): the ground's height (offset), continentalness, erosion, weirdness (ridges),
+    temperature and humidity (vegetation), so vanilla's biomes, caves, ores and surface follow the map. The rivers'
+    channels are cut into the final density to the block, their banks built up, and their water (and the lakes')
+    named in `horizon:continents/water_level` and `water_bottom`, which the engine fills."""
+    bundle = lambda name: json.loads((worldgen / f"{name}.json").read_text(encoding="utf-8"))
+    densities, settings = bundle("densities"), bundle("settings")
+    prefix = "minecraft:overworld/"
+    out = {P + key[len(prefix):]: json.loads(rename(text)) for key, text in densities.items() if key.startswith(prefix)}
+    field = lambda name: {"type": "minecraft:cache", "input": {"type": "horizon:continents", "field": name}}
+    for name, f in (("continents", "continentalness"), ("erosion", "erosion"), ("ridges", "weirdness"),
+                    ("temperature", "temperature"), ("vegetation", "humidity"), ("offset", "offset")):
+        out[P + name] = field(f)
+    out[P + "jaggedness_base"] = out.pop(P + "jaggedness")
+    out[P + "jaggedness"] = {"type": "minecraft:cache", "input": {
+        "type": "minecraft:mul", "left": CONTINENTS_JAGGED, "right": P + "jaggedness_base"}}
+    hits = []
+
+    def slide(d):
+        if d.get("type") == "minecraft:gradient" and d.get("from_coordinate") == 240 and d.get("to_coordinate") == 256:
+            d["from_coordinate"], d["to_coordinate"] = TOP_SLIDE
+            hits.append(d)
+    walk(out[P + "final_density"], slide)
+    if not hits:
+        sys.exit("final_density has no 240..256 top slide: the prepared data changed; update make_world.py")
+    # the channels cut (air above a river's bed and walls), then the banks built (ground up to them)
+    out[P + "terrain"] = out.pop(P + "final_density")
+    out[P + "final_density"] = {"type": "minecraft:max", "right": {"type": "horizon:continents", "field": "bank"},
+                                "left": {"type": "minecraft:min", "left": P + "terrain",
+                                         "right": {"type": "horizon:continents", "field": "carve"}}}
+    for name in ("water_level", "water_bottom"):
+        out[P + name] = {"type": "horizon:continents", "field": name}
+    # 1 in a lake or river, 0 on dry land (water_level is -10000 where there is no water)
+    out[P + "wet"] = {"type": "minecraft:clamp", "min": 0.0, "max": 1.0, "input": {
+        "type": "minecraft:add", "left": P + "water_level", "right": 9000.0}}
+    noise_settings = json.loads(rename(settings["minecraft:overworld"]))
+    # the spawn search: dry land only (lakes count as inland for the biomes, so climate alone would allow them)
+    for point in noise_settings.get("spawn_target") or []:
+        point[P + "wet"] = [0.0, 0.0]
+    preset = {"dimensions": {"minecraft:overworld": {
+        "type": "minecraft:overworld",
+        "generator": {"type": "minecraft:noise", "settings": SETTINGS,
+                      "biome_source": {"type": "minecraft:multi_noise", "preset": "minecraft:overworld"}}}}}
+    return {"noises": {}, "densities": out, "settings": {SETTINGS: noise_settings},
+            "world_presets": {SETTINGS: preset}}
+
+
+if args.preset == "continents":
+    build = build_continents
+
+
 # ---- NBT (big-endian, gzip), just the tags world_gen_settings uses ----
 
 def nbt_string(s):
@@ -318,7 +380,7 @@ def pack_files(gen):
         for key, value in gen[bundle].items():
             ns, path = key.split(":", 1)
             files[f"data/{ns}/{kind}/{path}.json"] = json.dumps(value, separators=(",", ":"))
-    stem = gen["world_presets"]["horizon:ranges"]["dimensions"]["minecraft:overworld"]
+    stem = next(iter(gen["world_presets"].values()))["dimensions"]["minecraft:overworld"]
     files["data/minecraft/dimension/overworld.json"] = json.dumps(stem, indent=2)
     return files
 
@@ -363,6 +425,6 @@ if not made:
     path = world / "data" / "minecraft" / "world_gen_settings.dat"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(world_gen_settings(seed))
-    print(f"made {world} (Horizon Ranges, seed {seed})")
+    print(f"made {world} (Horizon {args.preset.title()}, seed {seed})")
 else:
     print(f"refreshed {folder}")

@@ -1,6 +1,6 @@
-# Ranges Continents (prototype)
+# Ranges Continents
 
-An offline prototype, not yet in the game: a world of large continents in an ocean, each with every major
+A world of large continents in an ocean, each with every major
 climate and true river networks. It answers whether the next Ranges can be built "rivers first", so rivers
 always run downhill to the sea or a lake, which noise terrain alone cannot do (Ranges' own terrain gives
 catchments of at most about 20 km²).
@@ -120,7 +120,40 @@ generator. Skies finds falls in the world's blocks by itself and draws mist and 
 
 ![Two long profiles: the land along each river and the water's stair](profile.png)
 
-Not done yet: putting it in the game. Minecraft worlds go on forever, so the continents must be laid
-out tile by tile, each tile the same wherever generation starts. The generator has to read the map: the
-height, and the climate for vanilla's biome choice. A data pack can't do that, so it would be a native
-mod. The rivers then need their channels cut, stepping down in pools and rapids, with a current.
+## In the game
+
+The Python scripts here are the design. The game runs a Rust port of them in the engine
+(`horizon_core::continents`, engine patch 0014), read through a new density function, `horizon:continents`.
+Choose it with `terrain=continents` in settings.txt, or `play.cmd MyWorld continents`; `make_world.py --preset
+continents` makes such a world on its own.
+
+- **Tiles.** The world is laid out in tiles 256 km square, each made the first time the game needs it (about 9 s
+  on one core) and the same wherever generation starts. Tiles meet in open ocean.
+- **The spawn.** The map is placed so the world's 0 0 is the home continent's best place to start: the spot
+  nearest its centre that is inland (about 4 km or more from the sea), lowland, temperate and dry, with no lake
+  within 2 km. Vanilla's spawn search starts there. (On seed 1 the home continent's centre is a lake 40 km long, so
+  without this the player started on its bed.)
+- **Vanilla, steered.** The preset is vanilla's overworld with six of its inputs read from the map: the ground's
+  height, and continentalness, erosion, weirdness, temperature and humidity. Vanilla's biomes, caves, ores,
+  structures and surface all follow. Vanilla's jagged peaks are kept at 0.4 of their height, as crags on the map's
+  mountains.
+- **Rivers to the block.** Each river's channel is cut into the terrain: a rounded bed, walls rising one block
+  in 0.8, and banks built up a block above the water. The water itself is placed by the engine, from the
+  `water_level` and `water_bottom` densities: each pool level, its top layers ticked so water at a lip pours over.
+  Below a fall the gorge ends in a sheer headwall under the lip, and the stream above runs in solid ground to it.
+  A spring's stream starts where the ground comes down to its water, not in a dead-end trench.
+- **Lakes** fill to the map's lake level inside a natural shoreline drawn through their cells, over a bed that
+  deepens from the shore, with a low rim outside it so no water spills. They take vanilla's river biome (or a
+  swamp), with beaches round them, rather than an ocean's coral, wrecks and monuments.
+- **The current** is not in yet: the rivers are still water until the Rivers mod reads this map.
+
+Tested in the game on seed 1: the tallest waterfall (39 blocks, at x 21287 z -95950) pours from a bamboo jungle
+stream over its headwall into a gorge, with Skies' mist at its pool; the home lake has a clean shore, its outlet
+river leaving from the south end; the spawn is on savanna 1 km from the origin. `continents_map` lists the five
+tallest falls of a seed, at their in-game positions.
+
+`continents_map` (an engine example) draws a tile and zooms on any waterfall, from the same code the game runs:
+
+```
+cargo run --release -p horizon-world --example continents_map -- OUT [--seed 1] [--fall K SIZE] [--zoom X Z SIZE]
+```
