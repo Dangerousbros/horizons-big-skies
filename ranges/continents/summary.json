@@ -1,136 +1,150 @@
 {
   "world_km": 256.0,
-  "land_pct": 29.3,
+  "land_pct": 26.8,
   "continents": [
     {
       "continent": 0,
-      "area_km2": 2233,
-      "highest": 246,
+      "area_km2": 4782,
+      "highest": 242,
       "climates_pct": {
-        "hot wet": 34.3,
-        "hot dry": 17.6,
-        "cold wet": 15.9,
-        "cold dry": 32.3
+        "hot wet": 21.0,
+        "hot dry": 7.8,
+        "cold wet": 17.3,
+        "cold dry": 53.8
       },
-      "alpine_pct": 1.4,
-      "river_mouths": 8,
+      "alpine_pct": 1.3,
+      "river_mouths": 12,
       "biggest_basins_km2": [
-        731,
-        83,
-        90,
-        85,
-        63
+        869,
+        115,
+        140,
+        46,
+        608
       ],
-      "lakes_km2": 51.3,
-      "longest_river_km": 54.4
+      "lakes_km2": 203.1,
+      "longest_river_km": 47.3
     },
     {
       "continent": 1,
-      "area_km2": 2584,
-      "highest": 227,
+      "area_km2": 3875,
+      "highest": 246,
       "climates_pct": {
-        "hot wet": 26.9,
-        "hot dry": 17.0,
-        "cold wet": 24.5,
-        "cold dry": 31.6
+        "hot wet": 24.9,
+        "hot dry": 16.0,
+        "cold wet": 18.2,
+        "cold dry": 40.9
       },
-      "alpine_pct": 1.0,
-      "river_mouths": 7,
+      "alpine_pct": 1.1,
+      "river_mouths": 8,
       "biggest_basins_km2": [
-        820,
-        142,
-        66,
-        63,
-        206
+        947,
+        210,
+        223,
+        98,
+        87
       ],
-      "lakes_km2": 141.3,
-      "longest_river_km": 68.4
+      "lakes_km2": 309.8,
+      "longest_river_km": 47.8
     },
     {
       "continent": 2,
-      "area_km2": 5213,
-      "highest": 209,
+      "area_km2": 2175,
+      "highest": 152,
       "climates_pct": {
-        "hot wet": 27.5,
-        "hot dry": 11.0,
-        "cold wet": 22.7,
-        "cold dry": 38.8
+        "hot wet": 34.6,
+        "hot dry": 17.8,
+        "cold wet": 29.0,
+        "cold dry": 18.6
       },
-      "alpine_pct": 0.1,
-      "river_mouths": 9,
+      "alpine_pct": 0.0,
+      "river_mouths": 6,
       "biggest_basins_km2": [
-        759,
-        297,
-        654,
-        215,
-        83
+        549,
+        438,
+        67,
+        40,
+        56
       ],
-      "lakes_km2": 158.2,
-      "longest_river_km": 36.7
+      "lakes_km2": 87.8,
+      "longest_river_km": 45.9
     },
     {
       "continent": 3,
-      "area_km2": 5001,
-      "highest": 204,
+      "area_km2": 1067,
+      "highest": 198,
       "climates_pct": {
-        "hot wet": 20.3,
-        "hot dry": 16.7,
-        "cold wet": 19.3,
-        "cold dry": 43.7
+        "hot wet": 35.3,
+        "hot dry": 4.4,
+        "cold wet": 35.3,
+        "cold dry": 25.0
       },
-      "alpine_pct": 2.8,
-      "river_mouths": 10,
+      "alpine_pct": 0.5,
+      "river_mouths": 3,
       "biggest_basins_km2": [
-        1369,
-        263,
-        640,
-        124,
-        128
+        131,
+        259,
+        69
       ],
-      "lakes_km2": 184.9,
-      "longest_river_km": 67.4
+      "lakes_km2": 30.2,
+      "longest_river_km": 23.3
     },
     {
       "continent": 4,
-      "area_km2": 2084,
-      "highest": 197,
+      "area_km2": 3451,
+      "highest": 213,
       "climates_pct": {
-        "hot wet": 55.3,
-        "hot dry": 6.1,
-        "cold wet": 17.1,
-        "cold dry": 21.5
+        "hot wet": 31.8,
+        "hot dry": 28.6,
+        "cold wet": 17.0,
+        "cold dry": 22.6
       },
-      "alpine_pct": 0.7,
-      "river_mouths": 3,
+      "alpine_pct": 0.6,
+      "river_mouths": 8,
       "biggest_basins_km2": [
-        445,
-        506,
-        19
+        1648,
+        101,
+        82,
+        77,
+        107
       ],
-      "lakes_km2": 93.1,
-      "longest_river_km": 32.7
+      "lakes_km2": 389.3,
+      "longest_river_km": 40.5
     },
     {
       "continent": 5,
-      "area_km2": 2090,
-      "highest": 185,
+      "area_km2": 2227,
+      "highest": 208,
       "climates_pct": {
-        "hot wet": 20.6,
-        "hot dry": 9.3,
-        "cold wet": 29.3,
-        "cold dry": 40.8
+        "hot wet": 40.1,
+        "hot dry": 11.7,
+        "cold wet": 25.8,
+        "cold dry": 22.4
       },
-      "alpine_pct": 0.2,
-      "river_mouths": 5,
+      "alpine_pct": 0.3,
+      "river_mouths": 8,
       "biggest_basins_km2": [
-        697,
-        112,
-        80,
-        172,
-        26
+        574,
+        280,
+        90,
+        45,
+        40
       ],
-      "lakes_km2": 146.9,
-      "longest_river_km": 45.7
+      "lakes_km2": 188.6,
+      "longest_river_km": 29.9
     }
-  ]
+  ],
+  "spawn": {
+    "x": 3250,
+    "z": 11500,
+    "km_from_origin": 12.0,
+    "height": 13,
+    "warmth": 0.59,
+    "km_to_sea": 15.7,
+    "km_to_river": 2.0,
+    "landmass_km2": 8641,
+    "largest_landmass_km2": 8641,
+    "origin_on_land": true,
+    "origin_km_to_sea": 22.9,
+    "demands_met": "all"
+  }
 }

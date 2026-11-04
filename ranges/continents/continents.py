@@ -10,7 +10,10 @@ westerly wind carrying ocean moisture: rain on the windward slopes, a rain shado
 cold in each continent's north to hot in its south and falls with height, so each continent has hot-wet, hot-dry,
 cold-wet and cold-dry country.
 
-Writes maps (PNG) and a summary: each continent's climates, its rivers and its lakes.
+The map's centre is the world's origin, and a home continent is always put there, so a new player starts
+well inland on a continent. The spawn is chosen on it: temperate lowland near a river.
+
+Writes maps (PNG) and a summary: each continent's climates, its rivers and its lakes, and the spawn.
 """
 import argparse, heapq, json, math, time
 from pathlib import Path
@@ -76,10 +79,14 @@ margin = WORLD * 0.1
 for _ in range(20000):
     if len(seeds) == args.continents:
         break
-    p = rng.uniform(margin, WORLD - margin, 2)
-    r = rng.uniform(0.085, 0.16) * WORLD
+    if not seeds:
+        # the home continent: one of the largest, at the map's centre, which is the world's origin (0 0), where
+        # vanilla's spawn search starts. So a new player always starts well inland on a continent, never at sea.
+        p, r, asp = np.array([WORLD / 2, WORLD / 2]), rng.uniform(0.15, 0.16) * WORLD, rng.uniform(1.4, 1.9)
+    else:
+        p, r, asp = rng.uniform(margin, WORLD - margin, 2), rng.uniform(0.085, 0.16) * WORLD, rng.uniform(1.4, 2.4)
     if all(math.dist(p, s["c"]) > 1.25 * (r + s["r"]) for s in seeds):
-        seeds.append({"c": p, "r": r, "aspect": rng.uniform(1.4, 2.4),
+        seeds.append({"c": p, "r": r, "aspect": asp,
                       # the long axis: north-south, give or take 35 degrees
                       "angle": math.radians(rng.uniform(-35, 35)),
                       # lobes: peninsulas and bulges, each an ellipse of its own off the main one
@@ -89,6 +96,8 @@ warp_x = smooth_noise(WORLD / 5, 4) * WORLD * 0.07
 warp_z = smooth_noise(WORLD / 5, 4) * WORLD * 0.07
 fine_x, fine_z = smooth_noise(WORLD / 30, 3) * WORLD * 0.012, smooth_noise(WORLD / 30, 3) * WORLD * 0.012
 warp_x, warp_z = warp_x + fine_x, warp_z + fine_z
+# the warp moves each continent; the home continent's centre is moved with it, so it stays on the origin
+seeds[0]["c"] = seeds[0]["c"] + np.array([warp_z[N // 2, N // 2], warp_x[N // 2, N // 2]])
 coast = smooth_noise(WORLD / 12, 7, 0.62) + 0.6 * smooth_noise(WORLD / 45, 5, 0.6)
 shape = np.full((len(seeds), N, N), -9.0)
 along = np.zeros((len(seeds), N, N))
@@ -362,6 +371,47 @@ for i, s in enumerate(seeds):
         "longest_river_km": round(float(length[(owner.ravel() == i) & river.ravel()].max() / 1000), 1)
         if (river & mine).any() else 0.0,
     })
+
+# ---- the spawn ------------------------------------------------------------------------------------------------------
+# The map's centre is the world's origin. The landmass there must be a continent (the home continent is put there),
+# and the mod's spawn is the nearest place to the origin on it that is good to start in: temperate lowland a few km
+# from the sea, by a river but not in it, not in a lake, not on a steep slope. If no place meets all of that, the
+# demands ease one by one; the last resort is the landmass's most inland point.
+masses, _ = ndimage.label(land & ~lake)
+mass_km2 = np.bincount(masses.ravel()) * KM * KM
+mass_km2[0] = 0
+oz = ox = N // 2
+from_origin = np.hypot(zc - WORLD / 2, xc - WORLD / 2)
+home = masses[oz, ox] or masses.ravel()[np.argmin(np.where(masses.ravel() > 0, from_origin.ravel(), np.inf))]
+on_home = masses == home
+river_km = ndimage.distance_transform_edt(~river) * KM
+inland_km = ndimage.distance_transform_edt(land & ~lake) * KM
+gz, gx = np.gradient(h_final, CELL)
+slope = np.hypot(gz, gx)
+demands = [
+    ("inland", inland_km >= 3.0), ("temperate", (warm >= 0.38) & (warm <= 0.68)),
+    ("lowland", (h_final >= 2) & (h_final <= 90)), ("gentle", slope < 0.15),
+    ("by a river", (river_km > 0) & (river_km <= 2.0)),
+]
+spawn_note = "none"
+ok = on_home
+for k in range(len(demands), -1, -1):
+    ok = on_home.copy()
+    for _, m in demands[:k]:
+        ok &= m
+    if ok.any():
+        spawn_note = "all" if k == len(demands) else "eased: " + ", ".join(nm for nm, _ in demands[k:])
+        break
+sz, sx = np.unravel_index(np.argmin(np.where(ok, from_origin, np.inf)), (N, N))
+summary["spawn"] = {
+    "x": int(round((sx - N // 2) * CELL)), "z": int(round((sz - N // 2) * CELL)),
+    "km_from_origin": round(float(from_origin[sz, sx]), 1), "height": round(float(h_final[sz, sx])),
+    "warmth": round(float(warm[sz, sx]), 2), "km_to_sea": round(float(coast_km[sz, sx]), 1),
+    "km_to_river": round(float(river_km[sz, sx]), 1), "landmass_km2": round(float(mass_km2[home])),
+    "largest_landmass_km2": round(float(mass_km2.max())), "origin_on_land": bool(masses[oz, ox]),
+    "origin_km_to_sea": round(float(coast_km[oz, ox]), 1), "demands_met": spawn_note,
+}
+log(f"spawn: {summary['spawn']}")
 (out / "summary.json").write_text(json.dumps(summary, indent=2))
 log("summary:")
 for c in summary["continents"]:
@@ -418,6 +468,16 @@ for q_at, grow, mix in ((STREAM, 0, 0.55), (RIVER, 0, 0.8), (RIVER * 6, 1, 0.9),
         m = ndimage.binary_dilation(m, iterations=grow) & land
     m &= ~lake
     rgb[m] = rgb[m] * (1 - mix) + water * mix
+
+
+def mark_spawn(img):
+    """A red dot in a white ring where the player starts."""
+    d = np.hypot(zc - zc[sz, sx], xc - xc[sz, sx])  # km from the spawn
+    img[(d >= 1.6) & (d < 2.6)] = [255, 255, 255]
+    img[d < 1.1] = [220, 30, 30]
+
+
+mark_spawn(rgb)
 save("map.png", rgb)
 save("map_big.png", np.kron(rgb, np.ones((2, 2, 1))))
 # a close-up of the largest continent, at twice the scale

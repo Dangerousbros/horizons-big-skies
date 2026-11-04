@@ -9,14 +9,15 @@ catchments of at most about 20 km²).
 python ranges/continents/continents.py OUT_DIR [--seed 1] [--size 1024] [--cell 250] [--steps 60] [--continents 6]
 ```
 
-About two minutes for the 256 km world below. It needs Python with numpy, scipy and Pillow.
+About three and a half minutes for the 256 km world below (seconds at `--size 256 --cell 1000`). It needs Python with numpy, scipy and Pillow.
 
 ![The world, seed 1](map.png)
 
 How it is made:
 
 - **Continents.** Large ellipses stretched roughly north-south, each with two to four lobes (peninsulas
-  and bulges), their coasts warped and roughened by noise, an ocean between each. About 29% land.
+  and bulges), their coasts warped and roughened by noise, an ocean between each. About 27% land. The one in the middle is the home continent (see "The spawn"); the red ring is where a
+  new player starts.
 - **Mountains.** Each continent has a main spine near its windward (west) coast and a lesser range inland
   at an angle, with hill country between and broad lowlands at the coasts.
 - **Terrain from uplift and erosion.** The land rises with that pattern while rivers cut it down by the
@@ -34,8 +35,57 @@ How it is made:
 ![The largest continent, close up](closeup.png)
 
 `summary.json` gives each continent's area, its climates' shares, its river mouths and biggest basins,
-its longest river and its lakes. `climate.png` shows the four climates (green hot-wet, sand hot-dry, blue
+its longest river and its lakes, and where a new player starts (see below). `climate.png` shows the four climates (green hot-wet, sand hot-dry, blue
 cold-wet, grey cold-dry; white alpine; rivers blue).
+
+## Vanilla's biomes
+
+The map doesn't choose biomes itself. It gives each place vanilla's six climate values, and vanilla's own
+biome list picks the biome. So every vanilla biome and structure still generates, and so do any biomes
+data packs add. `biomes.py` simulates that choice on a map, using your Minecraft's own parameter list:
+
+```
+python ranges/continents/biomes.py OUT_DIR [--step 4] [--spawn-only]
+```
+
+| Climate value | From the map |
+| --- | --- |
+| temperature | the warmth at sea level (snow on the heights is the game's own, by altitude) |
+| humidity | the rain, ranked over the land so every humidity band is used |
+| continentalness | how far a place is from the coast; at sea, how far from land (mushroom islands in rare patches of the remotest ocean) |
+| erosion | height and steepness (rugged mountains, flat lowlands); a coast is as rugged as the hills behind it, which gives stony shores |
+| weirdness | noise (finer in the mountains), but the valley value along the rivers, so vanilla's river biome follows them |
+
+On seed 1, all 56 overworld biomes appear: 52 on the surface and the four cave biomes below it. Each
+continent has 31 to 42 of them. Of seven seeds, six had all 56; seed 2 had no windswept hills, the
+rarest of them. These seven were simulated at a lower resolution than seed 1.
+
+![Vanilla's biome choice on seed 1, each biome its own colour](biomes.png)
+
+## The spawn
+
+Vanilla's spawn search starts at 0 0. It looks up to 2,048 blocks out for the nearest place that is
+inland (continentalness of at least -0.11) and not in a valley. If it finds none, it settles for the
+closest match, which can be open ocean. On the first version of this map, the origin was in the sea
+between continents, and the simulated search put the player there.
+
+So there are two guarantees:
+
+1. **A home continent at the origin.** The map's centre is the world's 0 0. The first continent goes
+   there, one of the largest, recentred for the coast warp. Across 24 seeds, the origin was 17 to 34 km
+   from the sea. The home continent was 3,500 to 13,600 km² and the largest landmass in 22 of them;
+   in the other two it was 4,500 and 5,500 km². Vanilla's own search found land on the home continent
+   in every seed, within about 1.5 km of the origin. Islands can't capture the spawn: the search
+   prefers the nearest inland point, and there is always one within a few hundred blocks.
+2. **The mod's own spawn.** This is the nearest place to the origin on the home continent that is good
+   to start in: inland at least 3 km, temperate, lowland, gentle, and within 2 km of a river but not in it
+   or in a lake. If no place meets all of that, the demands ease from the last one back. All five were met
+   in 23 of 24 seeds; in the other, only "by a river" was eased. The spawn was 0 to 31 km from the origin.
+   It is in `summary.json` and marked red on the map. In the game, the mod would report it as the
+   generator's spawn origin, and vanilla's search would start there.
+
+The second makes the spawn pleasant. The first is the safety net, in case a generator can't move the
+origin.
 
 Not done yet: putting it in the game. Minecraft worlds go on forever, so the continents must be laid
 out tile by tile, each tile the same wherever generation starts. The generator has to read the map: the
