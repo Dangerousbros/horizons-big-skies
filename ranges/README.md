@@ -65,7 +65,14 @@ The changes from the vanilla overworld:
 
 - climate from vanilla's Large Biomes noises; ridge noise one octave wider;
 - `erosion` lowered by 0.2 and `continents` raised by 0.1, so more land is
-  inland and mountainous (biomes follow, as they read the same values);
+  inland and mountainous (biomes follow, as they read the same values). Each
+  shift fades out towards one end of its range. Erosion of 0.45 and over (the
+  flattest land, where swamps, mangroves and the windswept biomes live) isn't
+  lowered, and continentalness of -1.05 and under (the remotest ocean, where
+  mushroom fields are) isn't raised. Without that fade, those biomes were a
+  quarter to a fifth as common as in Large Biomes, too rare for `/locate` to
+  reach. With it they are as common as in Large Biomes, and the mountain
+  biomes keep their gains (about 2.7 times as much);
 - `offset` = offset + 1.4 x max(offset + 0.35, 0): everything above about
   y 83 is raised, lowlands and coasts are left alone;
 - `jaggedness` x 1.6, jagged noise at half frequency (broader, taller peaks);
@@ -101,6 +108,11 @@ samples 64 blocks apart cover about 16,000 blocks square. More
 Past about 0.35 / 1.6 most of the land turns to highland. Rivers show best at
 `--step 32`. `--great-depth 0` turns the great rivers off, and
 `--river-depth 0` leaves the other valleys as vanilla cuts them.
+
+Add `--biomes counts.tsv` to count each sample's surface biome (in samples
+and km²). Comparing with `--preset minecraft:large_biomes` and no overlay
+shows which biomes a change makes rarer. At `--size 512 --step 512` it covers
+262 km square in about 20 seconds.
 
 `make_world.py --world NAME --refresh` rewrites an existing world's worldgen.
 Only chunks generated afterwards change, so expect seams at the old edge.

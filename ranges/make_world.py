@@ -10,7 +10,9 @@ Horizon Ranges is the vanilla overworld, rescaled:
   * landforms four times as wide: continents, erosion, temperature and vegetation from vanilla's Large Biomes noises,
     and the peaks-and-valleys (ridge) pattern twice as wide;
   * more of it mountainous: erosion lowered by EROSION_SHIFT and continentalness raised by INLAND, so ranges run
-    on for thousands of blocks between broad valleys, with lowlands, lakes and coasts between them;
+    on for thousands of blocks between broad valleys, with lowlands, lakes and coasts between them. Both shifts
+    fade out at the ends of their ranges, so swamps, mangroves, the windswept biomes and mushroom fields stay as
+    common as in Large Biomes;
   * mountains taller: height above the lowlands is raised by STRETCH, the jagged peaks are JAGGED times as tall and
     twice as broad, and the terrain's sky limit rises from 240-256 to TOP_SLIDE, so summits reach about y 300-315;
   * rivers that matter. Great rivers follow the zero line of a broad noise (great_river) for tens of kilometres:
@@ -56,6 +58,11 @@ GREAT_SQUEEZE = 0.12
 # Erosion lowered (more of the land mountainous) and continentalness raised (more of it inland).
 EROSION_SHIFT = 0.2
 INLAND = 0.1
+# ...but not at the ends of the range, so the biomes there stay as common as vanilla's: erosion isn't lowered at
+# 0.45 and over (the flattest land: swamps, mangroves and the windswept biomes), easing in from 0.05; continentalness
+# isn't raised at -1.05 and under (the remotest ocean: mushroom fields), easing in up to -0.75. (keep, ramp)
+EROSION_KEEP = (0.45, -0.4)
+INLAND_KEEP = (-1.05, 0.3)
 # The terrain's top slide (vanilla 240..256): above it the ground gives way to air. A long one rounds the
 # highest summits off below the build limit (320) instead of cutting them flat.
 TOP_SLIDE = (264, 316)
@@ -137,13 +144,20 @@ def build(worldgen):
     walk(out[P + "ridges"], ridge_noise)
 
     # More mountains, further inland: the climate shifted (biomes follow, as they read the same functions).
-    def shifted(name, amount):
+    # Each shift fades out towards one end of the range, so the biomes that live there keep vanilla's share:
+    # the full shift `ramp` or more from `keep`, none past `keep`.
+    def shifted(name, amount, keep, ramp):
         if amount:
-            out[P + name + "_base"] = out.pop(P + name)
+            base = P + name + "_base"
+            out[base] = out.pop(P + name)
+            factor = {"type": "minecraft:clamp", "min": 0.0, "max": 1.0, "input": {
+                "type": "minecraft:add", "left": {"type": "minecraft:mul", "left": base, "right": 1.0 / ramp},
+                "right": -keep / ramp}}
             out[P + name] = {"type": "minecraft:cache", "input": {
-                "type": "minecraft:add", "left": P + name + "_base", "right": amount}}
-    shifted("erosion", -args.erosion_shift)
-    shifted("continents", args.inland)
+                "type": "minecraft:add", "left": base,
+                "right": {"type": "minecraft:mul", "left": factor, "right": amount}}}
+    shifted("erosion", -args.erosion_shift, *EROSION_KEEP)
+    shifted("continents", args.inland, *INLAND_KEEP)
 
     # Taller ranges: offset' = offset + STRETCH * max(offset + LOWLAND, 0).
     out[P + "offset_base"] = out.pop(P + "offset")

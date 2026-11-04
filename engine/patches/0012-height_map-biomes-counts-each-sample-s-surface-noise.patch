@@ -1,0 +1,114 @@
+From def4391705e42072cbe4b6ebdeacc18275da73fa Mon Sep 17 00:00:00 2001
+From: Dangerousbros <73591784+Dangerousbros@users.noreply.github.com>
+Date: Wed, 4 Nov 2026 13:31:28 +0000
+Subject: [PATCH] height_map: --biomes counts each sample's surface noise
+ biome, with its nearest place
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/horizon-world/examples/height_map.rs | 46 +++++++++++++++++++--
+ 1 file changed, 42 insertions(+), 4 deletions(-)
+
+diff --git a/crates/horizon-world/examples/height_map.rs b/crates/horizon-world/examples/height_map.rs
+index 97a52f5..ed8401a 100644
+--- a/crates/horizon-world/examples/height_map.rs
++++ b/crates/horizon-world/examples/height_map.rs
+@@ -2,14 +2,17 @@
+ //!
+ //! height_map <client resource dir> [--overlay <horizon-worldgen dir>]
+ //!     [--preset ID] [--seed S] [--center X Z] [--size N] [--step B]
+-//!     [--threads T] [--out PATH.ppm] [--raw PATH]
++//!     [--threads T] [--out PATH.ppm] [--raw PATH] [--biomes PATH]
+ //!
+ //! Samples the noise surface (no features) every `step` blocks on an N x N
+ //! grid, prints height statistics and writes a PPM: water blue by depth,
+ //! land coloured by height and lit from the north-west. `--raw` also writes
+ //! the grid itself, row by row (z) from the north-west corner: per sample
+ //! the ground height and the water surface (i32::MIN for none or a failed
+-//! sample), as little-endian i32s.
++//! sample), as little-endian i32s. `--biomes` also counts each sample's
++//! noise biome at its surface (the ground, or the water's top), and writes
++//! the counts as tab-separated "biome, samples, km², x, z" lines, most
++//! first, x z the sample of it nearest the centre.
+ use horizon_world::{
+     DATA_VERSION,
+     nbt::Tag,
+@@ -40,6 +43,7 @@ fn main() -> Result<(), Error> {
+     let (mut center, mut size, mut step, mut threads) = ((0, 0), 256usize, 32i32, 8usize);
+     let mut out = PathBuf::from("height_map.ppm");
+     let mut raw = None;
++    let mut biomes_out = None;
+     while let Some(arg) = args.next() {
+         let mut next = || args.next().ok_or(format!("{arg} needs a value"));
+         match arg.as_str() {
+@@ -52,6 +56,7 @@ fn main() -> Result<(), Error> {
+             "--threads" => threads = next()?.parse()?,
+             "--out" => out = PathBuf::from(next()?),
+             "--raw" => raw = Some(PathBuf::from(next()?)),
++            "--biomes" => biomes_out = Some(PathBuf::from(next()?)),
+             _ => return Err(format!("unknown argument {arg}").into()),
+         }
+     }
+@@ -84,7 +89,10 @@ fn main() -> Result<(), Error> {
+     // (ground height or i32::MIN where sampling failed, water surface or
+     // i32::MIN) per sample, row by row (z).
+     let mut grid = vec![(i32::MIN, i32::MIN); size * size];
+-    let rows: Vec<&mut [(i32, i32)]> = grid.chunks_mut(size).collect();
++    // each sample's surface noise biome, with --biomes
++    let mut biome_grid: Vec<Option<String>> = vec![None; size * size];
++    let count_biomes = biomes_out.is_some();
++    let rows: Vec<_> = grid.chunks_mut(size).zip(biome_grid.chunks_mut(size)).collect();
+     let per = rows.len().div_ceil(threads.max(1));
+     std::thread::scope(|scope| {
+         let mut rows = rows.into_iter().enumerate().collect::<Vec<_>>();
+@@ -92,13 +100,20 @@ fn main() -> Result<(), Error> {
+             let batch: Vec<_> = rows.drain(..per.min(rows.len())).collect();
+             let mut worker = generator.worker();
+             scope.spawn(move || {
+-                for (j, row) in batch {
++                for (j, (row, biome_row)) in batch {
+                     let z = center.1 + (j as i32 - half) * step;
++                    let mut quarts = Vec::new();
+                     for (i, cell) in row.iter_mut().enumerate() {
+                         let x = center.0 + (i as i32 - half) * step;
+                         if let Some(s) = worker.surface_sample(x, z) {
+                             *cell = (s.height, s.water.map_or(i32::MIN, |(top, _)| top));
+                         }
++                        quarts.push([x >> 2, cell.0.max(cell.1).max(-64) >> 2, z >> 2]);
++                    }
++                    if count_biomes {
++                        for (b, name) in biome_row.iter_mut().zip(worker.noise_biomes(&quarts)) {
++                            *b = name;
++                        }
+                     }
+                 }
+             });
+@@ -186,5 +201,28 @@ fn main() -> Result<(), Error> {
+         fs::write(&raw, bytes)?;
+         println!("wrote {}", raw.display());
+     }
++    if let Some(path) = biomes_out {
++        // per biome: its samples, and the one nearest the centre (x, z, squared distance)
++        let mut counts = std::collections::BTreeMap::<&str, (usize, (i32, i32, i64))>::new();
++        for (k, name) in biome_grid.iter().enumerate() {
++            let Some(name) = name else { continue };
++            let (i, j) = ((k % size) as i32 - half, (k / size) as i32 - half);
++            let at = (center.0 + i * step, center.1 + j * step, i64::from(i * i + j * j));
++            let entry = counts.entry(name.as_str()).or_insert((0, at));
++            entry.0 += 1;
++            if at.2 < entry.1.2 {
++                entry.1 = at;
++            }
++        }
++        let mut counts: Vec<_> = counts.into_iter().collect();
++        counts.sort_by(|a, b| b.1.0.cmp(&a.1.0));
++        let km2 = (step as f64 / 1000.0).powi(2);
++        let text: String = counts
++            .iter()
++            .map(|(name, (n, (x, z, _)))| format!("{name}\t{n}\t{:.1}\t{x}\t{z}\n", *n as f64 * km2))
++            .collect();
++        fs::write(&path, text)?;
++        println!("{} biomes; wrote {}", counts.len(), path.display());
++    }
+     Ok(())
+ }

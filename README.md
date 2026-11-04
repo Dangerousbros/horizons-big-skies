@@ -63,7 +63,8 @@ frame:  world + far terrain ──► Skies post pass (sky, clouds, fog, rain) �
   - smooth far terrain (`farTerrain:smooth`, off by default in the engine; this package turns it on), and no pale
     water curtain where far terrain meets loaded chunks (0001, with seam and settings fixes in 0005 and 0006);
   - a world's `horizon-worldgen` folder adding or replacing worldgen data, for chunks and far terrain alike. Ranges
-    depends on this (0002, with fixes in 0007, and the `height_map` tuning tool, fixed in 0008);
+    depends on this (0002, with fixes in 0007, and the `height_map` tuning tool, fixed in 0008; its `--raw` grid
+    and `--biomes` counts are 0011 and 0012);
   - a world folder's own saved seed beating `--seed`'s default of 0 (0003);
   - a shader pack reading the picture a mod's post pass drew. Without this, Aurora would hide the Skies sky (0004);
   - `world.read-climate` for mods: the world generator's biome, temperature and rainfall for any columns, which Skies'
