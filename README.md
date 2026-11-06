@@ -41,6 +41,23 @@ are in `skies/README.md`); `/rivers` gives the current where you are (`/rivers o
 mountains with `/locate biome minecraft:jagged_peaks` (or `stony_peaks`,
 `snowy_slopes`, `frozen_peaks`).
 
+### From the Horizon launcher
+
+Run `add-to-launcher.cmd` once (after `tools\build.cmd`). It adds an instance called **Big Skies** to the Horizon
+launcher: pick it in the sidebar and press Play. It plays the same game as `play.cmd`, with `settings.txt` deciding
+what's on: Play opens the `settings.txt` world (made the first time with its terrain), and a world or server picked on
+the launcher's own pages opens that one instead. Your other Horizon instances and the launcher's selected version are
+left as they were.
+
+How: the launcher plays only versions it installed, or a game program you import yourself (`import-build`). The script
+imports `bin\launcher\horizon-client.exe`, a small starter built here (`launcher/`), as a version of its own on your
+installed Nightly's game files, and keeps the Big Skies instance on it. When the launcher starts it, the starter gets
+the instance's folder ready as `play.cmd` gets its home ready, then runs the game in `bin\`. Nothing signed it, so the
+launcher asks you to trust it; the script says yes for you (`--trust-unsigned`), which is why it is yours to run.
+Rebuilding the game doesn't need the script again; rebuilding the starter (a change in `launcher/`) or moving this
+folder does. The instance's folder, `%APPDATA%\horizon\instances\big-skies`, is a game home of its own: worlds made
+with `play.cmd` (in `%APPDATA%\horizon-skies\saves`) can be copied into its `saves\` with the game closed.
+
 ## Status
 
 A hobby project, tested on one Windows 11 PC with an RTX 3080.
@@ -54,7 +71,9 @@ A hobby project, tested on one Windows 11 PC with an RTX 3080.
   (it is not saved yet).
 - Integrated GPUs get a shorter far-terrain cap, so less of the ranges shows.
 - Vanilla rain sounds still play under Skies. Aurora's edge smoothing slightly softens texture detail.
-- Shader packs are chosen only through `play.cmd`; the engine has no in-game pack menu yet.
+- Shader packs are chosen only through `play.cmd` or the launcher's starter; the engine has no in-game pack menu yet.
+- The launcher's starter takes the Launch API's `--fullscreen` and `--player-dir` (used by other launchers) but
+  can't pass them on: the fork's game is older than them.
 
 ## How the pieces fit
 
@@ -63,6 +82,9 @@ play.cmd ──► tools/setup_home.py        game home ready; Skies and Rivers 
         ├──► ranges/make_world.py       new world: writes its own worldgen into saves/<world>/horizon-worldgen
         └──► bin/horizon-ctl launch     starts bin/horizon-client.exe
                  HORIZON_SHADER_PACK=aurora (when on)
+
+Horizon launcher, instance Big Skies ──► bin/launcher/horizon-client.exe (launcher/, imported by add-to-launcher.cmd)
+        the same steps in the instance's folder, then bin/horizon-client.exe
 
 frame:  world + far terrain ──► Skies post pass (sky, clouds, fog, rain) ──► Aurora (composite, final) ──► HUD
 ```
@@ -94,6 +116,8 @@ frame:  world + far terrain ──► Skies post pass (sky, clouds, fog, rain) �
 
 ## Where things live
 
+- **Launcher instance:** `%APPDATA%\horizon\instances\big-skies`, its own worlds and settings, set up the same
+  way the first time it starts (see [From the Horizon launcher](#from-the-horizon-launcher)).
 - **Game home:** `%APPDATA%\horizon-skies` (worlds in `saves\`, settings, logs in `logs\`). `COLLECTION_HOME` points
   `play.cmd` at another one, for tests. If the home does not exist, the first start makes it: options, keys and name
   copied from `%APPDATA%\horizon`, vanilla clouds and the game's own fog and rain off (Skies draws its own), far
@@ -120,7 +144,8 @@ frame:  world + far terrain ──► Skies post pass (sky, clouds, fog, rain) �
    for %f in ("<this repo>\engine\patches\*.patch") do git am "%f"
    ```
 4. **Build:** `tools\build.cmd`. It finds the Visual Studio tools itself; the first build takes a while.
-5. **Play:** double-click `play.cmd`.
+5. **Play:** double-click `play.cmd`, or run `add-to-launcher.cmd` once and play **Big Skies** from the Horizon
+   launcher.
 
 ## Troubleshooting
 

@@ -1,0 +1,14 @@
+[package]
+name = "big-skies-launch"
+version = "0.1.0"
+edition = "2021"
+description = "Starts Horizons: Big Skies from the Horizon launcher (an imported build that speaks the Launch API)"
+publish = false
+
+[[bin]]
+name = "horizon-client"
+path = "src/main.rs"
+
+[profile.release]
+opt-level = "s"
+strip = true

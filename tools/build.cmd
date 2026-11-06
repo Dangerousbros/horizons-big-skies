@@ -1,6 +1,7 @@
 @echo off
 rem Builds Horizons: Big Skies: the game (the Horizon fork with engine\patches applied) into bin\, the Skies mod
-rem into skies\dist\skies and the Rivers mod into rivers\dist\rivers. Keep the game closed while it copies.
+rem into skies\dist\skies, the Rivers mod into rivers\dist\rivers and the Horizon launcher's starter into bin\launcher
+rem (add-to-launcher.cmd imports it). Keep the game closed while it copies.
 rem   tools\build.cmd [ENGINE]     ENGINE: the fork checkout on its big-skies branch (default %USERPROFILE%\horizon-orbital)
 rem Needs Rust (with the wasm32-unknown-unknown target), the Visual Studio C++ build tools and Python 3. The C++
 rem tools are found with vswhere; HORIZON_ENV names a script to call instead. ANY_BRANCH=1 builds another branch.
@@ -45,7 +46,12 @@ python "%HERE%\skies\tools\build.py" --cargo-horizon-mod "%ENGINE%\target\releas
 if not exist "%HERE%\rivers\mod\.cargo" mkdir "%HERE%\rivers\mod\.cargo"
 copy /y "%HERE%\skies\mod\.cargo\config.toml" "%HERE%\rivers\mod\.cargo\config.toml" >nul
 python "%HERE%\rivers\tools\build.py" --cargo-horizon-mod "%ENGINE%\target\release\cargo-horizon-mod.exe" || goto fail
-echo Built bin\, skies\dist\skies and rivers\dist\rivers.
+rem The starter the Horizon launcher imports (launcher\): it knows this folder, so it is built for it.
+set "BIG_SKIES_ROOT=%HERE%"
+cargo build --release --manifest-path "%HERE%\launcher\Cargo.toml" --target-dir "%HERE%\launcher\target" || goto fail
+if not exist "%HERE%\bin\launcher" mkdir "%HERE%\bin\launcher"
+copy /y "%HERE%\launcher\target\release\horizon-client.exe" "%HERE%\bin\launcher\" >nul || goto fail
+echo Built bin\, skies\dist\skies, rivers\dist\rivers and bin\launcher.
 exit /b 0
 
 :vs

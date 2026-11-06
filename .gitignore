@@ -7,3 +7,4 @@ __pycache__/
 /rivers/dist/
 /rivers/mod/target/
 /rivers/mod/.cargo/config.toml
+/launcher/target/
