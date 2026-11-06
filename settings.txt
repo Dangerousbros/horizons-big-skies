@@ -1,4 +1,5 @@
-# Horizons: Big Skies settings, read by play.cmd each start. Words given to play.cmd override them for that start.
+# Horizons: Big Skies settings, read by play.cmd each start. Words given to play.cmd override them for that start
+# (noskies, norivers, noaurora; ranges, continents, vanilla; seed N). Each piece works without the others.
 
 # The world started when play.cmd is given none.
 world=Ranges
@@ -8,7 +9,14 @@ world=Ranges
 # A world keeps the terrain it was made with.
 terrain=ranges
 
-# The Aurora shader (bloom, a gentle colour grade and edge smoothing over the Skies picture): on or off.
+# Horizon Skies, the weather mod (sky, clouds, storms, fog, rain, waterfall mist): on or off. Off brings vanilla's
+# clouds, fog and weather back.
+skies=on
+
+# Horizon Rivers, the current of a Continents world's rivers (it does nothing in other worlds): on or off.
+rivers=on
+
+# The Aurora shader (bloom, a gentle colour grade and edge smoothing over the picture): on or off.
 aurora=on
 
 # The seed of a world made new: a whole number, or nothing for a random one.

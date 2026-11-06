@@ -14,7 +14,7 @@ seconds; you can paddle against the current, slowly, but you can't float up a fa
 /rivers strength 2      twice the map's speed (0 to 3)
 ```
 
-Turn it off for good with `mod.rivers:false` in the game home's `horizon-mods.txt`.
+Turn it off with `rivers=off` in `settings.txt`, or `play.cmd norivers` for one start.
 
 How it works: engine patch 0015 adds each river's current to the map, as the world's density functions
 `horizon:continents/current_x` and `current_z` (blocks a second), and `world.read-density`, which lets a mod read a

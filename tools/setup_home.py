@@ -1,28 +1,46 @@
 """Get the Horizons: Big Skies game home ready: run by play.cmd before every start.
 
-    python tools/setup_home.py HOME [--from DIR]
+    python tools/setup_home.py HOME [--from DIR] [--mods skies=on,rivers=on]
 
-The first time, HOME is made a Horizon Skies instance: your options, keys, name and servers copied from --from
-(default %APPDATA%/horizon), vanilla clouds and the game's own fog and rain off (the weather mod draws its own), and
-the far terrain on and smooth. After that your settings are left as you set them. Each time, the Skies and Rivers
-mods in HOME are brought up to the builds in skies/dist/skies and rivers/dist/rivers, and each turned on unless you
-turned it off in horizon-mods.txt.
+The first time, HOME is made a Big Skies instance: your options, keys, name and servers copied from --from (default
+%APPDATA%/horizon), and the far terrain on and smooth. After that your settings are left as you set them.
+
+Each time, the pack's mods in HOME are brought up to their builds (skies/dist/skies, rivers/dist/rivers) and turned
+on or off as --mods says (settings.txt's skies and rivers). Other mods in horizon-mods.txt are left alone. Skies
+draws its own clouds, haze and rain, so when it is turned on vanilla's clouds, fog and weather are turned off, and
+when it is turned off they are turned back on; only when that setting changes, so your own choices in Options stand
+in between.
 """
 import argparse, filecmp, os, re, shutil
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent.parent
-# (id, name, build)
+# (id, name, build, how to get the build)
 MODS = [
-    ("skies", "Horizon Skies", HERE / "skies" / "dist" / "skies"),
-    ("rivers", "Horizon Rivers", HERE / "rivers" / "dist" / "rivers"),
+    ("skies", "Horizon Skies", HERE / "skies" / "dist" / "skies", "run tools\\build.cmd"),
+    ("rivers", "Horizon Rivers", HERE / "rivers" / "dist" / "rivers", "run tools\\build.cmd"),
 ]
 
 ap = argparse.ArgumentParser()
 ap.add_argument("home")
 ap.add_argument("--from", dest="source", default=str(Path(os.environ.get("APPDATA", Path.home())) / "horizon"))
+ap.add_argument("--mods", default="", help="id=on|off,... for the pack's mods (default: all on)")
 args = ap.parse_args()
 home, src = Path(args.home), Path(args.source)
+wanted = {m[0]: True for m in MODS}
+for item in filter(None, args.mods.split(",")):
+    key, _, value = item.partition("=")
+    if key not in wanted or value not in ("on", "off"):
+        raise SystemExit(f"--mods: {item!r} is not one of {', '.join(wanted)} =on or =off")
+    wanted[key] = value == "on"
+
+
+def read(path):
+    return path.read_text(encoding="utf-8", errors="surrogateescape") if path.exists() else ""
+
+
+def write(path, text):
+    path.write_text(text, encoding="utf-8", errors="surrogateescape")
 
 
 def set_option(text, key, value):
@@ -32,39 +50,62 @@ def set_option(text, key, value):
     return text.rstrip("\n") + "\n" + line + "\n"
 
 
+def same_tree(a, b):
+    """Whether folder b holds exactly a's files, byte for byte."""
+    if not b.is_dir():
+        return False
+    cmp = filecmp.dircmp(a, b)
+    if cmp.left_only or cmp.right_only or cmp.funny_files:
+        return False
+    if filecmp.cmpfiles(a, b, cmp.common_files, shallow=False)[1:] != ([], []):
+        return False
+    return all(same_tree(a / d, b / d) for d in cmp.common_dirs)
+
+
 if not (home / "horizon-mods.txt").exists():
     home.mkdir(parents=True, exist_ok=True)
     for f in ("options.txt", "horizon-graphics.txt", "horizon-player.txt", "horizon-mod-keys.txt", "servers.dat"):
         if (src / f).exists() and not (home / f).exists():
             shutil.copy(src / f, home / f)
-    opts = home / "options.txt"
-    # the mod draws the clouds; vanilla's would float through them
-    opts.write_text(set_option(opts.read_text(encoding="utf-8", errors="surrogateescape") if opts.exists() else "", "renderClouds", '"false"'), encoding="utf-8", errors="surrogateescape")
     gfx = home / "horizon-graphics.txt"
-    text = gfx.read_text(encoding="utf-8", errors="surrogateescape") if gfx.exists() else ""
+    text = read(gfx)
     m = re.search(r"^lodDistance:(\d+)", text, re.M)
     if not m or int(m.group(1)) < 512:
         text = set_option(text, "lodDistance", "512")
-    text = set_option(text, "farTerrain", "smooth")
-    # the mod hazes the distance and draws the rain and snow itself
-    text = set_option(text, "fog", "false")
-    text = set_option(text, "weather", "false")
-    gfx.write_text(text, encoding="utf-8", errors="surrogateescape")
-    # a clean instance runs the package's own mods alone
-    (home / "horizon-mods.txt").write_text("mod.skies:true\nmod.rivers:true\n", encoding="utf-8")
+    write(gfx, set_option(text, "farTerrain", "smooth"))
+    # a clean instance runs the pack's own mods alone
+    write(home / "horizon-mods.txt", "")
     print(f"set up {home}")
 
-for mod_id, name, build in MODS:
-    if not (build / "mod.wasm").exists():
-        raise SystemExit(f"{name} is not built yet ({build}): run tools\\build.cmd")
-    dest = home / "horizon-mods" / mod_id
-    files = [p.name for p in build.iterdir()]
-    if not dest.exists() or filecmp.cmpfiles(build, dest, files, shallow=False)[1:] != ([], []):
-        if dest.exists():
-            shutil.rmtree(dest)
-        shutil.copytree(build, dest)
-        print(f"installed {name} into {dest}")
-    lst = home / "horizon-mods.txt"
-    lines = [l for l in lst.read_text(encoding="utf-8", errors="surrogateescape").splitlines() if l.strip()]
-    if not any(l.startswith(f"mod.{mod_id}:") for l in lines):
-        lst.write_text("\n".join(lines + [f"mod.{mod_id}:true"]) + "\n", encoding="utf-8", errors="surrogateescape")
+# vanilla's clouds, fog and rain: off under Skies (it draws its own), back on without it, when that changes
+state = home / "big-skies-state.txt"
+was = dict(l.split("=", 1) for l in read(state).splitlines() if "=" in l)
+skies = "on" if wanted["skies"] else "off"
+if was.get("skies") != skies:
+    vanilla = '"false"' if wanted["skies"] else '"true"'
+    opts = home / "options.txt"
+    write(opts, set_option(read(opts), "renderClouds", vanilla))
+    gfx = home / "horizon-graphics.txt"
+    flag = "false" if wanted["skies"] else "true"
+    write(gfx, set_option(set_option(read(gfx), "fog", flag), "weather", flag))
+    if "skies" in was:
+        print(f"vanilla clouds, fog and weather {'off (Skies draws its own)' if wanted['skies'] else 'back on'}")
+    was["skies"] = skies
+    write(state, "".join(f"{k}={v}\n" for k, v in was.items()))
+
+lst = home / "horizon-mods.txt"
+lines = [l for l in read(lst).splitlines() if l.strip()]
+for mod_id, name, build, how in MODS:
+    lines = [l for l in lines if not l.startswith(f"mod.{mod_id}:")]
+    on = wanted[mod_id]
+    if on and not (build / "mod.wasm").exists():
+        raise SystemExit(f"{name} is not built yet ({build}): {how}, or turn it off ({mod_id}=off in settings.txt)")
+    if (build / "mod.wasm").exists():
+        dest = home / "horizon-mods" / mod_id
+        if not same_tree(build, dest):
+            if dest.exists():
+                shutil.rmtree(dest)
+            shutil.copytree(build, dest)
+            print(f"installed {name} into {dest}")
+    lines.append(f"mod.{mod_id}:{'true' if on else 'false'}")
+write(lst, "\n".join(lines) + "\n")

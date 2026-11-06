@@ -1,16 +1,16 @@
 # Horizons: Big Skies
 
 Big weather over big terrain for [Horizon](https://github.com/horizon-rust/horizon), the Rust rewrite of
-Minecraft: Java Edition 26.3, built from Stink-O's mod-API fork plus the patches in `engine/patches`. Five pieces,
-started together from one launcher:
+Minecraft: Java Edition 26.3, built from Stink-O's mod-API fork plus the patches in `engine/patches`. A modpack of five
+pieces, started together from one launcher, each of which works on its own and turns on or off by itself:
 
 | Piece | Folder | What it does | Turn it off |
 |---|---|---|---|
-| **Horizon Skies** | `skies/` | Regional weather: a physical sky, volumetric clouds, storms you can watch arrive from kilometres away, fronts, showers, valley fog, distance-aware thunder, mist and spray rainbows at waterfalls; clouds that suit the biomes under them, snow on the peaks and rain in the valleys | `mod.skies:false` in the game home's `horizon-mods.txt` |
-| **Horizon Ranges** | `ranges/` | Big terrain for new worlds: landforms 4x wider, long mountain ranges, summits around y 300, great rivers in deep valleys. Or **Continents** (`terrain=continents`): great continents in an open ocean, made rivers first, with rivers, lakes and waterfalls that run with water | `terrain=vanilla` in `settings.txt` (new worlds only) |
-| **Horizon Rivers** | `rivers/` | The current of a Continents world's rivers: boats and swimmers drift downstream at each river's own speed, and over the falls | `mod.rivers:false` in the game home's `horizon-mods.txt` |
+| **Horizon Skies** | `skies/` | Regional weather: a physical sky, volumetric clouds, storms you can watch arrive from kilometres away, fronts, showers, valley fog, distance-aware thunder, mist and spray rainbows at waterfalls; clouds that suit the biomes under them, snow on the peaks and rain in the valleys | `skies=off` in `settings.txt` (`play.cmd noskies` for one start) |
+| **Horizon Ranges** | `ranges/` | Big terrain for new worlds: landforms 4x wider, long mountain ranges, summits around y 300, great rivers in deep valleys. Or **Continents** (`terrain=continents`): great continents in an open ocean, made rivers first, with rivers, lakes and waterfalls that run with water | `terrain=vanilla` in `settings.txt` (`play.cmd World vanilla`; new worlds only) |
+| **Horizon Rivers** | `rivers/` | The current of a Continents world's rivers: boats and swimmers drift downstream at each river's own speed, and over the falls | `rivers=off` in `settings.txt` (`play.cmd norivers` for one start) |
 | **Smooth far terrain** | `engine/` | The far view drawn as smooth, shaded slopes instead of block columns | `farTerrain:blocky` in the game home's `horizon-graphics.txt` |
-| **Aurora** | `aurora/` | Bloom, a gentle colour grade and edge smoothing, drawn over the Skies picture | `aurora=off` in `settings.txt` |
+| **Aurora** | `aurora/` | Bloom, a gentle colour grade and edge smoothing, drawn over the picture (Skies' or vanilla's) | `aurora=off` in `settings.txt` (`play.cmd noaurora` for one start) |
 
 ![Ranges seen from y 320](ranges/preview.png)
 
@@ -27,11 +27,14 @@ play.cmd Plains vanilla        a new world with vanilla terrain
 play.cmd Isles continents      a new world of continents, rivers and waterfalls
 play.cmd Alps seed 12345       ...made with seed 12345
 play.cmd noaurora              this start without Aurora (aurora turns it on)
+play.cmd noskies norivers      this start without Skies or Rivers (skies, rivers turn them on)
 ```
 
-Words can go in any order; a world named `ranges`, `continents`, `vanilla`, `aurora`, `noaurora` or `seed` can only be chosen in
-`settings.txt`. `settings.txt` holds the defaults: the world, the terrain for new worlds, Aurora on or off, and
-optionally a seed for new worlds. A world keeps the terrain it was made with.
+Words can go in any order; a world named like one of them (`ranges`, `continents`, `vanilla`, `seed`, `skies`,
+`noskies`, `rivers`, `norivers`, `aurora`, `noaurora`) can only be chosen in `settings.txt`. `settings.txt` holds the
+defaults: the world, the terrain for new worlds, Skies, Rivers and Aurora on or off, and optionally a seed for new
+worlds. A world keeps the terrain it was made with. Turning Skies off brings vanilla's clouds, fog and weather back,
+and turning it on hides them again.
 
 In game: `/skies` shows the forecast (`/skies storm`, `/skies front`, `/skies dawn`, `/skies speed 10`; all commands
 are in `skies/README.md`); `/rivers` gives the current where you are (`/rivers off`, `/rivers strength 2`). Find
@@ -133,8 +136,9 @@ frame:  world + far terrain ──► Skies post pass (sky, clouds, fog, rain) �
 - **Starting over**: delete `saves\<world>` in the game home to make that world again, or rename the whole game home
   to get the first-run settings back. `python ranges\make_world.py --world NAME --refresh` re-applies Ranges to an
   existing world's new chunks only.
-- **Rivers turned off** (`mod.rivers:false`, or `/rivers off` until the next start) leaves the rivers still water.
-- **Skies turned off** (`mod.skies:false`) leaves vanilla clouds, fog and weather off; turn them back on in Options.
+- **Rivers turned off** (`rivers=off`, or `/rivers off` until the next start) leaves the rivers still water.
+- **Skies on or off:** `play.cmd` turns vanilla's clouds, fog and weather off or on to match whenever the `skies`
+  setting changes; between changes your own choices in Options stand.
 
 ## Working on it
 
