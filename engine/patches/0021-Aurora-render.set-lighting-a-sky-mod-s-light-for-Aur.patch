@@ -1,0 +1,352 @@
+From 283bb4fad0a34dd251fe9d64fc410ccd0a9b8d26 Mon Sep 17 00:00:00 2001
+From: Dangerousbros <73591784+Dangerousbros@users.noreply.github.com>
+Date: Sat, 7 Nov 2026 07:41:10 +0000
+Subject: [PATCH] Aurora: render.set-lighting, a sky mod's light for Aurora
+
+A mod with capability render can tell the game's own lighting about its sky: how much of the sun's or moon's direct
+light gets through its clouds where the player is, the light's colour, and its sky's colours at the horizon and
+overhead. Aurora uses them in place of vanilla's rain and thunder (shadows, sunrays and the water's glint follow the
+mod's clouds) and water reflects the mod's sky instead of vanilla's. clear-lighting goes back to vanilla. The mod API
+reference is regenerated.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/horizon-client/src/aurora.wgsl   |  3 ++
+ crates/horizon-client/src/game.rs       |  1 +
+ crates/horizon-client/src/game/mods.rs  | 15 +++++++++
+ crates/horizon-client/src/gfx/aurora.rs | 45 ++++++++++++++++++++++---
+ crates/horizon-client/src/terrain.wgsl  |  7 +++-
+ crates/horizon-mod-sdk/wit/horizon.wit  | 20 +++++++++++
+ crates/horizon-mods/src/runtime.rs      | 32 ++++++++++++++++++
+ docs/api/mods-reference.md              | 13 +++++++
+ docs/mods.md                            |  2 +-
+ 9 files changed, 132 insertions(+), 6 deletions(-)
+
+diff --git a/crates/horizon-client/src/aurora.wgsl b/crates/horizon-client/src/aurora.wgsl
+index 76c765a..cdbd4c6 100644
+--- a/crates/horizon-client/src/aurora.wgsl
++++ b/crates/horizon-client/src/aurora.wgsl
+@@ -22,6 +22,9 @@ struct Aurora {
+     water: vec4<f32>,
+     // xyz: the camera's position, wrapped, so the waves stay in place as it moves.
+     camera: vec4<f32>,
++    // A sky mod's sky at the horizon and overhead (rgb, as on screen), for what water reflects; a: 1 when given.
++    sky_horizon: vec4<f32>,
++    sky_zenith: vec4<f32>,
+ }
+ @group(0) @binding(12) var shadow_map: texture_depth_2d_array;
+ @group(0) @binding(13) var shadow_sampler: sampler_comparison;
+diff --git a/crates/horizon-client/src/game.rs b/crates/horizon-client/src/game.rs
+index f6fd2ad..4bdf81f 100644
+--- a/crates/horizon-client/src/game.rs
++++ b/crates/horizon-client/src/game.rs
+@@ -10230,6 +10230,7 @@ impl Game<'_> {
+                     rain: lerp(self.world.weather.rain_level),
+                     thunder: lerp(self.world.weather.thunder_level),
+                     water_layers: Some(self.pack.context.tables.water_layers()),
++                    sky: self.mod_lighting(),
+                 }
+             },
+             border,
+diff --git a/crates/horizon-client/src/game/mods.rs b/crates/horizon-client/src/game/mods.rs
+index 3e48189..138acc3 100644
+--- a/crates/horizon-client/src/game/mods.rs
++++ b/crates/horizon-client/src/game/mods.rs
+@@ -199,6 +199,9 @@ impl Game<'_> {
+     pub(super) fn mod_post_pass(&self) -> Option<super::ModPostPass> {
+         None
+     }
++    pub(super) fn mod_lighting(&self) -> Option<horizon_client::gfx::aurora::SkyLight> {
++        None
++    }
+     pub(super) fn mod_use_start(&mut self) -> bool {
+         false
+     }
+@@ -223,6 +226,18 @@ impl Game<'_> {
+             .post()
+             .map(|p| (p.source, p.version, p.params, p.data))
+     }
++    /// A running mod's sky for Aurora's lighting (`render.set-lighting`).
++    pub(super) fn mod_lighting(&self) -> Option<horizon_client::gfx::aurora::SkyLight> {
++        self.mods
++            .mods
++            .lighting()
++            .map(|l| horizon_client::gfx::aurora::SkyLight {
++                direct: l.direct,
++                light: l.light,
++                horizon: l.horizon,
++                zenith: l.zenith,
++            })
++    }
+     /// Reads `horizon-mods/` and the dev mods, and starts the ones turned on.
+     pub(super) fn start_mods(&mut self) {
+         let dir = Self::options_path().with_file_name(mod_list::DIR);
+diff --git a/crates/horizon-client/src/gfx/aurora.rs b/crates/horizon-client/src/gfx/aurora.rs
+index 63ea316..1b7a85c 100644
+--- a/crates/horizon-client/src/gfx/aurora.rs
++++ b/crates/horizon-client/src/gfx/aurora.rs
+@@ -28,6 +28,8 @@ pub(super) struct Uniform {
+     inverse_view_proj: [[f32; 4]; 4],
+     water: [f32; 4],
+     camera: [f32; 4],
++    sky_horizon: [f32; 4],
++    sky_zenith: [f32; 4],
+ }
+ 
+ /// The sun's light this frame, for the sunrays (gfx/sunrays.rs).
+@@ -53,6 +55,20 @@ pub struct Input {
+     /// The still and flowing water sprites' layers (`MeshTables::water_layers`): water drawn as Aurora draws
+     /// it. `None`: as vanilla does.
+     pub water_layers: Option<[u16; 2]>,
++    /// A sky mod's light (`render.set-lighting`, Big Skies): in place of vanilla's rain, thunder and sky colours.
++    pub sky: Option<SkyLight>,
++}
++
++/// A sky mod's light (`render.set-lighting`).
++#[derive(Clone, Copy, Debug)]
++pub struct SkyLight {
++    /// How much direct light gets through its clouds where the player is (0..1).
++    pub direct: f32,
++    /// The direct light's colour, multiplying Aurora's own.
++    pub light: [f32; 3],
++    /// Its sky's colours at the horizon and overhead (as on screen), for what water reflects.
++    pub horizon: [f32; 3],
++    pub zenith: [f32; 3],
+ }
+ 
+ /// A quality's map size and cascade half-widths (blocks).
+@@ -79,7 +95,10 @@ pub(super) fn light(sun: Vec3, input: &Input) -> (Vec3, f32) {
+         // The moon is opposite the sun, and lights far less.
+         (-sun, 0.35 * smoothstep(0.02, 0.2, -sun.y))
+     };
+-    let weather = (1.0 - 0.85 * input.rain.clamp(0.0, 1.0)) * (1.0 - 0.5 * input.thunder.clamp(0.0, 1.0));
++    let weather = match input.sky {
++        Some(sky) => sky.direct.clamp(0.0, 1.0),
++        None => (1.0 - 0.85 * input.rain.clamp(0.0, 1.0)) * (1.0 - 0.5 * input.thunder.clamp(0.0, 1.0)),
++    };
+     (dir, strength * weather)
+ }
+ 
+@@ -525,6 +544,8 @@ impl Shadows {
+                 camera.z.rem_euclid(4096.0) as f32,
+                 0.0,
+             ],
++            sky_horizon: input.sky.map_or([0.0; 4], |s| [s.horizon[0], s.horizon[1], s.horizon[2], 1.0]),
++            sky_zenith: input.sky.map_or([0.0; 4], |s| [s.zenith[0], s.zenith[1], s.zenith[2], 1.0]),
+         };
+         self.origins.clear();
+         self.draws.clear();
+@@ -550,6 +571,11 @@ impl Shadows {
+             } else {
+                 [0.94, 0.97, 1.04, 1.0]
+             };
++            if let Some(sky) = input.sky {
++                for (t, l) in u.sun_tint.iter_mut().zip(sky.light) {
++                    *t *= l;
++                }
++            }
+             if self.debug {
+                 u.sun_tint[3] = 2.0;
+             }
+@@ -734,8 +760,8 @@ mod tests {
+ 
+     #[test]
+     fn the_uniform_matches_terrain_wgsl() {
+-        // 4 matrices, 3 + 6 vectors.
+-        assert_eq!(std::mem::size_of::<Uniform>(), 4 * 64 + 9 * 16);
++        // 4 matrices, 3 + 8 vectors.
++        assert_eq!(std::mem::size_of::<Uniform>(), 4 * 64 + 11 * 16);
+         let source = include_str!("../aurora.wgsl");
+         let body = source.split("struct Aurora {").nth(1).unwrap();
+         let fields: Vec<&str> = body[..body.find('}').unwrap()]
+@@ -754,7 +780,9 @@ mod tests {
+                 "shade_tint",
+                 "inverse_view_proj",
+                 "water",
+-                "camera"
++                "camera",
++                "sky_horizon",
++                "sky_zenith"
+             ]
+         );
+     }
+@@ -780,6 +808,15 @@ mod tests {
+             ..clear
+         };
+         assert!(light(Vec3::Y, &rain).1 < 0.2);
++        // A sky mod's clouds stand in for vanilla's rain.
++        let sky = SkyLight {
++            direct: 0.5,
++            light: [1.0; 3],
++            horizon: [0.0; 3],
++            zenith: [0.0; 3],
++        };
++        let skies = Input { sky: Some(sky), ..rain };
++        assert!((light(Vec3::Y, &skies).1 - 0.5).abs() < 1e-6);
+     }
+ 
+     #[test]
+diff --git a/crates/horizon-client/src/terrain.wgsl b/crates/horizon-client/src/terrain.wgsl
+index 78566c3..115c66e 100644
+--- a/crates/horizon-client/src/terrain.wgsl
++++ b/crates/horizon-client/src/terrain.wgsl
+@@ -279,7 +279,12 @@ fn aurora_water(in: TerrainOut, color: vec4<f32>, face: vec3<f32>) -> vec4<f32>
+     let r = reflect(view, n);
+     // The sky, darker where it does not reach (the sky light level), unless the scene is in the way.
+     let up = smoothstep(-0.05, 0.5, r.y);
+-    let sky = mix(globals.fog_color.rgb, globals.sky_color.rgb, up) * smoothstep(0.0, 15.0, in.levels.x);
++    var sky = mix(globals.fog_color.rgb, globals.sky_color.rgb, up);
++    if aurora.sky_horizon.a > 0.5 {
++        // A sky mod's own sky (Big Skies), not vanilla's.
++        sky = mix(aurora.sky_horizon.rgb, aurora.sky_zenith.rgb, up);
++    }
++    sky *= smoothstep(0.0, 15.0, in.levels.x);
+     let hit = aurora_reflect_scene(in.pos, r);
+     let reflected = mix(sky, hit.rgb, hit.a);
+     var out = mix(body, reflected, clamp(fresnel, 0.0, 0.85));
+diff --git a/crates/horizon-mod-sdk/wit/horizon.wit b/crates/horizon-mod-sdk/wit/horizon.wit
+index 63b708e..b4679af 100644
+--- a/crates/horizon-mod-sdk/wit/horizon.wit
++++ b/crates/horizon-mod-sdk/wit/horizon.wit
+@@ -223,6 +223,26 @@ interface render {
+     /// the view (not the player) with smooth noise, scaled by the player's
+     /// Distortion Effects option.
+     shake: func(strength: f32, seconds: f32);
++    /// What a sky mod tells the game's own lighting (Aurora, picked in
++    /// horizon-graphics.txt) about its sky.
++    record lighting {
++        /// How much of the sun's (or the moon's) direct light gets through
++        /// the clouds where the player is: 0 overcast to 1 clear. Used in
++        /// place of vanilla's rain and thunder.
++        direct: f32,
++        /// The direct light's colour, multiplying the game's own (1, 1, 1
++        /// leaves it as it is).
++        light: tuple<f32, f32, f32>,
++        /// The sky's colour at the horizon and overhead (0 to 1, as on
++        /// screen), for what water reflects where nothing else is.
++        horizon: tuple<f32, f32, f32>,
++        zenith: tuple<f32, f32, f32>,
++    }
++    /// Gives the game's lighting the mod's sky (`lighting`), kept until
++    /// changed or cleared. The first running mod that sets one is used.
++    set-lighting: func(lighting: lighting);
++    /// The game's lighting goes back to vanilla's weather and sky colours.
++    clear-lighting: func();
+ }
+ 
+ /// Capability `world`: the world around the player, and changes to it.
+diff --git a/crates/horizon-mods/src/runtime.rs b/crates/horizon-mods/src/runtime.rs
+index f87a3ce..487bc1a 100644
+--- a/crates/horizon-mods/src/runtime.rs
++++ b/crates/horizon-mods/src/runtime.rs
+@@ -194,6 +194,16 @@ pub struct Post {
+     pub data: Option<(Arc<[u32]>, u64)>,
+ }
+ 
++/// A sky mod's light for the game's own lighting (`render.set-lighting`): how much direct light gets through its
++/// clouds (0..1), the light's colour (multiplying the game's), and its sky's colours at the horizon and overhead.
++#[derive(Clone, Copy, Debug, PartialEq)]
++pub struct Lighting {
++    pub direct: f32,
++    pub light: [f32; 3],
++    pub horizon: [f32; 3],
++    pub zenith: [f32; 3],
++}
++
+ /// A mod's text panel, drawn every frame until it changes.
+ #[derive(Clone, Debug)]
+ pub struct Panel {
+@@ -261,6 +271,7 @@ struct State {
+     post_source: Option<(Arc<str>, u64)>,
+     post_params: Option<[f32; POST_PARAMS]>,
+     post_data: Option<(Arc<[u32]>, u64)>,
++    lighting: Option<Lighting>,
+     /// Capability `world`: answers to its `surface-height` queries, for its next `poll-surface-heights`.
+     surface: Vec<SurfaceHeights>,
+     /// Capability `world`: answers to its `read-columns` queries, for its next `poll-columns`.
+@@ -425,6 +436,7 @@ impl Mods {
+             post_source: None,
+             post_params: None,
+             post_data: None,
++            lighting: None,
+             surface: Vec::new(),
+             columns: Vec::new(),
+             climate: Vec::new(),
+@@ -769,6 +781,13 @@ impl Mods {
+         })
+     }
+ 
++    /// The light the first running mod that set one gives the game's lighting (`render.set-lighting`).
++    pub fn lighting(&self) -> Option<Lighting> {
++        self.entries
++            .iter()
++            .find_map(|e| e.run.as_ref()?.store.data().lighting)
++    }
++
+     /// The flying speed the first running mod that set one wants (capability
+     /// `world`); none when no running mod wants one.
+     pub fn flying_speed(&self) -> Option<f32> {
+@@ -1072,6 +1091,19 @@ impl render::Host for State {
+         let version = self.post_data.as_ref().map_or(1, |(_, v)| v + 1);
+         self.post_data = Some((Arc::from(words), version));
+     }
++    fn set_lighting(&mut self, lighting: render::Lighting) {
++        let unit = |v: f32, max: f32| if v.is_finite() { v.clamp(0.0, max) } else { 0.0 };
++        let rgb = |(r, g, b): (f32, f32, f32), max| [unit(r, max), unit(g, max), unit(b, max)];
++        self.lighting = Some(Lighting {
++            direct: unit(lighting.direct, 1.0),
++            light: rgb(lighting.light, 2.0),
++            horizon: rgb(lighting.horizon, 1.0),
++            zenith: rgb(lighting.zenith, 1.0),
++        });
++    }
++    fn clear_lighting(&mut self) {
++        self.lighting = None;
++    }
+     fn shake(&mut self, strength: f32, seconds: f32) {
+         let shakes = self
+             .out
+diff --git a/docs/api/mods-reference.md b/docs/api/mods-reference.md
+index ad84dd1..1ca4e79 100644
+--- a/docs/api/mods-reference.md
++++ b/docs/api/mods-reference.md
+@@ -226,6 +226,17 @@ Access: capability `render`.
+ 
+ Capability `render`: a post-processing pass the mod supplies, drawn over the world (under the hand and the HUD), before a shader pack's own post-processing, if any.
+ 
++### record `lighting`
++
++What a sky mod tells the game's own lighting (Aurora, picked in horizon-graphics.txt) about its sky.
++
++| Field | Type | |
++| --- | --- | --- |
++| `direct` | `f32` | How much of the sun's (or the moon's) direct light gets through the clouds where the player is: 0 overcast to 1 clear. Used in place of vanilla's rain and thunder. |
++| `light` | `tuple<f32, f32, f32>` | The direct light's colour, multiplying the game's own (1, 1, 1 leaves it as it is). |
++| `horizon` | `tuple<f32, f32, f32>` | The sky's colour at the horizon and overhead (0 to 1, as on screen), for what water reflects where nothing else is. |
++| `zenith` | `tuple<f32, f32, f32>` |  |
++
+ | Function | Signature | What it does |
+ | --- | --- | --- |
+ | `set-post` | `func(wgsl: string)` | The pass: a WGSL fragment shader with an `fs_main` entry, after the mod pass prelude (docs/mods.md, "A mod's post pass": the world's colour and depth, a `Frame` uniform and helpers). Compiled once per distinct source; an error is logged and the pass skipped. A pass may also draw its costly part at half size: `fs_half` and `fs_join` beside `fs_main` (docs/mods.md, "A half-size stage"). |
+@@ -233,6 +244,8 @@ Capability `render`: a post-processing pass the mod supplies, drawn over the wor
+ | `clear-post` | `func()` | Stops the pass: no source, no parameters and no data until the next `set-post` and `set-params`. |
+ | `set-data` | `func(words: list<u32>)` | Words the pass reads as `mod_data` (`var<storage, read> mod_data: array<u32>`, binding 5 of the prelude; `bitcast<f32>` for floats), kept until changed or the pass is cleared. Until some are set it holds one word, 0: read `arrayLength(&mod_data)` before indexing. Uploaded to the GPU only when they change. At most 262,144 words (1 MiB) a call; more are ignored (logged). |
+ | `shake` | `func(strength: f32, seconds: f32)` | Shakes the camera: a jolt of `strength` (0 to 1, 1 the hardest) that fades out over `seconds` (at most 30). Jolts add up. The game turns the view (not the player) with smooth noise, scaled by the player's Distortion Effects option. |
++| `set-lighting` | `func(lighting: lighting)` | Gives the game's lighting the mod's sky (`lighting`), kept until changed or cleared. The first running mod that sets one is used. |
++| `clear-lighting` | `func()` | The game's lighting goes back to vanilla's weather and sky colours. |
+ 
+ ## `world`
+ 
+diff --git a/docs/mods.md b/docs/mods.md
+index 1ecb650..3aad78c 100644
+--- a/docs/mods.md
++++ b/docs/mods.md
+@@ -91,7 +91,7 @@ folder, loads no runtime and plays exactly like vanilla 26.3.
+ | `storage` | `storage` | `get(key)`, `set(key, value)`, `delete(key)`: a per-mod folder of up to 64 files, 4 MiB total, at most 1 MiB written per call |
+ | `input` | `input` | `claim-items(ids)`: right-clicks with those items are the mod's (`use-start`, `use-stop` with the ticks held; no zoom, placing or swing); `register-key(name, label, key)`: listed in Options > Controls under the mod's name, rebindable (saved in horizon-mod-keys.txt); `held()`; `poll()`: the events since the last call (at most 256 kept); `poll-typed()`: what was typed on its screen since the last call, as text and the names of the keys that type none (Backspace, Enter, the arrows, ...) |
+ | `ui` | `ui` | `show(draws)`: opens the mod's screen (or redraws it) from fills, quads, sprites, items and text in GUI pixels from the centre, up to 4096; `close()`; `cursor()`. Clicks, typing and Escape come back through `input`; the screen does not pause |
+-| `render` | `render` | `set-post(wgsl)`: a post-processing pass (WGSL after the [mod pass prelude](#a-mods-post-pass)), drawn over the world before a shader pack's post-processing; `set-params(16 floats)`, read as `frame.mod_params`; `set-data(words)`: up to 262,144 `u32` words (1 MiB), read as the storage buffer `mod_data`, uploaded only when they change; `clear-post()` (the source, the parameters and the data); `shake(strength, seconds)`: a camera jolt that fades out (jolts add up; scaled by Distortion Effects) |
++| `render` | `render` | `set-post(wgsl)`: a post-processing pass (WGSL after the [mod pass prelude](#a-mods-post-pass)), drawn over the world before a shader pack's post-processing; `set-params(16 floats)`, read as `frame.mod_params`; `set-data(words)`: up to 262,144 `u32` words (1 MiB), read as the storage buffer `mod_data`, uploaded only when they change; `clear-post()` (the source, the parameters and the data); `shake(strength, seconds)`: a camera jolt that fades out (jolts add up; scaled by Distortion Effects); `set-lighting(lighting)`: a sky mod's light for the game's own lighting (Aurora): how much direct light gets through its clouds, the light's colour and its sky's colours for water's reflections, in place of vanilla's weather (`clear-lighting()` goes back) |
+ | `world` | `world` | `raycast(distance)`: the first block along the view, up to 1024 blocks (past the render distance only across the distant terrain, with LOD Distance on); `run-commands(list)`: at operator level, silently, this tick (up to 8192 per call; single player and LAN hosts only); `play-sound(event, at, volume, pitch)`; `edit-blocks(edit)`: many blocks at once, straight into the chunk sections (a palette of block states, filters, and runs up columns, each from a height or a heightmap; as `fill ... strict`, in order with `run-commands`; each chunk changed is lit again once off the world's thread, remeshed once and sent whole; up to 1,048,576 runs a call; single player and LAN hosts only); `surface-height(tag, columns, heightmap)` and `poll-surface-heights()`: the height of up to 65,536 columns a query on a heightmap (the one `edit-blocks` counts from; none where a chunk is not loaded), read on the world's thread in order with `run-commands` and `edit-blocks`, answered a tick or two later with its `tag` (the mod never waits on the world; on a remote server every height is none); `read-columns(tag, columns, heightmap, below, above)` and `poll-columns()`: the blocks of up to 65,536 columns a query round their height on a heightmap, `below` under it and `above` from it up (at most 64 a column and 1,048,576 in all), as indices into the names of the blocks seen (`minecraft:snow`, no properties), with each column's height (none, and air, where a chunk is not loaded) and its biome's grass, foliage and water tints, read and answered as `surface-height` is; `read-climate(tag, columns)` and `poll-climate()`: the biome of up to 16,384 columns a query at sea level from the world's generator, loaded or not (the climate far past the loaded chunks, as a map's preview reads it), with each biome's temperature and downfall, answered a tick or two later with its `tag` (none where the dimension has no generator to ask, and on a remote server); `read-density(tag, name, positions)` and `poll-density()`: one of the world's own (non-`minecraft:`) density functions at up to 4,096 positions a query, from the world's generator, loaded or not (what a data-pack world defines for its mods, such as `horizon:continents/current_x`), answered as `read-climate` is; `set-flying-speed(speed)`: the player's creative flying speed (vanilla's 0.05, at most 50), kept through respawns, game mode changes and other worlds until the mod changes it or stops (single player and LAN hosts only); `push-player(x, y, z)`: adds to the local player's velocity, blocks a tick (each at most 4), as an explosion's knockback does: thrown, colliding, falling back under gravity (not a spectator) |
+ 
+ | Hook (export) | When |

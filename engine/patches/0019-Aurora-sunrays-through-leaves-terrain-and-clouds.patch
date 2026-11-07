@@ -1,0 +1,448 @@
+From ed31d5be8b06d89326236555ed018c49baeb5bee Mon Sep 17 00:00:00 2001
+From: Dangerousbros <73591784+Dangerousbros@users.noreply.github.com>
+Date: Sat, 7 Nov 2026 06:55:39 +0000
+Subject: [PATCH] Aurora: sunrays through leaves, terrain and clouds
+
+A screen-space pass after the mod's sky picture marches each pixel toward the sun and spreads light from bright sky
+that something partly blocks, so open sky is unchanged. Warm at sunrise and sunset, fades as the sun leaves the
+screen, and stays off underwater, at night, outside the Overworld and under a shader pack.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/horizon-client/src/gfx.rs           |  37 +++-
+ crates/horizon-client/src/gfx/aurora.rs    |  27 +++
+ crates/horizon-client/src/gfx/sunrays.rs   | 211 +++++++++++++++++++++
+ crates/horizon-client/src/gfx/sunrays.wgsl |  62 ++++++
+ 4 files changed, 336 insertions(+), 1 deletion(-)
+ create mode 100644 crates/horizon-client/src/gfx/sunrays.rs
+ create mode 100644 crates/horizon-client/src/gfx/sunrays.wgsl
+
+diff --git a/crates/horizon-client/src/gfx.rs b/crates/horizon-client/src/gfx.rs
+index d20ef25..c07d6bc 100644
+--- a/crates/horizon-client/src/gfx.rs
++++ b/crates/horizon-client/src/gfx.rs
+@@ -73,6 +73,7 @@ mod flat;
+ pub mod lightning;
+ mod lod;
+ mod mod_post;
++mod sunrays;
+ mod occlusion;
+ mod pack_atlas;
+ mod pack_post;
+@@ -506,6 +507,8 @@ pub struct Renderer {
+     pack_atlas: Option<pack_atlas::PackAtlas>,
+     /// A mod's post pass (capability `render`).
+     mod_post: mod_post::ModPost,
++    /// Aurora's sunrays, over the world's finished picture.
++    sunrays: sunrays::Sunrays,
+     pub hud: HudRenderer,
+     /// Vanilla's menu background blur, made on first use.
+     menu_blur: Option<crate::menu_blur::MenuBlur>,
+@@ -2406,6 +2409,7 @@ impl Renderer {
+         let depth = Self::depth(&device, &config, cull.as_ref());
+         let world_post = world_post::Post::new(&device, config.format.remove_srgb_suffix());
+         let mod_post = mod_post::ModPost::new(&device, config.format.remove_srgb_suffix());
++        let sunrays = sunrays::Sunrays::new(&device, config.format.remove_srgb_suffix());
+         let uploads = upload::Uploads::new(&device);
+         let section_uploads = upload::Uploads::with_chunk(&device, SECTION_UPLOAD_CHUNK);
+         let stars = stars::Stars::new(&device, config.format.remove_srgb_suffix());
+@@ -2550,6 +2554,7 @@ impl Renderer {
+             pack_post: None,
+             pack_atlas: None,
+             mod_post,
++            sunrays,
+             hud,
+             menu_blur: None,
+             info,
+@@ -4332,6 +4337,36 @@ impl Renderer {
+                     .clone()
+             });
+             let input = picture.as_ref().unwrap_or(color);
++            // Aurora's sunrays over it (not under a shader pack's own post-processing, nor under water).
++            let rays = self
++                .aurora
++                .sun_light()
++                .filter(|_| !pack_post && !frame.underwater)
++                .and_then(|sun| {
++                    let clip = view_proj * sun.dir.extend(0.0);
++                    if clip.w <= 0.0 {
++                        return None;
++                    }
++                    let ndc = clip.truncate().truncate() / clip.w;
++                    // Fading out as the sun leaves the screen.
++                    let edge = ndc.x.abs().max(ndc.y.abs());
++                    let fade = 1.0 - ((edge - 1.0) / 0.8).clamp(0.0, 1.0);
++                    (fade > 0.0).then(|| sunrays::Uniform {
++                        sun: [
++                            ndc.x * 0.5 + 0.5,
++                            0.5 - ndc.y * 0.5,
++                            0.7 * sun.strength * fade * fade,
++                            size[0] as f32 / size[1].max(1) as f32,
++                        ],
++                        tint: [sun.tint[0], sun.tint[1], sun.tint[2], sun.samples as f32],
++                    })
++                });
++            let rayed = rays.map(|u| {
++                self.sunrays
++                    .run(&self.device, &self.queue, &mut encoder, input, depth, size, u)
++                    .clone()
++            });
++            let input = rayed.as_ref().unwrap_or(input);
+             if pack_post && let Some((_, Some(post))) = &mut self.pack_post {
+                 post.run(
+                     &self.device,
+@@ -4345,7 +4380,7 @@ impl Renderer {
+                     size,
+                     [self.config.width, self.config.height],
+                 );
+-            } else if picture.is_some() {
++            } else if picture.is_some() || rayed.is_some() {
+                 let group = self.world_post.bind(&self.device, input);
+                 self.world_post
+                     .finish_with(&mut encoder, &view_target, &group);
+diff --git a/crates/horizon-client/src/gfx/aurora.rs b/crates/horizon-client/src/gfx/aurora.rs
+index 98541f6..d5f2a20 100644
+--- a/crates/horizon-client/src/gfx/aurora.rs
++++ b/crates/horizon-client/src/gfx/aurora.rs
+@@ -30,6 +30,18 @@ pub(super) struct Uniform {
+     camera: [f32; 4],
+ }
+ 
++/// The sun's light this frame, for the sunrays (gfx/sunrays.rs).
++#[derive(Clone, Copy, Debug)]
++pub struct SunLight {
++    /// Toward the sun.
++    pub dir: Vec3,
++    /// 0..1: dimmer low in the sky and under cloud.
++    pub strength: f32,
++    pub tint: [f32; 3],
++    /// Samples per pixel (by quality).
++    pub samples: u32,
++}
++
+ /// What a frame tells Aurora about the world.
+ #[derive(Clone, Copy, Debug, Default)]
+ pub struct Input {
+@@ -136,6 +148,8 @@ pub(super) struct Shadows {
+     /// Cascade 0's water draws this frame (draw, arena page), and where they went in `draws`.
+     water_draws: Vec<([u32; 5], u32)>,
+     water_run: Option<(u32, u32)>,
++    /// The sun's light this frame (`None`: Aurora off, no sun up, or not the Overworld).
++    sun_light: Option<SunLight>,
+     instances: wgpu::Buffer,
+     instance_capacity: u64,
+     indirect: wgpu::Buffer,
+@@ -365,6 +379,7 @@ impl Shadows {
+             water_pipeline: None,
+             water_draws: Vec::new(),
+             water_run: None,
++            sun_light: None,
+             instances: buffer("Aurora caster origins", 16 * 1024, wgpu::BufferUsages::VERTEX),
+             instance_capacity: 1024,
+             indirect: buffer("Aurora caster draws", 20 * 1024, wgpu::BufferUsages::INDIRECT),
+@@ -623,8 +638,20 @@ impl Shadows {
+                 uploads.buffer(encoder, &self.indirect, 0, bytemuck::cast_slice(&self.draws));
+             }
+         }
++        self.sun_light = (self.quality != Quality::Off && input.overworld && sun.y > 0.0 && strength > 0.0).then(|| {
++            SunLight {
++                dir,
++                strength,
++                tint: [u.sun_tint[0], u.sun_tint[1], u.sun_tint[2]],
++                samples: if self.quality == Quality::Low { 16 } else { 32 },
++            }
++        });
+         uploads.buffer(encoder, &self.uniform, 0, bytemuck::bytes_of(&u));
+     }
++    /// The sun's light this frame, for the sunrays.
++    pub fn sun_light(&self) -> Option<SunLight> {
++        self.sun_light
++    }
+     /// The control socket's report: the quality, whether the map is drawn, the light's strength and each
+     /// cascade's caster draws.
+     pub fn report(&self) -> (Quality, bool, f32, Vec<u32>) {
+diff --git a/crates/horizon-client/src/gfx/sunrays.rs b/crates/horizon-client/src/gfx/sunrays.rs
+new file mode 100644
+index 0000000..89fcc44
+--- /dev/null
++++ b/crates/horizon-client/src/gfx/sunrays.rs
+@@ -0,0 +1,211 @@
++//! Aurora's sunrays: light from the bright sky around the sun (its disc, the glow vanilla or Big Skies draws, the
++//! sky between clouds and leaves) blurred outward from the sun's place on screen. Drawn over the world's finished
++//! picture, after a mod's post pass (so Big Skies' clouds block them), into a picture of its own that the copy
++//! onto the screen takes in its place.
++use bytemuck::{Pod, Zeroable};
++
++/// sunrays.wgsl's `Rays`.
++#[repr(C)]
++#[derive(Clone, Copy, Default, Pod, Zeroable)]
++pub struct Uniform {
++    /// xy: the sun's place (0..1, y down); z: strength; w: width / height.
++    pub sun: [f32; 4],
++    /// rgb: the light's colour; a: samples per pixel.
++    pub tint: [f32; 4],
++}
++
++struct Output {
++    size: [u32; 2],
++    view: wgpu::TextureView,
++}
++
++pub struct Sunrays {
++    layout: wgpu::BindGroupLayout,
++    pipeline: wgpu::RenderPipeline,
++    sampler: wgpu::Sampler,
++    uniform: wgpu::Buffer,
++    format: wgpu::TextureFormat,
++    output: Option<Output>,
++}
++
++impl Sunrays {
++    pub fn new(device: &wgpu::Device, format: wgpu::TextureFormat) -> Self {
++        let fragment = wgpu::ShaderStages::FRAGMENT;
++        let entry = |binding, ty| wgpu::BindGroupLayoutEntry {
++            binding,
++            visibility: fragment,
++            ty,
++            count: None,
++        };
++        let texture = |sample_type| wgpu::BindingType::Texture {
++            sample_type,
++            view_dimension: wgpu::TextureViewDimension::D2,
++            multisampled: false,
++        };
++        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
++            label: Some("Aurora sunrays"),
++            entries: &[
++                entry(0, texture(wgpu::TextureSampleType::Float { filterable: true })),
++                entry(1, texture(wgpu::TextureSampleType::Depth)),
++                entry(2, wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering)),
++                entry(
++                    3,
++                    wgpu::BindingType::Buffer {
++                        ty: wgpu::BufferBindingType::Uniform,
++                        has_dynamic_offset: false,
++                        min_binding_size: None,
++                    },
++                ),
++            ],
++        });
++        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
++            label: Some("Aurora sunrays"),
++            source: wgpu::ShaderSource::Wgsl(include_str!("sunrays.wgsl").into()),
++        });
++        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
++            label: Some("Aurora sunrays"),
++            bind_group_layouts: &[Some(&layout)],
++            ..Default::default()
++        });
++        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
++            label: Some("Aurora sunrays"),
++            layout: Some(&pipeline_layout),
++            vertex: wgpu::VertexState {
++                module: &module,
++                entry_point: Some("vs_rays"),
++                compilation_options: Default::default(),
++                buffers: &[],
++            },
++            primitive: Default::default(),
++            depth_stencil: None,
++            multisample: Default::default(),
++            fragment: Some(wgpu::FragmentState {
++                module: &module,
++                entry_point: Some("fs_rays"),
++                compilation_options: Default::default(),
++                targets: &[Some(wgpu::ColorTargetState {
++                    format,
++                    blend: None,
++                    write_mask: wgpu::ColorWrites::ALL,
++                })],
++            }),
++            multiview_mask: None,
++            cache: None,
++        });
++        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
++            label: Some("Aurora sunrays"),
++            mag_filter: wgpu::FilterMode::Linear,
++            min_filter: wgpu::FilterMode::Linear,
++            ..Default::default()
++        });
++        let uniform = device.create_buffer(&wgpu::BufferDescriptor {
++            label: Some("Aurora sunrays"),
++            size: std::mem::size_of::<Uniform>() as u64,
++            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
++            mapped_at_creation: false,
++        });
++        Self {
++            layout,
++            pipeline,
++            sampler,
++            uniform,
++            format,
++            output: None,
++        }
++    }
++
++    /// Draw the rays over `color` (with the world's `depth`, `size` pixels) and return the picture.
++    #[allow(clippy::too_many_arguments)]
++    pub fn run(
++        &mut self,
++        device: &wgpu::Device,
++        queue: &wgpu::Queue,
++        encoder: &mut wgpu::CommandEncoder,
++        color: &wgpu::TextureView,
++        depth: &wgpu::TextureView,
++        size: [u32; 2],
++        uniform: Uniform,
++    ) -> &wgpu::TextureView {
++        if self.output.as_ref().is_none_or(|o| o.size != size) {
++            let texture = device.create_texture(&wgpu::TextureDescriptor {
++                label: Some("Aurora sunrays picture"),
++                size: wgpu::Extent3d {
++                    width: size[0],
++                    height: size[1],
++                    depth_or_array_layers: 1,
++                },
++                mip_level_count: 1,
++                sample_count: 1,
++                dimension: wgpu::TextureDimension::D2,
++                format: self.format,
++                usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
++                view_formats: &[],
++            });
++            self.output = Some(Output {
++                size,
++                view: texture.create_view(&Default::default()),
++            });
++        }
++        queue.write_buffer(&self.uniform, 0, bytemuck::bytes_of(&uniform));
++        let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
++            label: Some("Aurora sunrays"),
++            layout: &self.layout,
++            entries: &[
++                wgpu::BindGroupEntry {
++                    binding: 0,
++                    resource: wgpu::BindingResource::TextureView(color),
++                },
++                wgpu::BindGroupEntry {
++                    binding: 1,
++                    resource: wgpu::BindingResource::TextureView(depth),
++                },
++                wgpu::BindGroupEntry {
++                    binding: 2,
++                    resource: wgpu::BindingResource::Sampler(&self.sampler),
++                },
++                wgpu::BindGroupEntry {
++                    binding: 3,
++                    resource: self.uniform.as_entire_binding(),
++                },
++            ],
++        });
++        let output = &self.output.as_ref().expect("made above").view;
++        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
++            label: Some("Aurora sunrays"),
++            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
++                view: output,
++                resolve_target: None,
++                depth_slice: None,
++                ops: wgpu::Operations {
++                    load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
++                    store: wgpu::StoreOp::Store,
++                },
++            })],
++            ..Default::default()
++        });
++        pass.set_pipeline(&self.pipeline);
++        pass.set_bind_group(0, &group, &[]);
++        pass.draw(0..3, 0..1);
++        drop(pass);
++        output
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn the_uniform_matches_sunrays_wgsl() {
++        assert_eq!(std::mem::size_of::<Uniform>(), 2 * 16);
++        let wgsl = include_str!("sunrays.wgsl");
++        let start = wgsl.find("struct Rays {").expect("Rays");
++        let body = &wgsl[start..start + wgsl[start..].find('}').expect("end")];
++        let fields: Vec<&str> = body
++            .lines()
++            .filter_map(|l| l.trim().split_once(':').map(|f| f.0))
++            .filter(|f| !f.starts_with("//") && !f.contains(' '))
++            .collect();
++        assert_eq!(fields, ["sun", "tint"]);
++    }
++}
+diff --git a/crates/horizon-client/src/gfx/sunrays.wgsl b/crates/horizon-client/src/gfx/sunrays.wgsl
+new file mode 100644
+index 0000000..f1c38d4
+--- /dev/null
++++ b/crates/horizon-client/src/gfx/sunrays.wgsl
+@@ -0,0 +1,62 @@
++// Aurora's sunrays (gfx/sunrays.rs): the bright sky around the sun, blurred outward from the sun's place on screen,
++// over the world's finished picture.
++struct Rays {
++    // xy: the sun's place (0..1, y down); z: strength; w: width / height.
++    sun: vec4<f32>,
++    // rgb: the light's colour; a: samples per pixel.
++    tint: vec4<f32>,
++}
++@group(0) @binding(0) var picture: texture_2d<f32>;
++@group(0) @binding(1) var depth: texture_depth_2d;
++@group(0) @binding(2) var rays_sampler: sampler;
++@group(0) @binding(3) var<uniform> rays: Rays;
++
++struct RaysOut {
++    @builtin(position) clip: vec4<f32>,
++}
++@vertex fn vs_rays(@builtin(vertex_index) i: u32) -> RaysOut {
++    var out: RaysOut;
++    let p = vec2(f32((i << 1u) & 2u), f32(i & 2u));
++    out.clip = vec4(p * 2.0 - 1.0, 0.0, 1.0);
++    return out;
++}
++// How much light a pixel gives the rays (x: bright sky only: the sun, its glow, the sky between clouds and
++// leaves), and whether the world is in the way there (y: 1).
++fn rays_source(uv: vec2<f32>, size: vec2<f32>) -> vec2<f32> {
++    let at = vec2<i32>(clamp(uv * size, vec2(0.0), size - 1.0));
++    // Reverse Z: the sky is at 0.
++    if textureLoad(depth, at, 0) > 0.0 {
++        return vec2(0.0, 1.0);
++    }
++    let c = textureSampleLevel(picture, rays_sampler, uv, 0.0).rgb;
++    return vec2(smoothstep(0.6, 1.0, dot(c, vec3(0.2126, 0.7152, 0.0722))), 0.0);
++}
++@fragment fn fs_rays(in: RaysOut) -> @location(0) vec4<f32> {
++    let size = vec2<f32>(textureDimensions(picture));
++    let uv = in.clip.xy / size;
++    let base = textureSampleLevel(picture, rays_sampler, uv, 0.0);
++    let to_sun = rays.sun.xy - uv;
++    let samples = max(u32(rays.tint.a), 1u);
++    let stride = to_sun * (0.85 / f32(samples));
++    // Interleaved gradient noise: a different start per pixel, against banding.
++    let dither = fract(52.9829189 * fract(dot(in.clip.xy, vec2(0.06711056, 0.00583715))));
++    var p = uv + stride * dither;
++    var light = 0.0;
++    var blocked = 0.0;
++    var total = 0.0;
++    var weight = 1.0;
++    for (var i = 0u; i < samples; i++) {
++        let s = rays_source(p, size);
++        light += weight * s.x;
++        blocked += s.y;
++        total += weight;
++        weight *= 0.97;
++        p += stride;
++    }
++    // Shafts only: where the world is partly in the way toward the sun. Open sky keeps the sky's own glow.
++    let shafts = smoothstep(0.0, 0.35, blocked / f32(samples));
++    // Fainter away from the sun (in screen heights).
++    let dist = length(to_sun * vec2(rays.sun.w, 1.0));
++    let r = light / total * shafts * rays.sun.z * exp(-dist * 1.2);
++    return vec4(base.rgb + rays.tint.rgb * r, base.a);
++}

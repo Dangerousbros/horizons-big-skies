@@ -1,0 +1,935 @@
+From e897192bde514d9ba05830ac2f4977cc26aafe94 Mon Sep 17 00:00:00 2001
+From: Dangerousbros <73591784+Dangerousbros@users.noreply.github.com>
+Date: Fri, 6 Nov 2026 23:45:59 +0000
+Subject: [PATCH] Aurora: water with waves, reflections, refraction and
+ caustics
+
+With Aurora on, the world renders to its own target and copies the opaque
+scene before translucent terrain. Water (the still and flowing sprites) reads
+it: gentle wave normals, Fresnel, screen-space reflections with a sky
+fallback, refraction, depth fade into vanilla's water colour, and a sun glint.
+The shadow pass also draws cascade 0's water surface into an extra map layer,
+and terrain under it gets soft caustics. Off, water is vanilla's.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/horizon-client/src/aurora.wgsl       |  56 +++++
+ crates/horizon-client/src/game.rs           |   1 +
+ crates/horizon-client/src/gfx.rs            |  80 ++++++-
+ crates/horizon-client/src/gfx/aurora.rs     | 250 +++++++++++++++++++-
+ crates/horizon-client/src/gfx/flat.rs       |   9 +-
+ crates/horizon-client/src/gfx/world_post.rs |  29 ++-
+ crates/horizon-client/src/mesher.rs         |   4 +
+ crates/horizon-client/src/terrain.wgsl      | 130 +++++++++-
+ 8 files changed, 530 insertions(+), 29 deletions(-)
+
+diff --git a/crates/horizon-client/src/aurora.wgsl b/crates/horizon-client/src/aurora.wgsl
+index c16358e..76c765a 100644
+--- a/crates/horizon-client/src/aurora.wgsl
++++ b/crates/horizon-client/src/aurora.wgsl
+@@ -16,6 +16,12 @@ struct Aurora {
+     // rgb: the tint of the sky's light in shadow; a: 1 while Aurora is on (its lighting runs even with no
+     // sun or moon up, for dynamic lights), 0 off.
+     shade_tint: vec4<f32>,
++    // Camera-relative clip space back to camera-relative positions (the scene behind water).
++    inverse_view_proj: mat4x4<f32>,
++    // x, y: the water sprites' layers (still, flowing); z: seconds, for the waves; w: 1 when Aurora draws water.
++    water: vec4<f32>,
++    // xyz: the camera's position, wrapped, so the waves stay in place as it moves.
++    camera: vec4<f32>,
+ }
+ @group(0) @binding(12) var shadow_map: texture_depth_2d_array;
+ @group(0) @binding(13) var shadow_sampler: sampler_comparison;
+@@ -123,4 +129,54 @@ fn aurora_point_light(pos: vec3<f32>, n: vec3<f32>, light: vec4<f32>) -> f32 {
+     }
+     return level;
+ }
++// The normal of a water surface facing up: a few gentle swells crossing at different angles and speeds, as
++// slopes only (the surface itself stays flat).
++fn aurora_wave_normal(pos: vec3<f32>) -> vec3<f32> {
++    let p = pos.xz + aurora.camera.xz;
++    let t = aurora.water.z;
++    // xy: direction, z: wave number (per block), w: speed.
++    let waves = array<vec4<f32>, 4>(
++        vec4(0.8, 0.6, 0.9, 1.1), vec4(-0.55, 0.835, 1.7, 1.5),
++        vec4(0.2, -0.98, 2.9, 1.9), vec4(-0.92, -0.39, 4.3, 2.4),
++    );
++    var slope = vec2(0.0);
++    for (var i = 0u; i < 4u; i++) {
++        let w = waves[i];
++        // Height a * sin(k (d . p) + s t); its slope is a k cos(...) d. Taller swells are longer.
++        let a = 0.03 / w.z;
++        slope += w.xy * (a * w.z * cos(w.z * dot(w.xy, p) + w.w * t));
++    }
++    return normalize(vec3(-slope.x, 1.0, -slope.y));
++}
++// Light through moving water: bright threads that drift and change, about two blocks across (0..1).
++fn aurora_caustic_pattern(q: vec2<f32>, t: f32) -> f32 {
++    let a = sin(q.x * 1.7 + sin(q.y * 1.3 + t * 0.9) * 1.2 + t * 0.7);
++    let b = sin(q.y * 1.9 + sin(q.x * 1.1 - t * 0.8) * 1.2 - t * 0.6);
++    let c = sin((q.x + q.y) * 1.3 + sin(q.x * 0.7 - q.y * 0.9 + t) * 1.1 + t * 0.5);
++    return pow(1.0 - abs(a + b + c) / 3.0, 6.0);
++}
++// The sun's light through water onto what is under it (0..1): where the nearest cascade's water layer (the
++// shadow map's last layer, drawn by the caster pass) lies between `pos` and the light. Fades with the depth
++// under the surface and toward the cascade's edge.
++fn aurora_caustics(pos: vec3<f32>) -> f32 {
++    let s = aurora_shadow_coord(pos, 0u);
++    let edge = max(abs(s.x * 2.0 - 1.0), abs(s.y * 2.0 - 1.0));
++    if edge >= 1.0 || s.z >= 1.0 || s.z <= 0.0 {
++        return 0.0;
++    }
++    let size = vec2<i32>(textureDimensions(shadow_map));
++    let at = clamp(vec2<i32>(s.xy * vec2<f32>(size)), vec2(0), size - 1);
++    let surface = textureLoad(shadow_map, at, i32(aurora.params.z), 0);
++    // Blocks from the surface down to `pos`, along the light.
++    let under = (s.z - surface) * aurora.cascade_info[0].z;
++    if under < 0.05 {
++        return 0.0;
++    }
++    // On a plane across the light, so the pattern falls along it.
++    let p = pos + aurora.camera.xyz;
++    let l = aurora.light.xyz;
++    let q = (p.xz - l.xz * (p.y / max(l.y, 0.25))) * 2.0;
++    let fade = exp(-under / 6.0) * smoothstep(0.05, 0.5, under) * (1.0 - smoothstep(0.8, 1.0, edge));
++    return aurora_caustic_pattern(q, aurora.water.z) * fade;
++}
+ 
+diff --git a/crates/horizon-client/src/game.rs b/crates/horizon-client/src/game.rs
+index 5a59260..f6fd2ad 100644
+--- a/crates/horizon-client/src/game.rs
++++ b/crates/horizon-client/src/game.rs
+@@ -10229,6 +10229,7 @@ impl Game<'_> {
+                     overworld: self.dim == Dim::Overworld,
+                     rain: lerp(self.world.weather.rain_level),
+                     thunder: lerp(self.world.weather.thunder_level),
++                    water_layers: Some(self.pack.context.tables.water_layers()),
+                 }
+             },
+             border,
+diff --git a/crates/horizon-client/src/gfx.rs b/crates/horizon-client/src/gfx.rs
+index 711a8cb..d20ef25 100644
+--- a/crates/horizon-client/src/gfx.rs
++++ b/crates/horizon-client/src/gfx.rs
+@@ -1330,7 +1330,7 @@ impl Renderer {
+             bind_group_layouts: &[Some(&bindings), Some(aurora.caster_layout())],
+             ..Default::default()
+         });
+-        aurora.set_pipeline(device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
++        let aurora_casters = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+             label: Some("Aurora casters"),
+             layout: Some(&aurora_layout),
+             vertex: wgpu::VertexState {
+@@ -1367,7 +1367,47 @@ impl Renderer {
+             }),
+             multiview_mask: None,
+             cache: None,
+-        }));
++        });
++        // The water surface for caustics: as the casters, but water only and without a bias.
++        let aurora_water = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
++            label: Some("Aurora water surface"),
++            layout: Some(&aurora_layout),
++            vertex: wgpu::VertexState {
++                module: &shader,
++                entry_point: Some("vs_shadow"),
++                compilation_options: Default::default(),
++                buffers: &terrain_buffers,
++            },
++            primitive: wgpu::PrimitiveState {
++                topology: tri,
++                cull_mode: None,
++                ..Default::default()
++            },
++            depth_stencil: Some(wgpu::DepthStencilState {
++                format: wgpu::TextureFormat::Depth32Float,
++                depth_write_enabled: Some(true),
++                depth_compare: Some(wgpu::CompareFunction::LessEqual),
++                stencil: Default::default(),
++                bias: wgpu::DepthBiasState {
++                    constant: 0,
++                    slope_scale: 0.0,
++                    clamp: 0.0,
++                },
++            }),
++            multisample: Default::default(),
++            fragment: Some(wgpu::FragmentState {
++                module: &shader,
++                entry_point: Some("fs_shadow_water"),
++                compilation_options: wgpu::PipelineCompilationOptions {
++                    constants: &sprite_constants,
++                    ..Default::default()
++                },
++                targets: &[],
++            }),
++            multiview_mask: None,
++            cache: None,
++        });
++        aurora.set_pipeline(aurora_casters, aurora_water);
+         let solid = pipeline(
+             "Terrain solid",
+             "vs_terrain",
+@@ -1379,7 +1419,14 @@ impl Renderer {
+             true,
+             None,
+         );
+-        let translucent = pipeline(
++        // Translucent terrain reads Aurora's opaque scene for water (group 2; group 1 is the flat draws').
++        let translucent_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
++            label: Some("Horizon translucent terrain layout"),
++            bind_group_layouts: &[Some(&bindings), None, Some(aurora.water_layout())],
++            ..Default::default()
++        });
++        let translucent = pipeline_in(
++            &translucent_layout,
+             "Terrain translucent",
+             "vs_terrain",
+             "fs_translucent",
+@@ -2309,6 +2356,7 @@ impl Renderer {
+             flat::Flat::new(
+                 &device,
+                 &bindings,
++                aurora.water_layout(),
+                 arena.page_vertices(),
+                 |layout, label, fragment, blend| {
+                     pipeline_in(
+@@ -3894,6 +3942,8 @@ impl Renderer {
+                     (frame.detail_distance / 16.0) as i32,
+                     aurora::sun_direction(frame.sky.sun_angle),
+                     &input,
++                    view_proj,
++                    self.started.elapsed().as_secs_f32() % 3600.0,
+                 )
+             });
+             self.aurora.draw(
+@@ -3917,10 +3967,15 @@ impl Renderer {
+         });
+         // The world's targets: the screen, or the scaled target of `post`.
+         let pack_post = !frame.title && self.pack_post.as_ref().is_some_and(|p| p.1.is_some());
++        // Aurora's water reads the opaque scene, copied from the world's own target.
++        let water = self.aurora.water_on() && !frame.title;
++        if !water {
++            self.aurora.drop_scene();
++        }
+         let scaled = self.world_post.prepare(
+             &self.device,
+             [self.config.width, self.config.height],
+-            pack_post || mod_post.is_some(),
++            pack_post || mod_post.is_some() || water,
+         );
+         let (world_view, world_depth) = match &scaled {
+             Some((color, depth)) => (color, depth),
+@@ -3958,8 +4013,9 @@ impl Renderer {
+                     view: world_depth,
+                     depth_ops: Some(wgpu::Operations {
+                         load: wgpu::LoadOp::Clear(0.0),
+-                        // Phase 2 of occlusion culling draws over it; a shader pack or a mod's pass reads it.
+-                        store: if cull.is_some() || pack_post || mod_post.is_some() {
++                        // Phase 2 of occlusion culling draws over it; a shader pack or a mod's pass reads it;
++                        // Aurora's water copies it.
++                        store: if cull.is_some() || pack_post || mod_post.is_some() || water {
+                             wgpu::StoreOp::Store
+                         } else {
+                             wgpu::StoreOp::Discard
+@@ -4022,7 +4078,7 @@ impl Renderer {
+                                 &mut encoder,
+                                 world_view,
+                                 world_depth,
+-                                pack_post || mod_post.is_some(),
++                                pack_post || mod_post.is_some() || water,
+                             );
+                             pass.set_bind_group(0, &self.group, &[]);
+                             pass.set_pipeline(&flat.solid);
+@@ -4051,7 +4107,7 @@ impl Renderer {
+                                 &mut encoder,
+                                 world_view,
+                                 world_depth,
+-                                pack_post || mod_post.is_some(),
++                                pack_post || mod_post.is_some() || water,
+                             );
+                             pass.set_bind_group(0, &self.group, &[]);
+                             pass.set_pipeline(&self.solid);
+@@ -4140,6 +4196,14 @@ impl Renderer {
+                 pass.set_vertex_buffer(0, self.debug_line_buffer.slice(..));
+                 pass.draw(0..4, debug_depth..debug_depth + debug_top);
+             }
++            // Aurora's water: the opaque scene so far, copied for translucent terrain to read.
++            if water && let Some((color, depth)) = self.world_post.textures() {
++                drop(pass);
++                self.aurora.copy_scene(&self.device, &mut encoder, color, depth);
++                pass = world_pass_after_culling(&mut encoder, world_view, world_depth, pack_post || mod_post.is_some());
++                pass.set_bind_group(0, &self.group, &[]);
++            }
++            pass.set_bind_group(2, self.aurora.water_group(), &[]);
+             match self.flat.as_ref().filter(|_| flat_frame) {
+                 Some(flat) => {
+                     pass.set_pipeline(&flat.translucent);
+diff --git a/crates/horizon-client/src/gfx/aurora.rs b/crates/horizon-client/src/gfx/aurora.rs
+index 496ac4f..98541f6 100644
+--- a/crates/horizon-client/src/gfx/aurora.rs
++++ b/crates/horizon-client/src/gfx/aurora.rs
+@@ -25,6 +25,9 @@ pub(super) struct Uniform {
+     params: [f32; 4],
+     sun_tint: [f32; 4],
+     shade_tint: [f32; 4],
++    inverse_view_proj: [[f32; 4]; 4],
++    water: [f32; 4],
++    camera: [f32; 4],
+ }
+ 
+ /// What a frame tells Aurora about the world.
+@@ -35,6 +38,9 @@ pub struct Input {
+     /// Vanilla's rain and thunder levels (0..1), for how much clouds dim the light.
+     pub rain: f32,
+     pub thunder: f32,
++    /// The still and flowing water sprites' layers (`MeshTables::water_layers`): water drawn as Aurora draws
++    /// it. `None`: as vanilla does.
++    pub water_layers: Option<[u16; 2]>,
+ }
+ 
+ /// A quality's map size and cascade half-widths (blocks).
+@@ -125,6 +131,11 @@ pub(super) struct Shadows {
+     caster_uniform: wgpu::Buffer,
+     caster_group: wgpu::BindGroup,
+     pipeline: Option<wgpu::RenderPipeline>,
++    /// The water surface's pipeline (`fs_shadow_water`), into the map's last layer with cascade 0's camera.
++    water_pipeline: Option<wgpu::RenderPipeline>,
++    /// Cascade 0's water draws this frame (draw, arena page), and where they went in `draws`.
++    water_draws: Vec<([u32; 5], u32)>,
++    water_run: Option<(u32, u32)>,
+     instances: wgpu::Buffer,
+     instance_capacity: u64,
+     indirect: wgpu::Buffer,
+@@ -140,10 +151,102 @@ pub(super) struct Shadows {
+     active: bool,
+     /// The light's strength this frame.
+     strength: f32,
++    /// The opaque scene copied before translucent terrain (`copy_scene`), for water; made at the world
++    /// target's size.
++    scene: Option<Scene>,
++    water_layout: wgpu::BindGroupLayout,
++    /// Bound for translucent terrain while there is no scene (1-pixel stand-ins).
++    water_dummy: wgpu::BindGroup,
++    scene_sampler: wgpu::Sampler,
+     /// The debug view: terrain shows only the light that reaches it.
+     pub debug: bool,
+ }
+ 
++/// The opaque scene's colour and depth under translucent terrain, and the bind group terrain.wgsl reads them
++/// with (group 2).
++struct Scene {
++    size: [u32; 2],
++    format: wgpu::TextureFormat,
++    color: wgpu::Texture,
++    depth: wgpu::Texture,
++    group: wgpu::BindGroup,
++}
++
++/// The group 2 layout of translucent terrain: the scene's colour and depth and a sampler.
++fn water_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
++    let fragment = wgpu::ShaderStages::FRAGMENT;
++    let texture = |binding, sample_type| wgpu::BindGroupLayoutEntry {
++        binding,
++        visibility: fragment,
++        ty: wgpu::BindingType::Texture {
++            sample_type,
++            view_dimension: wgpu::TextureViewDimension::D2,
++            multisampled: false,
++        },
++        count: None,
++    };
++    device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
++        label: Some("Aurora water"),
++        entries: &[
++            texture(0, wgpu::TextureSampleType::Float { filterable: true }),
++            texture(1, wgpu::TextureSampleType::Depth),
++            wgpu::BindGroupLayoutEntry {
++                binding: 2,
++                visibility: fragment,
++                ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
++                count: None,
++            },
++        ],
++    })
++}
++fn scene_texture(
++    device: &wgpu::Device,
++    label: &str,
++    size: [u32; 2],
++    format: wgpu::TextureFormat,
++) -> wgpu::Texture {
++    device.create_texture(&wgpu::TextureDescriptor {
++        label: Some(label),
++        size: wgpu::Extent3d {
++            width: size[0],
++            height: size[1],
++            depth_or_array_layers: 1,
++        },
++        mip_level_count: 1,
++        sample_count: 1,
++        dimension: wgpu::TextureDimension::D2,
++        format,
++        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
++        view_formats: &[],
++    })
++}
++fn scene_group(
++    device: &wgpu::Device,
++    layout: &wgpu::BindGroupLayout,
++    color: &wgpu::Texture,
++    depth: &wgpu::Texture,
++    sampler: &wgpu::Sampler,
++) -> wgpu::BindGroup {
++    device.create_bind_group(&wgpu::BindGroupDescriptor {
++        label: Some("Aurora water"),
++        layout,
++        entries: &[
++            wgpu::BindGroupEntry {
++                binding: 0,
++                resource: wgpu::BindingResource::TextureView(&color.create_view(&Default::default())),
++            },
++            wgpu::BindGroupEntry {
++                binding: 1,
++                resource: wgpu::BindingResource::TextureView(&depth.create_view(&Default::default())),
++            },
++            wgpu::BindGroupEntry {
++                binding: 2,
++                resource: wgpu::BindingResource::Sampler(sampler),
++            },
++        ],
++    })
++}
++
+ fn depth_map(device: &wgpu::Device, size: u32, layers: u32) -> wgpu::Texture {
+     device.create_texture(&wgpu::TextureDescriptor {
+         label: Some("Aurora shadow map"),
+@@ -222,6 +325,20 @@ impl Shadows {
+                 }),
+             }],
+         });
++        let water_layout = water_layout(device);
++        let scene_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
++            label: Some("Aurora water"),
++            mag_filter: wgpu::FilterMode::Linear,
++            min_filter: wgpu::FilterMode::Linear,
++            ..Default::default()
++        });
++        let water_dummy = scene_group(
++            device,
++            &water_layout,
++            &scene_texture(device, "Aurora scene stand-in", [1, 1], wgpu::TextureFormat::Rgba8Unorm),
++            &scene_texture(device, "Aurora scene depth stand-in", [1, 1], FORMAT),
++            &scene_sampler,
++        );
+         let buffer = |label, size, usage| {
+             device.create_buffer(&wgpu::BufferDescriptor {
+                 label: Some(label),
+@@ -245,6 +362,9 @@ impl Shadows {
+             caster_uniform,
+             caster_group,
+             pipeline: None,
++            water_pipeline: None,
++            water_draws: Vec::new(),
++            water_run: None,
+             instances: buffer("Aurora caster origins", 16 * 1024, wgpu::BufferUsages::VERTEX),
+             instance_capacity: 1024,
+             indirect: buffer("Aurora caster draws", 20 * 1024, wgpu::BufferUsages::INDIRECT),
+@@ -256,12 +376,65 @@ impl Shadows {
+             runs: Vec::new(),
+             active: false,
+             strength: 0.0,
++            scene: None,
++            water_layout,
++            water_dummy,
++            scene_sampler,
+             debug: false,
+         }
+     }
+     pub fn caster_layout(&self) -> &wgpu::BindGroupLayout {
+         &self.caster_layout
+     }
++    /// Translucent terrain's group 2 (the opaque scene, for water).
++    pub fn water_layout(&self) -> &wgpu::BindGroupLayout {
++        &self.water_layout
++    }
++    /// Whether water is drawn as Aurora draws it: the world then renders to its own target and stops before
++    /// translucent terrain for `copy_scene`.
++    pub fn water_on(&self) -> bool {
++        self.quality != Quality::Off
++    }
++    /// Translucent terrain's group 2 this frame.
++    pub fn water_group(&self) -> &wgpu::BindGroup {
++        self.scene.as_ref().map_or(&self.water_dummy, |s| &s.group)
++    }
++    /// Copies the world's colour and depth targets (`size`, colour in `format`) as the opaque scene water
++    /// reads.
++    pub fn copy_scene(
++        &mut self,
++        device: &wgpu::Device,
++        encoder: &mut wgpu::CommandEncoder,
++        color: &wgpu::Texture,
++        depth: &wgpu::Texture,
++    ) {
++        let size = [color.width(), color.height()];
++        let format = color.format();
++        if self.scene.as_ref().is_none_or(|s| s.size != size || s.format != format) {
++            let c = scene_texture(device, "Aurora scene", size, format);
++            let d = scene_texture(device, "Aurora scene depth", size, FORMAT);
++            let group = scene_group(device, &self.water_layout, &c, &d, &self.scene_sampler);
++            self.scene = Some(Scene {
++                size,
++                format,
++                color: c,
++                depth: d,
++                group,
++            });
++        }
++        let scene = self.scene.as_ref().expect("made above");
++        let extent = wgpu::Extent3d {
++            width: size[0],
++            height: size[1],
++            depth_or_array_layers: 1,
++        };
++        encoder.copy_texture_to_texture(color.as_image_copy(), scene.color.as_image_copy(), extent);
++        encoder.copy_texture_to_texture(depth.as_image_copy(), scene.depth.as_image_copy(), extent);
++    }
++    /// Forgets the scene (water is not drawn as Aurora draws it this frame).
++    pub fn drop_scene(&mut self) {
++        self.scene = None;
++    }
+     /// Sets the quality; returns whether the map changed (the terrain bind groups hold its view).
+     pub fn set_quality(&mut self, device: &wgpu::Device, quality: Quality) -> bool {
+         if quality == self.quality {
+@@ -274,10 +447,11 @@ impl Shadows {
+             return false;
+         }
+         self.size = size;
+-        let layers = halves.len().max(1) as u32;
++        // A layer per cascade, then the water surface's (caustics).
++        let layers = halves.len() as u32 + 1;
+         self.map = depth_map(device, size, layers);
+         self.view = array_view(&self.map);
+-        self.layers = (0..halves.len() as u32)
++        self.layers = (0..layers)
+             .map(|layer| {
+                 self.map.create_view(&wgpu::TextureViewDescriptor {
+                     dimension: Some(wgpu::TextureViewDimension::D2),
+@@ -290,8 +464,9 @@ impl Shadows {
+         true
+     }
+     /// The caster pipeline (terrain.wgsl's `vs_shadow` and `fs_shadow`, with `caster_layout` as group 1).
+-    pub fn set_pipeline(&mut self, pipeline: wgpu::RenderPipeline) {
++    pub fn set_pipeline(&mut self, pipeline: wgpu::RenderPipeline, water: wgpu::RenderPipeline) {
+         self.pipeline = Some(pipeline);
++        self.water_pipeline = Some(water);
+     }
+     /// This frame's uniform and caster draws, from the sections `sections` holds. Returns the uniform to
+     /// write (with Aurora's lighting off when the light is down or Aurora is).
+@@ -307,6 +482,8 @@ impl Shadows {
+         radius_chunks: i32,
+         sun: Vec3,
+         input: &Input,
++        view_proj: Mat4,
++        seconds: f32,
+     ) {
+         let (dir, strength) = light(sun, input);
+         self.active = self.quality != Quality::Off && input.overworld && strength > 0.0 && self.pipeline.is_some();
+@@ -318,11 +495,25 @@ impl Shadows {
+             params: [0.55, 1.0, 0.0, 0.0],
+             sun_tint: [1.0; 4],
+             shade_tint: [0.90, 0.95, 1.06, if self.quality == Quality::Off { 0.0 } else { 1.0 }],
++            inverse_view_proj: view_proj.inverse().to_cols_array_2d(),
++            water: match input.water_layers.filter(|_| self.water_on()) {
++                Some([still, flow]) => [f32::from(still), f32::from(flow), seconds, 1.0],
++                None => [-1.0, -1.0, seconds, 0.0],
++            },
++            camera: [
++                camera.x.rem_euclid(4096.0) as f32,
++                camera.y as f32,
++                camera.z.rem_euclid(4096.0) as f32,
++                0.0,
++            ],
+         };
+         self.origins.clear();
+         self.draws.clear();
+         self.pages.clear();
+         self.runs.clear();
++        self.water_draws.clear();
++        self.water_run = None;
++        let water = u.water[3] > 0.5;
+         if self.active {
+             u.light[3] = strength;
+             u.params[2] = self.halves.len() as f32;
+@@ -357,13 +548,21 @@ impl Shadows {
+                 for v in &self.visible {
+                     let s = sections.get(v.slot);
+                     let quads = s.sides.quads();
+-                    if quads == 0 {
++                    // The nearest cascade also draws translucent quads, for the water layer.
++                    let translucent = if c == 0 && water { s.translucent } else { 0 };
++                    if quads == 0 && translucent == 0 {
+                         continue;
+                     }
+                     let instance = self.origins.len() as u32;
+                     self.origins.push(section_instance(v.origin));
+-                    self.draws.push([quads * 6, 1, 0, s.start as u32, instance]);
+-                    self.pages.push(s.page);
++                    if quads > 0 {
++                        self.draws.push([quads * 6, 1, 0, s.start as u32, instance]);
++                        self.pages.push(s.page);
++                    }
++                    if translucent > 0 {
++                        let first = s.start + u64::from(s.solid) * 4;
++                        self.water_draws.push(([translucent * 6, 1, 0, first as u32, instance], s.page));
++                    }
+                 }
+                 // One vertex buffer binding per arena page.
+                 let mut order: Vec<usize> = (start..self.draws.len()).collect();
+@@ -375,6 +574,15 @@ impl Shadows {
+                 self.pages.extend(pages);
+                 self.runs.push((start as u32, (self.draws.len() - start) as u32));
+             }
++            if !self.water_draws.is_empty() {
++                self.water_draws.sort_by_key(|w| w.1);
++                let start = self.draws.len();
++                for &(d, page) in &self.water_draws {
++                    self.draws.push(d);
++                    self.pages.push(page);
++                }
++                self.water_run = Some((start as u32, (self.draws.len() - start) as u32));
++            }
+             for (c, m) in casters.iter().enumerate().take(self.halves.len()) {
+                 uploads.buffer(
+                     encoder,
+@@ -435,12 +643,19 @@ impl Shadows {
+         let Some(pipeline) = self.pipeline.as_ref().filter(|_| self.active) else {
+             return;
+         };
+-        for (c, &(start, count)) in self.runs.iter().enumerate() {
++        let Some(water) = self.water_pipeline.as_ref() else {
++            return;
++        };
++        // Each cascade (its layer, its camera), then the water surface (the last layer, cascade 0's camera),
++        // cleared even with no water in sight.
++        let water_run = (self.halves.len(), 0, water, self.water_run.unwrap_or((0, 0)));
++        let cascades = self.runs.iter().enumerate().map(|(c, &run)| (c, c, pipeline, run));
++        for (layer, c, pipeline, (start, count)) in cascades.chain([water_run]) {
+             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                 label: Some("Aurora shadow cascade"),
+                 color_attachments: &[],
+                 depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+-                    view: &self.layers[c],
++                    view: &self.layers[layer],
+                     depth_ops: Some(wgpu::Operations {
+                         load: wgpu::LoadOp::Clear(1.0),
+                         store: wgpu::StoreOp::Store,
+@@ -488,8 +703,8 @@ mod tests {
+ 
+     #[test]
+     fn the_uniform_matches_terrain_wgsl() {
+-        // 3 matrices, 3 + 4 vectors.
+-        assert_eq!(std::mem::size_of::<Uniform>(), 3 * 64 + 7 * 16);
++        // 4 matrices, 3 + 6 vectors.
++        assert_eq!(std::mem::size_of::<Uniform>(), 4 * 64 + 9 * 16);
+         let source = include_str!("../aurora.wgsl");
+         let body = source.split("struct Aurora {").nth(1).unwrap();
+         let fields: Vec<&str> = body[..body.find('}').unwrap()]
+@@ -497,7 +712,20 @@ mod tests {
+             .filter_map(|l| l.trim().split_once(':').map(|(n, _)| n))
+             .filter(|n| !n.starts_with("//"))
+             .collect();
+-        assert_eq!(fields, ["cascades", "cascade_info", "light", "params", "sun_tint", "shade_tint"]);
++        assert_eq!(
++            fields,
++            [
++                "cascades",
++                "cascade_info",
++                "light",
++                "params",
++                "sun_tint",
++                "shade_tint",
++                "inverse_view_proj",
++                "water",
++                "camera"
++            ]
++        );
+     }
+ 
+     #[test]
+diff --git a/crates/horizon-client/src/gfx/flat.rs b/crates/horizon-client/src/gfx/flat.rs
+index ea6df0d..267d24e 100644
+--- a/crates/horizon-client/src/gfx/flat.rs
++++ b/crates/horizon-client/src/gfx/flat.rs
+@@ -236,6 +236,7 @@ impl Flat {
+     pub fn new(
+         device: &wgpu::Device,
+         terrain_layout: &wgpu::BindGroupLayout,
++        water_layout: &wgpu::BindGroupLayout,
+         page_vertices: u64,
+         pipeline: impl Fn(
+             &wgpu::PipelineLayout,
+@@ -255,6 +256,12 @@ impl Flat {
+             bind_group_layouts: &[Some(terrain_layout), Some(&draw_layout)],
+             ..Default::default()
+         });
++        // Translucent terrain also reads Aurora's opaque scene (group 2).
++        let translucent_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
++            label: Some("Flat translucent terrain layout"),
++            bind_group_layouts: &[Some(terrain_layout), Some(&draw_layout), Some(water_layout)],
++            ..Default::default()
++        });
+         let compute_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+             label: Some("Flatten section draws"),
+             entries: &[
+@@ -298,7 +305,7 @@ impl Flat {
+         Self {
+             solid: pipeline(&layout, "Terrain solid (flat)", "fs_solid", None),
+             translucent: pipeline(
+-                &layout,
++                &translucent_layout,
+                 "Terrain translucent (flat)",
+                 "fs_translucent",
+                 Some(wgpu::BlendState::ALPHA_BLENDING),
+diff --git a/crates/horizon-client/src/gfx/world_post.rs b/crates/horizon-client/src/gfx/world_post.rs
+index 17609d2..e23571b 100644
+--- a/crates/horizon-client/src/gfx/world_post.rs
++++ b/crates/horizon-client/src/gfx/world_post.rs
+@@ -8,6 +8,8 @@ struct WorldTarget {
+     color: wgpu::TextureView,
+     depth: wgpu::TextureView,
+     group: wgpu::BindGroup,
++    /// The textures behind `color` and `depth` (Aurora copies them under water).
++    textures: (wgpu::Texture, wgpu::Texture),
+ }
+ 
+ pub struct Post {
+@@ -131,25 +133,31 @@ impl Post {
+                     view_formats: &[],
+                 })
+             };
+-            let color = make_tex(
++            // COPY_SRC: Aurora's water copies both.
++            let color_texture = make_tex(
+                 "Scaled world",
+                 self.format,
+-                wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+-            )
+-            .create_view(&Default::default());
++                wgpu::TextureUsages::RENDER_ATTACHMENT
++                    | wgpu::TextureUsages::TEXTURE_BINDING
++                    | wgpu::TextureUsages::COPY_SRC,
++            );
++            let color = color_texture.create_view(&Default::default());
+             // TEXTURE_BINDING: occlusion culling reads it.
+-            let depth = make_tex(
++            let depth_texture = make_tex(
+                 "Scaled world depth",
+                 wgpu::TextureFormat::Depth32Float,
+-                wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+-            )
+-            .create_view(&Default::default());
++                wgpu::TextureUsages::RENDER_ATTACHMENT
++                    | wgpu::TextureUsages::TEXTURE_BINDING
++                    | wgpu::TextureUsages::COPY_SRC,
++            );
++            let depth = depth_texture.create_view(&Default::default());
+             let group = self.bind(device, &color);
+             self.target = Some(WorldTarget {
+                 size,
+                 color,
+                 depth,
+                 group,
++                textures: (color_texture, depth_texture),
+             });
+         }
+         self.target
+@@ -157,6 +165,11 @@ impl Post {
+             .map(|t| (t.color.clone(), t.depth.clone()))
+     }
+ 
++    /// The world's own colour and depth textures, when it has them.
++    pub fn textures(&self) -> Option<(&wgpu::Texture, &wgpu::Texture)> {
++        self.target.as_ref().map(|t| (&t.textures.0, &t.textures.1))
++    }
++
+     /// The size of the world's own target, when it has one.
+     pub fn size(&self) -> Option<[u32; 2]> {
+         self.target.as_ref().map(|t| t.size)
+diff --git a/crates/horizon-client/src/mesher.rs b/crates/horizon-client/src/mesher.rs
+index fff3c6a..1292093 100644
+--- a/crates/horizon-client/src/mesher.rs
++++ b/crates/horizon-client/src/mesher.rs
+@@ -463,6 +463,10 @@ impl MeshTables {
+             lava_flow: layer("minecraft:block/lava_flow")?,
+         })
+     }
++    /// The still and flowing water sprites' layers (Aurora draws water by them).
++    pub fn water_layers(&self) -> [u16; 2] {
++        [self.water_still, self.water_flow]
++    }
+     pub fn facts(&self, state: BlockStateId) -> Option<MeshFacts> {
+         let i = self.info.get(state.0 as usize)?;
+         Some(MeshFacts {
+diff --git a/crates/horizon-client/src/terrain.wgsl b/crates/horizon-client/src/terrain.wgsl
+index 5fab75a..78566c3 100644
+--- a/crates/horizon-client/src/terrain.wgsl
++++ b/crates/horizon-client/src/terrain.wgsl
+@@ -155,7 +155,12 @@ fn aurora_lit(in: TerrainOut, n: vec3<f32>) -> vec4<f32> {
+     let block = max(in.levels.y, aurora_dynamic_light(in.pos, n));
+     let full = sample_lightmap(in.levels.x, block);
+     let torch = sample_lightmap(0.0, block);
+-    return in.tint * vec4(aurora_sky_light(full.rgb, torch.rgb, direct), full.a);
++    var lit = aurora_sky_light(full.rgb, torch.rgb, direct);
++    if aurora.water.w > 0.5 && aurora.light.w > 0.0 && in.levels.x > 0.0 && direct > 0.0 {
++        // Under water, the light through its surface.
++        lit *= 1.0 + 0.6 * aurora_caustics(in.pos) * direct * aurora.light.w;
++    }
++    return in.tint * vec4(lit, full.a);
+ }
+ fn terrain_light(in: TerrainOut) -> vec4<f32> {
+     // Derivatives first, while every pixel of the quad still runs.
+@@ -174,6 +179,119 @@ fn aurora_dynamic_light(pos: vec3<f32>, n: vec3<f32>) -> f32 {
+     }
+     return level;
+ }
++// Aurora's water (gfx/aurora.rs): the opaque scene as it was before translucent terrain, for what shows
++// through water and what it reflects.
++@group(2) @binding(0) var scene_color: texture_2d<f32>;
++@group(2) @binding(1) var scene_depth: texture_depth_2d;
++@group(2) @binding(2) var scene_sampler: sampler;
++// The texel of the scene at screen `uv` (0..1).
++fn aurora_texel(uv: vec2<f32>, size: vec2<f32>) -> vec2<i32> {
++    return vec2<i32>(clamp(uv * size, vec2(0.0), size - 1.0));
++}
++// The camera-relative position of the scene at screen `uv` and depth `d`.
++fn aurora_scene_pos(uv: vec2<f32>, d: f32) -> vec3<f32> {
++    let p = aurora.inverse_view_proj * vec4(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, d, 1.0);
++    return p.xyz / p.w;
++}
++// What the ray from `start` along `dir` hits in the opaque scene: its colour and how much to trust it (0: it
++// left the screen, went into the sky or passed behind something).
++fn aurora_reflect_scene(start: vec3<f32>, dir: vec3<f32>) -> vec4<f32> {
++    let size = vec2<f32>(textureDimensions(scene_depth));
++    var stride = 0.35;
++    var p = start + dir * 0.15;
++    for (var i = 0; i < 32; i++) {
++        let q = p + dir * stride;
++        let clip = globals.view_proj * vec4(q, 1.0);
++        if clip.w <= 0.0 { break; }
++        let ndc = clip.xyz / clip.w;
++        let uv = vec2(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
++        if any(uv < vec2(0.0)) || any(uv > vec2(1.0)) { break; }
++        let d = textureLoad(scene_depth, aurora_texel(uv, size), 0);
++        // Reverse Z: the scene is nearer than the ray there, so the ray went into it.
++        if d > ndc.z {
++            if length(q) - length(aurora_scene_pos(uv, d)) > stride * 1.5 + 0.3 {
++                // Behind something, not into it.
++                p = q;
++                stride *= 1.2;
++                continue;
++            }
++            // Halve the step toward the surface.
++            var a = p;
++            var b = q;
++            for (var j = 0; j < 5; j++) {
++                let m = (a + b) * 0.5;
++                let mc = globals.view_proj * vec4(m, 1.0);
++                let mn = mc.xyz / mc.w;
++                let muv = vec2(mn.x * 0.5 + 0.5, 0.5 - mn.y * 0.5);
++                if textureLoad(scene_depth, aurora_texel(muv, size), 0) > mn.z {
++                    b = m;
++                } else {
++                    a = m;
++                }
++            }
++            let bc = globals.view_proj * vec4(b, 1.0);
++            let bn = bc.xy / bc.w;
++            let edge = max(abs(bn.x), abs(bn.y));
++            let trust = (1.0 - smoothstep(0.8, 1.0, edge)) * (1.0 - smoothstep(20.0, 32.0, f32(i)));
++            let hit = textureSampleLevel(scene_color, scene_sampler, vec2(bn.x * 0.5 + 0.5, 0.5 - bn.y * 0.5), 0.0);
++            return vec4(hit.rgb, trust);
++        }
++        p = q;
++        stride *= 1.2;
++    }
++    return vec4(0.0);
++}
++// Water as Aurora draws it: gentle waves; the scene under it bent by them and fading into the water's own
++// (vanilla, biome-tinted) colour with depth; the scene or the sky reflected more at grazing angles (Fresnel);
++// a glint where the sun or moon reaches. `color` is vanilla's lit water texel, `face` the face's normal.
++fn aurora_water(in: TerrainOut, color: vec4<f32>, face: vec3<f32>) -> vec4<f32> {
++    let size = vec2<f32>(textureDimensions(scene_depth));
++    let uv = in.clip.xy / size;
++    var n = face;
++    if abs(face.y) > 0.9 {
++        let w = aurora_wave_normal(in.pos);
++        n = vec3(w.x, w.y * sign(face.y), w.z);
++    }
++    let view = normalize(in.pos);
++    // How deep the water is along the view, to what is behind it (the sky counts as deep).
++    let behind = textureLoad(scene_depth, aurora_texel(uv, size), 0);
++    var depth = 48.0;
++    if behind > 0.0 {
++        depth = min(distance(aurora_scene_pos(uv, behind), in.pos), 48.0);
++    }
++    // The scene through the water, bent by the waves (more where it is deeper); unbent where the bent sample
++    // would be something in front of the water.
++    var ruv = uv + n.xz * 0.025 * clamp(depth / 3.0, 0.0, 1.0);
++    let rd = textureLoad(scene_depth, aurora_texel(ruv, size), 0);
++    if rd > in.clip.z {
++        ruv = uv;
++    }
++    let through = textureSampleLevel(scene_color, scene_sampler, ruv, 0.0).rgb;
++    // Clear in the shallows, the water's own colour over a dozen blocks or so.
++    let thick = 1.0 - exp(-depth / 12.0);
++    let body = mix(through, color.rgb, clamp(mix(color.a * 0.35, 0.85, thick), 0.0, 1.0));
++    if face.y < -0.9 {
++        // From under the surface: what is above, through it.
++        return vec4(body, 1.0);
++    }
++    let cos_v = clamp(dot(-view, n), 0.0, 1.0);
++    let fresnel = 0.02 + 0.98 * pow(1.0 - cos_v, 5.0);
++    let r = reflect(view, n);
++    // The sky, darker where it does not reach (the sky light level), unless the scene is in the way.
++    let up = smoothstep(-0.05, 0.5, r.y);
++    let sky = mix(globals.fog_color.rgb, globals.sky_color.rgb, up) * smoothstep(0.0, 15.0, in.levels.x);
++    let hit = aurora_reflect_scene(in.pos, r);
++    let reflected = mix(sky, hit.rgb, hit.a);
++    var out = mix(body, reflected, clamp(fresnel, 0.0, 0.85));
++    if aurora.light.w > 0.0 && in.levels.x > 0.0 {
++        // The sun's (or moon's) glint, where its light reaches the surface.
++        let h = normalize(aurora.light.xyz - view);
++        let spec = pow(max(dot(n, h), 0.0), 900.0) * 1.2 * aurora.light.w;
++        let lit = aurora_sun(in.pos, face, in.clip.xy) * smoothstep(8.0, 15.0, in.levels.x);
++        out += aurora.sun_tint.rgb * spec * lit;
++    }
++    return vec4(out, 1.0);
++}
+ // The shadow casters (gfx/aurora.rs): solid terrain through one cascade's camera; holes in leaves and plants
+ // let the light through.
+ struct AuroraCaster {
+@@ -199,6 +317,11 @@ struct CasterOut {
+     let alpha = sprite(in.uv, in.layer & 0x7fffu).a;
+     if alpha < 0.5 && (in.layer & 0x8000u) == 0u { discard; }
+ }
++// The water surface, into the shadow map's last layer (for aurora_caustics): water only.
++@fragment fn fs_shadow_water(in: CasterOut) {
++    let layer = f32(in.layer & 0x7fffu);
++    if layer != aurora.water.x && layer != aurora.water.y { discard; }
++}
+ fn linear_fog(d: f32, start: f32, end: f32) -> f32 {
+     if d <= start { return 0.0; }
+     if d >= end { return 1.0; }
+@@ -216,7 +339,12 @@ fn apply_fog(color: vec4<f32>, spherical: f32, cylindrical: f32) -> vec4<f32> {
+     return apply_fog(vec4(color.rgb, 1.0), in.spherical, in.cylindrical);
+ }
+ @fragment fn fs_translucent(in: TerrainOut) -> @location(0) vec4<f32> {
++    let face = aurora_normal(in.pos);
+     let color = sprite(in.uv, in.layer & 0x7fffu) * terrain_light(in);
++    let layer = f32(in.layer & 0x7fffu);
++    if aurora.water.w > 0.5 && (layer == aurora.water.x || layer == aurora.water.y) {
++        return apply_fog(aurora_water(in, color, face), in.spherical, in.cylindrical);
++    }
+     if color.a < 0.01 { discard; }
+     return apply_fog(color, in.spherical, in.cylindrical);
+ }

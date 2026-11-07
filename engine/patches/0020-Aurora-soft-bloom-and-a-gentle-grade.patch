@@ -1,0 +1,533 @@
+From dddd086730f65c67106c0d0d4a65fbc44add7de6 Mon Sep 17 00:00:00 2001
+From: Dangerousbros <73591784+Dangerousbros@users.noreply.github.com>
+Date: Sat, 7 Nov 2026 07:22:16 +0000
+Subject: [PATCH] Aurora: soft bloom and a gentle grade
+
+The brightest light (torches, glowstone, lava, the low sun, glints on water) spreads softly through a chain of
+half-size levels, stronger at night than by day, then a slight lift of contrast and colour. Gentler under a mod's sky
+pass (Big Skies grades its own sky). After sunrays and before FXAA; off with Aurora and under a shader pack.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/horizon-client/src/gfx.rs        |  29 ++-
+ crates/horizon-client/src/gfx/aurora.rs |   4 +
+ crates/horizon-client/src/gfx/glow.rs   | 304 ++++++++++++++++++++++++
+ crates/horizon-client/src/gfx/glow.wgsl | 108 +++++++++
+ 4 files changed, 444 insertions(+), 1 deletion(-)
+ create mode 100644 crates/horizon-client/src/gfx/glow.rs
+ create mode 100644 crates/horizon-client/src/gfx/glow.wgsl
+
+diff --git a/crates/horizon-client/src/gfx.rs b/crates/horizon-client/src/gfx.rs
+index c07d6bc..fa8f536 100644
+--- a/crates/horizon-client/src/gfx.rs
++++ b/crates/horizon-client/src/gfx.rs
+@@ -74,6 +74,7 @@ pub mod lightning;
+ mod lod;
+ mod mod_post;
+ mod sunrays;
++mod glow;
+ mod occlusion;
+ mod pack_atlas;
+ mod pack_post;
+@@ -509,6 +510,8 @@ pub struct Renderer {
+     mod_post: mod_post::ModPost,
+     /// Aurora's sunrays, over the world's finished picture.
+     sunrays: sunrays::Sunrays,
++    /// Aurora's soft bloom and gentle grade, after the sunrays.
++    glow: glow::Glow,
+     pub hud: HudRenderer,
+     /// Vanilla's menu background blur, made on first use.
+     menu_blur: Option<crate::menu_blur::MenuBlur>,
+@@ -2410,6 +2413,7 @@ impl Renderer {
+         let world_post = world_post::Post::new(&device, config.format.remove_srgb_suffix());
+         let mod_post = mod_post::ModPost::new(&device, config.format.remove_srgb_suffix());
+         let sunrays = sunrays::Sunrays::new(&device, config.format.remove_srgb_suffix());
++        let glow = glow::Glow::new(&device, config.format.remove_srgb_suffix());
+         let uploads = upload::Uploads::new(&device);
+         let section_uploads = upload::Uploads::with_chunk(&device, SECTION_UPLOAD_CHUNK);
+         let stars = stars::Stars::new(&device, config.format.remove_srgb_suffix());
+@@ -2555,6 +2559,7 @@ impl Renderer {
+             pack_atlas: None,
+             mod_post,
+             sunrays,
++            glow,
+             hud,
+             menu_blur: None,
+             info,
+@@ -4367,6 +4372,28 @@ impl Renderer {
+                     .clone()
+             });
+             let input = rayed.as_ref().unwrap_or(input);
++            // Then Aurora's bloom and grade (not under a shader pack's own post-processing either). Gentler with a
++            // mod's sky pass (Big Skies), which already gives the sun its glow and grades the sky its own way.
++            let quality = self.aurora.quality();
++            let glowed = (quality != crate::graphics::Aurora::Off && !pack_post).then(|| {
++                let levels = if quality == crate::graphics::Aurora::Low { 4 } else { 5 };
++                let skies = picture.is_some();
++                // Softer and higher by day, when far more of the picture is bright.
++                let day = self.aurora.sun_light().map_or(0.0, |s| s.strength.clamp(0.0, 1.0));
++                let uniform = glow::Uniform {
++                    bloom: [
++                        0.5 + 0.25 * day,
++                        0.2,
++                        (1.0 - 0.68 * day) * 2.5 / levels as f32,
++                        if skies { 0.3 } else { 0.6 },
++                    ],
++                    grade: if skies { [1.05, 0.08, 0.0, 0.0] } else { [1.08, 0.12, 0.0, 0.0] },
++                };
++                self.glow
++                    .run(&self.device, &self.queue, &mut encoder, input, depth, size, levels, uniform)
++                    .clone()
++            });
++            let input = glowed.as_ref().unwrap_or(input);
+             if pack_post && let Some((_, Some(post))) = &mut self.pack_post {
+                 post.run(
+                     &self.device,
+@@ -4380,7 +4407,7 @@ impl Renderer {
+                     size,
+                     [self.config.width, self.config.height],
+                 );
+-            } else if picture.is_some() || rayed.is_some() {
++            } else if picture.is_some() || rayed.is_some() || glowed.is_some() {
+                 let group = self.world_post.bind(&self.device, input);
+                 self.world_post
+                     .finish_with(&mut encoder, &view_target, &group);
+diff --git a/crates/horizon-client/src/gfx/aurora.rs b/crates/horizon-client/src/gfx/aurora.rs
+index d5f2a20..63ea316 100644
+--- a/crates/horizon-client/src/gfx/aurora.rs
++++ b/crates/horizon-client/src/gfx/aurora.rs
+@@ -410,6 +410,10 @@ impl Shadows {
+     pub fn water_on(&self) -> bool {
+         self.quality != Quality::Off
+     }
++    /// The quality picked in horizon-graphics.txt (or by the control socket).
++    pub fn quality(&self) -> Quality {
++        self.quality
++    }
+     /// Translucent terrain's group 2 this frame.
+     pub fn water_group(&self) -> &wgpu::BindGroup {
+         self.scene.as_ref().map_or(&self.water_dummy, |s| &s.group)
+diff --git a/crates/horizon-client/src/gfx/glow.rs b/crates/horizon-client/src/gfx/glow.rs
+new file mode 100644
+index 0000000..cab83c0
+--- /dev/null
++++ b/crates/horizon-client/src/gfx/glow.rs
+@@ -0,0 +1,304 @@
++//! Aurora's soft bloom and gentle grade: the brightest light in the world's finished picture (the sun, torches,
++//! glowstone, lava, a glint on water) spread softly around itself through a chain of smaller and smaller copies, then
++//! a slight lift of contrast and colour. Drawn after sunrays, into a picture of its own that the copy onto the screen
++//! (and FXAA) takes in its place. Off with Aurora, and under a shader pack's own post-processing.
++use bytemuck::{Pod, Zeroable};
++
++/// glow.wgsl's `Glow`.
++#[repr(C)]
++#[derive(Clone, Copy, Default, Pod, Zeroable)]
++pub struct Uniform {
++    /// x: threshold (linear); y: knee; z: strength; w: how much the sky gives (0..1).
++    pub bloom: [f32; 4],
++    /// x: saturation (1 = unchanged); y: contrast (0 = unchanged); zw: unused.
++    pub grade: [f32; 4],
++}
++
++/// The bloom's levels: half the size of the picture, then each half the one before.
++const LEVEL_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
++
++struct Chain {
++    size: [u32; 2],
++    levels: Vec<wgpu::TextureView>,
++    output: wgpu::TextureView,
++}
++
++pub struct Glow {
++    layout: wgpu::BindGroupLayout,
++    prefilter: wgpu::RenderPipeline,
++    down: wgpu::RenderPipeline,
++    up: wgpu::RenderPipeline,
++    composite: wgpu::RenderPipeline,
++    sampler: wgpu::Sampler,
++    uniform: wgpu::Buffer,
++    /// Bound where a pass reads no second picture.
++    dummy: wgpu::TextureView,
++    format: wgpu::TextureFormat,
++    chain: Option<Chain>,
++}
++
++impl Glow {
++    pub fn new(device: &wgpu::Device, format: wgpu::TextureFormat) -> Self {
++        let fragment = wgpu::ShaderStages::FRAGMENT;
++        let entry = |binding, ty| wgpu::BindGroupLayoutEntry {
++            binding,
++            visibility: fragment,
++            ty,
++            count: None,
++        };
++        let texture = |sample_type| wgpu::BindingType::Texture {
++            sample_type,
++            view_dimension: wgpu::TextureViewDimension::D2,
++            multisampled: false,
++        };
++        let float = wgpu::TextureSampleType::Float { filterable: true };
++        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
++            label: Some("Aurora glow"),
++            entries: &[
++                entry(0, texture(float)),
++                entry(1, texture(wgpu::TextureSampleType::Depth)),
++                entry(2, wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering)),
++                entry(
++                    3,
++                    wgpu::BindingType::Buffer {
++                        ty: wgpu::BufferBindingType::Uniform,
++                        has_dynamic_offset: false,
++                        min_binding_size: None,
++                    },
++                ),
++                entry(4, texture(float)),
++            ],
++        });
++        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
++            label: Some("Aurora glow"),
++            source: wgpu::ShaderSource::Wgsl(include_str!("glow.wgsl").into()),
++        });
++        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
++            label: Some("Aurora glow"),
++            bind_group_layouts: &[Some(&layout)],
++            ..Default::default()
++        });
++        let pipeline = |entry_point: &str, format, blend| {
++            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
++                label: Some("Aurora glow"),
++                layout: Some(&pipeline_layout),
++                vertex: wgpu::VertexState {
++                    module: &module,
++                    entry_point: Some("vs_glow"),
++                    compilation_options: Default::default(),
++                    buffers: &[],
++                },
++                primitive: Default::default(),
++                depth_stencil: None,
++                multisample: Default::default(),
++                fragment: Some(wgpu::FragmentState {
++                    module: &module,
++                    entry_point: Some(entry_point),
++                    compilation_options: Default::default(),
++                    targets: &[Some(wgpu::ColorTargetState {
++                        format,
++                        blend,
++                        write_mask: wgpu::ColorWrites::ALL,
++                    })],
++                }),
++                multiview_mask: None,
++                cache: None,
++            })
++        };
++        // Each level on the way back up is added onto the one above it.
++        let add = wgpu::BlendState {
++            color: wgpu::BlendComponent {
++                src_factor: wgpu::BlendFactor::One,
++                dst_factor: wgpu::BlendFactor::One,
++                operation: wgpu::BlendOperation::Add,
++            },
++            alpha: wgpu::BlendComponent::REPLACE,
++        };
++        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
++            label: Some("Aurora glow"),
++            mag_filter: wgpu::FilterMode::Linear,
++            min_filter: wgpu::FilterMode::Linear,
++            ..Default::default()
++        });
++        let uniform = device.create_buffer(&wgpu::BufferDescriptor {
++            label: Some("Aurora glow"),
++            size: std::mem::size_of::<Uniform>() as u64,
++            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
++            mapped_at_creation: false,
++        });
++        let dummy = device
++            .create_texture(&wgpu::TextureDescriptor {
++                label: Some("Aurora glow dummy"),
++                size: wgpu::Extent3d {
++                    width: 1,
++                    height: 1,
++                    depth_or_array_layers: 1,
++                },
++                mip_level_count: 1,
++                sample_count: 1,
++                dimension: wgpu::TextureDimension::D2,
++                format: LEVEL_FORMAT,
++                usage: wgpu::TextureUsages::TEXTURE_BINDING,
++                view_formats: &[],
++            })
++            .create_view(&Default::default());
++        Self {
++            prefilter: pipeline("fs_prefilter", LEVEL_FORMAT, None),
++            down: pipeline("fs_down", LEVEL_FORMAT, None),
++            up: pipeline("fs_up", LEVEL_FORMAT, Some(add)),
++            composite: pipeline("fs_composite", format, None),
++            layout,
++            sampler,
++            uniform,
++            dummy,
++            format,
++            chain: None,
++        }
++    }
++
++    fn group(
++        &self,
++        device: &wgpu::Device,
++        source: &wgpu::TextureView,
++        depth: &wgpu::TextureView,
++        second: &wgpu::TextureView,
++    ) -> wgpu::BindGroup {
++        device.create_bind_group(&wgpu::BindGroupDescriptor {
++            label: Some("Aurora glow"),
++            layout: &self.layout,
++            entries: &[
++                wgpu::BindGroupEntry {
++                    binding: 0,
++                    resource: wgpu::BindingResource::TextureView(source),
++                },
++                wgpu::BindGroupEntry {
++                    binding: 1,
++                    resource: wgpu::BindingResource::TextureView(depth),
++                },
++                wgpu::BindGroupEntry {
++                    binding: 2,
++                    resource: wgpu::BindingResource::Sampler(&self.sampler),
++                },
++                wgpu::BindGroupEntry {
++                    binding: 3,
++                    resource: self.uniform.as_entire_binding(),
++                },
++                wgpu::BindGroupEntry {
++                    binding: 4,
++                    resource: wgpu::BindingResource::TextureView(second),
++                },
++            ],
++        })
++    }
++
++    /// The bloom and grade over `color` (with the world's `depth`, `size` pixels) through `levels` levels, and
++    /// return the picture.
++    #[allow(clippy::too_many_arguments)]
++    pub fn run(
++        &mut self,
++        device: &wgpu::Device,
++        queue: &wgpu::Queue,
++        encoder: &mut wgpu::CommandEncoder,
++        color: &wgpu::TextureView,
++        depth: &wgpu::TextureView,
++        size: [u32; 2],
++        levels: usize,
++        uniform: Uniform,
++    ) -> &wgpu::TextureView {
++        let levels = levels.max(1);
++        if self
++            .chain
++            .as_ref()
++            .is_none_or(|c| c.size != size || c.levels.len() != levels)
++        {
++            let make = |label, [width, height]: [u32; 2], format| {
++                device
++                    .create_texture(&wgpu::TextureDescriptor {
++                        label: Some(label),
++                        size: wgpu::Extent3d {
++                            width,
++                            height,
++                            depth_or_array_layers: 1,
++                        },
++                        mip_level_count: 1,
++                        sample_count: 1,
++                        dimension: wgpu::TextureDimension::D2,
++                        format,
++                        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
++                        view_formats: &[],
++                    })
++                    .create_view(&Default::default())
++            };
++            // (glow.wgsl rounds each level down the same way)
++            let mut at = size;
++            let levels = (0..levels)
++                .map(|_| {
++                    at = at.map(|v| (v / 2).max(1));
++                    make("Aurora glow level", at, LEVEL_FORMAT)
++                })
++                .collect();
++            self.chain = Some(Chain {
++                size,
++                levels,
++                output: make("Aurora glow picture", size, self.format),
++            });
++        }
++        queue.write_buffer(&self.uniform, 0, bytemuck::bytes_of(&uniform));
++        let chain = self.chain.as_ref().expect("made above");
++        let pass = |encoder: &mut wgpu::CommandEncoder,
++                    target: &wgpu::TextureView,
++                    load: wgpu::LoadOp<wgpu::Color>,
++                    pipeline: &wgpu::RenderPipeline,
++                    group: &wgpu::BindGroup| {
++            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
++                label: Some("Aurora glow"),
++                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
++                    view: target,
++                    resolve_target: None,
++                    depth_slice: None,
++                    ops: wgpu::Operations {
++                        load,
++                        store: wgpu::StoreOp::Store,
++                    },
++                })],
++                ..Default::default()
++            });
++            pass.set_pipeline(pipeline);
++            pass.set_bind_group(0, group, &[]);
++            pass.draw(0..3, 0..1);
++        };
++        let clear = wgpu::LoadOp::Clear(wgpu::Color::BLACK);
++        let group = self.group(device, color, depth, &self.dummy);
++        pass(encoder, &chain.levels[0], clear, &self.prefilter, &group);
++        for i in 1..chain.levels.len() {
++            let group = self.group(device, &chain.levels[i - 1], depth, &self.dummy);
++            pass(encoder, &chain.levels[i], clear, &self.down, &group);
++        }
++        for i in (1..chain.levels.len()).rev() {
++            let group = self.group(device, &chain.levels[i], depth, &self.dummy);
++            pass(encoder, &chain.levels[i - 1], wgpu::LoadOp::Load, &self.up, &group);
++        }
++        let group = self.group(device, color, depth, &chain.levels[0]);
++        pass(encoder, &chain.output, clear, &self.composite, &group);
++        &chain.output
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn the_uniform_matches_glow_wgsl() {
++        assert_eq!(std::mem::size_of::<Uniform>(), 2 * 16);
++        let wgsl = include_str!("glow.wgsl");
++        let start = wgsl.find("struct Glow {").expect("Glow");
++        let body = &wgsl[start..start + wgsl[start..].find('}').expect("end")];
++        let fields: Vec<&str> = body
++            .lines()
++            .filter_map(|l| l.trim().split_once(':').map(|f| f.0))
++            .filter(|f| !f.starts_with("//") && !f.contains(' '))
++            .collect();
++        assert_eq!(fields, ["bloom", "grade"]);
++    }
++}
+diff --git a/crates/horizon-client/src/gfx/glow.wgsl b/crates/horizon-client/src/gfx/glow.wgsl
+new file mode 100644
+index 0000000..bf56fa9
+--- /dev/null
++++ b/crates/horizon-client/src/gfx/glow.wgsl
+@@ -0,0 +1,108 @@
++// Aurora's soft bloom and gentle grade (gfx/glow.rs): the brightest light (the sun, torches, glowstone, lava, a glint
++// on water) spread softly around itself, then a slight lift of contrast and colour, over the world's finished
++// picture. The picture is 8-bit and in gamma space: light is added in linear space and the grade is applied in gamma.
++struct Glow {
++    // x: threshold (linear); y: knee; z: strength; w: how much the sky gives (0..1).
++    bloom: vec4<f32>,
++    // x: saturation (1 = unchanged); y: contrast (0 = unchanged); zw: unused.
++    grade: vec4<f32>,
++}
++@group(0) @binding(0) var source: texture_2d<f32>;
++@group(0) @binding(1) var depth: texture_depth_2d;
++@group(0) @binding(2) var glow_sampler: sampler;
++@group(0) @binding(3) var<uniform> glow: Glow;
++@group(0) @binding(4) var bloom: texture_2d<f32>;
++
++struct GlowOut {
++    @builtin(position) clip: vec4<f32>,
++}
++@vertex fn vs_glow(@builtin(vertex_index) i: u32) -> GlowOut {
++    var out: GlowOut;
++    let p = vec2(f32((i << 1u) & 2u), f32(i & 2u));
++    out.clip = vec4(p * 2.0 - 1.0, 0.0, 1.0);
++    return out;
++}
++fn glow_luma(c: vec3<f32>) -> f32 {
++    return dot(c, vec3(0.2126, 0.7152, 0.0722));
++}
++fn glow_linear(c: vec3<f32>) -> vec3<f32> {
++    return pow(max(c, vec3(0.0)), vec3(2.2));
++}
++// The part of a colour above the threshold, with a soft knee so the bloom fades in.
++fn glow_bright(c: vec3<f32>) -> vec3<f32> {
++    let t = glow.bloom.x;
++    let k = glow.bloom.y;
++    let b = max(c.r, max(c.g, c.b));
++    var soft = clamp(b - t + k, 0.0, 2.0 * k);
++    soft = soft * soft / (4.0 * k + 1e-4);
++    return c * (max(soft, b - t) / max(b, 1e-4));
++}
++// Four bilinear taps around `uv` (a 4x4 box). On the first level each is weighed down by its brightness, so a lone
++// bright pixel cannot flicker into a big glow (Karis).
++fn glow_box(uv: vec2<f32>, texel: vec2<f32>, prefilter: bool) -> vec3<f32> {
++    var sum = vec3(0.0);
++    var weights = 0.0;
++    for (var i = 0; i < 4; i++) {
++        let o = vec2(f32(i & 1) * 2.0 - 1.0, f32(i >> 1u) * 2.0 - 1.0) * texel;
++        var c = textureSampleLevel(source, glow_sampler, uv + o, 0.0).rgb;
++        if prefilter {
++            c = glow_linear(c);
++            // Reverse Z: the sky is at 0, and gives less (its glow is the sky's own).
++            let size = vec2<f32>(textureDimensions(depth));
++            let at = vec2<i32>(clamp((uv + o) * size, vec2(0.0), size - 1.0));
++            if textureLoad(depth, at, 0) == 0.0 {
++                c *= glow.bloom.w;
++            }
++            c = glow_bright(c);
++        }
++        let w = select(1.0, 1.0 / (1.0 + glow_luma(c)), prefilter);
++        sum += c * w;
++        weights += w;
++    }
++    return sum / weights;
++}
++// The first, half-size level: the bright part of the picture.
++@fragment fn fs_prefilter(in: GlowOut) -> @location(0) vec4<f32> {
++    let out_size = max(floor(vec2<f32>(textureDimensions(source)) * 0.5), vec2(1.0));
++    let uv = in.clip.xy / out_size;
++    let texel = 1.0 / vec2<f32>(textureDimensions(source));
++    return vec4(glow_box(uv, texel, true), 1.0);
++}
++// Each smaller level: half the size of the one before.
++@fragment fn fs_down(in: GlowOut) -> @location(0) vec4<f32> {
++    let out_size = max(floor(vec2<f32>(textureDimensions(source)) * 0.5), vec2(1.0));
++    let uv = in.clip.xy / out_size;
++    let texel = 1.0 / vec2<f32>(textureDimensions(source));
++    return vec4(glow_box(uv, texel, false), 1.0);
++}
++// Back up: a 3x3 tent over the smaller level, added onto the bigger one.
++@fragment fn fs_up(in: GlowOut) -> @location(0) vec4<f32> {
++    let src = vec2<f32>(textureDimensions(source));
++    // (each level is half the one above it, rounded down: near enough for a blur)
++    let uv = in.clip.xy / (src * 2.0);
++    let t = 1.0 / src;
++    var c = textureSampleLevel(source, glow_sampler, uv, 0.0).rgb * 4.0;
++    c += textureSampleLevel(source, glow_sampler, uv + vec2(-t.x, 0.0), 0.0).rgb * 2.0;
++    c += textureSampleLevel(source, glow_sampler, uv + vec2(t.x, 0.0), 0.0).rgb * 2.0;
++    c += textureSampleLevel(source, glow_sampler, uv + vec2(0.0, -t.y), 0.0).rgb * 2.0;
++    c += textureSampleLevel(source, glow_sampler, uv + vec2(0.0, t.y), 0.0).rgb * 2.0;
++    c += textureSampleLevel(source, glow_sampler, uv + vec2(-t.x, -t.y), 0.0).rgb;
++    c += textureSampleLevel(source, glow_sampler, uv + vec2(t.x, -t.y), 0.0).rgb;
++    c += textureSampleLevel(source, glow_sampler, uv + vec2(-t.x, t.y), 0.0).rgb;
++    c += textureSampleLevel(source, glow_sampler, uv + vec2(t.x, t.y), 0.0).rgb;
++    return vec4(c / 16.0, 1.0);
++}
++// The picture with the bloom added and the grade applied.
++@fragment fn fs_composite(in: GlowOut) -> @location(0) vec4<f32> {
++    let size = vec2<f32>(textureDimensions(source));
++    let uv = in.clip.xy / size;
++    let base = textureSampleLevel(source, glow_sampler, uv, 0.0);
++    let added = textureSampleLevel(bloom, glow_sampler, uv, 0.0).rgb * glow.bloom.z;
++    var c = pow(min(glow_linear(base.rgb) + added, vec3(1.0)), vec3(1.0 / 2.2));
++    // A gentle S-curve and a touch more colour.
++    c = mix(c, c * c * (3.0 - 2.0 * c), glow.grade.y);
++    c = max(mix(vec3(glow_luma(c)), c, glow.grade.x), vec3(0.0));
++    // Half a step of noise against banding in the 8-bit picture.
++    let dither = fract(52.9829189 * fract(dot(in.clip.xy, vec2(0.06711056, 0.00583715)))) - 0.5;
++    return vec4(c + dither / 255.0, base.a);
++}

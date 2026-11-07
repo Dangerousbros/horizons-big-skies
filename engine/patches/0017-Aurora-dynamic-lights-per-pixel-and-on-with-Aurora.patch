@@ -1,0 +1,232 @@
+From 801acc84b43d4c04cdeb0ab1ce9b68d4bb360be0 Mon Sep 17 00:00:00 2001
+From: Dangerousbros <73591784+Dangerousbros@users.noreply.github.com>
+Date: Fri, 6 Nov 2026 23:18:09 +0000
+Subject: [PATCH] Aurora: dynamic lights per pixel, and on with Aurora
+
+With Aurora's lighting on, Horizon Extras' dynamic lights (held, dropped and
+burning light sources) light each pixel instead of each vertex, in round,
+smooth pools, and a face turned away from a light gets none of it, so a torch
+no longer lights the far side of a wall. They are gathered whenever Aurora is
+on, even with the extra off, and Aurora's lighting now runs without a sun or
+moon up (night, caves). Off, the vertex lights are as before.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/horizon-client/src/aurora.wgsl         | 17 ++++++++++-
+ crates/horizon-client/src/dynamic_light.rs    |  3 +-
+ crates/horizon-client/src/entity.wgsl         | 30 +++++++++++++------
+ .../horizon-client/src/game/dynamic_lights.rs |  4 ++-
+ .../horizon-client/src/game/render_control.rs |  2 +-
+ crates/horizon-client/src/gfx/aurora.rs       |  2 +-
+ crates/horizon-client/src/terrain.wgsl        | 24 ++++++++++-----
+ 7 files changed, 61 insertions(+), 21 deletions(-)
+
+diff --git a/crates/horizon-client/src/aurora.wgsl b/crates/horizon-client/src/aurora.wgsl
+index c9bbff8..c16358e 100644
+--- a/crates/horizon-client/src/aurora.wgsl
++++ b/crates/horizon-client/src/aurora.wgsl
+@@ -13,7 +13,8 @@ struct Aurora {
+     params: vec4<f32>,
+     // rgb: the tint of the light where it falls; a: 2 for the debug view (the light alone, on terrain).
+     sun_tint: vec4<f32>,
+-    // rgb: the tint of the sky's light in shadow.
++    // rgb: the tint of the sky's light in shadow; a: 1 while Aurora is on (its lighting runs even with no
++    // sun or moon up, for dynamic lights), 0 off.
+     shade_tint: vec4<f32>,
+ }
+ @group(0) @binding(12) var shadow_map: texture_depth_2d_array;
+@@ -109,3 +110,17 @@ fn aurora_sky_light(full: vec3<f32>, torch: vec3<f32>, direct: f32) -> vec3<f32>
+     let cool = mix(vec3(1.0), aurora.shade_tint.rgb, shade * aurora.params.y);
+     return torch + sky * mix(1.0, aurora.params.x, shade) * warm * cool;
+ }
++// One of Horizon Extras' dynamic lights (camera-relative position, level) at a pixel, in light levels: one level
++// less per block, as block light falls off, but per pixel, so the light pool is round and smooth. A face turned
++// away from the light gets none, so it does not shine through to a wall's far side (`n` 0: no face, as on
++// entities).
++fn aurora_point_light(pos: vec3<f32>, n: vec3<f32>, light: vec4<f32>) -> f32 {
++    let to = light.xyz - pos;
++    let d = length(to);
++    var level = max(light.w - d, 0.0);
++    if dot(n, n) > 0.5 {
++        level *= smoothstep(-0.1, 0.3, dot(n, to / max(d, 0.001)));
++    }
++    return level;
++}
++
+diff --git a/crates/horizon-client/src/dynamic_light.rs b/crates/horizon-client/src/dynamic_light.rs
+index 4502b33..dc42913 100644
+--- a/crates/horizon-client/src/dynamic_light.rs
++++ b/crates/horizon-client/src/dynamic_light.rs
+@@ -5,7 +5,8 @@
+ //! Client-only and at render time: the light engine, chunk meshes and saves never see it. Each
+ //! frame the game picks the [`MAX`] sources nearest the camera; terrain.wgsl and entity.wgsl
+ //! raise a vertex's block light to `level - distance` (one level per block, as block light falls
+-//! off) when that is brighter. Off, the list is empty and the shaders skip the loop.
++//! off) when that is brighter. Off, the list is empty and the shaders skip the loop. Aurora's lighting
++//! (`gfx::aurora`) lights them per pixel instead, and turns them on with it.
+ use crate::blocks::BlockFacts;
+ use glam::DVec3;
+ use horizon_world::registry::BlockRegistry;
+diff --git a/crates/horizon-client/src/entity.wgsl b/crates/horizon-client/src/entity.wgsl
+index 73bf313..8cf0fc3 100644
+--- a/crates/horizon-client/src/entity.wgsl
++++ b/crates/horizon-client/src/entity.wgsl
+@@ -44,8 +44,8 @@ struct Out {
+     // entity.vsh's lightMapColor, multiplied in after the overlay.
+     @location(9) light_color: vec4<f32>,
+     @location(10) @interpolate(flat) weather_rect: vec4<f32>,
+-    // For Aurora (aurora.wgsl): the camera-relative position and the sky and block light levels (0..15; sky
+-    // -1 when unlit).
++    // For Aurora (aurora.wgsl): the camera-relative position and the sky and block light levels (0..15,
++    // without dynamic lights: Aurora adds them per pixel; sky -1 when unlit).
+     @location(11) pos: vec3<f32>,
+     @location(12) levels: vec2<f32>,
+ }
+@@ -91,7 +91,7 @@ fn entity_vertex(position: vec3<f32>, uv: vec2<f32>,
+         || overlay == 11u || overlay == 12u;
+     out.light_color = select(lm, vec4(1.0), unlit);
+     out.pos = position;
+-    out.levels = select(vec2(l.y, l.x) / 16.0, vec2(-1.0, 0.0), unlit);
++    out.levels = select(vec2(f32(light.x), f32(light.y)) / 16.0, vec2(-1.0, 0.0), unlit);
+     // Overlay 6 (beacon beams): the light bytes carry the sprite's v range; 11 and 12
+     // (cracks): the destroy stage sprite's origin.
+     out.wrap = vec2(f32(light.x | (light.y << 8u)), f32(light.z | (light.w << 8u))) / 65535.0;
+@@ -175,14 +175,26 @@ fn linear_fog(d: f32, start: f32, end: f32) -> f32 {
+ // The light colour with Aurora's shadows (aurora.wgsl): the sky's share of it dimmed where the sun or moon
+ // cannot reach, as on terrain (terrain.wgsl's aurora_lit). Entities do not cast.
+ fn entity_aurora_light(in: Out) -> vec4<f32> {
+-    let strength = aurora.light.w;
+-    if strength <= 0.0 || in.levels.x <= 0.0 {
++    if aurora.shade_tint.a < 0.5 || in.levels.x < 0.0 {
+         return in.light_color;
+     }
+-    let direct = aurora_sun(in.pos, vec3(0.0), in.clip.xy);
+-    let torch = textureSampleLevel(lightmap, lightmap_sampler,
+-        clamp(vec2(in.levels.y, 0.0) / 16.0 + 0.5 / 16.0, vec2(0.5 / 16.0), vec2(15.5 / 16.0)), 0.0);
+-    return vec4(aurora_sky_light(in.light_color.rgb, torch.rgb, direct), in.light_color.a);
++    var direct = 1.0;
++    if in.levels.x > 0.0 && aurora.light.w > 0.0 {
++        direct = aurora_sun(in.pos, vec3(0.0), in.clip.xy);
++    }
++    var block = in.levels.y;
++    let count = min(u32(globals.time.z), 16u);
++    for (var i = 0u; i < count; i++) {
++        block = max(block, aurora_point_light(in.pos, vec3(0.0), globals.dynamic_lights[i]));
++    }
++    let full = entity_lightmap(in.levels.x, block);
++    let torch = entity_lightmap(0.0, block);
++    return vec4(aurora_sky_light(full.rgb, torch.rgb, direct), full.a);
++}
++// The lightmap at sky and block levels (0..15), as entity_vertex samples it.
++fn entity_lightmap(sky: f32, block: f32) -> vec4<f32> {
++    return textureSampleLevel(lightmap, lightmap_sampler,
++        clamp(vec2(block, sky) / 16.0 + 0.5 / 16.0, vec2(0.5 / 16.0), vec2(15.5 / 16.0)), 0.0);
+ }
+ @fragment fn fs_entity(in: Out, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
+     var uv = in.uv;
+diff --git a/crates/horizon-client/src/game/dynamic_lights.rs b/crates/horizon-client/src/game/dynamic_lights.rs
+index cd4223d..918beaa 100644
+--- a/crates/horizon-client/src/game/dynamic_lights.rs
++++ b/crates/horizon-client/src/game/dynamic_lights.rs
+@@ -10,7 +10,9 @@ impl Game<'_> {
+     pub(super) fn gather_dynamic_lights(&mut self, camera: DVec3, alpha: f64) {
+         let mut out = std::mem::take(&mut self.dynamic_lights);
+         out.clear();
+-        if !self.settings.extras.dynamic_lights {
++        // Aurora's lighting has them too (per pixel).
++        let aurora = self.settings.horizon.aurora != horizon_client::graphics::Aurora::Off;
++        if !self.settings.extras.dynamic_lights && !aurora {
+             self.dynamic_lights = out;
+             return;
+         }
+diff --git a/crates/horizon-client/src/game/render_control.rs b/crates/horizon-client/src/game/render_control.rs
+index 6bb04ab..ad013a3 100644
+--- a/crates/horizon-client/src/game/render_control.rs
++++ b/crates/horizon-client/src/game/render_control.rs
+@@ -14,7 +14,7 @@ pub const HELP: &[&str] = &[
+     "section-draws [flat|indirect]  how terrain sections are drawn (A/B checks); replies the mode",
+     "section-cull [on|off]          occlusion culling of solid sections (A/B checks); replies the mode",
+     "section-sides [on|off]         leave out solid quads facing away from the eye (A/B checks); replies the mode",
+-    "aurora [off|low|medium|high|debug|nodebug]  Aurora's lighting for this session (A/B checks), or its debug view; replies what last frame drew",
++    "aurora [off|low|medium|high|debug|nodebug]  Aurora's lighting this session (A/B), or its debug view",
+ ];
+ 
+ impl Game<'_> {
+diff --git a/crates/horizon-client/src/gfx/aurora.rs b/crates/horizon-client/src/gfx/aurora.rs
+index ba1cc79..496ac4f 100644
+--- a/crates/horizon-client/src/gfx/aurora.rs
++++ b/crates/horizon-client/src/gfx/aurora.rs
+@@ -317,7 +317,7 @@ impl Shadows {
+             light: [dir.x, dir.y, dir.z, 0.0],
+             params: [0.55, 1.0, 0.0, 0.0],
+             sun_tint: [1.0; 4],
+-            shade_tint: [0.90, 0.95, 1.06, 1.0],
++            shade_tint: [0.90, 0.95, 1.06, if self.quality == Quality::Off { 0.0 } else { 1.0 }],
+         };
+         self.origins.clear();
+         self.draws.clear();
+diff --git a/crates/horizon-client/src/terrain.wgsl b/crates/horizon-client/src/terrain.wgsl
+index 60ffc4c..5fab75a 100644
+--- a/crates/horizon-client/src/terrain.wgsl
++++ b/crates/horizon-client/src/terrain.wgsl
+@@ -69,8 +69,8 @@ struct TerrainOut {
+     @location(2) color: vec4<f32>,
+     @location(3) spherical: f32,
+     @location(4) cylindrical: f32,
+-    // For Aurora: the camera-relative position, the sky and block light levels (0..15) and the vertex colour
+-    // before light.
++    // For Aurora: the camera-relative position, the sky and block light levels (0..15, without dynamic
++    // lights: Aurora adds them per pixel) and the vertex colour before light.
+     @location(5) pos: vec3<f32>,
+     @location(6) levels: vec2<f32>,
+     @location(7) tint: vec4<f32>,
+@@ -130,7 +130,7 @@ fn terrain_vertex(position: vec3<f32>, uv: vec2<f32>, layer: u32, color: vec4<f3
+     out.spherical = length(pos);
+     out.cylindrical = max(length(pos.xz), abs(pos.y));
+     out.pos = pos;
+-    out.levels = vec2(f32(light.x), block) / 16.0;
++    out.levels = vec2(f32(light.x), f32(light.y)) / 16.0;
+     out.tint = color;
+     return out;
+ }
+@@ -140,7 +140,7 @@ fn terrain_vertex(position: vec3<f32>, uv: vec2<f32>, layer: u32, color: vec4<f3
+ // `params.x` where the sun or moon can't reach (aurora_sky_light, aurora.wgsl). Torchlight is as vanilla has it.
+ fn aurora_lit(in: TerrainOut, n: vec3<f32>) -> vec4<f32> {
+     var direct = 1.0;
+-    if in.levels.x > 0.0 {
++    if in.levels.x > 0.0 && aurora.light.w > 0.0 {
+         direct = aurora_sun(in.pos, n, in.clip.xy);
+         // A block's faces turned from the light are in its own shadow; faces edge-on to it keep vanilla's own
+         // side shading only. Plants' crossed quads are diagonal and lit from either side.
+@@ -152,18 +152,28 @@ fn aurora_lit(in: TerrainOut, n: vec3<f32>) -> vec4<f32> {
+         // The debug view (`aurora debug`): the light that reaches each pixel, nothing else.
+         return vec4(vec3(direct), 1.0);
+     }
+-    let full = sample_lightmap(in.levels.x, in.levels.y);
+-    let torch = sample_lightmap(0.0, in.levels.y);
++    let block = max(in.levels.y, aurora_dynamic_light(in.pos, n));
++    let full = sample_lightmap(in.levels.x, block);
++    let torch = sample_lightmap(0.0, block);
+     return in.tint * vec4(aurora_sky_light(full.rgb, torch.rgb, direct), full.a);
+ }
+ fn terrain_light(in: TerrainOut) -> vec4<f32> {
+     // Derivatives first, while every pixel of the quad still runs.
+     let n = aurora_normal(in.pos);
+-    if aurora.light.w > 0.0 {
++    if aurora.shade_tint.a > 0.5 {
+         return aurora_lit(in, n);
+     }
+     return in.color;
+ }
++// Horizon Extras' dynamic lights per pixel (aurora_point_light), in light levels.
++fn aurora_dynamic_light(pos: vec3<f32>, n: vec3<f32>) -> f32 {
++    let count = min(u32(globals.time.z), 16u);
++    var level = 0.0;
++    for (var i = 0u; i < count; i++) {
++        level = max(level, aurora_point_light(pos, n, globals.dynamic_lights[i]));
++    }
++    return level;
++}
+ // The shadow casters (gfx/aurora.rs): solid terrain through one cascade's camera; holes in leaves and plants
+ // let the light through.
+ struct AuroraCaster {
