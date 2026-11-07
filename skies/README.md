@@ -78,7 +78,7 @@ the sub-commands below as you type, as it does for vanilla's commands.
 
 | Command | What it does |
 | --- | --- |
-| `/skies storm [km\|here]` | Brings a thunderstorm, by default 16 km upwind. `shower`, `front`, `overcast` and `fair` work the same way. |
+| `/skies storm [cell\|cluster\|line\|pulse] [km\|here]` | Brings a thunderstorm, by default 16 km upwind: one great cell, a cluster of towers, a squall line or a lone pulse storm (any of them if you leave it out). `shower`, `front`, `overcast` and `fair` work the same way. |
 | `/skies clear` | Clears the sky and holds it clear. |
 | `/skies weather auto\|clear\|fair\|showery\|thundery\|overcast\|rainy` | Holds a kind of day, or `auto` lets the days run on. |
 | `/skies wind auto\|<from> [m/s]` | Holds the wind, e.g. `/skies wind w 10`. `<from>` is n, e, s, w or degrees. |

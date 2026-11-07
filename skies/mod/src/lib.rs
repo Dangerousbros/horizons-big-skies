@@ -568,7 +568,7 @@ impl Skies {
                 a if a < 0.72 => "mature",
                 _ => "dying",
             };
-            lines.push(format!("{} ({stage}) {:.0} km {dir}", s.kind.name(), d / 1000.0));
+            lines.push(format!("{} ({stage}) {:.0} km {dir}", s.label(), d / 1000.0));
         }
         if !self.sim.climate.cells.is_empty() {
             let (warmth, sea) = self.sim.air(px, pz);
@@ -596,15 +596,25 @@ impl Skies {
     }
 
     /// A system of `kind`, `dist` metres upwind (so the wind brings it over), or right overhead with dist 0.
-    fn summon(&mut self, kind: Kind, dist: f64) -> Result<String, String> {
+    fn summon(&mut self, kind: Kind, dist: f64, form: Option<sim::StormForm>) -> Result<String, String> {
         let (px, _, pz) = self.player.ok_or("No player")?;
         let (wx, wz) = self.sim.wind_dir();
         let (x, z) = (px - wx as f64 * dist, pz - wz as f64 * dist);
         let phase = if dist <= 0.0 { 0.35 } else { 0.12 };
         self.sim.add(kind, x, z, phase);
         let ws = self.sim.wind().1.max(0.5) as f64;
+        let mut name = kind.name();
         if let Some(s) = self.sim.systems.last_mut() {
             s.told = true;
+            // a storm of the form asked for: another seed until it is
+            if let Some(form) = form {
+                let mut k = 0;
+                while s.storm_form() != form && k < 256 {
+                    s.seed = hash(s.seed.wrapping_add(0x9E37_79B9));
+                    k += 1;
+                }
+            }
+            name = s.label();
             // it lives long enough to reach you and pass over
             let need = (dist / ws) as f32 * 1.4 + 900.0;
             if s.life * (1.0 - phase) < need {
@@ -616,13 +626,13 @@ impl Skies {
         Ok(if dist > 0.0 {
             format!(
                 "A {} is building {:.0} km to the {}; the wind brings it over in about {:.0} min",
-                kind.name(),
+                name,
                 dist / 1000.0,
                 compass(x - px, z - pz),
                 (dist / ws / self.sim.rate().max(0.01) as f64 / 60.0).max(0.1)
             )
         } else {
-            format!("A {} right overhead", kind.name())
+            format!("A {name} right overhead")
         })
     }
 }
@@ -669,7 +679,8 @@ impl Mod for Skies {
         // what the chat suggests after /skies
         let usages = [
             "status",
-            "storm|shower|front|overcast|fair [<km>|here]",
+            "storm [cell|cluster|line|pulse] [<km>|here]",
+            "shower|front|overcast|fair [<km>|here]",
             "clear",
             "weather auto|clear|fair|showery|thundery|overcast|rainy",
             "wind auto|north|east|south|west [<m/s>]",
@@ -785,7 +796,18 @@ impl Mod for Skies {
                     "overcast" | "deck" => Kind::Deck,
                     _ => Kind::Fair,
                 };
-                let arg = it.next();
+                let mut arg = it.next();
+                // a storm's form: one great cell, a cluster, a squall line, or a lone pulse storm
+                let form = match arg {
+                    Some("cell") => Some(sim::StormForm::Cell),
+                    Some("cluster") => Some(sim::StormForm::Cluster),
+                    Some("line") | Some("squall") => Some(sim::StormForm::Line),
+                    Some("pulse") => Some(sim::StormForm::Pulse),
+                    _ => None,
+                };
+                if form.is_some() {
+                    arg = it.next();
+                }
                 // distances in kilometres
                 let km = if arg == Some("here") {
                     0.0
@@ -796,7 +818,7 @@ impl Mod for Skies {
                         _ => 8.0,
                     })
                 };
-                self.summon(kind, km.clamp(0.0, 45.0) * 1000.0)
+                self.summon(kind, km.clamp(0.0, 45.0) * 1000.0, form.filter(|_| kind == Kind::Storm))
             }
             "clear" => {
                 self.sim.systems.retain(|s| s.kind == Kind::Fair);
@@ -938,7 +960,7 @@ impl Mod for Skies {
                 self.raster();
                 Ok("A fresh sky".into())
             }
-            _ => Err("/skies status | storm [km|here] | shower | front | overcast | fair | clear | weather auto|clear|fair|showery|thundery|overcast|rainy | wind auto|<from> [m/s] | speed <x> | dawn | fog | aurora | rainbow | falls | bolt [m] | sync on|off | quality low|medium|high | on | off | reset".into()),
+            _ => Err("/skies status | storm [cell|cluster|line|pulse] [km|here] | shower | front | overcast | fair | clear | weather auto|clear|fair|showery|thundery|overcast|rainy | wind auto|<from> [m/s] | speed <x> | dawn | fog | aurora | rainbow | falls | bolt [m] | sync on|off | quality low|medium|high | on | off | reset".into()),
         };
         if matches!(sub, "weather" | "mood" | "day" | "wind" | "speed" | "timelapse" | "quality" | "sync" | "clear") {
             self.save();

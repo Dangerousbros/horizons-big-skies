@@ -214,6 +214,30 @@ pub struct System {
     pub told: bool,
 }
 
+/// The forms a storm takes.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum StormForm {
+    /// One great tower.
+    Cell,
+    /// Several towers in a knot, at different stages.
+    Cluster,
+    /// A squall line across the wind.
+    Line,
+    /// A small, tall lone storm.
+    Pulse,
+}
+
+impl StormForm {
+    pub fn name(self) -> &'static str {
+        match self {
+            StormForm::Cell => "thunderstorm",
+            StormForm::Cluster => "cluster of thunderstorms",
+            StormForm::Line => "squall line",
+            StormForm::Pulse => "lone thunderstorm",
+        }
+    }
+}
+
 /// What a system (or the sky as a whole) does above one point.
 #[derive(Clone, Copy, Default, Debug)]
 pub struct Sample {
@@ -329,6 +353,37 @@ impl System {
         smooth(0.0, 0.2, a) * (1.0 - smooth(0.72, 1.0, a))
     }
 
+    /// What to call it: a storm by its form.
+    pub fn label(&self) -> &'static str {
+        if self.kind == Kind::Storm { self.storm_form().name() } else { self.kind.name() }
+    }
+
+    /// Eight bits of the seed from `at` (a system's own choices: its form, how hard it rains).
+    fn bits(&self, at: u32) -> u32 {
+        hash(self.seed ^ at.wrapping_mul(0x9E37_79B9)) & 0xff
+    }
+
+    /// The form a storm takes.
+    pub fn storm_form(&self) -> StormForm {
+        match self.bits(16) % 6 {
+            0 | 1 => StormForm::Cell,
+            2 | 3 => StormForm::Cluster,
+            4 => StormForm::Line,
+            _ => StormForm::Pulse,
+        }
+    }
+
+    /// One cell of a cluster (the `k`th): its centre (from the system's), radius and strength. The first sits in the
+    /// middle; the others round it, `spread` of the radius out, `size` of the radius across, `stage` the most they
+    /// fall short of the system's strength.
+    fn cell(&self, k: usize, spread: f32, size: f32, stage: f32, e: f32) -> (f32, f32, f32, f32) {
+        let b = |n: u32| self.bits(100 + k as u32 * 8 + n) as f32 / 255.0;
+        let a = b(0) * std::f32::consts::TAU;
+        let d = if k == 0 { 0.0 } else { self.r * spread * (0.6 + 0.4 * b(1)) };
+        let rk = self.r * size * (0.8 + 0.4 * b(2));
+        (d * a.cos(), d * a.sin(), rk, e * (1.0 - stage * b(3)))
+    }
+
     fn reach(&self) -> f32 {
         match self.kind {
             // the anvil runs far downwind
@@ -352,7 +407,8 @@ impl System {
         let mut u = ((lx / (self.r * self.stretch)).powi(2) + (lz / self.r).powi(2)).sqrt();
         // ragged edges, not ellipses
         let sd = (self.seed & 0xffff) as f64;
-        u *= 0.8 + 0.4 * vnoise2(dx as f64 / (self.r as f64 * 0.6) + sd, dz as f64 / (self.r as f64 * 0.6), self.seed);
+        let rag = 0.8 + 0.4 * vnoise2(dx as f64 / (self.r as f64 * 0.6) + sd, dz as f64 / (self.r as f64 * 0.6), self.seed);
+        u *= rag;
         s.base = self.base;
         match self.kind {
             Kind::Fair => {
@@ -361,24 +417,82 @@ impl System {
                 s.top = s.base + 400.0 + 1300.0 * e * f;
             }
             Kind::Shower => {
-                let f = 1.0 - smooth(0.25, 1.0, u);
-                s.cov = (0.95 * e * f).min(1.0);
-                s.top = s.base + (1500.0 + 2800.0 * e) * (1.0 - 0.6 * smooth(0.0, 1.0, u));
-                s.precip = (0.8 * e * (1.0 - smooth(0.1, 0.5, u))).min(1.0);
+                // how hard it rains: a passing sprinkle to a downpour
+                let wet = 0.55 + 0.45 * self.bits(8) as f32 / 255.0;
+                let shower = |s: &mut Sample, u: f32, e: f32| {
+                    let f = 1.0 - smooth(0.25, 1.0, u);
+                    s.cov = s.cov.max((0.95 * e * f).min(1.0));
+                    s.top = s.top.max(s.base + (1500.0 + 2800.0 * e) * (1.0 - 0.6 * smooth(0.0, 1.0, u)));
+                    s.precip = s.precip.max((0.8 * wet * e * (1.0 - smooth(0.1, 0.5, u))).min(1.0));
+                };
+                s.top = s.base;
+                match self.bits(16) % 3 {
+                    // a knot of two or three smaller showers
+                    1 => {
+                        for k in 0..2 + self.bits(24) as usize % 2 {
+                            let (cx, cz, rk, ek) = self.cell(k, 0.75, 0.55, 0.25, e);
+                            shower(&mut s, ((dx - cx).powi(2) + (dz - cz).powi(2)).sqrt() / rk * rag, ek);
+                        }
+                    }
+                    // a band of showers trailing downwind
+                    2 => {
+                        let along = dx * wind.0 + dz * wind.1;
+                        let across = -dx * wind.1 + dz * wind.0;
+                        let ub = ((along / (self.r * 2.4)).powi(2) + (across / (self.r * 0.7)).powi(2)).sqrt();
+                        let beads = 0.75 + 0.5 * vnoise1(along as f64 / (self.r as f64 * 0.5), self.seed);
+                        shower(&mut s, ub * rag * beads, e);
+                    }
+                    _ => shower(&mut s, u, e),
+                }
             }
             Kind::Storm => {
-                let f = 1.0 - smooth(0.4, 1.0, u);
-                s.cov = (1.25 * e * f).min(1.0);
-                let dome = (1.0 - 0.85 * u * u).max(0.0).sqrt();
                 let top = 6000.0 + 6000.0 * e;
-                s.top = s.base + (top - s.base) * dome;
-                s.precip = (1.1 * e * (1.0 - smooth(0.15, 0.6, u))).min(1.0);
-                s.storm = (e * (1.0 - smooth(0.1, 0.7, u))).min(1.0);
-                // the anvil: spread downwind at the top of the tower
+                let tower = |s: &mut Sample, u: f32, e: f32, top: f32| {
+                    let f = 1.0 - smooth(0.4, 1.0, u);
+                    s.cov = s.cov.max((1.25 * e * f).min(1.0));
+                    let dome = (1.0 - 0.85 * u * u).max(0.0).sqrt();
+                    s.top = s.top.max(s.base + (top - s.base) * dome);
+                    s.precip = s.precip.max((1.1 * e * (1.0 - smooth(0.15, 0.6, u))).min(1.0));
+                    s.storm = s.storm.max((e * (1.0 - smooth(0.1, 0.7, u))).min(1.0));
+                };
+                s.top = s.base;
+                let form = self.storm_form();
+                match form {
+                    // a cluster of towers, each at its own stage: one building, one at its height, one raining out
+                    StormForm::Cluster => {
+                        for k in 0..3 + self.bits(24) as usize % 2 {
+                            let (cx, cz, rk, ek) = self.cell(k, 0.6, 0.5, 0.4, e);
+                            let u = ((dx - cx).powi(2) + (dz - cz).powi(2)).sqrt() / rk * rag;
+                            tower(&mut s, u, ek, 5000.0 + 6500.0 * ek);
+                        }
+                    }
+                    // a squall line: a wall of towers across the wind, heavy rain along its leading edge and lighter
+                    // rain from the layered cloud trailing behind
+                    StormForm::Line => {
+                        let along = dx * wind.0 + dz * wind.1;
+                        let across = -dx * wind.1 + dz * wind.0;
+                        let ul = ((across / (self.r * 3.2)).powi(2) + (along / (self.r * 0.6)).powi(2)).sqrt();
+                        let bumps = 0.65 + 0.35 * vnoise1(across as f64 / (self.r as f64 * 0.45), self.seed);
+                        let line_top = s.base + (top - s.base) * bumps;
+                        tower(&mut s, ul * rag, e, line_top);
+                        let back = along + self.r * 1.4;
+                        let ut = ((across / (self.r * 2.9)).powi(2) + (back / (self.r * 1.1)).powi(2)).sqrt() * rag;
+                        let ft = 1.0 - smooth(0.4, 1.0, ut);
+                        s.cov = s.cov.max(0.95 * e * ft);
+                        s.top = s.top.max(s.base + 2200.0 * e * ft);
+                        s.precip = s.precip.max(0.4 * e * (1.0 - smooth(0.2, 0.8, ut)));
+                        s.layered = s.layered.max(0.7 * ft * (1.0 - smooth(0.3, 0.9, ul)));
+                    }
+                    // a lone pulse storm: small and tall
+                    StormForm::Pulse => tower(&mut s, u * 1.5, e, top + 1500.0),
+                    StormForm::Cell => tower(&mut s, u, e, top),
+                }
+                // the anvil: spread downwind at the top of the tower (along a squall line, the whole line's)
+                let wide = if form == StormForm::Line { 3.4 } else { 1.8 };
                 let (ax, az) = (dx - wind.0 * self.r * 1.1, dz - wind.1 * self.r * 1.1);
                 let along = ax * wind.0 + az * wind.1;
                 let across = -ax * wind.1 + az * wind.0;
-                let ua = ((along / (self.r * 2.8)).powi(2) + (across / (self.r * 1.8)).powi(2)).sqrt();
+                let ua = ((along / (self.r * 2.8)).powi(2) + (across / (self.r * wide)).powi(2)).sqrt();
                 // (an anvil has a fairly sharp edge)
                 s.high = 0.95 * smooth(0.35, 0.8, e) * (1.0 - smooth(0.6, 1.0, ua));
                 // (low enough that the tower's flared head runs into it)

@@ -617,15 +617,28 @@ fn clouds(ro: vec3<f32>, rd: vec3<f32>, tscene: f32, jit: f32, lt: Lights) -> Cl
                 let lean = wv * (c.base - alt) / mix(9.0, 3.0, sn);
                 let ra = air.xz - lean;
                 let scale = mix(128.0, 220.0, sn);
-                let curtain = vol(vec3<f32>(ra.x / scale, tm * 0.0128, ra.y / scale)).x;
+                // broad shafts, streaked finely top to bottom (the fall streaks seen from far off)
+                let broad = vol(vec3<f32>(ra.x / scale, tm * 0.0128, ra.y / scale)).x;
+                let streak = vol(vec3<f32>(ra.x / 34.0 + 17.0, tm * 0.04, ra.y / 34.0)).x;
+                let curtain = broad * 0.78 + streak * 0.3 - 0.04;
                 let shafts = smoothstep(mix(0.35, 0.2, sn), 0.75, curtain * 0.7 + c.precip * 0.4);
-                let r = c.precip * shafts * 0.0009 * (1.0 + 2.0 * c.storm) * (1.0 - smoothstep(c.base - 200.0, c.base + 10.0, alt))
-                    * (1.0 + 1.5 * sn);
+                // Light rain from a high base dries out before it reaches the ground (virga): how far below the base
+                // it gets, more the heavier it is.
+                let reach = c.base * 0.4 + 4000.0 * c.precip + 3000.0 * c.storm;
+                let lands = smoothstep(c.base - reach - 150.0, c.base - reach + 150.0, alt);
+                // heavier rain is thicker than its share: a downpour's core goes dark and solid, a sprinkle stays thin
+                let r = c.precip * (0.5 + 0.9 * c.precip) * shafts * 0.0016 * (1.0 + 2.0 * c.storm)
+                    * (1.0 - smoothstep(c.base - 200.0, c.base + 10.0, alt)) * (1.0 + 1.5 * sn) * lands;
                 out.rain += r * step;
                 let rn = r * smoothstep(150.0, 600.0, t);
                 if (rn > 0.0) {
-                    let wet = lt.amb * 0.9 * (1.0 - 0.6 * c.storm) + lt.gnd_light * hg(mu, 0.6) * 0.25 * (1.0 - c.cov);
-                    let flake = lt.amb * 1.25 * (1.0 - 0.4 * c.storm) + lt.gnd_light * (hg(mu, 0.3) * 0.35 + 0.1) * (1.0 - 0.6 * c.cov);
+                    // in the shadow of the cloud it falls from: a heavy cloud's rain (or snow) hangs grey under it,
+                    // darkest in a storm's core; a thin shower's stays pale
+                    let shade = 1.0 - 0.65 * c.cov * smoothstep(300.0, 4500.0, c.top - c.base);
+                    // (the sun reaches it only round the cloud's edges)
+                    let sun = shade * shade * (1.0 - c.cov);
+                    let wet = lt.amb * 0.9 * shade * (1.0 - 0.5 * c.storm) + lt.gnd_light * hg(mu, 0.6) * 0.25 * sun;
+                    let flake = lt.amb * 1.15 * shade * (1.0 - 0.4 * c.storm) + lt.gnd_light * (hg(mu, 0.3) * 0.35 + 0.1) * sun;
                     let rcol = mix(wet, flake, sn) + vec3<f32>(0.75, 0.8, 1.0) * flash_at(p) * 0.3;
                     lc = (lc * sig + rcol * rn) / (sig + rn);
                     sig += rn;
@@ -1147,16 +1160,21 @@ fn northern_lights(rd: vec3<f32>, amount: f32) -> vec3<f32> {
 fn near_precip(rd: vec3<f32>, ts: f32, rgb: vec3<f32>) -> vec3<f32> {
     let ro = frame.camera_position.xyz;
     let c = grid(ro.xz);
-    let amt = smoothstep(0.12, 0.45, c.precip);
     let hl = length(rd.xz);
-    if (amt <= 0.0 || hl < 0.03) {
+    if (c.precip <= 0.03 || hl < 0.03) {
         return rgb;
     }
     let snow = tailf(9u) > 0.3;
     // it falls in real time, however fast the weather runs
     let t = frame.time.x;
     let pix = 2.0 * tan(frame.view_params.w * 0.5) * frame.resolution.w;
-    let fall = select(8.5, 1.1, snow);
+    // Drizzle (a deck's, a shower's edge): fine, short, slow drops, many of them. Rain: streaks. A downpour (a storm's
+    // core, a heavy shower): long dense streaks, swept round in sheets by the gusts.
+    let drizzle = select(1.0 - smoothstep(0.12, 0.3, c.precip), 0.0, snow);
+    let heavy = select(smoothstep(0.6, 0.95, c.precip + 0.3 * c.storm), 0.0, snow);
+    let fall = select(mix(mix(8.5, 4.5, drizzle), 10.0, heavy), 1.1, snow);
+    // how many columns of drops: drizzle is many fine ones even when it is light
+    let amt = max(smoothstep(0.03, 0.45, c.precip), smoothstep(0.03, 0.1, c.precip) * 0.75 * drizzle);
     let sky = srgb_to_linear(frame.sky_color.rgb);
     let col = select(vec3<f32>(0.62, 0.66, 0.72), vec3<f32>(0.95, 0.96, 1.0), snow) * (0.1 + 0.9 * luminance(sky));
     // across the wind, so the drops slant with it
@@ -1176,22 +1194,25 @@ fn near_precip(rd: vec3<f32>, ts: f32, rgb: vec3<f32>) -> vec3<f32> {
             let v = p.y + t * fall + f32(k) * 37.0;
             let slant = dot(wv, vec2<f32>(-dir.y, dir.x)) / fall;
             let u = u0 - (p.y - ro.y) * slant + select(0.0, sin(v * 1.7 + u0) * 0.08, snow);
-            let colw = select(0.16, 0.3, snow);
+            let colw = select(mix(0.16, 0.1, drizzle), 0.3, snow);
             let cu = floor(u / colw);
             let h = hash3i(i32(cu), k, 77);
-            if (h < amt * 0.8) {
-                let gap = select(4.0, 0.9, snow);
+            if (h < amt * mix(0.8, 1.0, heavy)) {
+                let gap = select(mix(mix(4.0, 1.3, drizzle), 3.0, heavy), 0.9, snow);
                 let vv = v + h * 53.0;
                 let cell = floor(vv / gap);
                 let fv = (vv / gap - cell) * gap;
                 let fu = (fract(u / colw) - 0.5) * colw + (hash3i(i32(cu), i32(cell), k) - 0.5) * colw * 0.6;
-                let width = max(select(0.004, 0.025, snow), th * pix * 0.6);
-                let len = select(0.7, 0.05, snow);
+                let width = max(select(0.004 * (1.0 - 0.4 * drizzle), 0.025, snow), th * pix * 0.6);
+                let len = select(mix(mix(0.7, 0.18, drizzle), 1.15, heavy), 0.05, snow);
                 let across = 1.0 - smoothstep(0.0, width, abs(fu));
                 let along = smoothstep(0.0, len * 0.3, fv) * (1.0 - smoothstep(len * 0.5, len, fv));
                 // (and gone where a column of drops is too thin on screen to draw without shimmering)
                 let fine = smoothstep(1.5, 4.0, colw / max(th * pix, 1.0e-5));
-                let a = across * along * select(0.3, 0.75, snow) * (1.0 - f32(k) * 0.18) * band * fine;
+                // the gusts' sheets, sweeping round
+                let sheet = 1.0 - heavy * 0.55 * (0.5 + 0.5 * sin(u0 * 0.35 + t * 2.2 + sin(t * 0.7) * 2.0));
+                let strength = select(mix(mix(0.3, 0.18, drizzle), 0.42, heavy), 0.75, snow);
+                let a = across * along * strength * sheet * (1.0 - f32(k) * 0.18) * band * fine;
                 out = mix(out, col, a);
             }
         }
