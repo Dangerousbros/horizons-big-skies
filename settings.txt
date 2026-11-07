@@ -16,8 +16,14 @@ skies=on
 # Horizon Rivers, the current of a Continents world's rivers (it does nothing in other worlds): on or off.
 rivers=on
 
-# The Aurora shader (bloom, a gentle colour grade and edge smoothing over the picture): on or off.
+# Aurora, the game's own shader: soft sun and moon shadows, smooth torchlight, water with waves, reflections and
+# caustics, sunrays and a soft bloom. Tuned to look like Minecraft, only better; with Skies on it follows Skies'
+# clouds. On or off.
 aurora=on
+
+# How fine Aurora's shadows are (and its sunrays): low, medium or high. Medium suits most graphics cards; low for
+# laptops and integrated graphics, high for fast cards.
+aurora_quality=medium
 
 # The seed of a world made new: a whole number, or nothing for a random one.
 seed=

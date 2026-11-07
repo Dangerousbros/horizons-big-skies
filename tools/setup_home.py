@@ -1,6 +1,6 @@
 """Get the Horizons: Big Skies game home ready: run by play.cmd before every start.
 
-    python tools/setup_home.py HOME [--from DIR] [--mods skies=on,rivers=on]
+    python tools/setup_home.py HOME [--from DIR] [--mods skies=on,rivers=on] [--aurora off|low|medium|high]
 
 The first time, HOME is made a Big Skies instance: your options, keys, name and servers copied from --from (default
 %APPDATA%/horizon), and the far terrain on and smooth. After that your settings are left as you set them.
@@ -10,6 +10,9 @@ on or off as --mods says (settings.txt's skies and rivers). Other mods in horizo
 draws its own clouds, haze and rain, so when it is turned on vanilla's clouds, fog and weather are turned off, and
 when it is turned off they are turned back on; only when that setting changes, so your own choices in Options stand
 in between.
+
+--aurora (settings.txt's aurora and aurora_quality) is written to horizon-graphics.txt each time: Aurora, the game's
+own shader, has no switch in Options yet, so settings.txt is where it is chosen.
 """
 import argparse, filecmp, os, re, shutil
 from pathlib import Path
@@ -25,6 +28,7 @@ ap = argparse.ArgumentParser()
 ap.add_argument("home")
 ap.add_argument("--from", dest="source", default=str(Path(os.environ.get("APPDATA", Path.home())) / "horizon"))
 ap.add_argument("--mods", default="", help="id=on|off,... for the pack's mods (default: all on)")
+ap.add_argument("--aurora", choices=("off", "low", "medium", "high"), help="Aurora's quality (default: left as it is)")
 args = ap.parse_args()
 home, src = Path(args.home), Path(args.source)
 wanted = {m[0]: True for m in MODS}
@@ -92,6 +96,12 @@ if was.get("skies") != skies:
         print(f"vanilla clouds, fog and weather {'off (Skies draws its own)' if wanted['skies'] else 'back on'}")
     was["skies"] = skies
     write(state, "".join(f"{k}={v}\n" for k, v in was.items()))
+
+if args.aurora:
+    gfx = home / "horizon-graphics.txt"
+    text = read(gfx)
+    if not re.search(rf"^aurora:{args.aurora}$", text, re.M):
+        write(gfx, set_option(text, "aurora", args.aurora))
 
 lst = home / "horizon-mods.txt"
 lines = [l for l in read(lst).splitlines() if l.strip()]

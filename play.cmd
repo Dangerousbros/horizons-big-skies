@@ -1,6 +1,6 @@
 @echo off
 rem Horizons: Big Skies, the modpack: the Horizon Skies weather mod, Horizon Ranges big terrain (or Continents) with
-rem smooth far terrain, the Horizon Rivers current and the Aurora shader, started from one place, each on or off by
+rem smooth far terrain, the Horizon Rivers current and Aurora, the game's own shader, started from one place, each on or off by
 rem itself. Defaults are in settings.txt; words here override them for this start:
 rem   play.cmd [WORLD] [ranges, continents or vanilla] [seed N]
 rem            [skies or noskies] [rivers or norivers] [aurora or noaurora]
@@ -16,6 +16,7 @@ for %%H in ("%HORIZON_HOME%\.") do set "HORIZON_HOME=%%~fH"
 set "cfg_world=Ranges"
 set "cfg_terrain=ranges"
 set "cfg_aurora=on"
+set "cfg_aurora_quality=medium"
 set "cfg_skies=on"
 set "cfg_rivers=on"
 set "cfg_seed="
@@ -26,6 +27,7 @@ if exist "%HERE%settings.txt" (
 rem Trailing spaces, which `for /f` keeps on a value.
 for %%V in (%cfg_terrain%) do set "cfg_terrain=%%V"
 for %%V in (%cfg_aurora%) do set "cfg_aurora=%%V"
+for %%V in (%cfg_aurora_quality%) do set "cfg_aurora_quality=%%V"
 for %%V in (%cfg_skies%) do set "cfg_skies=%%V"
 for %%V in (%cfg_rivers%) do set "cfg_rivers=%%V"
 for %%V in (%cfg_seed%) do set "cfg_seed=%%V"
@@ -52,6 +54,12 @@ if /i not "%cfg_terrain%"=="ranges" if /i not "%cfg_terrain%"=="continents" if /
   goto fail
 )
 for %%K in (aurora skies rivers) do call :onoff %%K || goto fail
+set "AURORA=off"
+if /i "%cfg_aurora%"=="on" set "AURORA=%cfg_aurora_quality%"
+if /i not "%AURORA%"=="off" if /i not "%AURORA%"=="low" if /i not "%AURORA%"=="medium" if /i not "%AURORA%"=="high" (
+  echo settings.txt: aurora_quality must be low, medium or high, not "%cfg_aurora_quality%".
+  goto fail
+)
 if not exist "%BIN%\horizon-client.exe" ( echo The game is not built yet: run tools\build.cmd. & goto fail )
 rem `where python` also finds the Microsoft Store's stand-in, which is not Python.
 python -c "import sys" >nul 2>nul || ( echo Python 3 is needed: https://www.python.org/downloads/ ^(tick "Add to PATH"^). & goto fail )
@@ -62,7 +70,7 @@ if not defined HORIZON_RESOURCES (
   goto fail
 )
 for %%R in ("%HORIZON_RESOURCES%\.") do set "HORIZON_RESOURCES=%%~fR"
-python "%HERE%tools\setup_home.py" "%HORIZON_HOME%" --mods skies=%cfg_skies%,rivers=%cfg_rivers% || goto fail
+python "%HERE%tools\setup_home.py" "%HORIZON_HOME%" --mods skies=%cfg_skies%,rivers=%cfg_rivers% --aurora %AURORA% || goto fail
 
 rem A world is made once the game or make_world.py has written its level or generator settings.
 set "WORLD_DIR=%HORIZON_HOME%\saves\%cfg_world%"
@@ -82,9 +90,7 @@ if /i not "%cfg_terrain%"=="vanilla" (
 )
 
 :launch
-set "HORIZON_SHADER_PACK="
-if /i "%cfg_aurora%"=="on" set "HORIZON_SHADER_PACK=%HERE%aurora"
-echo World "%cfg_world%": Skies %cfg_skies%, Rivers %cfg_rivers%, Aurora %cfg_aurora%
+echo World "%cfg_world%": Skies %cfg_skies%, Rivers %cfg_rivers%, Aurora %AURORA%
 cd /d "%HORIZON_HOME%"
 "%BIN%\horizon-ctl.exe" launch --world "%cfg_world%" --creative --wait --game "%BIN%\horizon-client.exe" --resources "%HORIZON_RESOURCES%" %SEEDARG% %HORIZON_EXTRA%
 if errorlevel 1 goto fail

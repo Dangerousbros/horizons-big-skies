@@ -10,7 +10,7 @@ pieces, started together from one launcher, each of which works on its own and t
 | **Horizon Ranges** | `ranges/` | Big terrain for new worlds: landforms 4x wider, long mountain ranges, summits around y 300, great rivers in deep valleys. Or **Continents** (`terrain=continents`): great continents in an open ocean, made rivers first, with rivers, lakes and waterfalls that run with water | `terrain=vanilla` in `settings.txt` (`play.cmd World vanilla`; new worlds only) |
 | **Horizon Rivers** | `rivers/` | The current of a Continents world's rivers: boats and swimmers drift downstream at each river's own speed, and over the falls | `rivers=off` in `settings.txt` (`play.cmd norivers` for one start) |
 | **Smooth far terrain** | `engine/` | The far view drawn as smooth, shaded slopes instead of block columns | `farTerrain:blocky` in the game home's `horizon-graphics.txt` |
-| **Aurora** | `aurora/` | Bloom, a gentle colour grade and edge smoothing, drawn over the picture (Skies' or vanilla's) | `aurora=off` in `settings.txt` (`play.cmd noaurora` for one start) |
+| **Aurora** | `engine/` | The game's own shader, built into the engine: soft sun and moon shadows, smooth torchlight, water with waves, reflections and caustics, sunrays and a soft bloom. Like a normal shader on its own; with Skies on, its light follows Skies' clouds and its water reflects Skies' sky | `aurora=off` in `settings.txt` (`play.cmd noaurora` for one start); `aurora_quality=low`, `medium` or `high` |
 
 ![Ranges seen from y 320](ranges/preview.png)
 
@@ -32,8 +32,8 @@ play.cmd noskies norivers      this start without Skies or Rivers (skies, rivers
 
 Words can go in any order; a world named like one of them (`ranges`, `continents`, `vanilla`, `seed`, `skies`,
 `noskies`, `rivers`, `norivers`, `aurora`, `noaurora`) can only be chosen in `settings.txt`. `settings.txt` holds the
-defaults: the world, the terrain for new worlds, Skies, Rivers and Aurora on or off, and optionally a seed for new
-worlds. A world keeps the terrain it was made with. Turning Skies off brings vanilla's clouds, fog and weather back,
+defaults: the world, the terrain for new worlds, Skies, Rivers and Aurora on or off (and Aurora's quality), and
+optionally a seed for new worlds. A world keeps the terrain it was made with. Turning Skies off brings vanilla's clouds, fog and weather back,
 and turning it on hides them again.
 
 In game: `/skies` shows the forecast (`/skies storm`, `/skies front`, `/skies dawn`, `/skies speed 10`; all commands
@@ -70,23 +70,27 @@ A hobby project, tested on one Windows 11 PC with an RTX 3080.
 - Continents: each 256 km tile of the map takes about 9 seconds to make the first time it is needed, every start
   (it is not saved yet).
 - Integrated GPUs get a shorter far-terrain cap, so less of the ranges shows.
-- Vanilla rain sounds still play under Skies. Aurora's edge smoothing slightly softens texture detail.
-- Shader packs are chosen only through `play.cmd` or the launcher's starter; the engine has no in-game pack menu yet.
+- Vanilla rain sounds still play under Skies.
+- Aurora is chosen in `settings.txt` only; the game's Options have no switch for it yet. Its shadows reach about 130
+  blocks (medium) and its water reflects only what is on screen, falling back to the sky.
+- Other shader packs (`HORIZON_SHADER_PACK`) still work; Aurora's sunrays and bloom step aside under them.
 - The launcher's starter takes the Launch API's `--fullscreen` and `--player-dir` (used by other launchers) but
   can't pass them on: the fork's game is older than them.
 
 ## How the pieces fit
 
 ```
-play.cmd ──► tools/setup_home.py        game home ready; Skies and Rivers copied in from skies/dist, rivers/dist
+play.cmd ──► tools/setup_home.py        game home ready; Skies and Rivers copied in from skies/dist, rivers/dist;
+        │                               aurora:<quality> in horizon-graphics.txt
         ├──► ranges/make_world.py       new world: writes its own worldgen into saves/<world>/horizon-worldgen
         └──► bin/horizon-ctl launch     starts bin/horizon-client.exe
-                 HORIZON_SHADER_PACK=aurora (when on)
 
 Horizon launcher, instance Big Skies ──► bin/launcher/horizon-client.exe (launcher/, imported by add-to-launcher.cmd)
         the same steps in the instance's folder, then bin/horizon-client.exe
 
-frame:  world + far terrain ──► Skies post pass (sky, clouds, fog, rain) ──► Aurora (composite, final) ──► HUD
+frame:  Aurora shadow map ──► world + far terrain (lit by Aurora; its water) ──► Skies post pass (sky, clouds, fog,
+        rain) ──► Aurora sunrays, bloom ──► HUD
+        Skies ──render.set-lighting──► Aurora (how much sun gets through, the sky's colours)
 ```
 
 - **The game** (`bin/`, not in git) is the Horizon fork built with the patches in `engine/patches`, which add:
@@ -104,9 +108,14 @@ frame:  world + far terrain ──► Skies post pass (sky, clouds, fog, rain) �
   - the Continents map in the engine: the `horizon:continents` density function, which reads the map's height,
     climate and river channels, and the generator filling its rivers and lakes with water (0014);
   - each Continents river's current in the map, and `world.read-density` for mods: any of a world's own density
-    functions at any positions, which Rivers reads the current through (0015).
-- **Skies** draws in a mod post pass and owns the weather. Aurora only reads the finished colour picture: it never
-  reads or writes Skies' weather, and uses no depth, so it works the same over smooth or blocky far terrain.
+    functions at any positions, which Rivers reads the current through (0015);
+  - Aurora, the game's own shader, off unless `horizon-graphics.txt` picks a quality (`aurora:low|medium|high`):
+    sun and moon shadows (0016), per-pixel dynamic lights (0017), water (0018), sunrays (0019), bloom and a gentle
+    grade (0020), and `render.set-lighting`, a sky mod's light for it (0021).
+- **Skies** draws in a mod post pass and owns the weather, the sky and fog. Aurora lights the world before that pass,
+  and its sunrays and bloom come after it, so Skies' clouds block the rays. Skies tells Aurora how much sun gets
+  through its clouds and what its sky looks like (`render.set-lighting`); without Skies, Aurora goes by vanilla's rain
+  and thunder.
 - **Continents** is a map the engine makes (patch 0014), read by a preset `make_world.py --preset continents`
   writes. See `ranges/continents/README.md`.
 - **Rivers** reads each river's current from the map where the player is (patch 0015) and pushes the player, or
@@ -125,7 +134,8 @@ frame:  world + far terrain ──► Skies post pass (sky, clouds, fog, rain) �
 - **Engine source:** the fork checkout `%USERPROFILE%\horizon-orbital`, local branch `big-skies`, on top of
   `Stink-O/horizon` branch `mod-api-input-ui-render-world` at the commit in `engine/BASE.txt`. That GitHub repo is
   not ours to push to, so the changes are kept here as patches.
-- **Aurora source:** a separate ChatGPT (Codex) project, not in this repo; `aurora/` is a copy of its Skies edition.
+- **Aurora source:** in the engine fork (`gfx/aurora.rs`, `gfx/sunrays.rs`, `gfx/glow.rs` and their shaders,
+  `aurora.wgsl` and `terrain.wgsl`), kept here as patches 0016 to 0021.
 
 ## First-time setup
 
@@ -173,7 +183,8 @@ frame:  world + far terrain ──► Skies post pass (sky, clouds, fog, rain) �
   `tools\build.cmd` writes `skies/mod/.cargo/config.toml` so the mod builds against the local engine checkout.
 - **Rivers:** edit `rivers/mod`, then `tools\build.cmd` (or `python rivers\tools\build.py`).
 - **Ranges tuning:** see `ranges/README.md` (relief maps without starting the game).
-- **Aurora:** changes belong in its own project first; copy its Skies edition into `aurora/` after.
+- **Aurora:** an engine change like any other (see Engine changes). `horizon-ctl aurora off|low|medium|high`
+  switches it in a running game, and `horizon-ctl aurora debug` shows the light alone on terrain.
 - **Skies on upstream Horizon:** `python skies\tools\build_native.py` makes `skies\dist\skies.hnmod`, a native mod
   for the official launcher (weather only; see `skies/README.md`, "On native Horizon").
 - `git status` here shows source changes only: `bin/`, `skies/dist/`, `rivers/dist/` and the generated cargo

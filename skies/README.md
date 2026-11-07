@@ -113,7 +113,7 @@ round the player, and answers the climate from the world's generator.
 The bundle is pinned to one upstream commit (`HORIZON` in `build_native.py`, a Nightly's), since it reads the
 game's own internals for the climate. Install it from the launcher's Mods page (Open folder, then drop the file in
 `horizon-native-mods/`) and build: native mods are not sandboxed, so trusting and building one is your decision.
-It brings the weather only: Ranges terrain, smooth far terrain and the Aurora pack still need this package's game.
+It brings the weather only: Ranges terrain, smooth far terrain and Aurora still need this package's game.
 
 Turn vanilla's clouds, fog and weather off in the game's options, as with `--install` above.
 

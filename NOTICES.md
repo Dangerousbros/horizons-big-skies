@@ -11,11 +11,14 @@
 - **Horizon Rivers** (`rivers/`): Copyright (c) 2026 James Vickers, MIT License. Original code.
 - **Horizon Ranges** (`ranges/`): original, MIT License. It builds its preset from the vanilla worldgen the Horizon
   launcher prepared from your own copy of Minecraft, so no Mojang data is included here.
-- **Aurora** (`aurora/`): original effects, MIT License (this repo's `LICENSE`). No code from Complementary or
-  other shader packs is used.
+- **Aurora** (engine patches 0016 to 0021): the game's own shader, original code under Horizon's MIT License. No
+  code from Complementary or other shader packs is used. It implements published techniques: cascaded shadow maps
+  with Poisson-disc filtering, screen-space reflections, Schlick's Fresnel approximation, screen-space light shafts
+  (Mitchell, GPU Gems 3), a dual-filter bloom with Karis's brightness-weighted average (Jimenez, "Next Generation
+  Post Processing in Call of Duty: Advanced Warfare") and interleaved gradient noise (Jimenez). An earlier Aurora, a
+  shader pack written with ChatGPT (Codex), was replaced by it.
 
-Horizon Skies, Rivers, Ranges, the engine patches and the tooling were written with Claude (Anthropic); Aurora with ChatGPT
-(Codex).
+Horizon Skies, Rivers, Ranges, Aurora, the engine patches and the tooling were written with Claude (Anthropic).
 
 Horizon is unofficial and not affiliated with Mojang or Microsoft; playing needs your own copy of Minecraft: Java
 Edition. Minecraft is a trademark of Mojang Synergies AB.

@@ -5,7 +5,7 @@
 //! `--server` when a world or server was picked on its pages. Other launchers use Horizon's Launch API
 //! (`--launch-api`, `--game-dir`, `--session-stdin`, ...). The Big Skies game (the Horizon fork in `bin\`) is older
 //! than both, so this small program is what the launcher imports instead: it gets the instance's folder ready the way
-//! `play.cmd` does (the pack's mods on or off as `settings.txt` says, Aurora, the world) and starts
+//! `play.cmd` does (the pack's mods on or off and Aurora's quality as `settings.txt` says, the world) and starts
 //! `bin\horizon-client.exe` there with the options it knows. `add-to-launcher.cmd` imports it.
 //!
 //! The package folder is the one it was built in (BIG_SKIES_ROOT, set by tools\build.cmd); the environment variable
@@ -173,6 +173,7 @@ struct Settings {
     skies: String,
     rivers: String,
     aurora: String,
+    aurora_quality: String,
     seed: String,
 }
 
@@ -183,6 +184,7 @@ fn settings(root: &Path) -> Result<Settings, Fail> {
         skies: "on".into(),
         rivers: "on".into(),
         aurora: "on".into(),
+        aurora_quality: "medium".into(),
         seed: String::new(),
     };
     let text = fs::read_to_string(root.join("settings.txt")).unwrap_or_default();
@@ -199,6 +201,7 @@ fn settings(root: &Path) -> Result<Settings, Fail> {
             "skies" => s.skies = value.to_lowercase(),
             "rivers" => s.rivers = value.to_lowercase(),
             "aurora" => s.aurora = value.to_lowercase(),
+            "aurora_quality" => s.aurora_quality = value.to_lowercase(),
             "seed" => s.seed = value,
             _ => {}
         }
@@ -210,6 +213,12 @@ fn settings(root: &Path) -> Result<Settings, Fail> {
         if value != "on" && value != "off" {
             return Err(error(format!("settings.txt: {key} must be on or off, not {value:?}")));
         }
+    }
+    if !["low", "medium", "high"].contains(&s.aurora_quality.as_str()) {
+        return Err(error(format!(
+            "settings.txt: aurora_quality must be low, medium or high, not {:?}",
+            s.aurora_quality
+        )));
     }
     if s.world.is_empty() || s.world.contains(['/', '\\']) {
         return Err(error(format!("settings.txt: world must be a folder name, not {:?}", s.world)));
@@ -282,7 +291,11 @@ fn run() -> Result<ExitCode, Fail> {
         }
     };
     let mods = format!("skies={},rivers={}", s.skies, s.rivers);
-    python(&[tools.as_os_str(), game_dir.as_os_str(), "--mods".as_ref(), mods.as_ref()], "set up the game folder")?;
+    let aurora = if s.aurora == "on" { s.aurora_quality.as_str() } else { "off" };
+    python(
+        &[tools.as_os_str(), game_dir.as_os_str(), "--mods".as_ref(), mods.as_ref(), "--aurora".as_ref(), aurora.as_ref()],
+        "set up the game folder",
+    )?;
 
     let mut cmd = Command::new(&game);
     cmd.current_dir(&game_dir).env("HORIZON_HOME", &home).stdin(Stdio::null());
@@ -358,12 +371,7 @@ fn run() -> Result<ExitCode, Fail> {
         cmd.arg("--session-file").arg(p);
     }
     cmd.args(&a.extra);
-    if s.aurora == "on" {
-        cmd.env("HORIZON_SHADER_PACK", root.join("aurora"));
-    } else {
-        cmd.env_remove("HORIZON_SHADER_PACK");
-    }
-    println!("Big Skies: Skies {}, Rivers {}, Aurora {}; opening {opened}.", s.skies, s.rivers, s.aurora);
+    println!("Big Skies: Skies {}, Rivers {}, Aurora {aurora}; opening {opened}.", s.skies, s.rivers);
     let status = cmd.status().map_err(|e| error(format!("{}: {e}", game.display())));
     // The game deletes the account's file once read; this one is ours if it never got that far.
     if session.is_some() {
