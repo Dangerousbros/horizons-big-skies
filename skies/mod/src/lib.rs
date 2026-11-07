@@ -73,6 +73,10 @@ struct Skies {
     /// The tick the climate was last asked for.
     climate_at: u64,
     falls: falls::Falls,
+    /// What the game's own lighting (Aurora) was last told about the sky (`render.set-lighting`), eased toward the
+    /// sky now so a passing cloud dims the sun over a second or so: direct light, then the horizon's and zenith's
+    /// colours.
+    lit: Option<[f32; 7]>,
 }
 
 fn say(text: &str) {
@@ -218,8 +222,71 @@ impl Skies {
     fn stop_pass(&mut self) {
         if self.pass_live {
             render::clear_post();
+            render::clear_lighting();
             self.pass_live = false;
+            self.lit = None;
         }
+    }
+
+    /// Toward the sun (x east, y up), as vanilla turns it through the day.
+    fn sun_dir(&self) -> (f32, f32) {
+        let f = ((self.day_time % 24000) as f32 / 24000.0 - 0.25).rem_euclid(1.0);
+        let g = 0.5 - (f * std::f32::consts::PI).cos() / 2.0;
+        let a = (f * 2.0 + g) / 3.0 * std::f32::consts::TAU;
+        (-a.sin(), a.cos())
+    }
+
+    /// Tells the game's own lighting (Aurora, when the player turned it on) about the sky: how much of the sun's (or
+    /// the moon's) light gets through the clouds between it and the player, and the sky's colours for what water
+    /// reflects. Without this it would go by vanilla's rain, which follows the sky overhead only roughly.
+    fn push_lighting(&mut self) {
+        let Some((px, py, pz)) = self.player else { return };
+        let (sx, sy) = self.sun_dir();
+        // the light: the sun by day, the moon (opposite) by night
+        let (lx, ly) = if sy > 0.0 { (sx, sy) } else { (-sx, -sy) };
+        let bg = self.sim.background().0;
+        let here = self.sim.at(px, pz);
+        // where the line toward the light crosses the cloud base (no further than 8 km)
+        let rise = (here.base as f64 - py).max(200.0);
+        let reach = (rise * (lx / ly.max(0.12)) as f64).clamp(-8000.0, 8000.0);
+        let toward = self.sim.at(px + reach, pz);
+        let thick = smooth(0.0, 2500.0, toward.top - toward.base);
+        // the scattered cumulus of the day covers part of the sky everywhere
+        let cov = 1.0 - (1.0 - toward.cov) * (1.0 - bg * 0.6);
+        let opacity = (0.6 + 0.35 * thick).max(toward.storm);
+        let direct = (1.0 - cov * opacity) * (1.0 - 0.35 * toward.high) * (1.0 - 0.3 * here.precip);
+        // The sky, near enough to the shader's: blue by day, warm at the horizon round sunrise and sunset, deep blue
+        // at night, and grey under cloud overhead (darker in storms).
+        let day = smooth(-0.1, 0.3, sy);
+        let low = smooth(0.35, 0.0, sy.abs()) * smooth(-0.15, 0.02, sy);
+        let mix3 = |a: [f32; 3], b: [f32; 3], t: f32| [0, 1, 2].map(|k| a[k] + (b[k] - a[k]) * t);
+        let mut zenith = mix3([0.02, 0.035, 0.065], [0.36, 0.54, 0.76], day);
+        let mut horizon = mix3([0.06, 0.08, 0.10], [0.84, 0.88, 0.90], day);
+        horizon = mix3(horizon, [0.80, 0.66, 0.55], low * 0.5);
+        zenith = mix3(zenith, [0.32, 0.40, 0.52], low * 0.5);
+        let over = 1.0 - (1.0 - here.cov) * (1.0 - bg * 0.3);
+        let grey = (0.2126 * horizon[0] + 0.7152 * horizon[1] + 0.0722 * horizon[2]) * 0.8 * (1.0 - 0.55 * here.storm);
+        let cloud = [grey * 0.97, grey, grey * 1.04];
+        horizon = mix3(horizon, cloud, over);
+        zenith = mix3(zenith, cloud, over * 0.95);
+        let target = [direct, horizon[0], horizon[1], horizon[2], zenith[0], zenith[1], zenith[2]];
+        let lit = match self.lit {
+            // a twentieth of the way a tick: most of the way in a second
+            Some(mut lit) => {
+                for (l, t) in lit.iter_mut().zip(target) {
+                    *l += (t - *l) * 0.12;
+                }
+                lit
+            }
+            None => target,
+        };
+        self.lit = Some(lit);
+        render::set_lighting(render::Lighting {
+            direct: lit[0].clamp(0.0, 1.0),
+            light: (1.0, 1.0, 1.0),
+            horizon: (lit[1], lit[2], lit[3]),
+            zenith: (lit[4], lit[5], lit[6]),
+        });
     }
 
     fn push_params(&mut self) {
@@ -556,6 +623,7 @@ impl Mod for Skies {
             climate_asked: None,
             climate_at: 0,
             falls: falls::Falls::default(),
+            lit: None,
         };
         let vol = noise::volume(0x5C1E_5C1E);
         m.words[NOISE_AT..FALLS_AT].copy_from_slice(&vol);
@@ -611,6 +679,9 @@ impl Mod for Skies {
             self.raster();
         }
         self.raster_step();
+        if self.pass_live {
+            self.push_lighting();
+        }
         self.thunder();
         // (the answers to every column query come back together)
         let answers = world::poll_columns();
