@@ -1048,8 +1048,97 @@ fn celestial(rd: vec3<f32>, sky: vec3<f32>) -> vec3<f32> {
             let tint = mix(vec3<f32>(1.0, 0.85, 0.7), vec3<f32>(0.75, 0.85, 1.0), fract(h * 91.7));
             out += tint * exp(-d2 / (size * size)) * (0.06 + 1.4 * mag) * tw * dark;
         }
+        out += (shooting_star(rd) + northern_lights(rd, tailf(14u))) * dark;
     }
     return out;
+}
+
+// Now and then a shooting star: a short bright streak across the upper sky, gone in under a second. About one
+// every ten seconds somewhere overhead, so a few a minute where you look.
+fn shooting_star(rd: vec3<f32>) -> vec3<f32> {
+    let slot_len = 2.5;
+    let t = frame.time.x;
+    let slot = floor(t / slot_len);
+    let si = i32(slot);
+    if (hash3i(si, 71, 3) > 0.25) {
+        return vec3<f32>(0.0);
+    }
+    // where it starts, which way it goes, and when
+    let az = hash3i(si, 72, 3) * 2.0 * PI;
+    let el = 0.45 + 0.75 * hash3i(si, 73, 3);
+    let s0 = vec3<f32>(cos(az) * cos(el), sin(el), sin(az) * cos(el));
+    let east = normalize(cross(vec3<f32>(0.0, 1.0, 0.0), s0));
+    let down = cross(east, s0);
+    let turn = (hash3i(si, 74, 3) - 0.5) * 2.4;
+    let dir = normalize(down * 0.8 + east * turn);
+    let side = cross(s0, dir);
+    let life = 0.45 + 0.4 * hash3i(si, 75, 3);
+    let start = hash3i(si, 76, 3) * (slot_len - life);
+    let age = (t - slot * slot_len - start) / life;
+    if (age < 0.0 || age > 1.0) {
+        return vec3<f32>(0.0);
+    }
+    let c = dot(rd, s0);
+    if (c < 0.8) {
+        return vec3<f32>(0.0);
+    }
+    // in the plane of the sky round its start: along its path and across it
+    let q = vec2<f32>(dot(rd, dir), dot(rd, side)) / c;
+    let reach = 0.18 + 0.2 * hash3i(si, 77, 3);
+    let head = age * reach;
+    let tail = max(head - 0.1, 0.0);
+    let along = clamp((q.x - tail) / max(head - tail, 1.0e-4), 0.0, 1.0);
+    let inside = step(tail, q.x) * step(q.x, head + 0.004);
+    let pix = 2.0 * tan(frame.view_params.w * 0.5) * frame.resolution.w;
+    let w = pix * 0.8;
+    let across = exp(-q.y * q.y / (w * w));
+    // flares up, burns, fades
+    let glow = smoothstep(0.0, 0.15, age) * (1.0 - smoothstep(0.6, 1.0, age));
+    return vec3<f32>(0.9, 0.95, 1.0) * across * inside * along * along * glow * 1.6;
+}
+
+// The northern lights (the mod's strength for tonight, 0..1): curtains a few hundred kilometres to the north,
+// 100 to 300 km up, so low over the northern horizon: green at their foot fading to violet at the top, with fine
+// rays along them, folding and drifting slowly.
+fn northern_lights(rd: vec3<f32>, amount: f32) -> vec3<f32> {
+    if (amount <= 0.001 || rd.y <= 0.0 || rd.z >= -0.05) {
+        return vec3<f32>(0.0);
+    }
+    let t = frame.time.x;
+    var acc = vec3<f32>(0.0);
+    // two curtains, the nearer brighter (distances in 100 km)
+    for (var k = 0; k < 2; k += 1) {
+        let kf = f32(k);
+        let base = 5.0 + 2.5 * kf;
+        // where the line of sight reaches the curtain's wavy path: a couple of steps of z = path(x)
+        var u = base / -rd.z;
+        for (var i = 0; i < 3; i += 1) {
+            let x = rd.x * u;
+            let zc = base + 1.1 * sin(x * 0.3 + t * 0.012 + kf * 2.0) + 0.45 * sin(x * 0.85 - t * 0.02 + kf);
+            u = zc / -rd.z;
+        }
+        let x = rd.x * u;
+        let h = rd.y * u;
+        // its foot wavers a little; it is brightest just above the foot and fades upward
+        let foot = 1.0 + 0.12 * sin(x * 1.7 + t * 0.05 + kf * 3.0);
+        let rise = h - foot;
+        let shape = smoothstep(-0.06, 0.05, rise) * exp(-max(rise, 0.0) * 1.6);
+        if (shape < 0.002) {
+            continue;
+        }
+        // rays: fine bright streaks up the curtain, sliding along it
+        let r1 = 0.5 + 0.5 * sin(x * 9.0 + sin(x * 2.1 + t * 0.07) * 2.5 + t * 0.12);
+        let r2 = 0.5 + 0.5 * sin(x * 23.0 - t * 0.2 + kf * 5.0);
+        let rays = 0.35 + 0.65 * r1 * (0.6 + 0.4 * r2);
+        // the curtain's length: brighter in parts, ending east and west
+        let span = exp(-x * x / 160.0) * (0.55 + 0.45 * sin(x * 0.45 - t * 0.015 + kf * 4.0));
+        let hue = clamp(rise / 1.6, 0.0, 1.0);
+        let col = mix(vec3<f32>(0.15, 1.0, 0.45), vec3<f32>(0.55, 0.2, 0.75), smoothstep(0.15, 0.9, hue));
+        acc += col * shape * rays * span * (1.0 - 0.45 * kf);
+    }
+    // a slow pulse through the night, and haze low on the horizon
+    let pulse = 0.75 + 0.25 * sin(t * 0.04) * sin(t * 0.017 + 1.0);
+    return acc * amount * pulse * 0.12 * smoothstep(0.0, 0.08, rd.y);
 }
 
 // Rain (or snow) falling close by, drawn here in place of the game's own (whose streaks would stand in front of

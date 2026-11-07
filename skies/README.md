@@ -26,6 +26,9 @@ storm seen building on the horizon in the morning arrives by evening, and a day 
   low rumble. Close in it is louder and sharper, and directly under the storm you get the crack. The sound arrives
   after the flash at the speed of sound.
 - **Morning valley fog.** On calm, damp mornings, fog pools in the valleys and lifts as the sun warms them.
+- **The night sky.** Stars turn with the sky, and now and then a shooting star streaks across it. On about one clear
+  night in four in cold lowlands (taiga, tundra, the frozen north; not a mountain's own cold) the northern lights hang
+  low in the north: green curtains fading to violet, rays sliding along them, drifting and pulsing slowly.
 - **Mist at waterfalls.** Wherever water comes down 10 blocks or more, straight through the air or cascading steeply
   from ledge to ledge, spray rises at its foot: a wisp for a ten-block trickle, a cloud billowing up the fall for a
   wide one forty blocks high. With the sun behind you, a spray rainbow shows in it, at 42°
@@ -82,6 +85,7 @@ the sub-commands below as you type, as it does for vanilla's commands.
 | `/skies speed <x>` | Runs the weather faster (up to 60×) or slower, as a timelapse; 1 is the usual pace (about three times the clock's). |
 | `/skies dawn` | Jumps to just before a foggy dawn, to watch the fog lift. |
 | `/skies fog` | Makes the coming morning foggy. |
+| `/skies aurora` | Brings the northern lights tonight, wherever you are. |
 | `/skies rainbow` | Shows a rainbow, if the sun is out and low behind you. |
 | `/skies falls` | Lists the waterfalls the mod has found near you. |
 | `/skies bolt [m]` | Strikes lightning where you look (default 2,000 m), with its thunder. |

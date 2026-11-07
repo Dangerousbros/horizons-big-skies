@@ -63,6 +63,10 @@ struct Skies {
     fog: (f32, f32),
     /// The coming morning's fog, forced on.
     fog_forced: Option<u64>,
+    /// Tonight's northern lights, forced on (the night's number).
+    aurora_forced: Option<u64>,
+    /// The northern lights' strength as the shader has it, eased toward tonight's.
+    aurora: f32,
     quality: u32,
     /// Seconds of rainbow left after rain stopped here.
     rainbow: f32,
@@ -342,6 +346,9 @@ impl Skies {
         // for the shader's own rain close by: snow or rain, and how fast the weather runs (it falls in real time)
         self.words[WORDS + 9] = self.snow_here().to_bits();
         self.words[WORDS + 10] = self.sim.rate().to_bits();
+        let aurora = self.aurora_tonight();
+        self.aurora += (aurora - self.aurora) * 0.35;
+        self.words[WORDS + 14] = self.aurora.to_bits();
         render::set_data(&self.words);
         if !self.pass_live {
             self.start_pass();
@@ -356,6 +363,26 @@ impl Skies {
         }
         let level = self.sim.freezing_level(px, pz) as f64;
         self.snowy.max(smooth(-20.0, 20.0, (py - level) as f32))
+    }
+
+    /// The northern lights over the player tonight, 0..1: on about one night in four, where the lowland air is cold
+    /// (taiga, tundra, the frozen north; a mountain's own cold does not count), stronger some nights than others.
+    /// The shader shows them only in the dark, and clouds hide them.
+    fn aurora_tonight(&self) -> f32 {
+        let night = (self.day_time + 12000) / 24000;
+        if self.aurora_forced == Some(night) {
+            return 1.0;
+        }
+        let Some((px, _, pz)) = self.player else { return 0.0 };
+        if self.sim.climate.cells.is_empty() {
+            return 0.0;
+        }
+        let cold = smooth(0.5, 0.2, self.sim.air(px, pz).0);
+        let h = hash(self.sim.seed ^ hash(night as u32 ^ 0xA0_5EA1));
+        if (h & 0xffff) as f32 / 65535.0 > 0.27 {
+            return 0.0;
+        }
+        cold * (0.45 + 0.55 * ((h >> 16) & 0xff) as f32 / 255.0)
     }
 
     /// Vanilla weather follows the sky overhead (with some give, so the edge of a shower does not flicker).
@@ -558,6 +585,9 @@ impl Skies {
             let level = self.sim.freezing_level(px, pz);
             lines.push(format!("Air {air} and {damp}{over}; snow above about y {level:.0}"));
         }
+        if self.aurora_tonight() > 0.05 {
+            lines.push("Northern lights tonight, low in the north once it is dark".into());
+        }
         let (fog, lift) = self.fog;
         if fog > 0.01 {
             lines.push(format!("Valley fog {:.0}%{}", fog * 100.0, if lift > 0.01 { ", lifting" } else { "" }));
@@ -617,6 +647,8 @@ impl Mod for Skies {
             day_time: 0,
             fog: (0.0, 0.0),
             fog_forced: None,
+            aurora_forced: None,
+            aurora: 0.0,
             quality: 1,
             rainbow: 0.0,
             snowy: 0.0,
@@ -644,6 +676,7 @@ impl Mod for Skies {
             "speed <x>",
             "dawn",
             "fog",
+            "aurora",
             "rainbow",
             "falls",
             "bolt [<m>]",
@@ -825,6 +858,12 @@ impl Mod for Skies {
                 world::run_commands(&[format!("time set {target}")]);
                 Ok("Set the clock to just before dawn on a foggy morning; watch the valleys from high ground".into())
             }
+            "aurora" => {
+                // tonight's, or by day the coming night's (a night's number runs from its dusk to the next dusk)
+                let night = (self.day_time + 12000) / 24000 + u64::from(self.day_time % 24000 < 12000);
+                self.aurora_forced = Some(night);
+                Ok("The northern lights tonight, low in the north once it is dark (clouds hide them)".into())
+            }
             "fog" => {
                 let morning = (self.day_time + 12000) / 24000;
                 self.fog_forced = Some(morning);
@@ -899,7 +938,7 @@ impl Mod for Skies {
                 self.raster();
                 Ok("A fresh sky".into())
             }
-            _ => Err("/skies status | storm [km|here] | shower | front | overcast | fair | clear | weather auto|clear|fair|showery|thundery|overcast|rainy | wind auto|<from> [m/s] | speed <x> | dawn | fog | rainbow | falls | bolt [m] | sync on|off | quality low|medium|high | on | off | reset".into()),
+            _ => Err("/skies status | storm [km|here] | shower | front | overcast | fair | clear | weather auto|clear|fair|showery|thundery|overcast|rainy | wind auto|<from> [m/s] | speed <x> | dawn | fog | aurora | rainbow | falls | bolt [m] | sync on|off | quality low|medium|high | on | off | reset".into()),
         };
         if matches!(sub, "weather" | "mood" | "day" | "wind" | "speed" | "timelapse" | "quality" | "sync" | "clear") {
             self.save();
