@@ -1,0 +1,453 @@
+From 90a9f1d9b4ba1adb1a35d9e6df783c1a325fb7f7 Mon Sep 17 00:00:00 2001
+From: Dangerousbros <73591784+Dangerousbros@users.noreply.github.com>
+Date: Sat, 7 Nov 2026 08:22:49 +0000
+Subject: [PATCH] Mods: commands.usage, so the chat suggests a mod's
+ sub-commands
+
+A new capability-free interface: a mod describes how each of its commands is used (plain words, a|b,
+[optional], <value>) and the chat's command tree gets those words as literals, each still taking the rest of
+the line as typed. Mod commands now join the server's tree too, so they are suggested in single player (the
+game's own server) as well as on servers.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/cargo-horizon-mod/src/check.rs      |  1 +
+ crates/horizon-client/src/command/mod.rs   | 46 ++++++++++++++++++++--
+ crates/horizon-client/src/command/tests.rs | 25 ++++++++++++
+ crates/horizon-client/src/game/mods.rs     | 33 +++++++++++++---
+ crates/horizon-client/src/game/remote.rs   | 10 ++++-
+ crates/horizon-mod-sdk/src/lib.rs          |  2 +-
+ crates/horizon-mod-sdk/wit/horizon.wit     | 15 +++++++
+ crates/horizon-mods/src/manifest.rs        |  2 +-
+ crates/horizon-mods/src/runtime.rs         | 43 +++++++++++++++++++-
+ crates/horizon-mods/tests/api_reference.rs |  2 +-
+ docs/api/mods-reference.md                 | 12 +++++-
+ docs/mods.md                               |  8 +++-
+ 12 files changed, 181 insertions(+), 18 deletions(-)
+
+diff --git a/crates/cargo-horizon-mod/src/check.rs b/crates/cargo-horizon-mod/src/check.rs
+index a4e3f20..5503eab 100644
+--- a/crates/cargo-horizon-mod/src/check.rs
++++ b/crates/cargo-horizon-mod/src/check.rs
+@@ -223,6 +223,7 @@ fn play(path: &Path, report: &mut Report) -> Result<(), String> {
+             }
+             Output::Commands { commands, .. } => format!("commands: {}", commands.len()),
+             Output::Keys => "keybinds registered".to_owned(),
++            Output::Usage => "command usage given".to_owned(),
+             Output::Sound { event, .. } => format!("sound: {event}"),
+             Output::Shake { strength, seconds } => {
+                 format!("camera shake: {strength} for {seconds} s")
+diff --git a/crates/horizon-client/src/command/mod.rs b/crates/horizon-client/src/command/mod.rs
+index a61c8c0..e90b8b4 100644
+--- a/crates/horizon-client/src/command/mod.rs
++++ b/crates/horizon-client/src/command/mod.rs
+@@ -751,12 +751,50 @@ impl Dispatcher {
+     /// colours and completes them like the others. Every player may use one,
+     /// and the text after its name goes to the mod as it was typed.
+     pub fn with_mod_commands<'a>(&self, names: impl IntoIterator<Item = &'a str>) -> Dispatcher {
++        self.with_mod_usages(names.into_iter().map(|n| (n, &[][..])))
++    }
++    /// `with_mod_commands`, with each command's usages (`commands.usage` in the mod API: plain words, `a|b`,
++    /// `[...]` optional, `<value>`): their plain words become literals the chat suggests. Under every word the rest
++    /// of the line is still taken as it is, so anything the mod accepts parses.
++    pub fn with_mod_usages<'a>(&self, commands: impl IntoIterator<Item = (&'a str, &'a [String])>) -> Dispatcher {
++        fn open(d: &mut Dispatcher, node: usize) {
++            d.executes(node, MOD_COMMAND);
++            let args = d.argument(node, "args", ArgType::Greedy);
++            d.executes(args, MOD_COMMAND);
++        }
+         let mut d = self.clone();
+-        for name in names {
++        for (name, usages) in commands {
+             let command = d.literal(0, name);
+-            d.executes(command, MOD_COMMAND);
+-            let args = d.argument(command, "args", ArgType::Greedy);
+-            d.executes(args, MOD_COMMAND);
++            open(&mut d, command);
++            for usage in usages {
++                let mut at = vec![command];
++                for token in usage.split_whitespace() {
++                    let optional = token.starts_with('[') && token.ends_with(']');
++                    let inner = token.trim_start_matches(['[', '(']).trim_end_matches([']', ')']);
++                    let words: Vec<&str> = inner
++                        .split('|')
++                        .filter(|w| !w.is_empty() && !w.starts_with('<') && !w.contains(['<', '>', '[', ']']))
++                        .collect();
++                    // a value only (`<km>`): the rest of the line is the mod's to read
++                    if words.is_empty() && !optional {
++                        break;
++                    }
++                    let mut next = Vec::new();
++                    for &parent in &at {
++                        for &w in &words {
++                            let l = d.literal(parent, w);
++                            open(&mut d, l);
++                            next.push(l);
++                        }
++                    }
++                    if optional || inner.split('|').any(|w| w.starts_with('<')) {
++                        next.extend(at.iter().copied());
++                    }
++                    next.sort_unstable();
++                    next.dedup();
++                    at = next;
++                }
++            }
+         }
+         d
+     }
+diff --git a/crates/horizon-client/src/command/tests.rs b/crates/horizon-client/src/command/tests.rs
+index 2bdea1a..acedd93 100644
+--- a/crates/horizon-client/src/command/tests.rs
++++ b/crates/horizon-client/src/command/tests.rs
+@@ -571,6 +571,31 @@ fn place_template_tree() {
+     assert!(run("place template minecraft:x ~ ~ ~ none none 2").is_err());
+ }
+ #[test]
++fn mod_command_usages_suggest_their_words() {
++    let reg = Registries {
++        permission: 0,
++        ..reg()
++    };
++    let usages = ["status".to_owned(), "storm [<km>|here]".to_owned(), "weather auto|clear".to_owned()];
++    let d = vanilla::game_dispatcher().with_mod_usages([("skies", &usages[..])]);
++    for line in ["skies", "skies status", "skies storm", "skies storm here", "skies storm 12", "skies what ever"] {
++        let parse = d.parse(line, &reg);
++        assert_eq!(parse.executable().unwrap().1, MOD_COMMAND, "{line}");
++    }
++    let words = |line: &str| -> Vec<String> {
++        let parse = d.parse(line, &reg);
++        d.client_suggestions(&parse, line.len(), &reg)
++            .1
++            .into_iter()
++            .map(|s| s.text)
++            .collect()
++    };
++    assert_eq!(words("skies "), ["status", "storm", "weather"]);
++    assert_eq!(words("skies st"), ["status", "storm"]);
++    assert_eq!(words("skies storm "), ["here"]);
++    assert_eq!(words("skies weather "), ["auto", "clear"]);
++}
++#[test]
+ fn mod_commands_join_the_tree_for_every_player() {
+     let reg = Registries {
+         permission: 0,
+diff --git a/crates/horizon-client/src/game/mods.rs b/crates/horizon-client/src/game/mods.rs
+index 138acc3..021056e 100644
+--- a/crates/horizon-client/src/game/mods.rs
++++ b/crates/horizon-client/src/game/mods.rs
+@@ -71,6 +71,18 @@ pub(super) struct ModsState {
+     density: std::sync::Arc<std::sync::Mutex<Vec<(String, horizon_mods::DensityValues)>>>,
+ }
+ impl ModsState {
++    /// `tree` (a server's) with the running mods' commands, which run here whatever the server: so the chat
++    /// suggests them in single player (the game's own server) and on servers alike.
++    pub(super) fn with_mod_commands(&self, tree: &Dispatcher) -> Dispatcher {
++        #[cfg(feature = "mods")]
++        {
++            let used = self.mods.command_usages();
++            if !used.is_empty() {
++                return tree.with_mod_usages(used.iter().map(|(n, u)| (n.as_str(), &u[..])));
++            }
++        }
++        tree.clone()
++    }
+     /// The chat's command tree: vanilla's, plus the running mods' commands.
+     pub(super) fn dispatcher(&self) -> &Dispatcher {
+         #[cfg(feature = "mods")]
+@@ -301,11 +313,18 @@ impl Game<'_> {
+     }
+     /// The chat's tree after the running mods changed.
+     fn sync_mod_commands(&mut self) {
+-        let mut names = self.mods.mods.commands().peekable();
+-        self.mods.tree = names
+-            .peek()
+-            .is_some()
+-            .then(|| vanilla::game_dispatcher().with_mod_commands(names));
++        let used = self.mods.mods.command_usages();
++        self.mods.tree = (!used.is_empty()).then(|| {
++            vanilla::game_dispatcher().with_mod_usages(used.iter().map(|(n, u)| (n.as_str(), &u[..])))
++        });
++        let with_mods = self
++            .remote
++            .as_ref()
++            .and_then(|r| r.server_commands.as_ref())
++            .map(|tree| self.mods.with_mod_commands(tree));
++        if let Some(r) = self.remote.as_mut() {
++            r.commands = with_mods;
++        }
+     }
+     /// After the options changed: restart the mods if the list of the ones
+     /// turned on did.
+@@ -586,6 +605,10 @@ impl Game<'_> {
+                     self.sync_mod_keys();
+                     continue;
+                 }
++                Output::Usage => {
++                    self.sync_mod_commands();
++                    continue;
++                }
+                 Output::Commands { id, commands } => {
+                     self.run_mod_commands(&id, commands);
+                     continue;
+diff --git a/crates/horizon-client/src/game/remote.rs b/crates/horizon-client/src/game/remote.rs
+index d5814a0..e09ec87 100644
+--- a/crates/horizon-client/src/game/remote.rs
++++ b/crates/horizon-client/src/game/remote.rs
+@@ -151,8 +151,11 @@ pub(super) struct Remote {
+     pub chat: Vec<(String, Instant)>,
+     /// Lines received since joining, for the control socket's events.
+     pub chat_received: u64,
+-    /// The server's command tree (ClientboundCommandsPacket).
++    /// The server's command tree (ClientboundCommandsPacket) with the running mods' commands (`with_mod_commands`):
++    /// the chat's.
+     pub commands: Option<horizon_client::command::Dispatcher>,
++    /// The server's command tree as it sent it.
++    pub server_commands: Option<horizon_client::command::Dispatcher>,
+     players: HashMap<u128, String>,
+     /// `ClientPacketListener.playerInfoMap` as player-list entries, and
+     /// which of them are listed.
+@@ -421,6 +424,7 @@ impl Game<'_> {
+             chat: Vec::new(),
+             chat_received: 0,
+             commands: None,
++            server_commands: None,
+             players: HashMap::new(),
+             tab_players: HashMap::new(),
+             skin_textures: HashMap::new(),
+@@ -2518,8 +2522,10 @@ impl Game<'_> {
+                     &p,
+                     horizon_client::command::vanilla::dispatcher(),
+                 );
++                let with_mods = self.mods.with_mod_commands(&tree);
+                 if let Some(r) = self.remote.as_mut() {
+-                    r.commands = Some(tree);
++                    r.commands = Some(with_mods);
++                    r.server_commands = Some(tree);
+                 }
+             }
+             C::SystemChat(p) => {
+diff --git a/crates/horizon-mod-sdk/src/lib.rs b/crates/horizon-mod-sdk/src/lib.rs
+index 66598ef..7e26a43 100644
+--- a/crates/horizon-mod-sdk/src/lib.rs
++++ b/crates/horizon-mod-sdk/src/lib.rs
+@@ -33,7 +33,7 @@ wit_bindgen::generate!({
+ });
+ 
+ pub use exports::horizon::mods::events::{Guest as __Guest, Registration};
+-pub use horizon::mods::{chat, game, hud, input, log, render, storage, ui, world};
++pub use horizon::mods::{chat, commands, game, hud, input, log, render, storage, ui, world};
+ 
+ /// The game's calls into a mod. Only the hooks [`Registration`] asks for
+ /// are called; the others may stay as their defaults.
+diff --git a/crates/horizon-mod-sdk/wit/horizon.wit b/crates/horizon-mod-sdk/wit/horizon.wit
+index b4679af..3268894 100644
+--- a/crates/horizon-mod-sdk/wit/horizon.wit
++++ b/crates/horizon-mod-sdk/wit/horizon.wit
+@@ -54,6 +54,20 @@ interface chat {
+     show: func(text: string);
+ }
+ 
++/// Every mod: how its chat commands are used, so the chat suggests them as
++/// it does vanilla's.
++interface commands {
++    /// How `name` (one of the mod's own commands, without the slash) is
++    /// used: each usage the words after the name, as `/help` shows them.
++    /// A plain word is typed as it is (`status`), `a|b` is either, `[...]`
++    /// may be left out, and `<name>` is a value of the player's (`<km>`).
++    /// The chat suggests the plain words as the player types and colours
++    /// them; whatever follows the name still reaches the mod's `command` as
++    /// typed, used or not. Replaces the command's earlier usages. At most 64
++    /// usages of 200 characters; more are left out.
++    usage: func(name: string, usages: list<string>);
++}
++
+ /// Capability `hud`: one panel of text lines per mod, drawn by the game
+ /// every frame until the mod changes or clears it (no call per frame).
+ interface hud {
+@@ -462,6 +476,7 @@ world horizon-mod {
+     import log;
+     import game;
+     import chat;
++    import commands;
+     import hud;
+     import storage;
+     import input;
+diff --git a/crates/horizon-mods/src/manifest.rs b/crates/horizon-mods/src/manifest.rs
+index bc56d57..701a567 100644
+--- a/crates/horizon-mods/src/manifest.rs
++++ b/crates/horizon-mods/src/manifest.rs
+@@ -138,7 +138,7 @@ impl Capability {
+         if !version.starts_with("0.1.") {
+             return Err(format!("needs API {version}; this Horizon runs {API}"));
+         }
+-        if interface == "log" {
++        if interface == "log" || interface == "commands" {
+             return Ok(None);
+         }
+         Capability::ALL
+diff --git a/crates/horizon-mods/src/runtime.rs b/crates/horizon-mods/src/runtime.rs
+index 487bc1a..468df44 100644
+--- a/crates/horizon-mods/src/runtime.rs
++++ b/crates/horizon-mods/src/runtime.rs
+@@ -27,7 +27,7 @@ pub use bindings::horizon::mods::{
+ use bindings::{
+     HorizonMod,
+     exports::horizon::mods::events::Registration,
+-    horizon::mods::{chat, game, hud, input, log as mod_log, render, storage, ui, world},
++    horizon::mods::{chat, commands, game, hud, input, log as mod_log, render, storage, ui, world},
+ };
+ 
+ /// A mod's linear memory cap.
+@@ -72,6 +72,10 @@ pub const EDIT_PALETTE: usize = 4096;
+ /// A post pass's source, and its parameters.
+ const POST_SOURCE: usize = 256 << 10;
+ pub const POST_PARAMS: usize = 16;
++/// `commands.usage`: the commands a mod may describe, the usages a command, and the characters a usage.
++const USAGE_COMMANDS: usize = 32;
++const USAGES: usize = 64;
++const USAGE_CHARS: usize = 200;
+ /// `render.set-data`: the words one call may give the pass (1 MiB).
+ pub const POST_DATA_WORDS: usize = 1 << 18;
+ /// `world.surface-height`: the columns one query may ask about, and the answers kept for a mod that does not poll
+@@ -158,6 +162,8 @@ pub enum Output {
+     },
+     /// `input.register-key`: the game lists the mods' keybinds again.
+     Keys,
++    /// `commands.usage`: the game rebuilds the chat's command tree.
++    Usage,
+     /// `world.play-sound`.
+     Sound {
+         event: String,
+@@ -272,6 +278,8 @@ struct State {
+     post_params: Option<[f32; POST_PARAMS]>,
+     post_data: Option<(Arc<[u32]>, u64)>,
+     lighting: Option<Lighting>,
++    /// `commands.usage`: each command's usages, as given.
++    usages: Vec<(String, Vec<String>)>,
+     /// Capability `world`: answers to its `surface-height` queries, for its next `poll-surface-heights`.
+     surface: Vec<SurfaceHeights>,
+     /// Capability `world`: answers to its `read-columns` queries, for its next `poll-columns`.
+@@ -437,6 +445,7 @@ impl Mods {
+             post_params: None,
+             post_data: None,
+             lighting: None,
++            usages: Vec::new(),
+             surface: Vec::new(),
+             columns: Vec::new(),
+             climate: Vec::new(),
+@@ -643,6 +652,21 @@ impl Mods {
+             .flat_map(|r| r.hooks.commands.iter().map(String::as_str))
+     }
+ 
++    /// The running mods' commands with their usages (`commands.usage`; none given: empty).
++    pub fn command_usages(&self) -> Vec<(String, Vec<String>)> {
++        self.entries
++            .iter()
++            .filter_map(|e| e.run.as_ref())
++            .flat_map(|r| {
++                let usages = &r.store.data().usages;
++                r.hooks.commands.iter().map(move |c| {
++                    let used = usages.iter().find(|(n, _)| n == c).map(|(_, u)| u.clone());
++                    (c.clone(), used.unwrap_or_default())
++                })
++            })
++            .collect()
++    }
++
+     /// The running mods' HUD panels.
+     pub fn panels(&self) -> impl Iterator<Item = &Panel> {
+         self.entries
+@@ -927,6 +951,23 @@ impl chat::Host for State {
+         }
+     }
+ }
++impl commands::Host for State {
++    fn usage(&mut self, name: String, usages: Vec<String>) {
++        let usages: Vec<String> = usages
++            .into_iter()
++            .take(USAGES)
++            .map(|u| u.chars().take(USAGE_CHARS).collect())
++            .collect();
++        if self.usages.iter().any(|(n, u)| *n == name && *u == usages) {
++            return;
++        }
++        self.usages.retain(|(n, _)| *n != name);
++        if self.usages.len() < USAGE_COMMANDS {
++            self.usages.push((name, usages));
++            self.out.push(Output::Usage);
++        }
++    }
++}
+ impl hud::Host for State {
+     fn set_panel(&mut self, corner: Corner, lines: Vec<Line>) {
+         let lines = lines
+diff --git a/crates/horizon-mods/tests/api_reference.rs b/crates/horizon-mods/tests/api_reference.rs
+index 5e6a0a0..7bf3488 100644
+--- a/crates/horizon-mods/tests/api_reference.rs
++++ b/crates/horizon-mods/tests/api_reference.rs
+@@ -96,7 +96,7 @@ fn access(interface: &str, exported: bool) -> String {
+     if exported {
+         return "exported by the mod: the game calls it".into();
+     }
+-    if interface == "log" {
++    if interface == "log" || interface == "commands" {
+         return "always granted".into();
+     }
+     match Capability::ALL.iter().find(|c| c.interface() == interface) {
+diff --git a/docs/api/mods-reference.md b/docs/api/mods-reference.md
+index 1ca4e79..0bc1383 100644
+--- a/docs/api/mods-reference.md
++++ b/docs/api/mods-reference.md
+@@ -19,7 +19,7 @@ The contract between Horizon and its mods: the WIT package `horizon:mods@0.1.0`,
+ 
+ ## World `horizon-mod`
+ 
+-- Imports (what the game offers): `log`, `game`, `chat`, `hud`, `storage`, `input`, `ui`, `render`, `world`
++- Imports (what the game offers): `log`, `game`, `chat`, `commands`, `hud`, `storage`, `input`, `ui`, `render`, `world`
+ - Exports (what the mod provides): `events`
+ 
+ ## `log`
+@@ -82,6 +82,16 @@ Capability `chat`: messages only the local player sees.
+ | --- | --- | --- |
+ | `show` | `func(text: string)` | Shown in chat after the mod's name, like a system message. |
+ 
++## `commands`
++
++Access: always granted.
++
++Every mod: how its chat commands are used, so the chat suggests them as it does vanilla's.
++
++| Function | Signature | What it does |
++| --- | --- | --- |
++| `usage` | `func(name: string, usages: list<string>)` | How `name` (one of the mod's own commands, without the slash) is used: each usage the words after the name, as `/help` shows them. A plain word is typed as it is (`status`), `a\|b` is either, `[...]` may be left out, and `<name>` is a value of the player's (`<km>`). The chat suggests the plain words as the player types and colours them; whatever follows the name still reaches the mod's `command` as typed, used or not. Replaces the command's earlier usages. At most 64 usages of 200 characters; more are left out. |
++
+ ## `hud`
+ 
+ Access: capability `hud`.
+diff --git a/docs/mods.md b/docs/mods.md
+index 3aad78c..4b22dfd 100644
+--- a/docs/mods.md
++++ b/docs/mods.md
+@@ -85,6 +85,7 @@ folder, loads no runtime and plays exactly like vanilla 26.3.
+ | Interface | Capability | Functions |
+ |---|---|---|
+ | `log` | always | `write(level, message)`, in the game log as `[mod <id>]` |
++| `commands` | always | `usage(name, usages)`: how one of the mod's commands is used (`status`, `storm [<km>\|here]`), so the chat suggests its words |
+ | `game` | `game-read` | `get-player()`: x y z, yaw, pitch, health, food, dimension; `get-clock()`: game time, day time |
+ | `chat` | `chat` | `show(text)`: a line only the local player sees, after the mod's name (8 per call) |
+ | `hud` | `hud` | `set-panel(corner, lines)`, `clear()`: up to 16 lines of 256 characters |
+@@ -105,8 +106,11 @@ folder, loads no runtime and plays exactly like vanilla 26.3.
+ Commands: vanilla's command names win. A mod asking for `/give` does not get
+ it (logged), and two mods cannot share a name (the first one loaded keeps it).
+ The chat box colours and Tab-completes a mod's commands like vanilla's, for
+-every player whatever their permission level, and takes any text after the
+-name (the mod reads it as `args`; API 0.1 has no way to declare argument types).
++every player whatever their permission level, in single player and on servers
++alike, and takes any text after the name (the mod reads it as `args`). A mod
++that describes a command with `commands.usage` gets its words suggested too: a
++plain word is typed as it is, `a|b` is either, `[...]` may be left out and
++`<value>` is the player's own; anything typed still reaches the mod.
+ 
+ New hooks arrive as events a mod pulls (`input.poll`), not as new exports:
+ a component built before an interface existed never imports it and loads

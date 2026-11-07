@@ -884,7 +884,8 @@ fn falls_mist(ro: vec3<f32>, rd: vec3<f32>, tscene: f32, jit: f32, lt: Lights) -
     var tr = 1.0;
     for (var i = 0u; i < nf; i += 1u) {
         let f = fall_at(i);
-        let r = clamp(3.5 + 0.35 * f.drop + 0.6 * f.width, 5.0, 24.0);
+        // a small fall's spray stays round its foot; a big one's billows up and out
+        let r = clamp(1.5 + 0.3 * f.drop + 0.5 * f.width, 2.5, 22.0);
         // a sphere round the cloud
         let c = f.p + vec3<f32>(0.0, r * 0.5, 0.0);
         let rad = r * 1.6;
@@ -910,7 +911,7 @@ fn falls_mist(ro: vec3<f32>, rd: vec3<f32>, tscene: f32, jit: f32, lt: Lights) -
             if (d < 1.0e-3) {
                 continue;
             }
-            let a = 1.0 - exp(-d * 0.42 * dt);
+            let a = 1.0 - exp(-d * 0.3 * dt);
             // (the bow shows in the billows, not in the thin haze round them)
             col += tr * a * (light + bow * smoothstep(0.08, 0.45, d / max(f.power, 0.1)));
             tr *= 1.0 - a;
@@ -1077,6 +1078,10 @@ fn near_precip(rd: vec3<f32>, ts: f32, rgb: vec3<f32>) -> vec3<f32> {
         let th = r / hl;
         if (th < ts) {
             let p = ro + rd * th;
+            // Only near the eye's height: looking up or down, a cylinder's far reaches would draw streaks sheared
+            // and squeezed into a swirl round the middle of the screen.
+            let rise = abs(p.y - ro.y);
+            let band = 1.0 - smoothstep(r * 0.9, r * 1.6, rise);
             let dir = rd.xz / hl;
             let u0 = atan2(dir.y, dir.x) * r;
             let v = p.y + t * fall + f32(k) * 37.0;
@@ -1095,7 +1100,9 @@ fn near_precip(rd: vec3<f32>, ts: f32, rgb: vec3<f32>) -> vec3<f32> {
                 let len = select(0.7, 0.05, snow);
                 let across = 1.0 - smoothstep(0.0, width, abs(fu));
                 let along = smoothstep(0.0, len * 0.3, fv) * (1.0 - smoothstep(len * 0.5, len, fv));
-                let a = across * along * select(0.3, 0.75, snow) * (1.0 - f32(k) * 0.18);
+                // (and gone where a column of drops is too thin on screen to draw without shimmering)
+                let fine = smoothstep(1.5, 4.0, colw / max(th * pix, 1.0e-5));
+                let a = across * along * select(0.3, 0.75, snow) * (1.0 - f32(k) * 0.18) * band * fine;
                 out = mix(out, col, a);
             }
         }

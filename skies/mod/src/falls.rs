@@ -1,6 +1,8 @@
-//! Waterfalls round the player, found in the world's own blocks: water falling ten blocks or more through open air
-//! into a pool at least two deep. Vanilla's falls (a spring on a cliff, water poured over an edge) and a generator's
-//! alike. The shader draws mist and a spray rainbow over each pool; the mod adds spray, mist and bubbles as particles.
+//! Waterfalls round the player, found in the world's own blocks: water coming down ten blocks or more, straight
+//! through open air or stepping down a slope (a spring on a hillside cascading from ledge to ledge), steeply enough
+//! not to be a stream. Vanilla's falls and a generator's alike. The shader draws mist and a spray rainbow at the foot;
+//! the mod adds spray, mist and bubbles as particles. Both scale with the fall: a ten-block trickle gets a wisp, a
+//! wide fall forty blocks high a cloud.
 //!
 //! The world round the player is read in tiles of 32 x 32 columns, one a tick, nearest first, from the ocean floor
 //! heightmap (which looks through water) up: a fall's column is water from the pool's bed up to its lip.
@@ -122,7 +124,7 @@ impl Falls {
         out.fill(0);
         out[0] = self.near.len() as u32;
         for (k, f) in self.near.iter().enumerate() {
-            let power = (0.35 + 0.65 * ((f.drop - MIN_DROP as f32) / 30.0).clamp(0.0, 1.0)) * (0.6 + 0.4 * (f.width / 4.0).min(1.0));
+            let power = power(f);
             let seed = ((f.x.floor() as i32).wrapping_mul(73_856_093) ^ (f.z.floor() as i32).wrapping_mul(19_349_663)) as u32 % 1000;
             let v = [f.x, f.pool, f.z, f.drop, f.width, power, seed as f32, 0.0];
             for (i, x) in v.iter().enumerate() {
@@ -142,15 +144,24 @@ impl Falls {
             }
             let (x, y, z) = (f.x, f.pool, f.z);
             let r = 0.5 + 0.35 * f.width.min(8.0);
-            let big = ((f.drop - MIN_DROP as f32) / 30.0).clamp(0.0, 1.0);
+            let big = power(f);
             let n = |a: f32| (a * (0.6 + 0.4 * f.width.min(6.0) / 3.0)).round().max(1.0) as u32;
-            cmds.push(format!("particle minecraft:cloud {x:.2} {:.2} {z:.2} {:.2} 0.5 {:.2} 0.02 {}", y + 0.8, r + 0.8, r + 0.8, n(2.0 + 3.0 * big)));
+            if big > 0.25 {
+                cmds.push(format!("particle minecraft:cloud {x:.2} {:.2} {z:.2} {:.2} 0.5 {:.2} 0.02 {}", y + 0.8, r + 0.8, r + 0.8, n(1.0 + 3.0 * big)));
+            }
             cmds.push(format!("particle minecraft:splash {x:.2} {:.2} {z:.2} {r:.2} 0.1 {r:.2} 0.2 {}", y + 0.15, n(8.0 + 10.0 * big)));
             cmds.push(format!("particle minecraft:bubble {x:.2} {:.2} {z:.2} {r:.2} 0.4 {r:.2} 0.05 {}", y - 0.9, n(4.0)));
             cmds.push(format!("particle minecraft:bubble_pop {x:.2} {:.2} {z:.2} {:.2} 0 {:.2} 0 {}", y + 0.05, r + 0.6, r + 0.6, n(3.0)));
         }
         cmds
     }
+}
+
+/// How much spray a fall throws up, 0..1: a trickle ten blocks high little, a wide fall forty or more high all of it.
+fn power(f: &Fall) -> f32 {
+    let height = ((f.drop - 6.0) / 40.0).clamp(0.0, 1.0).powf(1.2);
+    let size = (f.width / 6.0).min(1.0);
+    (height * (0.25 + 0.75 * size)).max(0.03)
 }
 
 /// The falls in one tile's answer. Its columns are the tile's and a ring round it, 34 x 34, rows of x.
@@ -183,41 +194,7 @@ fn read_tile(tile: (i32, i32), ans: &world::ColumnBlocks) -> Vec<Fall> {
             kind.get(ans.blocks[k * n + (y - lo) as usize] as usize).copied().unwrap_or(B::Solid)
         }
     };
-    let mut cols: Vec<(i32, i32, i32, i32)> = Vec::new();
-    for j in 1..w - 1 {
-        for i in 1..w - 1 {
-            let k = j * w + i;
-            let Some(base) = ans.bases[k] else { continue };
-            let top_read = base - BELOW as i32 + n as i32 - 1;
-            let mut top = base;
-            if at(k, base) != B::Water {
-                continue;
-            }
-            while top < top_read && at(k, top + 1) == B::Water {
-                top += 1;
-            }
-            if top - base + 1 < MIN_DROP + 2 {
-                continue;
-            }
-            let side = [k - 1, k + 1, k - w, k + w];
-            let open = |y: i32| side.iter().any(|&s| at(s, y) == B::Air);
-            // the pool: water from the bed up with no air beside it, at least two deep and wider than the fall
-            let mut pool = base;
-            while pool < top && !open(pool + 1) {
-                pool += 1;
-            }
-            let wet = side.iter().filter(|&&s| at(s, pool) == B::Water).count();
-            if pool - base < 1 || wet < 2 || top - pool < MIN_DROP {
-                continue;
-            }
-            // and over it, water falling through the open air
-            let air = (pool + 1..=top).filter(|&y| open(y)).count() as i32;
-            if air * 10 < (top - pool) * 6 {
-                continue;
-            }
-            cols.push((tile.0 * TILE + i as i32 - 1, tile.1 * TILE + j as i32 - 1, pool, top));
-        }
-    }
+    let cols = cascades(tile, w, &at, ans);
     // the falling columns side by side, one fall
     let mut falls: Vec<(Fall, i32)> = Vec::new();
     for (x, z, pool, top) in cols {
@@ -239,4 +216,109 @@ fn read_tile(tile: (i32, i32), ans: &world::ColumnBlocks) -> Vec<Fall> {
         }
     }
     falls.into_iter().map(|(f, _)| f).collect()
+}
+
+/// The plunge columns of the water coming down in a tile: (x, z, the surface it lands on, the top it falls from).
+///
+/// Water open to the air (air above it or beside it: a fall's face, a cascade's steps, the surface of a pool) is
+/// gathered into connected bodies. A body that comes down MIN_DROP or more, steeply (no further across than half again
+/// its drop, leaving out the water lying over more water, which is pools and rivers), is a fall: its foot is where
+/// water lands at its lowest level from straight above or from a step beside.
+fn cascades(tile: (i32, i32), w: usize, at: &dyn Fn(usize, i32) -> B, ans: &world::ColumnBlocks) -> Vec<(i32, i32, i32, i32)> {
+    let n = (BELOW + ABOVE) as i32;
+    let lo: Vec<Option<i32>> = ans.bases.iter().map(|b| b.map(|b| b - BELOW as i32)).collect();
+    let cell = |k: usize, y: i32| -> Option<usize> {
+        let l = lo[k]?;
+        (y >= l && y < l + n).then(|| k * n as usize + (y - l) as usize)
+    };
+    let water = |k: usize, y: i32| at(k, y) == B::Water;
+    let open = |k: usize, y: i32| -> bool {
+        if !water(k, y) {
+            return false;
+        }
+        let (i, j) = (k % w, k / w);
+        at(k, y + 1) == B::Air
+            || (i > 0 && at(k - 1, y) == B::Air)
+            || (i + 1 < w && at(k + 1, y) == B::Air)
+            || (j > 0 && at(k - w, y) == B::Air)
+            || (j + 1 < w && at(k + w, y) == B::Air)
+    };
+    // Water covered over on a step (walled in, more water falling onto it) still carries the flow on: it joins a
+    // body but is not counted in it.
+    let link = |k: usize, y: i32| open(k, y) || (water(k, y) && !water(k, y - 1) && open(k, y + 1));
+    let mut seen = vec![false; w * w * n as usize];
+    let mut out = Vec::new();
+    for k0 in 0..w * w {
+        let Some(l0) = lo[k0] else { continue };
+        for y0 in l0..l0 + n {
+            let Some(c0) = cell(k0, y0) else { continue };
+            if seen[c0] || !open(k0, y0) {
+                continue;
+            }
+            // one body, flooded through open water
+            seen[c0] = true;
+            let mut body = vec![(k0, y0)];
+            let mut q = 0;
+            while q < body.len() {
+                let (k, y) = body[q];
+                q += 1;
+                let (i, j) = (k % w, k / w);
+                let mut near = vec![(k, y + 1), (k, y - 1)];
+                if i > 0 {
+                    near.push((k - 1, y));
+                }
+                if i + 1 < w {
+                    near.push((k + 1, y));
+                }
+                if j > 0 {
+                    near.push((k - w, y));
+                }
+                if j + 1 < w {
+                    near.push((k + w, y));
+                }
+                for (nk, ny) in near {
+                    if let Some(c) = cell(nk, ny)
+                        && !seen[c]
+                        && link(nk, ny)
+                    {
+                        seen[c] = true;
+                        body.push((nk, ny));
+                    }
+                }
+            }
+            body.retain(|&(k, y)| open(k, y));
+            let top = body.iter().map(|b| b.1).max().unwrap_or(0);
+            let foot = body.iter().map(|b| b.1).min().unwrap_or(0);
+            if top - foot < MIN_DROP {
+                continue;
+            }
+            // steep: the moving water (not lying over more water) spans little ground for its drop
+            let moving: Vec<&(usize, i32)> = body.iter().filter(|&&(k, y)| !water(k, y - 1)).collect();
+            let (mut i0, mut i1, mut j0, mut j1) = (w, 0, w, 0);
+            for &&(k, _) in &moving {
+                let (i, j) = (k % w, k / w);
+                (i0, i1, j0, j1) = (i0.min(i), i1.max(i), j0.min(j), j1.max(j));
+            }
+            let across = (i1.saturating_sub(i0)).max(j1.saturating_sub(j0)) as i32;
+            if across * 2 > (top - foot) * 3 {
+                continue;
+            }
+            // the foot: water at the lowest level (or one above it) fed from straight above or from a step beside
+            for &(k, y) in &body {
+                if y > foot + 1 {
+                    continue;
+                }
+                let (i, j) = (k % w, k / w);
+                if i == 0 || j == 0 || i + 1 == w || j + 1 == w {
+                    continue;
+                }
+                let fed = water(k, y + 1) || [k - 1, k + 1, k - w, k + w].iter().any(|&s| water(s, y + 1) && open(s, y + 1));
+                let (x, z) = (tile.0 * TILE + i as i32 - 1, tile.1 * TILE + j as i32 - 1);
+                if fed && !out.iter().any(|c: &(i32, i32, i32, i32)| c.0 == x && c.1 == z) {
+                    out.push((x, z, foot, top));
+                }
+            }
+        }
+    }
+    out
 }

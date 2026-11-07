@@ -10,7 +10,7 @@
 //!
 //! In a world without that map the answers are none and the mod does nothing.
 
-use horizon_mod_sdk::{Mod, Registration, game, world};
+use horizon_mod_sdk::{Mod, Registration, commands, game, world};
 
 /// The density functions read, in tag order.
 const FIELDS: [&str; 3] = ["horizon:continents/current_x", "horizon:continents/current_z", "horizon:continents/water_level"];
@@ -113,6 +113,7 @@ impl Mod for Rivers {
             next_read: 0,
             carried: 0,
         };
+        commands::usage("rivers", &["status", "on", "off", "strength <0-3>", "stats"].map(String::from));
         Ok((m, Registration::new().command("rivers").on_tick()))
     }
 

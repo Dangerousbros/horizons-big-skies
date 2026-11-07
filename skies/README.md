@@ -26,8 +26,9 @@ storm seen building on the horizon in the morning arrives by evening, and a day 
   low rumble. Close in it is louder and sharper, and directly under the storm you get the crack. The sound arrives
   after the flash at the speed of sound.
 - **Morning valley fog.** On calm, damp mornings, fog pools in the valleys and lifts as the sun warms them.
-- **Mist at waterfalls.** Wherever water falls 10 blocks or more through open air into a pool at least 2 deep, spray
-  billows up off the pool and climbs the foot of the fall. With the sun behind you, a spray rainbow shows in it, at 42°
+- **Mist at waterfalls.** Wherever water comes down 10 blocks or more, straight through the air or cascading steeply
+  from ledge to ledge, spray rises at its foot: a wisp for a ten-block trickle, a cloud billowing up the fall for a
+  wide one forty blocks high. With the sun behind you, a spray rainbow shows in it, at 42°
   round the shadow of your head. Splashes, mist puffs and bubbles rise from the pool too. The mod finds the falls in the world's
   own blocks, about 140 blocks round you, so vanilla's falls count, and so do falls you build or a generator makes.
 - **Clouds that suit the land.** The mod asks the world's generator for the biomes 50 km round (the engine's
@@ -69,7 +70,8 @@ Run `build.py` inside the Visual Studio build environment so that cargo can link
 
 ## Commands
 
-`/skies` shows the forecast: today and tomorrow, what is overhead, the wind, and the systems nearby.
+`/skies` shows the forecast: today and tomorrow, what is overhead, the wind, and the systems nearby. The chat suggests
+the sub-commands below as you type, as it does for vanilla's commands.
 
 | Command | What it does |
 | --- | --- |

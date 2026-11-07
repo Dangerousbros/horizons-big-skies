@@ -18,7 +18,7 @@ mod falls;
 mod noise;
 mod sim;
 
-use horizon_mod_sdk::{Mod, Registration, chat, game, render, storage, world};
+use horizon_mod_sdk::{Mod, Registration, chat, commands, game, render, storage, world};
 use noise::{hash, smooth};
 use sim::{DATA, FALLS_AT, G, Kind, NOISE_AT, Regime, Sim, WORDS};
 
@@ -634,6 +634,26 @@ impl Mod for Skies {
         } else {
             m.started = true;
         }
+        // what the chat suggests after /skies
+        let usages = [
+            "status",
+            "storm|shower|front|overcast|fair [<km>|here]",
+            "clear",
+            "weather auto|clear|fair|showery|thundery|overcast|rainy",
+            "wind auto|north|east|south|west [<m/s>]",
+            "speed <x>",
+            "dawn",
+            "fog",
+            "rainbow",
+            "falls",
+            "bolt [<m>]",
+            "sync on|off",
+            "quality low|medium|high",
+            "on",
+            "off",
+            "reset",
+        ];
+        commands::usage("skies", &usages.map(String::from));
         Ok((m, Registration::new().command("skies").on_tick().on_frame()))
     }
 

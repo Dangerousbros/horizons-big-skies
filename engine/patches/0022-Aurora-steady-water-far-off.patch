@@ -1,0 +1,77 @@
+From 5a51cba14a477b694da12816b65da3c80fdb99a2 Mon Sep 17 00:00:00 2001
+From: Dangerousbros <73591784+Dangerousbros@users.noreply.github.com>
+Date: Sat, 7 Nov 2026 08:22:49 +0000
+Subject: [PATCH] Aurora: steady water far off
+
+Swells too short for a pixel's reach on the water fade out instead of aliasing into rings across distant
+water, and the scene seen through the water is bent by a fraction of a block wherever it is rather than a
+fixed share of the screen, which shifted distant kelp, seabed and shorelines by blocks and made them flicker
+as the waves passed.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/horizon-client/src/aurora.wgsl  |  9 ++++++---
+ crates/horizon-client/src/terrain.wgsl | 13 +++++++++----
+ 2 files changed, 15 insertions(+), 7 deletions(-)
+
+diff --git a/crates/horizon-client/src/aurora.wgsl b/crates/horizon-client/src/aurora.wgsl
+index cdbd4c6..65ffd9d 100644
+--- a/crates/horizon-client/src/aurora.wgsl
++++ b/crates/horizon-client/src/aurora.wgsl
+@@ -133,8 +133,9 @@ fn aurora_point_light(pos: vec3<f32>, n: vec3<f32>, light: vec4<f32>) -> f32 {
+     return level;
+ }
+ // The normal of a water surface facing up: a few gentle swells crossing at different angles and speeds, as
+-// slopes only (the surface itself stays flat).
+-fn aurora_wave_normal(pos: vec3<f32>) -> vec3<f32> {
++// slopes only (the surface itself stays flat). `foot` is how much water one pixel covers (blocks): a swell too
++// short to draw at that size fades out rather than alias into rings across distant water.
++fn aurora_wave_normal(pos: vec3<f32>, foot: f32) -> vec3<f32> {
+     let p = pos.xz + aurora.camera.xz;
+     let t = aurora.water.z;
+     // xy: direction, z: wave number (per block), w: speed.
+@@ -147,7 +148,9 @@ fn aurora_wave_normal(pos: vec3<f32>) -> vec3<f32> {
+         let w = waves[i];
+         // Height a * sin(k (d . p) + s t); its slope is a k cos(...) d. Taller swells are longer.
+         let a = 0.03 / w.z;
+-        slope += w.xy * (a * w.z * cos(w.z * dot(w.xy, p) + w.w * t));
++        let span = 6.2832 / w.z;
++        let seen = 1.0 - smoothstep(span * 0.12, span * 0.35, foot);
++        slope += w.xy * (a * w.z * seen * cos(w.z * dot(w.xy, p) + w.w * t));
+     }
+     return normalize(vec3(-slope.x, 1.0, -slope.y));
+ }
+diff --git a/crates/horizon-client/src/terrain.wgsl b/crates/horizon-client/src/terrain.wgsl
+index 115c66e..90bb5ff 100644
+--- a/crates/horizon-client/src/terrain.wgsl
++++ b/crates/horizon-client/src/terrain.wgsl
+@@ -248,11 +248,14 @@ fn aurora_water(in: TerrainOut, color: vec4<f32>, face: vec3<f32>) -> vec4<f32>
+     let size = vec2<f32>(textureDimensions(scene_depth));
+     let uv = in.clip.xy / size;
+     var n = face;
++    let view = normalize(in.pos);
+     if abs(face.y) > 0.9 {
+-        let w = aurora_wave_normal(in.pos);
++        // One pixel's reach on the water: about the view's spread over the screen's height, stretched at grazing
++        // angles.
++        let foot = length(in.pos) * 1.4 / size.y / max(abs(view.y), 0.04);
++        let w = aurora_wave_normal(in.pos, foot);
+         n = vec3(w.x, w.y * sign(face.y), w.z);
+     }
+-    let view = normalize(in.pos);
+     // How deep the water is along the view, to what is behind it (the sky counts as deep).
+     let behind = textureLoad(scene_depth, aurora_texel(uv, size), 0);
+     var depth = 48.0;
+@@ -260,8 +263,10 @@ fn aurora_water(in: TerrainOut, color: vec4<f32>, face: vec3<f32>) -> vec4<f32>
+         depth = min(distance(aurora_scene_pos(uv, behind), in.pos), 48.0);
+     }
+     // The scene through the water, bent by the waves (more where it is deeper); unbent where the bent sample
+-    // would be something in front of the water.
+-    var ruv = uv + n.xz * 0.025 * clamp(depth / 3.0, 0.0, 1.0);
++    // would be something in front of the water. The bend is a fraction of a block wherever the water is: a fixed
++    // share of the screen would shift distant kelp and stone by blocks and make them flicker as the waves pass.
++    let near = min(1.0, 12.0 / max(length(in.pos), 1.0));
++    var ruv = uv + n.xz * 0.025 * near * clamp(depth / 3.0, 0.0, 1.0);
+     let rd = textureLoad(scene_depth, aurora_texel(ruv, size), 0);
+     if rd > in.clip.z {
+         ruv = uv;
