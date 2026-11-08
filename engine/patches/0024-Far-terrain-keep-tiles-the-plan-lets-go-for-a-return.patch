@@ -1,0 +1,336 @@
+From cb8466e72728796ed3f15833b410d4029978aa84 Mon Sep 17 00:00:00 2001
+From: Dangerousbros <73591784+Dangerousbros@users.noreply.github.com>
+Date: Sun, 8 Nov 2026 18:39:36 +0000
+Subject: [PATCH] Far terrain: keep tiles the plan lets go, for a return
+
+A teleport back (or the distance lowered and raised) used to sample every far tile again; near the
+saved chunks that reads them from disk at 0.3-3 s a tile, so the far terrain took a minute or more
+to come back. Tiles leaving the plan are now kept (TileCache) for 10 minutes, under 512 MB, the
+finest dropped first so the coarse shape stays longest, and are taken back coarse first, 256 at a
+time ahead of each mesh job. Cleared with the world. Chunks with block changes keep their summaries
+(never dropped for room). ctl status shows lod.kept_tiles and lod.kept_mb.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/horizon-client/src/game.rs         |   3 +
+ crates/horizon-client/src/game/control.rs |   3 +
+ crates/horizon-client/src/lod.rs          | 214 +++++++++++++++++++++-
+ 3 files changed, 214 insertions(+), 6 deletions(-)
+
+diff --git a/crates/horizon-client/src/game.rs b/crates/horizon-client/src/game.rs
+index 4bdf81f..fddd47b 100644
+--- a/crates/horizon-client/src/game.rs
++++ b/crates/horizon-client/src/game.rs
+@@ -10637,6 +10637,9 @@ impl Game<'_> {
+         if self.lod.is_some() {
+             for &((x, _, z), _, _) in &self.world.light_edits {
+                 self.lod_observe.insert((x >> 4, z >> 4));
++                if let Some(lod) = &mut self.lod {
++                    lod.mark_edited(x >> 4, z >> 4);
++                }
+             }
+         }
+         if let Some(p) = &self.player {
+diff --git a/crates/horizon-client/src/game/control.rs b/crates/horizon-client/src/game/control.rs
+index 7367b3c..ad7a528 100644
+--- a/crates/horizon-client/src/game/control.rs
++++ b/crates/horizon-client/src/game/control.rs
+@@ -1044,6 +1044,9 @@ impl Game<'_> {
+         let (target, sampled) = self.lod.as_ref().map_or((0, 0), |lod| lod.progress());
+         status["lod"]["target_tiles"] = target.into();
+         status["lod"]["sampled_target_tiles"] = sampled.into();
++        let (kept, kept_bytes) = self.lod.as_ref().map_or((0, 0), |lod| lod.kept());
++        status["lod"]["kept_tiles"] = kept.into();
++        status["lod"]["kept_mb"] = (kept_bytes >> 20).into();
+         status["pending_uploads"] = self.pending_uploads.len().into();
+         status["destroying"] = json!(destroying);
+         status["physical_keys"] = json!(physical_keys);
+diff --git a/crates/horizon-client/src/lod.rs b/crates/horizon-client/src/lod.rs
+index e2a825c..4c2b177 100644
+--- a/crates/horizon-client/src/lod.rs
++++ b/crates/horizon-client/src/lod.rs
+@@ -417,6 +417,94 @@ impl Plan {
+         }
+     }
+ }
++/// How long a tile the plan let go is kept for a return (`Lod::cache`).
++const CACHE_TIME: std::time::Duration = std::time::Duration::from_secs(600);
++/// The most the kept tiles may hold, roughly, in bytes: past it the finest go first, the coarse shape stays.
++const CACHE_BYTES: usize = 512 << 20;
++/// The most kept tiles taken back at once (`Lod::restore`), between mesh jobs: all of them at once made one mesh job
++/// so large that nothing new was drawn for many seconds.
++const RESTORE_STEP: usize = 256;
++/// The most chunks kept as built in (`Lod::edited`).
++const MAX_EDITED: usize = 4096;
++/// A tile the plan let go, kept a while (`TileCache`).
++struct Cached {
++    columns: Arc<Vec<Column>>,
++    mask: Option<[u64; 4]>,
++    at: std::time::Instant,
++    bytes: usize,
++}
++/// Tiles the plan let go, for a return (a teleport back, the distance lowered and raised again): taken back instead
++/// of sampled again. Dropped after `time`, past `budget` bytes (the finest first: the coarse shape stays longest),
++/// and with the world (`Lod` is made anew).
++struct TileCache {
++    tiles: FxHashMap<TileKey, Cached>,
++    bytes: usize,
++    checked: std::time::Instant,
++    time: std::time::Duration,
++    budget: usize,
++}
++impl TileCache {
++    fn new(time: std::time::Duration, budget: usize) -> Self {
++        Self {
++            tiles: FxHashMap::default(),
++            bytes: 0,
++            checked: std::time::Instant::now(),
++            time,
++            budget,
++        }
++    }
++    fn keep(&mut self, key: TileKey, columns: Arc<Vec<Column>>, mask: Option<[u64; 4]>) {
++        let bytes = columns.len() * std::mem::size_of::<Column>()
++            + columns
++                .iter()
++                .map(|column| column.spans.len() * std::mem::size_of::<Span>())
++                .sum::<usize>();
++        self.bytes += bytes;
++        let at = std::time::Instant::now();
++        if let Some(old) = self.tiles.insert(
++            key,
++            Cached {
++                columns,
++                mask,
++                at,
++                bytes,
++            },
++        ) {
++            self.bytes -= old.bytes;
++        }
++    }
++    fn take(&mut self, key: &TileKey) -> Option<(Arc<Vec<Column>>, Option<[u64; 4]>)> {
++        let cached = self.tiles.remove(key)?;
++        self.bytes -= cached.bytes;
++        Some((cached.columns, cached.mask))
++    }
++    /// Drops tiles kept past `time`, then, past `budget`, the finest and oldest first.
++    fn trim(&mut self) {
++        self.checked = std::time::Instant::now();
++        let (bytes, time) = (&mut self.bytes, self.time);
++        self.tiles.retain(|_, cached| {
++            let keep = cached.at.elapsed() < time;
++            if !keep {
++                *bytes -= cached.bytes;
++            }
++            keep
++        });
++        if self.bytes > self.budget {
++            let mut order: Vec<_> = self
++                .tiles
++                .iter()
++                .map(|(key, cached)| (key.level, cached.at, *key))
++                .collect();
++            order.sort_unstable();
++            for (_, _, key) in order {
++                if self.bytes <= self.budget {
++                    break;
++                }
++                self.take(&key);
++            }
++        }
++    }
++}
+ /// Visited chunks' summaries (`Lod::saved`) and their reductions.
+ type Saved = FxHashMap<(i32, i32), Arc<[Column; 256]>>;
+ type Reduced = FxHashMap<(i32, i32), Arc<ReducedColumns>>;
+@@ -561,6 +649,11 @@ pub struct Lod {
+     saved: Saved,
+     reduced: Reduced,
+     saved_order: VecDeque<(i32, i32)>,
++    /// Chunks whose blocks changed this session (`mark_edited`): their summaries are never dropped for room
++    /// (`MAX_SAVED`).
++    edited: FxHashSet<(i32, i32)>,
++    /// Tiles the plan let go, kept a while for a return.
++    cache: TileCache,
+ }
+ impl Lod {
+     pub fn new(source: Arc<dyn LodSource>, context: Arc<WorkerContext>) -> Self {
+@@ -756,6 +849,8 @@ impl Lod {
+             saved: FxHashMap::default(),
+             reduced: FxHashMap::default(),
+             saved_order: VecDeque::new(),
++            edited: FxHashSet::default(),
++            cache: TileCache::new(CACHE_TIME, CACHE_BYTES),
+         }
+     }
+     /// The solid ground at block column (x, z): the top face's height and its block, from the finest tile
+@@ -778,6 +873,10 @@ impl Lod {
+     pub fn stats(&self) -> (usize, usize) {
+         (self.active.len(), self.ready.len())
+     }
++    /// The tiles kept for a return (`cache`) and roughly how many bytes they hold.
++    pub fn kept(&self) -> (usize, usize) {
++        (self.cache.tiles.len(), self.cache.bytes)
++    }
+     pub fn progress(&self) -> (usize, usize) {
+         let mut desired = 0;
+         let mut sampled = 0;
+@@ -872,8 +971,16 @@ impl Lod {
+             return;
+         }
+         if !self.saved.contains_key(&key) {
+-            while self.saved.len() >= MAX_SAVED {
+-                if let Some(old) = self.saved_order.pop_front() {
++            // the oldest summaries go for room, except built-in chunks'
++            let mut turns = self.saved_order.len();
++            while self.saved.len() >= MAX_SAVED && turns > 0 {
++                let Some(old) = self.saved_order.pop_front() else {
++                    break;
++                };
++                if self.edited.contains(&old) {
++                    self.saved_order.push_back(old);
++                    turns -= 1;
++                } else {
+                     self.saved.remove(&old);
+                     self.reduced.remove(&old);
+                 }
+@@ -1088,17 +1195,20 @@ impl Lod {
+                     elevation,
+                     self.reduced_detail,
+                 );
+-                self.ready.retain(|key, _| self.plan.nodes.contains(key));
+-                self.detail_masks
+-                    .retain(|key, _| self.plan.nodes.contains(key));
++                self.keep_gone();
+                 self.replanned = true;
+                 self.reselect = true;
+             });
++        } else if self.cache.checked.elapsed() >= std::time::Duration::from_secs(60) {
++            self.cache.trim();
+         }
+         let mut meshes = Vec::new();
+         crate::spans::time("lod_results", || self.receive(&mut meshes));
+         crate::spans::time("lod_covered", || self.cover(covered));
+         if !self.meshing {
++            // before `select`: chunk summaries arriving start a mesh job nearly every time one ends, and a restore
++            // waiting for a free moment then waited until they all had
++            crate::spans::time("lod_restore", || self.restore(camera, yaw));
+             crate::spans::time("lod_select", || self.select());
+         }
+         crate::spans::time("lod_request", || self.request_detail(focus));
+@@ -1107,6 +1217,58 @@ impl Lod {
+         });
+         meshes
+     }
++    /// A block changed in chunk (x, z) (built, dug, grown): its summary stays (`edited`).
++    pub fn mark_edited(&mut self, x: i32, z: i32) {
++        if self.edited.len() < MAX_EDITED {
++            self.edited.insert((x, z));
++        }
++    }
++    /// After a replan: the tiles the plan let go are kept a while (`cache`), with their refined samples.
++    fn keep_gone(&mut self) {
++        let gone: Vec<_> = self
++            .ready
++            .keys()
++            .filter(|key| !self.plan.nodes.contains(key))
++            .copied()
++            .collect();
++        for key in gone {
++            let columns = self.ready.remove(&key).unwrap();
++            let mask = self.detail_masks.remove(&key);
++            // covered columns' empty stand-ins (`cover`) are not terrain
++            if !(key.level == 0 && columns.iter().all(|column| *column == Column::default())) {
++                self.cache.keep(key, columns, mask);
++            }
++        }
++        self.detail_masks.retain(|key, _| self.plan.nodes.contains(key));
++        self.cache.trim();
++    }
++    /// Takes back kept tiles the plan wants, instead of sampling them again: coarse first (the whole view's shape at
++    /// once), those in view before those behind, near before far; `RESTORE_STEP` at a time, one batch per mesh job.
++    fn restore(&mut self, camera: [i32; 2], yaw: f32) {
++        if self.cache.tiles.is_empty() {
++            return;
++        }
++        let mut wanted: Vec<_> = self
++            .plan
++            .nodes
++            .iter()
++            .filter(|key| !self.ready.contains_key(key) && self.cache.tiles.contains_key(key))
++            .map(|&key| (std::cmp::Reverse(key.level), !key.in_view(camera, yaw), key.distance(camera), key))
++            .collect();
++        if wanted.len() > RESTORE_STEP {
++            wanted.select_nth_unstable(RESTORE_STEP);
++            wanted.truncate(RESTORE_STEP);
++        }
++        for (_, _, _, key) in wanted {
++            if let Some((columns, mask)) = self.cache.take(&key) {
++                self.ready.insert(key, columns);
++                if let Some(mask) = mask {
++                    self.detail_masks.insert(key, mask);
++                }
++                self.reselect = true;
++            }
++        }
++    }
+     fn receive(&mut self, meshes: &mut Vec<(TileKey, SectionMesh)>) {
+         while let Ok(done) = self.results.try_recv() {
+             match done {
+@@ -1323,7 +1485,9 @@ impl Lod {
+         let wanted: Vec<_> = wanted
+             .into_iter()
+             .map(|(_, _, key)| key)
+-            .filter(|key| !self.pending.contains(key) && unique.insert(*key))
++            .filter(|key| {
++                !self.pending.contains(key) && !self.cache.tiles.contains_key(key) && unique.insert(*key)
++            })
+             .collect();
+         if !wanted.is_empty() {
+             let mut jobs = self.shared.jobs.lock().unwrap();
+@@ -1681,6 +1845,44 @@ mod tests {
+         assert_eq!(reduced.get(0, 0, 16).spans, [span(0, 4, 1)]);
+     }
+     #[test]
++    fn tile_cache_keeps_coarse_shape_longest() {
++        let tile = |height: i32| {
++            Arc::new(vec![
++                Column::from_surface(Some(Surface {
++                    height,
++                    state: BlockStateId(1),
++                    water: None,
++                    biome: 0,
++                }));
++                CELLS * CELLS
++            ])
++        };
++        let key = |level| TileKey { x: 3, z: -2, level };
++        let mut cache = TileCache::new(std::time::Duration::from_secs(600), usize::MAX);
++        cache.keep(key(0), tile(64), Some([u64::MAX; 4]));
++        cache.keep(key(4), tile(80), None);
++        let one = cache.bytes / 2;
++        // taken back as kept, with its refined samples
++        let (columns, mask) = cache.take(&key(0)).unwrap();
++        assert_eq!(columns[0].surface.unwrap().height, 64);
++        assert_eq!(mask, Some([u64::MAX; 4]));
++        assert!(cache.take(&key(0)).is_none());
++        assert_eq!(cache.bytes, one);
++        // over budget: the finest go first
++        cache.keep(key(0), tile(64), None);
++        cache.keep(key(1), tile(70), None);
++        cache.budget = one * 2;
++        cache.trim();
++        assert!(cache.tiles.contains_key(&key(4)) && cache.tiles.contains_key(&key(1)));
++        assert!(!cache.tiles.contains_key(&key(0)));
++        assert_eq!(cache.bytes, one * 2);
++        // past its time, all of it
++        cache.time = std::time::Duration::ZERO;
++        cache.trim();
++        assert!(cache.tiles.is_empty());
++        assert_eq!(cache.bytes, 0);
++    }
++    #[test]
+     #[ignore = "requires prepared models/textures in HORIZON_TEST_RESOURCES"]
+     fn real_mesh_clips_near_chunks_and_preserves_water_and_edited_surfaces() -> crate::Result<()> {
+         use crate::{
