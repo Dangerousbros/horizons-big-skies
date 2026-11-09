@@ -292,6 +292,18 @@ pub mod render {
     pub fn clear_lighting() {
         super::__host::with(|s| s.lighting = None);
     }
+    /// The fork's `render.set-water-flow` (Horizon Rivers): the current over a `size` x `size` grid of cells `step`
+    /// blocks wide from (`x`, `z`), an (x, z) pair of blocks a second a cell. Upstream Horizon has nothing to draw it
+    /// with yet: the glue keeps it (`State.water_flow`) and the river water is drawn still.
+    pub fn set_water_flow(x: i32, z: i32, step: u32, size: u32, flow: &[f32]) {
+        if flow.len() == (size as usize) * (size as usize) * 2 && flow.iter().all(|v| v.is_finite()) {
+            let flow = flow.to_vec();
+            super::__host::with(|s| s.water_flow = Some(super::__host::WaterFlow { x, z, step, size, flow }));
+        }
+    }
+    pub fn clear_water_flow() {
+        super::__host::with(|s| s.water_flow = None);
+    }
     pub fn shake(strength: f32, seconds: f32) {
         if strength.is_finite() && seconds.is_finite() && strength > 0.0 && seconds > 0.0 {
             super::__host::with(|s| {
@@ -472,6 +484,20 @@ pub mod world {
     }
     pub fn poll_climate() -> Vec<BiomeClimate> {
         with(|s| std::mem::take(&mut s.climate))
+    }
+    #[derive(Clone, Debug, PartialEq)]
+    pub struct DensityValues {
+        pub tag: u32,
+        pub values: Vec<Option<f32>>,
+    }
+    /// The fork's `world.read-density`: a density function of the world's generator at each point (none where the
+    /// world has no such function).
+    pub fn read_density(tag: u32, name: &str, points: &[(i32, i32, i32)]) {
+        let (name, points) = (name.to_owned(), points.to_vec());
+        with(|s| s.out.push(Output::Density { tag, name, points }));
+    }
+    pub fn poll_density() -> Vec<DensityValues> {
+        with(|s| std::mem::take(&mut s.density))
     }
 }
 
@@ -688,6 +714,18 @@ pub mod __host {
         Push { velocity: [f32; 3] },
         /// `world.carry-player`: the local player moved by `delta` this tick, their view turned by `turn` degrees.
         Carry { delta: [f32; 3], turn: f32 },
+        /// `world.read-density`.
+        Density { tag: u32, name: String, points: Vec<(i32, i32, i32)> },
+    }
+
+    /// `render.set-water-flow`'s grid (`render::set_water_flow`).
+    #[derive(Clone, Debug, PartialEq)]
+    pub struct WaterFlow {
+        pub x: i32,
+        pub z: i32,
+        pub step: u32,
+        pub size: u32,
+        pub flow: Vec<f32>,
     }
 
     #[derive(Default)]
@@ -714,6 +752,8 @@ pub mod __host {
         pub atlas: Option<Atlas>,
         pub lighting: Option<super::render::Lighting>,
         pub usages: Vec<(String, Vec<String>)>,
+        pub density: Vec<world::DensityValues>,
+        pub water_flow: Option<WaterFlow>,
     }
 
     thread_local! {

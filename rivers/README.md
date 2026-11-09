@@ -37,3 +37,15 @@ The current round you goes to the game with `render.set-water-flow` (engine patc
 tops where it runs as flowing water, turned per block like vanilla's flowing water.
 
 `python rivers/tools/build.py` builds `dist/rivers` (`tools\build.cmd` does it with the rest).
+
+## On plain Horizon (native build)
+
+`python rivers/tools/build_native.py` builds `rivers/dist/rivers.hnmod`, a native mod for upstream Horizon (the
+Nightly that Skies' native build pins), with the mod's code unchanged (glue in `rivers/native`). There the current
+carries boats and swimmers toward the sea as above, but:
+
+- the river water is drawn still: upstream Horizon has nothing like the fork's `render.set-water-flow` yet;
+- Continents worlds are the fork's, so every world's rivers are found by the sea.
+
+The native mod has the id `rivers`, as the WebAssembly one has: `mod.rivers:false` in `horizon-mods.txt` turns
+either off.
