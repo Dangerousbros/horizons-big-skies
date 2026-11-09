@@ -1,0 +1,399 @@
+From 8c531b05be0c62b1d5d21c6ef18f6d1e049388e5 Mon Sep 17 00:00:00 2001
+From: Dangerousbros <73591784+Dangerousbros@users.noreply.github.com>
+Date: Mon, 9 Nov 2026 09:52:51 +0000
+Subject: [PATCH] Soft biome edges: colours over 30 blocks, surface edges that
+ interlock
+
+Two Horizon-only options, off by default (they change the look):
+
+- softBiomes (horizon-graphics.txt): grass, leaves and water change colour gradually over about 30 blocks at a biome's
+  edge, in place of biomeBlendRadius's square of at most 15. Each layer's colours are worked out at once and blurred
+  twice along x and z (7 and 8 blocks each way, weighted toward the middle), cheaper than the vanilla radius 7's 225
+  lookups a block.
+- horizon:surface_edge_blend (a world's noise settings, blocks): the surface rules read each column's biome up to that
+  far off along the surface noise, so sand, snow, gravel and the like meet the next biome's ground in interlocking
+  tongues instead of a straight line. Where that is past the chunks at hand, the column's own biome is read.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/horizon-client/src/game.rs             |   4 +-
+ .../horizon-client/src/game/world_loading.rs  |   2 +-
+ crates/horizon-client/src/graphics.rs         |  12 +-
+ crates/horizon-client/src/mesher.rs           | 133 ++++++++++++++----
+ crates/horizon-client/src/settings.rs         |   4 +
+ .../horizon-world/src/worldgen/generator.rs   |  62 +++++---
+ 6 files changed, 167 insertions(+), 50 deletions(-)
+
+diff --git a/crates/horizon-client/src/game.rs b/crates/horizon-client/src/game.rs
+index fddd47b..ed0f526 100644
+--- a/crates/horizon-client/src/game.rs
++++ b/crates/horizon-client/src/game.rs
+@@ -9149,9 +9149,9 @@ impl Game<'_> {
+         // Options.biomeBlendRadius, ambientOcclusion and cutoutLeaves:
+         // LevelExtractor.allChanged when they change.
+         let (s, st) = (&self.settings, &self.streaming);
+-        let remesh = (s.biome_blend, s.smooth_lighting, s.cutout_leaves)
++        let remesh = (s.tint_blend(), s.smooth_lighting, s.cutout_leaves)
+             != (st.biome_blend, st.smooth_lighting, st.cutout_leaves);
+-        self.streaming.biome_blend = self.settings.biome_blend;
++        self.streaming.biome_blend = self.settings.tint_blend();
+         self.streaming.smooth_lighting = self.settings.smooth_lighting;
+         self.streaming.cutout_leaves = self.settings.cutout_leaves;
+         if remesh {
+diff --git a/crates/horizon-client/src/game/world_loading.rs b/crates/horizon-client/src/game/world_loading.rs
+index db853ef..a12c235 100644
+--- a/crates/horizon-client/src/game/world_loading.rs
++++ b/crates/horizon-client/src/game/world_loading.rs
+@@ -268,7 +268,7 @@ pub(super) fn make_streaming(
+         )
+     };
+     streaming.radius = settings.render_distance;
+-    streaming.biome_blend = settings.biome_blend;
++    streaming.biome_blend = settings.tint_blend();
+     streaming.smooth_lighting = settings.smooth_lighting;
+     streaming.cutout_leaves = settings.cutout_leaves;
+     streaming.biome_zoom = BiomeZoom::new(obfuscate_seed(seed));
+diff --git a/crates/horizon-client/src/graphics.rs b/crates/horizon-client/src/graphics.rs
+index 8e83c67..2fdbf59 100644
+--- a/crates/horizon-client/src/graphics.rs
++++ b/crates/horizon-client/src/graphics.rs
+@@ -287,6 +287,9 @@ pub struct Graphics {
+     pub api: GraphicsApi,
+     /// Aurora's lighting (`aurora:off|low|medium|high`); off unless picked.
+     pub aurora: Aurora,
++    /// Grass, leaves and water change colour gradually over about 30 blocks at a biome's edge, in place of
++    /// `biomeBlendRadius`'s square of at most 15 (`softBiomes`). Off by default: it changes the look.
++    pub soft_biomes: bool,
+ }
+ impl Default for Graphics {
+     fn default() -> Self {
+@@ -312,6 +315,7 @@ impl Default for Graphics {
+             battery: false,
+             api: GraphicsApi::Auto,
+             aurora: Aurora::Off,
++            soft_biomes: false,
+         }
+     }
+ }
+@@ -364,6 +368,7 @@ impl Graphics {
+                 "batteryMode" => g.battery = flag(g.battery),
+                 "graphicsApi" => g.api = GraphicsApi::from_name(value).unwrap_or_default(),
+                 "aurora" => g.aurora = Aurora::parse(value),
++                "softBiomes" => g.soft_biomes = flag(g.soft_biomes),
+                 "overlay" => {
+                     g.overlay = match value {
+                         "fps" => Overlay::Fps,
+@@ -378,7 +383,7 @@ impl Graphics {
+     }
+     pub fn serialize(&self) -> String {
+         format!(
+-            "preset:{}\nlodDistance:{}\nfarDetail:{}\nfarTerrain:{}\ncaveCulling:{}\nentityCulling:{}\nchunkUpdates:{}\nuploadBudgetKiB:{}\nsky:{}\nfog:{}\nweather:{}\nanimatedTextures:{}\npresentMode:{}\nframePacing:{}\nworkers:{}\noverlay:{}\nresolutionScale:{}\nfxaa:{}\nbatteryMode:{}\ngraphicsApi:{}\naurora:{}\n",
++            "preset:{}\nlodDistance:{}\nfarDetail:{}\nfarTerrain:{}\ncaveCulling:{}\nentityCulling:{}\nchunkUpdates:{}\nuploadBudgetKiB:{}\nsky:{}\nfog:{}\nweather:{}\nanimatedTextures:{}\npresentMode:{}\nframePacing:{}\nworkers:{}\noverlay:{}\nresolutionScale:{}\nfxaa:{}\nbatteryMode:{}\ngraphicsApi:{}\naurora:{}\nsoftBiomes:{}\n",
+             self.preset.name(),
+             self.lod_distance,
+             self.far_detail.name(),
+@@ -407,6 +412,7 @@ impl Graphics {
+             bool_text(self.battery),
+             self.api.name(),
+             self.aurora.name(),
++            bool_text(self.soft_biomes),
+         )
+     }
+     pub fn save(&self, dir: &Path) {
+@@ -501,6 +507,7 @@ mod tests {
+             battery: true,
+             api: GraphicsApi::Dx12,
+             aurora: Aurora::High,
++            soft_biomes: false,
+         };
+         assert_eq!(Graphics::parse(&g.serialize()), g);
+         assert_eq!(Graphics::parse(""), Graphics::default());
+@@ -591,6 +598,9 @@ mod tests {
+     #[test]
+     fn far_terrain_is_blocky_unless_smooth_is_picked() {
+         assert!(!Graphics::default().smooth_far);
++        assert!(!Graphics::default().soft_biomes);
++        assert!(Graphics::parse("softBiomes:true\n").soft_biomes);
++        assert!(Graphics::parse(&Graphics::parse("softBiomes:true\n").serialize()).soft_biomes);
+         assert!(Graphics::parse("farTerrain:smooth\n").smooth_far);
+         for text in [
+             "farTerrain:blocky\n",
+diff --git a/crates/horizon-client/src/mesher.rs b/crates/horizon-client/src/mesher.rs
+index 1292093..41e60f2 100644
+--- a/crates/horizon-client/src/mesher.rs
++++ b/crates/horizon-client/src/mesher.rs
+@@ -568,6 +568,9 @@ impl Padded {
+         Self { blocks, light }
+     }
+ }
++/// The tint blend radius that stands for soft biome edges (`Graphics::soft_biomes`): each block's colour is the
++/// biomes' round it over 15 blocks each way, weighted toward the middle (two box blurs, 7 and 8 blocks each way).
++pub const SOFT_BLEND: i32 = 15;
+ /// Set on a terrain vertex's sprite layer when its texture alpha must be ignored.
+ pub const OPAQUE_LAYER: u16 = 1 << 15;
+ const UNSET: u32 = u32::MAX;
+@@ -612,7 +615,7 @@ impl<'a> Tints<'a> {
+             region,
+             biomes,
+             zoom,
+-            radius: radius.clamp(0, 7),
++            radius: if radius >= SOFT_BLEND { SOFT_BLEND } else { radius.clamp(0, 7) },
+             plains: biomes.id("minecraft:plains"),
+             origin,
+             layers: Default::default(),
+@@ -635,36 +638,57 @@ impl<'a> Tints<'a> {
+         }
+         let [cx, cz, base_y] = self.origin;
+         let (bx, by, bz) = (cx * 16, base_y + y, cz * 16);
++        let (zoom, region, plains, biomes) = (&self.zoom, self.region, self.plains, self.biomes);
++        // The colour of the biome `BiomeManager.getBiome` picks at section-local (x, z), plains where no chunk is
++        // loaded, kept per layer.
++        let color_at = |zoomed: &mut [u16], x: i32, z: i32| {
++            let cell = ((z + r) as usize) * dim + (x + r) as usize;
++            let mut biome = zoomed[cell];
++            if biome == NO_BIOME {
++                let q = zoom.quart_at_block(BlockPos::new(bx + x, by, bz + z));
++                let (rx, rz) = ((q[0] >> 2) - cx + 1, (q[2] >> 2) - cz + 1);
++                biome = if (0..3).contains(&rx) && (0..3).contains(&rz) {
++                    region[rz as usize][rx as usize]
++                        .map_or(plains, |c| c.biome((q[0] & 3) * 4, q[1] * 4, (q[2] & 3) * 4))
++                } else {
++                    plains
++                };
++                zoomed[cell] = biome;
++            }
++            match resolver {
++                Resolver::Grass => biomes.grass(biome, f64::from(bx + x), f64::from(bz + z)),
++                Resolver::Foliage => biomes.get(biome).foliage,
++                Resolver::Dry => biomes.get(biome).dry_foliage,
++                Resolver::Water => biomes.get(biome).water,
++            }
++        };
++        if r == SOFT_BLEND {
++            // The whole layer at once: every colour of the square, blurred twice along x and z.
++            let mut grid = vec![[0.0f32; 3]; dim * dim];
++            for gz in 0..dim as i32 {
++                for gx in 0..dim as i32 {
++                    let c = color_at(&mut layer.zoomed, gx - r, gz - r);
++                    grid[gz as usize * dim + gx as usize] =
++                        [(c >> 16 & 255) as f32, (c >> 8 & 255) as f32, (c & 255) as f32];
++                }
++            }
++            for (radius, step) in [(7, 1), (7, dim), (8, 1), (8, dim)] {
++                grid = box_blur(&grid, dim, radius, step);
++            }
++            for lz in 0..16 {
++                for lx in 0..16 {
++                    let [red, green, blue] = grid[(lz + r) as usize * dim + (lx + r) as usize];
++                    let byte = |v: f32| (v.round() as u32).min(255);
++                    layer.colors[resolver as usize][(lz * 16 + lx) as usize] =
++                        byte(red) << 16 | byte(green) << 8 | byte(blue);
++                }
++            }
++            return layer.colors[resolver as usize][slot];
++        }
+         let (mut red, mut green, mut blue) = (0, 0, 0);
+         for dz in -r..=r {
+             for dx in -r..=r {
+-                let cell = ((z + dz + r) as usize) * dim + (x + dx + r) as usize;
+-                let mut biome = layer.zoomed[cell];
+-                if biome == NO_BIOME {
+-                    // BiomeManager.getBiome over the loaded chunks (plains
+-                    // where there is none).
+-                    let q = self
+-                        .zoom
+-                        .quart_at_block(BlockPos::new(bx + x + dx, by, bz + z + dz));
+-                    let (rx, rz) = ((q[0] >> 2) - cx + 1, (q[2] >> 2) - cz + 1);
+-                    biome = if (0..3).contains(&rx) && (0..3).contains(&rz) {
+-                        self.region[rz as usize][rx as usize].map_or(self.plains, |c| {
+-                            c.biome((q[0] & 3) * 4, q[1] * 4, (q[2] & 3) * 4)
+-                        })
+-                    } else {
+-                        self.plains
+-                    };
+-                    layer.zoomed[cell] = biome;
+-                }
+-                let c = match resolver {
+-                    Resolver::Grass => {
+-                        self.biomes
+-                            .grass(biome, f64::from(bx + x + dx), f64::from(bz + z + dz))
+-                    }
+-                    Resolver::Foliage => self.biomes.get(biome).foliage,
+-                    Resolver::Dry => self.biomes.get(biome).dry_foliage,
+-                    Resolver::Water => self.biomes.get(biome).water,
+-                };
++                let c = color_at(&mut layer.zoomed, x + dx, z + dz);
+                 red += c >> 16 & 255;
+                 green += c >> 8 & 255;
+                 blue += c & 255;
+@@ -676,6 +700,59 @@ impl<'a> Tints<'a> {
+         color
+     }
+ }
++/// A box blur `radius` cells each way along x (`step` 1) or z (`step` the side) of a square grid `side` cells wide,
++/// the edge cells standing in for those past it.
++fn box_blur(grid: &[[f32; 3]], side: usize, radius: i32, step: usize) -> Vec<[f32; 3]> {
++    let mut out = vec![[0.0; 3]; grid.len()];
++    let n = side as i32;
++    for line in 0..side {
++        // the cells of one row (step 1) or column (step side)
++        let at = |i: i32| {
++            let i = i.clamp(0, n - 1) as usize;
++            if step == 1 { line * side + i } else { i * side + line }
++        };
++        let mut sum = [0.0f32; 3];
++        for i in -radius..=radius {
++            let c = grid[at(i)];
++            for k in 0..3 {
++                sum[k] += c[k];
++            }
++        }
++        let width = (2 * radius + 1) as f32;
++        for i in 0..n {
++            out[at(i)] = [sum[0] / width, sum[1] / width, sum[2] / width];
++            let (add, sub) = (grid[at(i + radius + 1)], grid[at(i - radius)]);
++            for k in 0..3 {
++                sum[k] += add[k] - sub[k];
++            }
++        }
++    }
++    out
++}
++#[cfg(test)]
++mod soft_tint_tests {
++    use super::box_blur;
++    #[test]
++    fn soft_edges_ramp_over_thirty_blocks_and_keep_flat_colour() {
++        // a biome edge at x = 23 of 46: red one side, blue the other
++        let side = 46;
++        let grid: Vec<[f32; 3]> =
++            (0..side * side).map(|i| if i % side < 23 { [255.0, 0.0, 0.0] } else { [0.0, 0.0, 255.0] }).collect();
++        let mut out = grid.clone();
++        for (radius, step) in [(7, 1), (7, side), (8, 1), (8, side)] {
++            out = box_blur(&out, side, radius, step);
++        }
++        let row: Vec<f32> = (0..side).map(|x| out[20 * side + x][0]).collect();
++        // untouched 15 blocks away, a gradual ramp between, every step small
++        assert_eq!(row[7], 255.0);
++        assert_eq!(row[38], 0.0);
++        assert!((row[22] - 127.5).abs() < 20.0);
++        assert!(row.windows(2).all(|w| w[1] <= w[0] && w[0] - w[1] < 20.0));
++        // one biome everywhere stays its own colour
++        let flat = vec![[10.0, 200.0, 30.0]; side * side];
++        assert!(box_blur(&flat, side, 7, side).iter().all(|c| *c == [10.0, 200.0, 30.0]));
++    }
++}
+ /// Packs 8-bit RGB into the vertex's RGBA8 (red in the low byte), opaque.
+ fn pack_rgb([r, g, b]: [u32; 3]) -> u32 {
+     0xFF00_0000 | b << 16 | g << 8 | r
+diff --git a/crates/horizon-client/src/settings.rs b/crates/horizon-client/src/settings.rs
+index fd4742d..a29fda8 100644
+--- a/crates/horizon-client/src/settings.rs
++++ b/crates/horizon-client/src/settings.rs
+@@ -284,6 +284,10 @@ fn put_s(f: &mut OptionsFile, key: &str, v: &str) {
+     }
+ }
+ impl Settings {
++    /// The tint blend radius the mesher uses: `biomeBlendRadius`, or soft biome edges (`mesher::SOFT_BLEND`).
++    pub fn tint_blend(&self) -> i32 {
++        if self.horizon.soft_biomes { crate::mesher::SOFT_BLEND } else { self.biome_blend }
++    }
+     /// `ClampingLazyMaxIntRange.validateValue`: clamp once the framebuffer is known.
+     pub fn clamp_gui_scale(&mut self, framebuffer: [i32; 2]) {
+         let max = crate::window::calculate_scale(framebuffer, 0, self.force_unicode) as u32;
+diff --git a/crates/horizon-world/src/worldgen/generator.rs b/crates/horizon-world/src/worldgen/generator.rs
+index d5b66b2..2cea9ab 100644
+--- a/crates/horizon-world/src/worldgen/generator.rs
++++ b/crates/horizon-world/src/worldgen/generator.rs
+@@ -686,6 +686,10 @@ struct Settings {
+     default_block: BlockStateId,
+     default_fluid: BlockStateId,
+     legacy: bool,
++    /// Horizon's soft biome edges (`horizon:surface_edge_blend` in the noise settings, blocks; 0 off, as vanilla):
++    /// the surface rules read each column's biome this far off, along smooth noise, so sand, snow, gravel and the
++    /// like meet a neighbour biome's in interlocking tongues instead of a straight line.
++    surface_edge: f64,
+ }
+ 
+ /// The seed-bound pipeline for one random-source kind.
+@@ -865,6 +869,10 @@ where
+             legacy: settings_json["legacy_random_source"]
+                 .as_bool()
+                 .unwrap_or(false),
++            surface_edge: settings_json["horizon:surface_edge_blend"]
++                .as_f64()
++                .unwrap_or(0.0)
++                .clamp(0.0, 16.0),
+         };
+         let root = random.fork_positional();
+         let codec = crate::registry::BlockStateJsonCodec::new(registry, data.integers.clone())
+@@ -1643,6 +1651,29 @@ struct SurfaceQueries<'a, 'b, R: RandomSource> {
+     uniform_biomes: Option<UniformSurfaceBiomes>,
+ }
+ impl<R: RandomSource> SurfaceQueries<'_, '_, R> {
++    /// The biome at `p`, as vanilla's surface rules read it.
++    fn biome_here(&mut self, p: BlockPos) -> Result<Option<Arc<str>>, MaterialRuleError> {
++        let data = &self.pipeline.data;
++        let id = match &mut self.biome {
++            Biomes::Region(region) => match self
++                .uniform_biomes
++                .as_mut()
++                .and_then(|cache| cache.get(region, p))
++            {
++                Some(id) => id,
++                None => *region
++                    .biome(p)
++                    .map_err(|_| MaterialRuleError::MissingBiome)?,
++            },
++            Biomes::Resolver(resolver, context) => {
++                let name = resolver
++                    .sample(context, self.pipeline.zoom.quart_at_block(p))
++                    .map_err(|_| MaterialRuleError::BiomeQueryFailed)?;
++                data.biome_id(name).ok_or(MaterialRuleError::MissingBiome)?
++            }
++        };
++        Ok(Some(data.biome_names[id.0 as usize].clone()))
++    }
+     fn temperature(&mut self, name: &str) -> Result<&mut BiomeTemperature, MaterialRuleError> {
+         let id = self
+             .pipeline
+@@ -1676,26 +1707,21 @@ impl<R: RandomSource> MaterialSurfaceQueries for SurfaceQueries<'_, '_, R> {
+         self.possible.clone()
+     }
+     fn biome(&mut self, p: BlockPos) -> Result<Option<Arc<str>>, MaterialRuleError> {
+-        let data = &self.pipeline.data;
+-        let id = match &mut self.biome {
+-            Biomes::Region(region) => match self
+-                .uniform_biomes
+-                .as_mut()
+-                .and_then(|cache| cache.get(region, p))
++        let edge = self.pipeline.settings.surface_edge;
++        if edge > 0.0 {
++            // soft biome edges: the biome a little way off along the surface noise (`Settings::surface_edge`); where
++            // that is past the chunks at hand, the column's own
++            let surface = &self.pipeline.surface;
++            let dx = surface.surface_secondary(p.x, p.z) * edge;
++            let dz = surface.surface_secondary(p.z + 7919, p.x - 6007) * edge;
++            let (dx, dz) = (dx.round() as i32, dz.round() as i32);
++            if (dx != 0 || dz != 0)
++                && let Ok(Some(name)) = self.biome_here(BlockPos::new(p.x + dx, p.y, p.z + dz))
+             {
+-                Some(id) => id,
+-                None => *region
+-                    .biome(p)
+-                    .map_err(|_| MaterialRuleError::MissingBiome)?,
+-            },
+-            Biomes::Resolver(resolver, context) => {
+-                let name = resolver
+-                    .sample(context, self.pipeline.zoom.quart_at_block(p))
+-                    .map_err(|_| MaterialRuleError::BiomeQueryFailed)?;
+-                data.biome_id(name).ok_or(MaterialRuleError::MissingBiome)?
++                return Ok(Some(name));
+             }
+-        };
+-        Ok(Some(data.biome_names[id.0 as usize].clone()))
++        }
++        self.biome_here(p)
+     }
+     fn cold_enough_to_snow(
+         &mut self,

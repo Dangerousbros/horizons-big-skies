@@ -1,0 +1,426 @@
+From 6735cdaed465a4f11a9435718ce9486bf6243f2b Mon Sep 17 00:00:00 2001
+From: Dangerousbros <73591784+Dangerousbros@users.noreply.github.com>
+Date: Mon, 9 Nov 2026 09:52:52 +0000
+Subject: [PATCH] Mods: render.set-water-flow, rivers drawn running
+
+A mod with capability render can tell the game which way the water runs round the player: up to 64 by 64 cells, 1 to
+32 blocks wide, each with its current (blocks a second). Still water's tops where the current is over a fifth of a block
+a second are drawn as vanilla draws flowing water: its flowing sprite, turned per block to head downstream
+(LiquidBlockRenderer's turn), with or without Aurora. With Aurora the waves drift with the current, in two phases half a
+cycle apart so a bending current never stretches them. The map rides in Aurora's uniform. clear-water-flow draws still
+water still again. The mod API reference is regenerated.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/horizon-client/src/aurora.wgsl   | 36 ++++++++++++++++++++
+ crates/horizon-client/src/game.rs       |  2 ++
+ crates/horizon-client/src/game/mods.rs  | 15 +++++++++
+ crates/horizon-client/src/gfx.rs        |  3 ++
+ crates/horizon-client/src/gfx/aurora.rs | 45 +++++++++++++++++++++++--
+ crates/horizon-client/src/terrain.wgsl  | 44 +++++++++++++++++++++---
+ crates/horizon-mod-sdk/wit/horizon.wit  | 13 +++++++
+ crates/horizon-mods/src/runtime.rs      | 39 +++++++++++++++++++++
+ docs/api/mods-reference.md              |  2 ++
+ 9 files changed, 192 insertions(+), 7 deletions(-)
+
+diff --git a/crates/horizon-client/src/aurora.wgsl b/crates/horizon-client/src/aurora.wgsl
+index 65ffd9d..9349b64 100644
+--- a/crates/horizon-client/src/aurora.wgsl
++++ b/crates/horizon-client/src/aurora.wgsl
+@@ -25,6 +25,13 @@ struct Aurora {
+     // A sky mod's sky at the horizon and overhead (rgb, as on screen), for what water reflects; a: 1 when given.
+     sky_horizon: vec4<f32>,
+     sky_zenith: vec4<f32>,
++    // Which way the water runs (a river mod's render.set-water-flow): xy the map's corner (camera-relative x, z),
++    // z its cells' width (blocks), w how many cells a side (0: no map).
++    river: vec4<f32>,
++    // x, y: the still and flowing water sprites' layers.
++    river_layers: vec4<f32>,
++    // Each cell's current (x, z, blocks a second), two cells a vector, row by row from the north-west.
++    river_flow: array<vec4<f32>, 2048>,
+ }
+ @group(0) @binding(12) var shadow_map: texture_depth_2d_array;
+ @group(0) @binding(13) var shadow_sampler: sampler_comparison;
+@@ -154,6 +161,35 @@ fn aurora_wave_normal(pos: vec3<f32>, foot: f32) -> vec3<f32> {
+     }
+     return normalize(vec3(-slope.x, 1.0, -slope.y));
+ }
++// One cell of the water flow map (none outside it).
++fn aurora_river_cell(x: i32, z: i32, n: i32) -> vec2<f32> {
++    if x < 0 || z < 0 || x >= n || z >= n { return vec2(0.0); }
++    let k = z * n + x;
++    let v = aurora.river_flow[k / 2];
++    return select(v.xy, v.zw, (k & 1) == 1);
++}
++// The water's current at camera-relative `rel` (x, z), blocks a second, between the flow map's cells.
++fn aurora_river_flow(rel: vec2<f32>) -> vec2<f32> {
++    if aurora.river.w < 0.5 { return vec2(0.0); }
++    let n = i32(aurora.river.w);
++    let g = (rel - aurora.river.xy) / aurora.river.z - 0.5;
++    let i = vec2<i32>(floor(g));
++    let f = g - floor(g);
++    let a = mix(aurora_river_cell(i.x, i.y, n), aurora_river_cell(i.x + 1, i.y, n), f.x);
++    let b = mix(aurora_river_cell(i.x, i.y + 1, n), aurora_river_cell(i.x + 1, i.y + 1, n), f.x);
++    return mix(a, b, f.y);
++}
++// The waves' slope where water runs (`flow`, blocks a second): the waves carried downstream, in two phases
++// half a cycle apart, each faded out as it starts over, so a current that bends never stretches them.
++fn aurora_flowing_wave_normal(pos: vec3<f32>, foot: f32, flow: vec2<f32>) -> vec3<f32> {
++    if dot(flow, flow) < 0.0025 { return aurora_wave_normal(pos, foot); }
++    let period = 3.0;
++    let ph0 = fract(aurora.water.z / period);
++    let ph1 = fract(aurora.water.z / period + 0.5);
++    let n0 = aurora_wave_normal(pos - vec3(flow.x, 0.0, flow.y) * (ph0 * period), foot);
++    let n1 = aurora_wave_normal(pos - vec3(flow.x, 0.0, flow.y) * (ph1 * period), foot);
++    return normalize(mix(n0, n1, abs(2.0 * ph0 - 1.0)));
++}
+ // Light through moving water: bright threads that drift and change, about two blocks across (0..1).
+ fn aurora_caustic_pattern(q: vec2<f32>, t: f32) -> f32 {
+     let a = sin(q.x * 1.7 + sin(q.y * 1.3 + t * 0.9) * 1.2 + t * 0.7);
+diff --git a/crates/horizon-client/src/game.rs b/crates/horizon-client/src/game.rs
+index ed0f526..2869ec7 100644
+--- a/crates/horizon-client/src/game.rs
++++ b/crates/horizon-client/src/game.rs
+@@ -10233,6 +10233,7 @@ impl Game<'_> {
+                     sky: self.mod_lighting(),
+                 }
+             },
++            water_flow: self.mod_water_flow(),
+             border,
+             game_time: self.world.game_time as f32,
+             shader_game_time: ((self.world.game_time % 24000) as f32 + alpha as f32) / 24000.0,
+@@ -12795,6 +12796,7 @@ fn loading_frame(hud: &HudBatch) -> Frame<'_> {
+         screen: &[],
+         pack: Default::default(),
+         aurora: Default::default(),
++        water_flow: None,
+         border: None,
+         game_time: 0.0,
+         shader_game_time: 0.0,
+diff --git a/crates/horizon-client/src/game/mods.rs b/crates/horizon-client/src/game/mods.rs
+index 021056e..1c34535 100644
+--- a/crates/horizon-client/src/game/mods.rs
++++ b/crates/horizon-client/src/game/mods.rs
+@@ -214,6 +214,9 @@ impl Game<'_> {
+     pub(super) fn mod_lighting(&self) -> Option<horizon_client::gfx::aurora::SkyLight> {
+         None
+     }
++    pub(super) fn mod_water_flow(&self) -> Option<horizon_client::gfx::aurora::WaterFlow> {
++        None
++    }
+     pub(super) fn mod_use_start(&mut self) -> bool {
+         false
+     }
+@@ -250,6 +253,18 @@ impl Game<'_> {
+                 zenith: l.zenith,
+             })
+     }
++    /// A running mod's map of which way the water runs (`render.set-water-flow`).
++    pub(super) fn mod_water_flow(&self) -> Option<horizon_client::gfx::aurora::WaterFlow> {
++        self.mods
++            .mods
++            .water_flow()
++            .map(|f| horizon_client::gfx::aurora::WaterFlow {
++                origin: f.origin,
++                cell: f.cell,
++                size: f.size,
++                flow: f.flow,
++            })
++    }
+     /// Reads `horizon-mods/` and the dev mods, and starts the ones turned on.
+     pub(super) fn start_mods(&mut self) {
+         let dir = Self::options_path().with_file_name(mod_list::DIR);
+diff --git a/crates/horizon-client/src/gfx.rs b/crates/horizon-client/src/gfx.rs
+index fa8f536..242e3e7 100644
+--- a/crates/horizon-client/src/gfx.rs
++++ b/crates/horizon-client/src/gfx.rs
+@@ -270,6 +270,8 @@ pub struct Frame<'a> {
+     pub pack: pack_uniforms::PackInputs,
+     /// What Aurora's lighting needs from the game (`aurora`).
+     pub aurora: aurora::Input,
++    /// Which way the water runs around the player, from a river mod (`render.set-water-flow`).
++    pub water_flow: Option<aurora::WaterFlow>,
+     /// The world border wall, when near enough to be drawn.
+     pub border: Option<BorderDraw>,
+     pub game_time: f32,
+@@ -3952,6 +3954,7 @@ impl Renderer {
+                     (frame.detail_distance / 16.0) as i32,
+                     aurora::sun_direction(frame.sky.sun_angle),
+                     &input,
++                    frame.water_flow.as_ref(),
+                     view_proj,
+                     self.started.elapsed().as_secs_f32() % 3600.0,
+                 )
+diff --git a/crates/horizon-client/src/gfx/aurora.rs b/crates/horizon-client/src/gfx/aurora.rs
+index 1b7a85c..a3d3ad8 100644
+--- a/crates/horizon-client/src/gfx/aurora.rs
++++ b/crates/horizon-client/src/gfx/aurora.rs
+@@ -30,6 +30,23 @@ pub(super) struct Uniform {
+     camera: [f32; 4],
+     sky_horizon: [f32; 4],
+     sky_zenith: [f32; 4],
++    river: [f32; 4],
++    river_layers: [f32; 4],
++    river_flow: [[f32; 4]; RIVER_CELLS / 2],
++}
++
++/// The most cells a water flow map holds (`WaterFlow`): 64 by 64.
++const RIVER_CELLS: usize = 64 * 64;
++
++/// Which way the water runs around the player (`render.set-water-flow`, a river mod): `size` by `size` cells
++/// `cell` blocks wide from block `origin`, each cell's current (x, z, blocks a second), row by row from the
++/// north-west. Still water's tops where it runs are drawn as flowing water heading downstream.
++#[derive(Clone, Debug)]
++pub struct WaterFlow {
++    pub origin: [i32; 2],
++    pub cell: u32,
++    pub size: u32,
++    pub flow: std::sync::Arc<[[f32; 2]]>,
+ }
+ 
+ /// The sun's light this frame, for the sunrays (gfx/sunrays.rs).
+@@ -520,6 +537,7 @@ impl Shadows {
+         radius_chunks: i32,
+         sun: Vec3,
+         input: &Input,
++        flow: Option<&WaterFlow>,
+         view_proj: Mat4,
+         seconds: f32,
+     ) {
+@@ -546,7 +564,25 @@ impl Shadows {
+             ],
+             sky_horizon: input.sky.map_or([0.0; 4], |s| [s.horizon[0], s.horizon[1], s.horizon[2], 1.0]),
+             sky_zenith: input.sky.map_or([0.0; 4], |s| [s.zenith[0], s.zenith[1], s.zenith[2], 1.0]),
++            river: [0.0; 4],
++            river_layers: input
++                .water_layers
++                .map_or([-1.0; 4], |[still, flow]| [f32::from(still), f32::from(flow), 0.0, 0.0]),
++            river_flow: [[0.0; 4]; RIVER_CELLS / 2],
+         };
++        if let Some(flow) = flow.filter(|f| (f.size * f.size) as usize == f.flow.len() && f.flow.len() <= RIVER_CELLS)
++        {
++            u.river = [
++                (f64::from(flow.origin[0]) - camera.x) as f32,
++                (f64::from(flow.origin[1]) - camera.z) as f32,
++                flow.cell as f32,
++                flow.size as f32,
++            ];
++            for (i, v) in flow.flow.iter().enumerate() {
++                u.river_flow[i / 2][(i % 2) * 2] = v[0];
++                u.river_flow[i / 2][(i % 2) * 2 + 1] = v[1];
++            }
++        }
+         self.origins.clear();
+         self.draws.clear();
+         self.pages.clear();
+@@ -760,8 +796,8 @@ mod tests {
+ 
+     #[test]
+     fn the_uniform_matches_terrain_wgsl() {
+-        // 4 matrices, 3 + 8 vectors.
+-        assert_eq!(std::mem::size_of::<Uniform>(), 4 * 64 + 11 * 16);
++        // 4 matrices, 3 + 10 vectors, the water flow map.
++        assert_eq!(std::mem::size_of::<Uniform>(), 4 * 64 + 13 * 16 + RIVER_CELLS / 2 * 16);
+         let source = include_str!("../aurora.wgsl");
+         let body = source.split("struct Aurora {").nth(1).unwrap();
+         let fields: Vec<&str> = body[..body.find('}').unwrap()]
+@@ -782,7 +818,10 @@ mod tests {
+                 "water",
+                 "camera",
+                 "sky_horizon",
+-                "sky_zenith"
++                "sky_zenith",
++                "river",
++                "river_layers",
++                "river_flow"
+             ]
+         );
+     }
+diff --git a/crates/horizon-client/src/terrain.wgsl b/crates/horizon-client/src/terrain.wgsl
+index 90bb5ff..c44cc58 100644
+--- a/crates/horizon-client/src/terrain.wgsl
++++ b/crates/horizon-client/src/terrain.wgsl
+@@ -244,7 +244,7 @@ fn aurora_reflect_scene(start: vec3<f32>, dir: vec3<f32>) -> vec4<f32> {
+ // Water as Aurora draws it: gentle waves; the scene under it bent by them and fading into the water's own
+ // (vanilla, biome-tinted) colour with depth; the scene or the sky reflected more at grazing angles (Fresnel);
+ // a glint where the sun or moon reaches. `color` is vanilla's lit water texel, `face` the face's normal.
+-fn aurora_water(in: TerrainOut, color: vec4<f32>, face: vec3<f32>) -> vec4<f32> {
++fn aurora_water(in: TerrainOut, color: vec4<f32>, face: vec3<f32>, flow: vec2<f32>) -> vec4<f32> {
+     let size = vec2<f32>(textureDimensions(scene_depth));
+     let uv = in.clip.xy / size;
+     var n = face;
+@@ -253,7 +253,7 @@ fn aurora_water(in: TerrainOut, color: vec4<f32>, face: vec3<f32>) -> vec4<f32>
+         // One pixel's reach on the water: about the view's spread over the screen's height, stretched at grazing
+         // angles.
+         let foot = length(in.pos) * 1.4 / size.y / max(abs(view.y), 0.04);
+-        let w = aurora_wave_normal(in.pos, foot);
++        let w = aurora_flowing_wave_normal(in.pos, foot, flow);
+         n = vec3(w.x, w.y * sign(face.y), w.z);
+     }
+     // How deep the water is along the view, to what is behind it (the sky counts as deep).
+@@ -348,12 +348,48 @@ fn apply_fog(color: vec4<f32>, spherical: f32, cylindrical: f32) -> vec4<f32> {
+     if color.a < 0.5 && (in.layer & 0x8000u) == 0u { discard; }
+     return apply_fog(vec4(color.rgb, 1.0), in.spherical, in.cylindrical);
+ }
++// The texel of a sprite with the derivatives given (a texture coordinate built per block, which jumps at the
++// blocks' edges, would otherwise take the smallest mip there).
++fn sprite_grad(uv: vec2<f32>, layer: u32, dx: vec2<f32>, dy: vec2<f32>) -> vec4<f32> {
++    let l = i32(layer % SPRITE_SPLIT);
++    switch layer / SPRITE_SPLIT {
++        case 1u: { return textureSampleGrad(sprites_1, sprite_sampler, uv, l, dx, dy); }
++        case 2u: { return textureSampleGrad(sprites_2, sprite_sampler, uv, l, dx, dy); }
++        case 3u: { return textureSampleGrad(sprites_3, sprite_sampler, uv, l, dx, dy); }
++        case 4u: { return textureSampleGrad(sprites_4, sprite_sampler, uv, l, dx, dy); }
++        case 5u: { return textureSampleGrad(sprites_5, sprite_sampler, uv, l, dx, dy); }
++        case 6u: { return textureSampleGrad(sprites_6, sprite_sampler, uv, l, dx, dy); }
++        case 7u: { return textureSampleGrad(sprites_7, sprite_sampler, uv, l, dx, dy); }
++        default: { return textureSampleGrad(sprites, sprite_sampler, uv, i32(layer), dx, dy); }
++    }
++}
+ @fragment fn fs_translucent(in: TerrainOut) -> @location(0) vec4<f32> {
+     let face = aurora_normal(in.pos);
+-    let color = sprite(in.uv, in.layer & 0x7fffu) * terrain_light(in);
++    let light = terrain_light(in);
++    var color = sprite(in.uv, in.layer & 0x7fffu) * light;
+     let layer = f32(in.layer & 0x7fffu);
++    // Where a river mod says the water runs (render.set-water-flow), still water's top is drawn as vanilla draws
++    // flowing water: its flowing sprite, turned per block to head downstream (LiquidBlockRenderer).
++    let wp = in.pos.xz + aurora.camera.xz;
++    let wdx = dpdx(wp);
++    let wdy = dpdy(wp);
++    var flow = vec2(0.0);
++    if aurora.river.w > 0.5 && layer == aurora.river_layers.x && face.y > 0.9 {
++        flow = aurora_river_flow(in.pos.xz);
++        let block = aurora_river_flow(floor(wp) + 0.5 - aurora.camera.xz);
++        if dot(block, block) > 0.04 {
++            let angle = atan2(block.y, block.x) - 1.5707964;
++            let c = cos(angle) * 0.5;
++            let s = sin(angle) * 0.5;
++            let l = fract(wp) - 0.5;
++            let uv = vec2(0.5 + l.x * c + l.y * s, 0.5 + l.y * c - l.x * s);
++            let turn = mat2x2(vec2(c, -s), vec2(s, c));
++            let texel = sprite_grad(uv, u32(aurora.river_layers.y), turn * wdx, turn * wdy);
++            color = texel * light;
++        }
++    }
+     if aurora.water.w > 0.5 && (layer == aurora.water.x || layer == aurora.water.y) {
+-        return apply_fog(aurora_water(in, color, face), in.spherical, in.cylindrical);
++        return apply_fog(aurora_water(in, color, face, flow), in.spherical, in.cylindrical);
+     }
+     if color.a < 0.01 { discard; }
+     return apply_fog(color, in.spherical, in.cylindrical);
+diff --git a/crates/horizon-mod-sdk/wit/horizon.wit b/crates/horizon-mod-sdk/wit/horizon.wit
+index 3268894..5671c23 100644
+--- a/crates/horizon-mod-sdk/wit/horizon.wit
++++ b/crates/horizon-mod-sdk/wit/horizon.wit
+@@ -257,6 +257,19 @@ interface render {
+     set-lighting: func(lighting: lighting);
+     /// The game's lighting goes back to vanilla's weather and sky colours.
+     clear-lighting: func();
++    /// Which way the water runs around the player, for the game to draw it
++    /// running (a river mod): a square of `size` by `size` cells (at most
++    /// 64), each `cell` blocks wide (1 to 32), its corner at block
++    /// (`origin-x`, `origin-z`); `flow` holds each cell's current, x then
++    /// z in blocks a second, row by row from the north-west (2 * size *
++    /// size values; none of them past 8 blocks a second). The tops of still
++    /// water where the current is over a fifth of a block a second are
++    /// drawn as flowing water heading downstream, and Aurora's waves drift
++    /// with it. Kept until changed or cleared; the first running mod that
++    /// sets one is used.
++    set-water-flow: func(origin-x: s32, origin-z: s32, cell: u32, size: u32, flow: list<f32>);
++    /// Still water is drawn still again.
++    clear-water-flow: func();
+ }
+ 
+ /// Capability `world`: the world around the player, and changes to it.
+diff --git a/crates/horizon-mods/src/runtime.rs b/crates/horizon-mods/src/runtime.rs
+index 468df44..c776aa2 100644
+--- a/crates/horizon-mods/src/runtime.rs
++++ b/crates/horizon-mods/src/runtime.rs
+@@ -210,6 +210,18 @@ pub struct Lighting {
+     pub zenith: [f32; 3],
+ }
+ 
++/// Which way the water runs around the player (`render.set-water-flow`): `size` by `size` cells `cell` blocks wide,
++/// the first at block (`origin`), each cell's current (x, z, blocks a second), row by row from the north-west; and a
++/// version that changes with it.
++#[derive(Clone, Debug, PartialEq)]
++pub struct WaterFlow {
++    pub origin: [i32; 2],
++    pub cell: u32,
++    pub size: u32,
++    pub flow: Arc<[[f32; 2]]>,
++    pub version: u64,
++}
++
+ /// A mod's text panel, drawn every frame until it changes.
+ #[derive(Clone, Debug)]
+ pub struct Panel {
+@@ -278,6 +290,7 @@ struct State {
+     post_params: Option<[f32; POST_PARAMS]>,
+     post_data: Option<(Arc<[u32]>, u64)>,
+     lighting: Option<Lighting>,
++    water_flow: Option<WaterFlow>,
+     /// `commands.usage`: each command's usages, as given.
+     usages: Vec<(String, Vec<String>)>,
+     /// Capability `world`: answers to its `surface-height` queries, for its next `poll-surface-heights`.
+@@ -445,6 +458,7 @@ impl Mods {
+             post_params: None,
+             post_data: None,
+             lighting: None,
++            water_flow: None,
+             usages: Vec::new(),
+             surface: Vec::new(),
+             columns: Vec::new(),
+@@ -812,6 +826,13 @@ impl Mods {
+             .find_map(|e| e.run.as_ref()?.store.data().lighting)
+     }
+ 
++    /// Which way the water runs, from the first running mod that set it (`render.set-water-flow`).
++    pub fn water_flow(&self) -> Option<WaterFlow> {
++        self.entries
++            .iter()
++            .find_map(|e| e.run.as_ref()?.store.data().water_flow.clone())
++    }
++
+     /// The flying speed the first running mod that set one wants (capability
+     /// `world`); none when no running mod wants one.
+     pub fn flying_speed(&self) -> Option<f32> {
+@@ -1145,6 +1166,24 @@ impl render::Host for State {
+     fn clear_lighting(&mut self) {
+         self.lighting = None;
+     }
++    fn set_water_flow(&mut self, origin_x: i32, origin_z: i32, cell: u32, size: u32, flow: Vec<f32>) {
++        if !(1..=32).contains(&cell) || !(1..=64).contains(&size) || flow.len() != 2 * (size * size) as usize {
++            log::warn!("[mod {}] water flow needs a size of 1 to 64, a cell of 1 to 32 and 2 * size * size values", self.id);
++            return;
++        }
++        let speed = |v: f32| if v.is_finite() { v.clamp(-8.0, 8.0) } else { 0.0 };
++        let version = self.water_flow.as_ref().map_or(1, |f| f.version + 1);
++        self.water_flow = Some(WaterFlow {
++            origin: [origin_x, origin_z],
++            cell,
++            size,
++            flow: flow.chunks_exact(2).map(|v| [speed(v[0]), speed(v[1])]).collect(),
++            version,
++        });
++    }
++    fn clear_water_flow(&mut self) {
++        self.water_flow = None;
++    }
+     fn shake(&mut self, strength: f32, seconds: f32) {
+         let shakes = self
+             .out
+diff --git a/docs/api/mods-reference.md b/docs/api/mods-reference.md
+index 0bc1383..5bde837 100644
+--- a/docs/api/mods-reference.md
++++ b/docs/api/mods-reference.md
+@@ -256,6 +256,8 @@ What a sky mod tells the game's own lighting (Aurora, picked in horizon-graphics
+ | `shake` | `func(strength: f32, seconds: f32)` | Shakes the camera: a jolt of `strength` (0 to 1, 1 the hardest) that fades out over `seconds` (at most 30). Jolts add up. The game turns the view (not the player) with smooth noise, scaled by the player's Distortion Effects option. |
+ | `set-lighting` | `func(lighting: lighting)` | Gives the game's lighting the mod's sky (`lighting`), kept until changed or cleared. The first running mod that sets one is used. |
+ | `clear-lighting` | `func()` | The game's lighting goes back to vanilla's weather and sky colours. |
++| `set-water-flow` | `func(origin-x: s32, origin-z: s32, cell: u32, size: u32, flow: list<f32>)` | Which way the water runs around the player, for the game to draw it running (a river mod): a square of `size` by `size` cells (at most 64), each `cell` blocks wide (1 to 32), its corner at block (`origin-x`, `origin-z`); `flow` holds each cell's current, x then z in blocks a second, row by row from the north-west (2 * size * size values; none of them past 8 blocks a second). The tops of still water where the current is over a fifth of a block a second are drawn as flowing water heading downstream, and Aurora's waves drift with it. Kept until changed or cleared; the first running mod that sets one is used. |
++| `clear-water-flow` | `func()` | Still water is drawn still again. |
+ 
+ ## `world`
+ 

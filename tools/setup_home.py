@@ -11,6 +11,9 @@ draws its own clouds, haze and rain, so when it is turned on vanilla's clouds, f
 when it is turned off they are turned back on; only when that setting changes, so your own choices in Options stand
 in between.
 
+Soft biome edges (grass, leaves and water changing colour over about 30 blocks at a biome's edge: softBiomes in
+horizon-graphics.txt) are turned on once, the first start that knows them; after that the line is yours.
+
 --aurora (settings.txt's aurora and aurora_quality) is written to horizon-graphics.txt each time: Aurora, the game's
 own shader, has no switch in Options yet, so settings.txt is where it is chosen.
 """
@@ -96,6 +99,13 @@ if was.get("skies") != skies:
         print(f"vanilla clouds, fog and weather {'off (Skies draws its own)' if wanted['skies'] else 'back on'}")
     was["skies"] = skies
     write(state, "".join(f"{k}={v}\n" for k, v in was.items()))
+
+if was.get("soft_biomes") != "set":
+    gfx = home / "horizon-graphics.txt"
+    write(gfx, set_option(read(gfx), "softBiomes", "true"))
+    was["soft_biomes"] = "set"
+    write(state, "".join(f"{k}={v}\n" for k, v in was.items()))
+    print("soft biome edges on (softBiomes:false in horizon-graphics.txt turns them off)")
 
 if args.aurora:
     gfx = home / "horizon-graphics.txt"

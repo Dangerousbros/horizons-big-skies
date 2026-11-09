@@ -8,7 +8,7 @@ pieces, started together from one launcher, each of which works on its own and t
 |---|---|---|---|
 | **Horizon Skies** | `skies/` | Regional weather: a physical sky, volumetric clouds, storms you can watch arrive from kilometres away, fronts, showers, valley fog, distance-aware thunder, mist and spray rainbows at waterfalls; clouds that suit the biomes under them, snow on the peaks and rain in the valleys | `skies=off` in `settings.txt` (`play.cmd noskies` for one start) |
 | **Horizon Ranges** | `ranges/` | Big terrain for new worlds: landforms 4x wider, long mountain ranges, summits around y 300, great rivers in deep valleys. Or **Continents** (`terrain=continents`): great continents in an open ocean, made rivers first, with rivers, lakes and waterfalls that run with water | `terrain=vanilla` in `settings.txt` (`play.cmd World vanilla`; new worlds only) |
-| **Horizon Rivers** | `rivers/` | The current of a Continents world's rivers: boats and swimmers drift downstream at each river's own speed, and over the falls | `rivers=off` in `settings.txt` (`play.cmd norivers` for one start) |
+| **Horizon Rivers** | `rivers/` | Rivers that run: boats and swimmers drift downstream (toward the sea in Ranges and vanilla worlds, at each river's own speed and over the falls in Continents), and river water is drawn flowing downstream | `rivers=off` in `settings.txt` (`play.cmd norivers` for one start) |
 | **Smooth far terrain** | `engine/` | The far view drawn as smooth, shaded slopes instead of block columns | `farTerrain:blocky` in the game home's `horizon-graphics.txt` |
 | **Aurora** | `engine/` | The game's own shader, built into the engine: soft sun and moon shadows, smooth torchlight, water with waves, reflections and caustics, sunrays and a soft bloom. Like a normal shader on its own; with Skies on, its light follows Skies' clouds and its water reflects Skies' sky | `aurora=off` in `settings.txt` (`play.cmd noaurora` for one start); `aurora_quality=low`, `medium` or `high` |
 
@@ -112,6 +112,15 @@ frame:  Aurora shadow map ──► world + far terrain (lit by Aurora; its wate
   - Aurora, the game's own shader, off unless `horizon-graphics.txt` picks a quality (`aurora:low|medium|high`):
     sun and moon shadows (0016), per-pixel dynamic lights (0017), water (0018), sunrays (0019), bloom and a gentle
     grade (0020), and `render.set-lighting`, a sky mod's light for it (0021).
+  - Aurora's distant water without rings or kelp flicker (0022), and `commands.usage`, so the chat suggests a mod's
+    sub-commands (0023);
+  - far terrain kept for a return: tiles the view leaves are kept 10 minutes (512 MB at most) and taken back on a
+    teleport home instead of sampled again (0024), the edge with the near chunks sampled fresh (0025);
+  - soft biome edges, off unless picked: grass, leaves and water changing colour over about 30 blocks
+    (`softBiomes` in `horizon-graphics.txt`), and surface blocks meeting in interlocking tongues
+    (`horizon:surface_edge_blend` in a world's noise settings, which new Ranges and Continents worlds set) (0026);
+  - `render.set-water-flow`: a mod's map of which way the water runs, drawn as vanilla's flowing water heading
+    downstream, Aurora's waves drifting with it; Rivers gives it (0027).
 - **Skies** draws in a mod post pass and owns the weather, the sky and fog. Aurora lights the world before that pass,
   and its sunrays and bloom come after it, so Skies' clouds block the rays. Skies tells Aurora how much sun gets
   through its clouds and what its sky looks like (`render.set-lighting`); without Skies, Aurora goes by vanilla's rain

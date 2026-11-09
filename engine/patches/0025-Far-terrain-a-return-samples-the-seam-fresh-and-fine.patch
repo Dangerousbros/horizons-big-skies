@@ -1,0 +1,130 @@
+From a04743351c22a33dd6041a4ed3c539095e78c1ec Mon Sep 17 00:00:00 2001
+From: Dangerousbros <73591784+Dangerousbros@users.noreply.github.com>
+Date: Mon, 9 Nov 2026 09:52:42 +0000
+Subject: [PATCH] Far terrain: a return samples the seam fresh, and fine tiles
+ wait for it
+
+Brings the fixes horizon-rust/horizon#13027 landed with into the fork's tile cache. Kept tiles at the edge of the near
+chunks are dropped on a replan and sampled fresh: kept ones there drew grey ground and caves until the near terrain
+loaded. Kept tiles of cells a chunk wide or less come back once that edge is sampled, or 5 s after the return; before,
+their thousands of meshes held up the edge's. The edge is the tiles just outside the near chunks only: tiles inside
+are filled when their chunks are covered, and counting them held the fine tiles back the whole wait. Kept tiles come
+back 512 at a time per mesh job instead of 256: on a 512-chunk return the view is nearly full at +12 s instead of
++14 s and more.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ crates/horizon-client/src/lod.rs | 51 +++++++++++++++++++++++++++++---
+ 1 file changed, 47 insertions(+), 4 deletions(-)
+
+diff --git a/crates/horizon-client/src/lod.rs b/crates/horizon-client/src/lod.rs
+index 4c2b177..6397a3a 100644
+--- a/crates/horizon-client/src/lod.rs
++++ b/crates/horizon-client/src/lod.rs
+@@ -423,7 +423,11 @@ const CACHE_TIME: std::time::Duration = std::time::Duration::from_secs(600);
+ const CACHE_BYTES: usize = 512 << 20;
+ /// The most kept tiles taken back at once (`Lod::restore`), between mesh jobs: all of them at once made one mesh job
+ /// so large that nothing new was drawn for many seconds.
+-const RESTORE_STEP: usize = 256;
++const RESTORE_STEP: usize = 512;
++/// Kept tiles of cells a chunk wide or less (levels up to this) come back once the seam with the near chunks is
++/// sampled, or this long after the return: before, their thousands of meshes held up the seam's.
++const RESTORE_FINE_LEVEL: u8 = 4;
++const RESTORE_SEAM_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+ /// The most chunks kept as built in (`Lod::edited`).
+ const MAX_EDITED: usize = 4096;
+ /// A tile the plan let go, kept a while (`TileCache`).
+@@ -654,6 +658,8 @@ pub struct Lod {
+     edited: FxHashSet<(i32, i32)>,
+     /// Tiles the plan let go, kept a while for a return.
+     cache: TileCache,
++    /// When the plan last changed (`RESTORE_SEAM_WAIT`).
++    replanned_at: std::time::Instant,
+ }
+ impl Lod {
+     pub fn new(source: Arc<dyn LodSource>, context: Arc<WorkerContext>) -> Self {
+@@ -851,6 +857,7 @@ impl Lod {
+             saved_order: VecDeque::new(),
+             edited: FxHashSet::default(),
+             cache: TileCache::new(CACHE_TIME, CACHE_BYTES),
++            replanned_at: std::time::Instant::now(),
+         }
+     }
+     /// The solid ground at block column (x, z): the top face's height and its block, from the finest tile
+@@ -1196,6 +1203,8 @@ impl Lod {
+                     self.reduced_detail,
+                 );
+                 self.keep_gone();
++                self.drop_seam(camera, detail);
++                self.replanned_at = std::time::Instant::now();
+                 self.replanned = true;
+                 self.reselect = true;
+             });
+@@ -1208,7 +1217,7 @@ impl Lod {
+         if !self.meshing {
+             // before `select`: chunk summaries arriving start a mesh job nearly every time one ends, and a restore
+             // waiting for a free moment then waited until they all had
+-            crate::spans::time("lod_restore", || self.restore(camera, yaw));
++            crate::spans::time("lod_restore", || self.restore(camera, yaw, detail));
+             crate::spans::time("lod_select", || self.select());
+         }
+         crate::spans::time("lod_request", || self.request_detail(focus));
+@@ -1244,15 +1253,20 @@ impl Lod {
+     }
+     /// Takes back kept tiles the plan wants, instead of sampling them again: coarse first (the whole view's shape at
+     /// once), those in view before those behind, near before far; `RESTORE_STEP` at a time, one batch per mesh job.
+-    fn restore(&mut self, camera: [i32; 2], yaw: f32) {
++    fn restore(&mut self, camera: [i32; 2], yaw: f32, detail: i32) {
+         if self.cache.tiles.is_empty() {
+             return;
+         }
++        let fine_wait = self.replanned_at.elapsed() < RESTORE_SEAM_WAIT && self.seam_open(camera, detail);
+         let mut wanted: Vec<_> = self
+             .plan
+             .nodes
+             .iter()
+-            .filter(|key| !self.ready.contains_key(key) && self.cache.tiles.contains_key(key))
++            .filter(|key| {
++                !self.ready.contains_key(key)
++                    && self.cache.tiles.contains_key(key)
++                    && !(fine_wait && key.level <= RESTORE_FINE_LEVEL)
++            })
+             .map(|&key| (std::cmp::Reverse(key.level), !key.in_view(camera, yaw), key.distance(camera), key))
+             .collect();
+         if wanted.len() > RESTORE_STEP {
+@@ -1269,6 +1283,35 @@ impl Lod {
+             }
+         }
+     }
++    /// Whether tile `key` drawn by the plan lies just outside the near chunks (inside, the chunks cover it).
++    fn at_seam(&self, key: TileKey, camera: [i32; 2], detail: i32) -> bool {
++        let distance = key.distance(camera);
++        !self.plan.split.contains(&key) && distance >= detail * 16 && distance <= detail * 16 + 16 + key.size()
++    }
++    /// After a replan: kept tiles at the seam with the near chunks are dropped, to be sampled fresh: kept ones drew
++    /// grey ground and caves there until the near terrain loaded.
++    fn drop_seam(&mut self, camera: [i32; 2], detail: i32) {
++        if self.cache.tiles.is_empty() {
++            return;
++        }
++        let seam: Vec<_> = self
++            .plan
++            .nodes
++            .iter()
++            .filter(|key| self.cache.tiles.contains_key(key) && self.at_seam(**key, camera, detail))
++            .copied()
++            .collect();
++        for key in seam {
++            self.cache.take(&key);
++        }
++    }
++    /// Whether a seam tile still waits for its samples.
++    fn seam_open(&self, camera: [i32; 2], detail: i32) -> bool {
++        self.plan
++            .nodes
++            .iter()
++            .any(|key| !self.ready.contains_key(key) && self.at_seam(*key, camera, detail))
++    }
+     fn receive(&mut self, meshes: &mut Vec<(TileKey, SectionMesh)>) {
+         while let Ok(done) = self.results.try_recv() {
+             match done {

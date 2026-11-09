@@ -68,6 +68,10 @@ INLAND_KEEP = (-1.05, 0.3)
 # The terrain's top slide (vanilla 240..256): above it the ground gives way to air. A long one rounds the
 # highest summits off below the build limit (320) instead of cutting them flat.
 TOP_SLIDE = (264, 316)
+# Soft biome edges (engine patch: `horizon:surface_edge_blend` in the noise settings): each column's surface rules read
+# the biome up to this many blocks off along smooth noise, so sand, snow and gravel meet the next biome's ground in
+# interlocking tongues instead of a straight line. 0 is vanilla's hard edge.
+SURFACE_EDGE = 8
 DATA_VERSION = 5023
 
 ap = argparse.ArgumentParser()
@@ -239,6 +243,7 @@ def build(worldgen):
 
     # Noise settings: the large-biomes settings, routed to the renamed functions.
     noise_settings = json.loads(rename(settings["minecraft:large_biomes"]))
+    noise_settings["horizon:surface_edge_blend"] = SURFACE_EDGE
     preset = {
         "dimensions": {
             "minecraft:overworld": {
@@ -295,6 +300,7 @@ def build_continents(worldgen):
     out[P + "wet"] = {"type": "minecraft:clamp", "min": 0.0, "max": 1.0, "input": {
         "type": "minecraft:add", "left": P + "water_level", "right": 9000.0}}
     noise_settings = json.loads(rename(settings["minecraft:overworld"]))
+    noise_settings["horizon:surface_edge_blend"] = SURFACE_EDGE
     # the spawn search: dry land only (lakes count as inland for the biomes, so climate alone would allow them)
     for point in noise_settings.get("spawn_target") or []:
         point[P + "wet"] = [0.0, 0.0]
