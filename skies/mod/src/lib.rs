@@ -20,7 +20,7 @@ mod sim;
 
 use horizon_mod_sdk::{Mod, Registration, chat, commands, game, render, storage, world};
 use noise::{hash, smooth};
-use sim::{DATA, FALLS_AT, G, Kind, NOISE_AT, Regime, Sim, WORDS};
+use sim::{COVER_AT, COVER_N, DATA, FALLS_AT, G, Kind, NOISE_AT, Regime, Sim, WORDS};
 
 const SHADER: &str = include_str!("../shaders/skies.wgsl");
 /// Ticks between grid redraws; the shader carries the clouds on with the wind in between.
@@ -77,6 +77,9 @@ struct Skies {
     /// The tick the climate was last asked for.
     climate_at: u64,
     falls: falls::Falls,
+    /// The rain-cover map on its way: its corner, and the tick it was asked; and the corner of the one the shader has.
+    cover_asked: Option<(i32, i32, u64)>,
+    cover_at: Option<(i32, i32)>,
     /// What the game's own lighting (Aurora) was last told about the sky (`render.set-lighting`), eased toward the
     /// sky now so a passing cloud dims the sun over a second or so: direct light, then the horizon's and zenith's
     /// colours.
@@ -470,6 +473,56 @@ impl Skies {
         }
     }
 
+    /// What keeps the rain off round the player, for the shader's rain close by (which stops at each column's height
+    /// on the motion-blocking heightmap, as vanilla's does): asked every second, and at once when the player nears
+    /// the map's edge or leaves it (a teleport); answered a tick or two later.
+    fn look_for_cover(&mut self, answers: &[world::ColumnBlocks]) {
+        const TAG: u32 = 0x5_C0E5;
+        let n = COVER_N as i32;
+        for ans in answers {
+            if ans.tag != TAG {
+                continue;
+            }
+            let Some((ox, oz, _)) = self.cover_asked.take() else { continue };
+            if ans.bases.len() != COVER_N * COVER_N {
+                continue;
+            }
+            let w = &mut self.words[COVER_AT..COVER_AT + 4 + COVER_N * COVER_N];
+            w[0] = ox as u32;
+            w[1] = oz as u32;
+            w[2] = 1;
+            for (out, b) in w[4..].iter_mut().zip(&ans.bases) {
+                *out = b.unwrap_or(i32::MIN) as u32;
+            }
+            self.cover_at = Some((ox, oz));
+            if self.pass_live {
+                render::set_data(&self.words);
+            }
+        }
+        let Some((px, _, pz)) = self.player else { return };
+        let (x, z) = (px.floor() as i32, pz.floor() as i32);
+        if let Some((_, _, at)) = self.cover_asked {
+            if self.ticks.saturating_sub(at) < 100 {
+                return;
+            }
+            // never answered
+            self.cover_asked = None;
+        }
+        // the player within 20 blocks of the map's middle: the rain drawn reaches about 30 blocks out
+        let off = self.cover_at.is_none_or(|(ox, oz)| (x - ox - n / 2).abs().max((z - oz - n / 2).abs()) > 12);
+        if !(off || self.ticks % 20 == 7) {
+            return;
+        }
+        if off {
+            // until the new map comes, the old one would put the roofs in the wrong places: no rain drawn close by
+            self.words[COVER_AT + 2] = 0;
+        }
+        let (ox, oz) = (x - n / 2, z - n / 2);
+        let cols: Vec<(i32, i32)> = (0..n).flat_map(|j| (0..n).map(move |i| (ox + i, oz + j))).collect();
+        world::read_columns(TAG, &cols, world::Heightmap::MotionBlocking, 1, 0);
+        self.cover_asked = Some((ox, oz, self.ticks));
+    }
+
     /// Asks the world for the climate round the player: when there is none, the player has gone far from where it was
     /// asked, or every few minutes (another world). Answered a tick or two later.
     fn ask_climate(&mut self) {
@@ -665,6 +718,8 @@ impl Mod for Skies {
             climate_asked: None,
             climate_at: 0,
             falls: falls::Falls::default(),
+            cover_asked: None,
+            cover_at: None,
             lit: None,
         };
         let vol = noise::volume(0x5C1E_5C1E);
@@ -750,6 +805,7 @@ impl Mod for Skies {
         // (the answers to every column query come back together)
         let answers = world::poll_columns();
         self.look_for_snow(&answers);
+        self.look_for_cover(&answers);
         if let Some(p) = self.player {
             if self.falls.step(&answers, p, self.ticks) {
                 self.falls.write(&mut self.words[FALLS_AT..FALLS_AT + falls::WORDS]);
@@ -971,6 +1027,6 @@ impl Mod for Skies {
 
 #[allow(dead_code)]
 // (the shader's TAIL_AT, NOISE_AT and FALLS_AT are WORDS, NOISE_AT and FALLS_AT here)
-const _: () = assert!(G * G * 4 == WORDS && WORDS == 65_536 && NOISE_AT == 65_552 && FALLS_AT == 98_320 && DATA <= 262_144);
+const _: () = assert!(G * G * 4 == WORDS && WORDS == 65_536 && NOISE_AT == 65_552 && FALLS_AT == 98_320 && COVER_AT == 98_388 && DATA <= 262_144);
 
 horizon_mod_sdk::export_mod!(Skies);

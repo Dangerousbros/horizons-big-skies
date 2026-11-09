@@ -27,7 +27,12 @@ pub const TAIL: usize = 16;
 pub const NOISE_AT: usize = WORDS + TAIL;
 /// Then the waterfalls round the player (falls.rs).
 pub const FALLS_AT: usize = NOISE_AT + crate::noise::VOL * crate::noise::VOL * crate::noise::VOL;
-pub const DATA: usize = FALLS_AT + crate::falls::WORDS;
+/// Then what keeps the rain off round the player (lib.rs's `look_for_cover`): the map's corner x and z, whether it
+/// is filled, a spare word, and COVER_N x COVER_N heights (i32): rain falls down to each column's height on the
+/// motion-blocking heightmap (the first free block over a roof, a tree, the ground or water), i32::MIN where unknown.
+pub const COVER_AT: usize = FALLS_AT + crate::falls::WORDS;
+pub const COVER_N: usize = 64;
+pub const DATA: usize = COVER_AT + 4 + COVER_N * COVER_N;
 
 /// Systems further than this from the player are dropped; new ones are born between the two spawn radii.
 const KEEP: f64 = 50_000.0;

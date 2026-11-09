@@ -276,6 +276,22 @@ pub mod render {
             s.post_data = Some((Arc::from(words), version));
         });
     }
+    /// What a sky mod tells the game's own lighting (`render.set-lighting`): how much of the sun's light gets through,
+    /// its colour, and the sky's colours at the horizon and overhead. Kept for the glue: on native Horizon a shader
+    /// pack reads it through `frame.mods`.
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    pub struct Lighting {
+        pub direct: f32,
+        pub light: (f32, f32, f32),
+        pub horizon: (f32, f32, f32),
+        pub zenith: (f32, f32, f32),
+    }
+    pub fn set_lighting(lighting: Lighting) {
+        super::__host::with(|s| s.lighting = Some(lighting));
+    }
+    pub fn clear_lighting() {
+        super::__host::with(|s| s.lighting = None);
+    }
     pub fn shake(strength: f32, seconds: f32) {
         if strength.is_finite() && seconds.is_finite() && strength > 0.0 && seconds > 0.0 {
             super::__host::with(|s| {
@@ -285,6 +301,16 @@ pub mod render {
                 })
             });
         }
+    }
+}
+
+/// `commands.usage`: what the chat suggests after a command of the mod's (`skies storm …`). Kept for the glue.
+pub mod commands {
+    pub fn usage(command: &str, usages: &[String]) {
+        super::__host::with(|s| {
+            s.usages.retain(|(c, _)| c != command);
+            s.usages.push((command.to_string(), usages.to_vec()));
+        });
     }
 }
 
@@ -686,6 +712,8 @@ pub mod __host {
         pub climate: Vec<world::BiomeClimate>,
         pub flying_speed: Option<f32>,
         pub atlas: Option<Atlas>,
+        pub lighting: Option<super::render::Lighting>,
+        pub usages: Vec<(String, Vec<String>)>,
     }
 
     thread_local! {

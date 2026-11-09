@@ -14,10 +14,10 @@ internals (the world generator's biomes for the climate), not only the stable ho
 import argparse, json, re, shutil, sys, zipfile
 from pathlib import Path
 
-# The upstream Horizon commit (a Nightly's) and the horizon-mixins commit the bundle is made for: Orbital Laser
-# 0.5.9's, which upstream's launcher builds.
-HORIZON = "c06a83b1caa17ba7c9a7868f02645148436b2a6e"
-MIXINS = "a2af5c0dd4117d51ecd70066ba7a00b4a2c10dab"
+# The upstream Horizon commit the bundle is made for (Nightly 2026-11-08, tag nightly-source/2026-11-08-fdc87ae) and
+# the horizon-mixins commit that Nightly's launcher builds with (its native_mods::MIXINS_REV).
+HORIZON = "fdc87aecdbd116bf1e08adcd062fcbaea8c2e2ca"
+MIXINS = "5a64af938ec86b00d53d16a408aabc0038fb3e57"
 
 HERE = Path(__file__).resolve().parent.parent
 MOD = HERE / "mod"

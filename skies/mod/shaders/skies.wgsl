@@ -1155,69 +1155,143 @@ fn northern_lights(rd: vec3<f32>, amount: f32) -> vec3<f32> {
 }
 
 // Rain (or snow) falling close by, drawn here in place of the game's own (whose streaks would stand in front of
-// this pass's sky as if they were the world): drops on four cylinders round the eye, 2.5 to 20 m out, hidden behind
-// whatever is nearer.
+// this pass's sky as if they were the world). Each drop falls down a straight line in the world, slanted with the
+// wind, so the streaks stay straight however the view turns. The lines stand on a grid of cells (one line a cell, or
+// none), finer close by: three layers, out to 6, 14 and 35 m. A drop is hidden behind whatever is nearer and under
+// whatever keeps the rain off (the mod's cover map: roofs, trees, the cave's ceiling, the ground and water).
+
+// what keeps the rain off: after the waterfalls (src/sim.rs COVER_AT)
+const COVER_AT: u32 = 98388u;
+const COVER_N: i32 = 64;
+
+// The height rain falls down to over the column at (x, z): a huge one where the map has not come yet or does not
+// reach (so no rain is drawn there), and none where the column is not loaded.
+fn cover_top(xz: vec2<f32>) -> f32 {
+    if (COVER_AT + 4u + u32(COVER_N * COVER_N) > arrayLength(&mod_data) || mod_data[COVER_AT + 2u] == 0u) {
+        return 1.0e9;
+    }
+    let o = vec2<i32>(bitcast<i32>(mod_data[COVER_AT]), bitcast<i32>(mod_data[COVER_AT + 1u]));
+    let c = vec2<i32>(floor(xz)) - o;
+    if (c.x < 0 || c.y < 0 || c.x >= COVER_N || c.y >= COVER_N) {
+        return 1.0e9;
+    }
+    let h = bitcast<i32>(mod_data[COVER_AT + 4u + u32(c.y * COVER_N + c.x)]);
+    if (h == -2147483647 - 1) {
+        return -1.0e9;
+    }
+    return f32(h);
+}
+
+struct Precip {
+    snow: bool,
+    t: f32,
+    pix: f32,
+    fall: f32,
+    amt: f32,
+    drizzle: f32,
+    heavy: f32,
+    col: vec3<f32>,
+    // how far a drop drifts sideways for each metre it falls
+    sh: vec2<f32>,
+}
+
+// One layer of drops: the lines in the cells the ray crosses (seen from above, where every line is a point once the
+// wind's slant is taken out) between t0 and t1 along the ray.
+fn precip_layer(ro: vec3<f32>, rd: vec3<f32>, ts: f32, t0: f32, t1: f32, cell: f32, k: i32, pr: Precip, rgb: vec3<f32>) -> vec3<f32> {
+    let tend = min(t1, ts);
+    if (tend <= t0) {
+        return rgb;
+    }
+    // the ray in the slant-free plan, in cells
+    let o2 = (ro.xz + pr.sh * (ro.y - 64.0)) / cell;
+    let d2 = (rd.xz + pr.sh * rd.y) / cell;
+    let dd = dot(d2, d2);
+    if (dd < 1.0e-8) {
+        return rgb;
+    }
+    let p0 = o2 + d2 * t0;
+    var ci = vec2<i32>(floor(p0));
+    let stp = vec2<i32>(select(-1, 1, d2.x >= 0.0), select(-1, 1, d2.y >= 0.0));
+    let inv = 1.0 / max(abs(d2), vec2<f32>(1.0e-6));
+    let fr = p0 - floor(p0);
+    var tx = t0 + select(fr.x, 1.0 - fr.x, d2.x >= 0.0) * inv.x;
+    var tz = t0 + select(fr.y, 1.0 - fr.y, d2.y >= 0.0) * inv.y;
+    let colw = select(mix(0.012, 0.008, pr.drizzle), 0.025, pr.snow);
+    let gap = select(mix(mix(4.0, 1.3, pr.drizzle), 3.0, pr.heavy), 0.9, pr.snow);
+    let len = select(mix(mix(0.7, 0.18, pr.drizzle), 1.15, pr.heavy), 0.05, pr.snow);
+    let strength = select(mix(mix(0.3, 0.18, pr.drizzle), 0.42, pr.heavy), 0.75, pr.snow) * (1.0 - f32(k) * 0.18);
+    var out = rgb;
+    var tc0 = t0;
+    for (var n = 0; n < 20; n += 1) {
+        if (tc0 >= tend) {
+            break;
+        }
+        let h = hash3i(ci.x, ci.y, 101 + k * 17);
+        if (h < pr.amt * mix(0.8, 1.0, pr.heavy)) {
+            // the line's place in its cell, kept off the cell's edges
+            let c2 = vec2<f32>(ci) + 0.2 + 0.6 * vec2<f32>(hash3i(ci.x, ci.y, 211 + k), hash3i(ci.x, ci.y, 307 + k));
+            let tc = clamp(dot(c2 - o2, d2) / dd, t0, tend);
+            let perp = length(o2 + d2 * tc - c2) * cell;
+            let width = max(colw, tc * pr.pix * 0.6);
+            let y = ro.y + rd.y * tc;
+            let v = y + pr.t * pr.fall + h * 53.0;
+            let wob = select(0.0, sin(v * 1.7 + h * 40.0) * 0.08, pr.snow);
+            let across = 1.0 - smoothstep(0.0, width, abs(perp + wob));
+            // where the line is at this height, in the world, for what keeps the rain off it
+            let at = c2 * cell - pr.sh * (y - 64.0);
+            if (across > 0.0 && y >= cover_top(at)) {
+                let cl = floor(v / gap);
+                let fv = (v / gap - cl) * gap;
+                let along = smoothstep(0.0, len * 0.3, fv) * (1.0 - smoothstep(len * 0.5, len, fv));
+                // (and gone where the lines are too close together on screen to draw without shimmering)
+                let fine = smoothstep(1.5, 4.0, cell / max(tc * pr.pix, 1.0e-5));
+                // the gusts' sheets, sweeping round
+                let ang = atan2(rd.z, rd.x) * 6.0;
+                let sheet = 1.0 - pr.heavy * 0.55 * (0.5 + 0.5 * sin(ang + pr.t * 2.2 + sin(pr.t * 0.7) * 2.0));
+                // and thinning out toward the layer's far end, where the next takes over
+                let ends = 1.0 - 0.5 * smoothstep(t1 * 0.75, t1, tc);
+                out = mix(out, pr.col, across * along * strength * sheet * fine * ends);
+            }
+        }
+        // on to the next cell
+        if (tx < tz) {
+            tc0 = tx;
+            tx += inv.x;
+            ci.x += stp.x;
+        } else {
+            tc0 = tz;
+            tz += inv.y;
+            ci.y += stp.y;
+        }
+    }
+    return out;
+}
+
 fn near_precip(rd: vec3<f32>, ts: f32, rgb: vec3<f32>) -> vec3<f32> {
     let ro = frame.camera_position.xyz;
     let c = grid(ro.xz);
-    let hl = length(rd.xz);
-    if (c.precip <= 0.03 || hl < 0.03) {
+    if (c.precip <= 0.03) {
         return rgb;
     }
-    let snow = tailf(9u) > 0.3;
+    var pr: Precip;
+    pr.snow = tailf(9u) > 0.3;
     // it falls in real time, however fast the weather runs
-    let t = frame.time.x;
-    let pix = 2.0 * tan(frame.view_params.w * 0.5) * frame.resolution.w;
+    pr.t = frame.time.x;
+    pr.pix = 2.0 * tan(frame.view_params.w * 0.5) * frame.resolution.w;
     // Drizzle (a deck's, a shower's edge): fine, short, slow drops, many of them. Rain: streaks. A downpour (a storm's
     // core, a heavy shower): long dense streaks, swept round in sheets by the gusts.
-    let drizzle = select(1.0 - smoothstep(0.12, 0.3, c.precip), 0.0, snow);
-    let heavy = select(smoothstep(0.6, 0.95, c.precip + 0.3 * c.storm), 0.0, snow);
-    let fall = select(mix(mix(8.5, 4.5, drizzle), 10.0, heavy), 1.1, snow);
-    // how many columns of drops: drizzle is many fine ones even when it is light
-    let amt = max(smoothstep(0.03, 0.45, c.precip), smoothstep(0.03, 0.1, c.precip) * 0.75 * drizzle);
+    pr.drizzle = select(1.0 - smoothstep(0.12, 0.3, c.precip), 0.0, pr.snow);
+    pr.heavy = select(smoothstep(0.6, 0.95, c.precip + 0.3 * c.storm), 0.0, pr.snow);
+    pr.fall = select(mix(mix(8.5, 4.5, pr.drizzle), 10.0, pr.heavy), 1.1, pr.snow);
+    // how many of the cells hold a line of drops: drizzle is many fine ones even when it is light
+    pr.amt = max(smoothstep(0.03, 0.45, c.precip), smoothstep(0.03, 0.1, c.precip) * 0.75 * pr.drizzle);
     let sky = srgb_to_linear(frame.sky_color.rgb);
-    let col = select(vec3<f32>(0.62, 0.66, 0.72), vec3<f32>(0.95, 0.96, 1.0), snow) * (0.1 + 0.9 * luminance(sky));
-    // across the wind, so the drops slant with it
-    let wv = wind_vec();
-    var out = rgb;
-    var r = 2.5;
-    for (var k = 0; k < 4; k += 1) {
-        let th = r / hl;
-        if (th < ts) {
-            let p = ro + rd * th;
-            // Only near the eye's height: looking up or down, a cylinder's far reaches would draw streaks sheared
-            // and squeezed into a swirl round the middle of the screen.
-            let rise = abs(p.y - ro.y);
-            let band = 1.0 - smoothstep(r * 0.9, r * 1.6, rise);
-            let dir = rd.xz / hl;
-            let u0 = atan2(dir.y, dir.x) * r;
-            let v = p.y + t * fall + f32(k) * 37.0;
-            let slant = dot(wv, vec2<f32>(-dir.y, dir.x)) / fall;
-            let u = u0 - (p.y - ro.y) * slant + select(0.0, sin(v * 1.7 + u0) * 0.08, snow);
-            let colw = select(mix(0.16, 0.1, drizzle), 0.3, snow);
-            let cu = floor(u / colw);
-            let h = hash3i(i32(cu), k, 77);
-            if (h < amt * mix(0.8, 1.0, heavy)) {
-                let gap = select(mix(mix(4.0, 1.3, drizzle), 3.0, heavy), 0.9, snow);
-                let vv = v + h * 53.0;
-                let cell = floor(vv / gap);
-                let fv = (vv / gap - cell) * gap;
-                let fu = (fract(u / colw) - 0.5) * colw + (hash3i(i32(cu), i32(cell), k) - 0.5) * colw * 0.6;
-                let width = max(select(0.004 * (1.0 - 0.4 * drizzle), 0.025, snow), th * pix * 0.6);
-                let len = select(mix(mix(0.7, 0.18, drizzle), 1.15, heavy), 0.05, snow);
-                let across = 1.0 - smoothstep(0.0, width, abs(fu));
-                let along = smoothstep(0.0, len * 0.3, fv) * (1.0 - smoothstep(len * 0.5, len, fv));
-                // (and gone where a column of drops is too thin on screen to draw without shimmering)
-                let fine = smoothstep(1.5, 4.0, colw / max(th * pix, 1.0e-5));
-                // the gusts' sheets, sweeping round
-                let sheet = 1.0 - heavy * 0.55 * (0.5 + 0.5 * sin(u0 * 0.35 + t * 2.2 + sin(t * 0.7) * 2.0));
-                let strength = select(mix(mix(0.3, 0.18, drizzle), 0.42, heavy), 0.75, snow);
-                let a = across * along * strength * sheet * (1.0 - f32(k) * 0.18) * band * fine;
-                out = mix(out, col, a);
-            }
-        }
-        r *= 2.0;
-    }
+    pr.col = select(vec3<f32>(0.62, 0.66, 0.72), vec3<f32>(0.95, 0.96, 1.0), pr.snow) * (0.1 + 0.9 * luminance(sky));
+    pr.sh = wind_vec() / pr.fall;
+    let cell = select(mix(0.45, 0.32, pr.drizzle), 0.6, pr.snow);
+    var out = precip_layer(ro, rd, ts, 0.3, 6.0, cell, 0, pr, rgb);
+    out = precip_layer(ro, rd, ts, 6.0, 14.4, cell * 2.2, 1, pr, out);
+    out = precip_layer(ro, rd, ts, 14.4, 34.6, cell * 4.8, 2, pr, out);
     return out;
 }
 

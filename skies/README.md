@@ -61,8 +61,9 @@ The `--install` route leaves your settings alone, so in that game's options:
 
 - turn **Clouds** off, or vanilla clouds float through the mod's;
 - turn **Fog** off, or the mod hazes the distance and the game greys it again;
-- turn **Weather** off, or vanilla rain streaks draw in front of the sky. The mod draws its own rain and snow nearby,
-  and vanilla's rain sounds still play.
+- turn **Weather** off, or vanilla rain streaks draw in front of the sky. The mod draws its own rain and snow nearby
+  (straight streaks fixed in the world, slanted with the wind, and none under a roof, leaves or a cave's ceiling: it
+  reads the motion-blocking heightmap round you, as vanilla's rain does), and vanilla's rain sounds still play.
 
 Turn **LOD Distance** up to at least 512 so the terrain reaches the haze.
 
@@ -116,8 +117,8 @@ does: the mod's code unchanged on a native build of the mod SDK (`native/engine/
 (`native/post.rs`). The glue's server half keeps vanilla's weather in step (the world's host only), reads the snow
 round the player, and answers the climate from the world's generator.
 
-The bundle is pinned to one upstream commit (`HORIZON` in `build_native.py`, a Nightly's), since it reads the
-game's own internals for the climate. Install it from the launcher's Mods page (Open folder, then drop the file in
+The bundle is pinned to one upstream commit (`HORIZON` in `build_native.py`: Nightly 2026-11-08, `fdc87ae`, built
+and played there), since it reads the game's own internals for the climate. Install it from the launcher's Mods page (Open folder, then drop the file in
 `horizon-native-mods/`) and build: native mods are not sandboxed, so trusting and building one is your decision.
 It brings the weather only: Ranges terrain, smooth far terrain and Aurora still need this package's game.
 
