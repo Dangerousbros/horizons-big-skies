@@ -1,4 +1,4 @@
-# Aurora
+# Natural Lighting
 
 A Horizon shader pack (shader API 0.1). It needs no fork and no native build, and it works in any Horizon from
 Nightly 2026-11-08 on.
@@ -12,14 +12,14 @@ Nightly 2026-11-08 on.
 
 ## Installing
 
-Put the `aurora` folder (or a zip of what is in it) in the game's `shaderpacks` folder. Then pick **Aurora** in
+Put the `natural-lighting` folder (or a zip of what is in it) in the game's `shaderpacks` folder. Then pick **Natural Lighting** in
 Options > Video Settings > Shaders. Every option is on that screen, on four pages: Main, Light, Water and Picture.
 
 For one start only, set `HORIZON_SHADER_PACK=<path to this folder>`.
 
-## With Horizon Skies
+## With Big Skies
 
-When Horizon Skies (native, 0.3.0 or later) is running, it gives the pack what its sky lets through, as
+When Big Skies (native, 0.3.0 or later) is running, it gives the pack what its sky lets through, as
 `frame.mods`:
 
 | slot | holds |
@@ -29,13 +29,13 @@ When Horizon Skies (native, 0.3.0 or later) is running, it gives the pack what i
 | `mods[2]` | xyz: the sky's colour overhead; w: 0 |
 
 With those, a passing cloud dims the light and fades the shadows under it, and water away from the mirror shows
-Skies' sky. Without Skies (`mods[1].w` is 0), Aurora goes by vanilla rain and thunder and by the game's own sky and
+Skies' sky. Without Skies (`mods[1].w` is 0), Natural Lighting goes by vanilla rain and thunder and by the game's own sky and
 fog colours.
 
 ## Checking
 
 ```
-horizon-shader check aurora
+horizon-shader check natural-lighting
 ```
 
 The pack stays inside the API's limits: 64 texture reads and 20000 expressions per stage. Its frame budget is 3 ms.

@@ -1,5 +1,5 @@
 // From Orbital Laser's native build (github.com/Stink-O/orbital-laser, MIT License, Copyright (c) 2026 Stink-O): the
-// fork's post pass on upstream Horizon's render hooks. Horizon Skies' changes: its names, and `frame.time.x` is the
+// fork's post pass on upstream Horizon's render hooks. Big Skies' changes: its names, and `frame.time.x` is the
 // seconds since the game started, as the prelude says (Skies' near rain and star twinkle run on it).
 //
 // A mod's post-processing pass (capability `render`, docs/mods.md): the mod's WGSL fragment shader, after
@@ -1030,7 +1030,7 @@ pub fn draw(world: &mut crate::gfx::native_render::WorldDrawn<'_>) {
     }
     if drawer.input.as_ref().is_none_or(|(s, _, _)| *s != size) {
         let texture = world.device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("Horizon Skies pass input"),
+            label: Some("Big Skies pass input"),
             size: wgpu::Extent3d {
                 width: size[0],
                 height: size[1],

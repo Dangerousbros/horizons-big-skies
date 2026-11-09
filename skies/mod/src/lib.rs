@@ -1,4 +1,4 @@
-//! Horizon Skies: regional dynamic weather.
+//! Big Skies (Horizon Skies): regional dynamic weather.
 //!
 //! The mod keeps a simulation of weather systems that live and drift across the world round the player (sim.rs), at
 //! the real world's scale (a block is a metre), draws them into a grid of cells 65 kilometres across, and hands the
@@ -80,7 +80,7 @@ struct Skies {
     /// The rain-cover map on its way: its corner, and the tick it was asked; and the corner of the one the shader has.
     cover_asked: Option<(i32, i32, u64)>,
     cover_at: Option<(i32, i32)>,
-    /// What the game's own lighting (Aurora) was last told about the sky (`render.set-lighting`), eased toward the
+    /// What the game's own lighting (a shader pack such as Natural Lighting) was last told about the sky (`render.set-lighting`), eased toward the
     /// sky now so a passing cloud dims the sun over a second or so: direct light, then the horizon's and zenith's
     /// colours.
     lit: Option<[f32; 7]>,
@@ -243,7 +243,7 @@ impl Skies {
         (-a.sin(), a.cos())
     }
 
-    /// Tells the game's own lighting (Aurora, when the player turned it on) about the sky: how much of the sun's (or
+    /// Tells the game's own lighting (a shader pack such as Natural Lighting, when one is on) about the sky: how much of the sun's (or
     /// the moon's) light gets through the clouds between it and the player, and the sky's colours for what water
     /// reflects. Without this it would go by vanilla's rain, which follows the sky overhead only roughly.
     fn push_lighting(&mut self) {
@@ -999,11 +999,11 @@ impl Mod for Skies {
             "off" => {
                 self.on = false;
                 self.stop_pass();
-                Ok("Horizon Skies paused (vanilla weather is left as it is)".into())
+                Ok("Big Skies paused (vanilla weather is left as it is)".into())
             }
             "on" => {
                 self.on = true;
-                Ok("Horizon Skies running".into())
+                Ok("Big Skies running".into())
             }
             "reset" => {
                 let (px, _, pz) = self.player.ok_or("No player")?;

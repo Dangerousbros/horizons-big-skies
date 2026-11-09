@@ -1,4 +1,4 @@
-// Horizon Skies: the weather over the world and Horizon's distant terrain, drawn at the real world's scale (a block
+// Big Skies: the weather over the world and Horizon's distant terrain, drawn at the real world's scale (a block
 // is a metre): a physically based sky, volumetric clouds from fair-weather cumulus to ten-kilometre thunderstorms,
 // distant rain shafts, cloud shadows, rainbows, lightning, valley fog, the sun, the moon and the stars, and the mist
 // and spray rainbows of waterfalls.

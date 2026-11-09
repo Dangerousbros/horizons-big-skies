@@ -1,11 +1,11 @@
-"""Package Horizon Skies as a native Horizon mod (`.hnmod`), for upstream Horizon's launcher.
+"""Package Big Skies (Horizon Skies) as a native Horizon mod (`.hnmod`), for upstream Horizon's launcher.
 
-    python skies/tools/build_native.py [--out skies/dist/skies.hnmod] [--bundle DIR]
+    python skies/tools/build_native.py [--out skies/dist/big_skies.hnmod] [--bundle DIR]
 
 The mod's own code (skies/mod/src and its shader) goes in unchanged, on a native build of the mod SDK
 (skies/native/engine/horizon_sdk.rs), driven by the glue in skies/native through Horizon's native hooks: the method
 of Orbital Laser's native build (github.com/Stink-O/orbital-laser, MIT License), whose glue, SDK and post pass these
-start from. `--bundle DIR` also writes the unpacked bundle (`DIR/skies/`), for `horizon-mixins apply --mods DIR` or
+start from. `--bundle DIR` also writes the unpacked bundle (`DIR/big_skies/`), for `horizon-mixins apply --mods DIR` or
 the launcher's `native-build DIR`.
 
 The bundle pins the upstream Horizon commit it was built and tested on (HORIZON below): it uses the game's own
@@ -24,8 +24,9 @@ MOD = HERE / "mod"
 NATIVE = HERE / "native"
 
 ap = argparse.ArgumentParser()
-ap.add_argument("--out", default=str(HERE / "dist" / "skies.hnmod"))
-ap.add_argument("--bundle", help="also write the unpacked bundle into this folder (as DIR/skies/)")
+ID = "big_skies"
+ap.add_argument("--out", default=str(HERE / "dist" / f"{ID}.hnmod"))
+ap.add_argument("--bundle", help="also write the unpacked bundle into this folder (as DIR/big_skies/)")
 args = ap.parse_args()
 
 version = re.search(r'(?m)^version\s*=\s*"([^"]+)"', (MOD / "Cargo.toml").read_text(encoding="utf-8")).group(1)
@@ -50,14 +51,14 @@ CARGO = f"""[package]
 name = "horizon-skies"
 version = "{version}"
 edition = "2024"
-description = "Horizon Skies for the native build: the mod's code, unchanged, on a native Horizon mod SDK."
+description = "Big Skies for the native build: the mod's code, unchanged, on a native Horizon mod SDK."
 license = "MIT"
 
 [dependencies]
 log = "0.4"
 """
 
-NOTICE = """Horizon Skies (Horizons: Big Skies), native build.
+NOTICE = """Big Skies, native build.
 
 The native method, and the glue (glue.rs), the native mod SDK (engine/src/horizon_sdk.rs) and the post pass
 (post.rs) this bundle starts from, are Orbital Laser's native build:
@@ -83,18 +84,18 @@ for src in sorted((MOD / "src").glob("*.rs")):
     if src.name != "lib.rs":
         files[f"engine/src/{src.name}"] = src.read_text(encoding="utf-8")
 
-manifest = {"schema": 1, "id": "skies", "version": version, "game": "26.3", "horizon": HORIZON, "mixins": MIXINS}
+manifest = {"schema": 1, "id": ID, "version": version, "game": "26.3", "horizon": HORIZON, "mixins": MIXINS}
 
 out = Path(args.out)
 out.parent.mkdir(parents=True, exist_ok=True)
 with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
     z.writestr("horizon-native.json", json.dumps(manifest, indent=2) + "\n")
     for path, text in files.items():
-        z.writestr(f"mixins/skies/{path}", text)
-print(f"wrote {out} (Horizon Skies {version}, native, {len(files)} files, for Horizon {HORIZON[:9]})")
+        z.writestr(f"mixins/{ID}/{path}", text)
+print(f"wrote {out} (Big Skies {version}, native, {len(files)} files, for Horizon {HORIZON[:9]})")
 
 if args.bundle:
-    root = Path(args.bundle) / "skies"
+    root = Path(args.bundle) / ID
     if root.exists():
         shutil.rmtree(root)
     for path, text in files.items():

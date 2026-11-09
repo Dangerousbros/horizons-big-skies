@@ -1,9 +1,9 @@
-# Horizon Skies on native Horizon (upstream horizon-rust/horizon): the mod's own code, unchanged, on a native build of
+# Big Skies (Horizon Skies) on native Horizon (upstream horizon-rust/horizon): the mod's own code, unchanged, on a native build of
 # the mod SDK, driven through Horizon's native hooks. tools/build_native.py fills in the version and the revisions.
 # The method, and the glue, SDK and post pass it starts from, are Orbital Laser's (github.com/Stink-O/orbital-laser,
 # MIT License, Copyright (c) 2026 Stink-O).
 [mod]
-id = "skies"
+id = "big_skies"
 version = "@VERSION@"
 priority = 100
 
@@ -180,7 +180,7 @@ bindings = [
   { name = "ran", ty = "&mut bool", value = "&mut *ran" },
 ]
 
-# What the sky lets through, for a Horizon shader pack (Aurora reads it as frame.mods[0..3]).
+# What the sky lets through, for a Horizon shader pack (Natural Lighting reads it as frame.mods[0..3]).
 [[injection]]
 id = "shader_params"
 hook = "shader_params"

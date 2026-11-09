@@ -1,4 +1,4 @@
-"""Build Horizon Skies (mod/, Rust built for WebAssembly by `cargo horizon-mod build`) into dist/skies, and optionally
+"""Build Big Skies (Horizon Skies) (mod/, Rust built for WebAssembly by `cargo horizon-mod build`) into dist/skies, and optionally
 install it.
 
     python tools/build.py                       build dist/skies

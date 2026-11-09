@@ -1,9 +1,9 @@
-// Aurora: helpers every stage shares.
+// Natural Lighting: helpers every stage shares.
 //
-// Horizon Skies (Horizons: Big Skies) tells the pack about its sky through `frame.mods` (its native build's
+// Big Skies tells the pack about its sky through `frame.mods` (its native build's
 // `shader_params` hook): mods[0] = how much of the sun's (or moon's) light gets through the clouds where the player
 // is (0..1), then the light's colour; mods[1] = the sky's colour at the horizon, and 1 when Skies is there; mods[2] =
-// the sky's colour overhead. Without Skies they are 0 and Aurora goes by vanilla's rain and thunder.
+// the sky's colour overhead. Without Skies they are 0 and Natural Lighting goes by vanilla's rain and thunder.
 
 fn a_luma(c: vec3<f32>) -> f32 {
     return dot(c, vec3<f32>(0.2126, 0.7152, 0.0722));

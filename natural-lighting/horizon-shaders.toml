@@ -1,9 +1,9 @@
 schema = 1
-id = "aurora"
-name = "Aurora"
+id = "natural_lighting"
+name = "Natural Lighting"
 version = "1.0.0"
 api = "0.1"
-description = "Soft sun and moon shadows, water with waves, reflections, clear shallows and caustics, sunrays, a soft bloom and a gentle grade. With Horizon Skies, the clouds dim the sunlight and its shadows."
+description = "Soft sun and moon shadows, water with waves, reflections, clear shallows and caustics, sunrays, a soft bloom and a gentle grade. With Big Skies, the clouds dim the sunlight and its shadows."
 authors = ["Dangerousbros"]
 license = "MIT"
 shared = ["common.wgsl"]
@@ -43,7 +43,7 @@ name = "Bloom and grade"
 
 [[pages]]
 id = "main"
-name = "Aurora"
+name = "Natural Lighting"
 items = ["page:light", "page:water", "page:picture"]
 
 [[pages]]

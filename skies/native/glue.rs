@@ -1,4 +1,4 @@
-// Horizon Skies' host on native Horizon: the fork's game/mods.rs (tick_mods, mods_frame, mod_command,
+// Big Skies' host on native Horizon: the fork's game/mods.rs (tick_mods, mods_frame, mod_command,
 // show_mod_output) for one native mod, driving its SDK (`horizon_skies::horizon_sdk::__host`) through upstream
 // Horizon's hooks and helpers. A client half on the window runs the mod; a server half, in the level being ticked,
 // does its world work (vanilla's weather kept in step, the snow round the player, the climate from the world's
@@ -15,8 +15,10 @@ use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::Mutex;
 
-pub(super) const ID: &str = "skies";
-const NAME: &str = "Horizon Skies";
+/// The mod's id on Horizon (its settings, its data folder, its row on Options > Mods); its command is `/skies`.
+pub(super) const ID: &str = "big_skies";
+const COMMAND: &str = "skies";
+const NAME: &str = "Big Skies";
 const VERSION: &str = "@VERSION@";
 const WORK: &str = "skies:work";
 const ANSWER: &str = "skies:answer";
@@ -673,7 +675,7 @@ pub(super) fn frame(game: &mut Game<'_>, elapsed: std::time::Duration) {
 
 /// The `shader_params` hook: what the sky lets through, for a Horizon shader pack (`render.set-lighting` as the
 /// mod gives it): [0] how much of the sun's light gets through the clouds here, and its colour; [1] the sky's colour
-/// at the horizon, and 1 (Skies is here); [2] the sky's colour overhead. Aurora reads them as `frame.mods`.
+/// at the horizon, and 1 (Skies is here); [2] the sky's colour overhead. Natural Lighting reads them as `frame.mods`.
 pub(super) fn shader_params(game: &Game<'_>, params: &mut [[f32; 4]; 8]) {
     if !game.native_window() || !game.native_on(ID) {
         return;
@@ -687,7 +689,7 @@ pub(super) fn shader_params(game: &Game<'_>, params: &mut [[f32; 4]; 8]) {
 /// `/skies …`: true when it is the mod's.
 pub(super) fn command(game: &mut Game<'_>, command: &str) -> bool {
     let line = command.trim_start_matches('/');
-    if line != ID && !line.starts_with("skies ") {
+    if line != COMMAND && !line.starts_with("skies ") {
         return false;
     }
     if !game.native_window() {
@@ -705,8 +707,8 @@ pub(super) fn command(game: &mut Game<'_>, command: &str) -> bool {
 
 fn run_command(game: &mut Game<'_>, line: &str) {
     snapshot(game);
-    let args = line.strip_prefix(ID).unwrap_or("").trim_start();
-    match (horizon_skies::__EXPORTS.command)(ID, args) {
+    let args = line.strip_prefix(COMMAND).unwrap_or("").trim_start();
+    match (horizon_skies::__EXPORTS.command)(COMMAND, args) {
         Ok(Some(t)) => chat(game, Text::literal(t)),
         Ok(None) => {}
         Err(t) => chat(game, Text::literal(t).with_color(text::RED)),
@@ -810,7 +812,7 @@ pub(super) fn client_level_unload(game: &mut Game<'_>, dimension: &str) {
 /// `horizon-ctl command`), handed to the window as the `command` hook hands it.
 pub(super) fn perform_command(game: &mut Game<'_>, command: &str, ran: &mut bool) {
     let line = command.trim_start_matches('/');
-    if *ran || game.native_window() || (line != ID && !line.starts_with("skies ")) {
+    if *ran || game.native_window() || (line != COMMAND && !line.starts_with("skies ")) {
         return;
     }
     if let Ok(mut c) = SERVER_COMMANDS.lock() {

@@ -1,4 +1,4 @@
-// Aurora's light on terrain: vanilla's lightmap, with the share the sky gives dimmed and cooled where the sun (or
+// Natural Lighting's light on terrain: vanilla's lightmap, with the share the sky gives dimmed and cooled where the sun (or
 // the moon) can't reach and warmed where it does; soft shadows; the sun's light through water onto what lies
 // under it. And water: gentle waves, the world under it bent by them and fading into the water's own colour with
 // depth, the world mirrored in it at grazing angles, and the sun's glint.
@@ -154,7 +154,7 @@ fn a_terrain(input: MaterialInput) -> vec4<f32> {
             direct *= smoothstep(-0.35, 0.0, dot(n, frame.light_direction));
         }
     }
-    // The sky's share of the light here (the rest is torchlight, which Aurora leaves as it is).
+    // The sky's share of the light here (the rest is torchlight, which Natural Lighting leaves as it is).
     let day = 0.2 + 0.8 * smoothstep(-0.2, 0.3, frame.sun_direction.y);
     let sky = a_curve(input.light.y) * day;
     let torch = a_curve(input.light.x);
