@@ -671,6 +671,19 @@ pub(super) fn frame(game: &mut Game<'_>, elapsed: std::time::Duration) {
     show_output(game);
 }
 
+/// The `shader_params` hook: what the sky lets through, for a Horizon shader pack (`render.set-lighting` as the
+/// mod gives it): [0] how much of the sun's light gets through the clouds here, and its colour; [1] the sky's colour
+/// at the horizon, and 1 (Skies is here); [2] the sky's colour overhead. Aurora reads them as `frame.mods`.
+pub(super) fn shader_params(game: &Game<'_>, params: &mut [[f32; 4]; 8]) {
+    if !game.native_window() || !game.native_on(ID) {
+        return;
+    }
+    let Some(l) = host::with(|s| s.lighting) else { return };
+    params[0] = [l.direct, l.light.0, l.light.1, l.light.2];
+    params[1] = [l.horizon.0, l.horizon.1, l.horizon.2, 1.0];
+    params[2] = [l.zenith.0, l.zenith.1, l.zenith.2, 0.0];
+}
+
 /// `/skies …`: true when it is the mod's.
 pub(super) fn command(game: &mut Game<'_>, command: &str) -> bool {
     let line = command.trim_start_matches('/');

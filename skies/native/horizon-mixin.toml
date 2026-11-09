@@ -179,3 +179,15 @@ bindings = [
   { name = "command", ty = "&str", value = "command" },
   { name = "ran", ty = "&mut bool", value = "&mut *ran" },
 ]
+
+# What the sky lets through, for a Horizon shader pack (Aurora reads it as frame.mods[0..3]).
+[[injection]]
+id = "shader_params"
+hook = "shader_params"
+hook_version = 1
+kind = "HEAD"
+helper = "shader_params.rs"
+bindings = [
+  { name = "game", ty = "&crate::game::Game<'_>", value = "&*self" },
+  { name = "params", ty = "&mut [[f32; 4]; 8]", value = "&mut *params" },
+]
