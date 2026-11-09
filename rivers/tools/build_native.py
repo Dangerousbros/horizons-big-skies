@@ -7,8 +7,8 @@ build has (skies/native/engine/horizon_sdk.rs), driven by the glue in rivers/nat
 Skies' method, which is Orbital Laser's (github.com/Stink-O/orbital-laser, MIT License). `--bundle DIR` also writes
 the unpacked bundle (`DIR/rivers/`), for `horizon-mixins apply --mods DIR` or the launcher's `native-build DIR`.
 
-On upstream Horizon the river water is not drawn running (the fork's `render.set-water-flow` has no upstream
-counterpart yet), and Continents worlds are the fork's: Rivers finds every world's rivers by the sea.
+The river water is drawn running by the game's own fluid mesher (flow.rs, through two mixins), with or without a
+shader. Continents worlds are the fork's: on upstream Horizon Rivers finds every world's rivers by the sea.
 
 The bundle pins the upstream Horizon commit Skies' native build pins (skies/tools/build_native.py, HORIZON and
 MIXINS): both use the game's own internals, not only the stable hook points.
@@ -70,6 +70,7 @@ files = {
     "horizon-mixin.toml": (NATIVE / "horizon-mixin.toml").read_text(encoding="utf-8")
     .replace("@VERSION@", version).replace("@HORIZON@", HORIZON),
     "glue.rs": (NATIVE / "glue.rs").read_text(encoding="utf-8").replace("@VERSION@", version),
+    "flow.rs": (NATIVE / "flow.rs").read_text(encoding="utf-8"),
     "NOTICE": NOTICE,
     "engine/Cargo.toml": CARGO,
     "engine/NOTICE": NOTICE,

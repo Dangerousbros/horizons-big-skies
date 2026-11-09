@@ -23,6 +23,14 @@ file = "crates/horizon-client/src/game.rs"
 name = "rivers_glue"
 source = "glue.rs"
 
+# The rivers' running water, for the game's own fluid mesher (flow.rs): drawn as vanilla draws flowing water.
+[[module]]
+id = "flow"
+file = "crates/horizon-client-render/src/lib.rs"
+name = "rivers_flow"
+source = "flow.rs"
+visibility = "pub"
+
 [[injection]]
 id = "tick"
 hook = "tick"
@@ -135,4 +143,28 @@ bindings = [
   { name = "game", ty = "&mut crate::game::Game<'_>", value = "&mut *self" },
   { name = "command", ty = "&str", value = "command" },
   { name = "ran", ty = "&mut bool", value = "&mut *ran" },
+]
+
+# Where the section being meshed is (the fluid mesher sees only its own section's blocks).
+[[injection]]
+id = "mesh_section"
+target = "horizon_client_render::mesher::Mesher<'_>::mesh_reusing"
+kind = "HEAD"
+helper = "mesh_section.rs"
+bindings = [
+  { name = "region", ty = "&[[Option<&crate::chunk::Chunk>; 3]; 3]", value = "region" },
+  { name = "sy", ty = "i32", value = "sy" },
+]
+
+# A still water source's top where a river runs: its neighbours downstream look a little lower to the mesher's
+# `flow_at`, which turns the flowing sprite downstream (flow.rs `neighbour`).
+[[injection]]
+id = "flow_neighbour"
+target = "horizon_client_render::mesher::fluid::<FlowView<'_> as FluidFlowWorld>::fluid"
+kind = "RETURN"
+helper = "flow_neighbour.rs"
+bindings = [
+  { name = "value", ty = "Result<FluidState, Infallible>", value = "$value" },
+  { name = "view", ty = "&FlowView<'_>", value = "&*self" },
+  { name = "p", ty = "horizon_core::position::BlockPos", value = "p" },
 ]

@@ -42,10 +42,11 @@ tops where it runs as flowing water, turned per block like vanilla's flowing wat
 
 `python rivers/tools/build_native.py` builds `rivers/dist/rivers.hnmod`, a native mod for upstream Horizon (the
 Nightly that Skies' native build pins), with the mod's code unchanged (glue in `rivers/native`). There the current
-carries boats and swimmers toward the sea as above, but:
-
-- the river water is drawn still: upstream Horizon has nothing like the fork's `render.set-water-flow` yet;
-- Continents worlds are the fork's, so every world's rivers are found by the sea.
+carries boats and swimmers toward the sea as above, and the rivers are drawn running by the game's own water renderer,
+with or without a shader: where a river runs, a still water source's neighbours downstream look a little lower to the
+fluid mesher's flow (vanilla's `FlowingFluid.getFlow`), so it draws the top with the flowing sprite heading downstream
+(`rivers/native/flow.rs`, two mixins on the mesher; the water's shape and physics stay vanilla's). Continents worlds
+are the fork's, so on plain Horizon every world's rivers are found by the sea.
 
 The native mod has the id `rivers`, as the WebAssembly one has: `mod.rivers:false` in `horizon-mods.txt` turns
 either off.

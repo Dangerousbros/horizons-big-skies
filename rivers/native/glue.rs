@@ -44,6 +44,8 @@ struct Client {
     climate: BTreeMap<u32, Climate>,
     /// The client level last loaded (`client_level_load`).
     level: Option<String>,
+    /// The flow map the mesher has (`render.set-water-flow`).
+    flow: Option<host::WaterFlow>,
 }
 
 /// A climate read coming back in pieces.
@@ -146,6 +148,38 @@ fn show_output(game: &mut Game<'_>) {
             host::Output::Push { velocity } => push(game, velocity),
             // (Rivers asks nothing else of the game)
             _ => {}
+        }
+    }
+}
+
+/// `render.set-water-flow`: a new flow map goes to the fluid mesher (horizon_client_render::rivers_flow), and the
+/// loaded sections round the rivers it or the last one ran through are meshed again.
+fn update_flow(game: &mut Game<'_>) {
+    let now = host::with(|s| s.water_flow.clone());
+    let before = CLIENT.with(|c| {
+        let mut c = c.borrow_mut();
+        if c.flow == now {
+            return None;
+        }
+        Some(std::mem::replace(&mut c.flow, now.clone()))
+    });
+    let Some(before) = before else { return };
+    use horizon_client_render::rivers_flow::{self as flow, Map};
+    let map = |f: &host::WaterFlow| Map { x: f.x, z: f.z, step: f.step as i32, size: f.size as i32, flow: f.flow.clone() };
+    let (old, new) = (before.as_ref().map(map), now.as_ref().map(map));
+    flow::set(new.clone());
+    // the sections the rivers' surfaces are in (sea level to the Ranges' highest rivers)
+    let layout = game.world.layout();
+    let (min_y, sections) = (layout.min_y(), layout.sections() as i32);
+    let (s0, s1) = (((40 - min_y) >> 4).clamp(0, sections - 1), ((200 - min_y) >> 4).clamp(0, sections - 1));
+    let mut chunks: Vec<(i32, i32)> = game.world.chunks.keys().copied().collect();
+    chunks.retain(|&(cx, cz)| {
+        let (x0, z0) = (cx * 16, cz * 16);
+        [&old, &new].into_iter().flatten().any(|m| m.runs_near(x0, z0, x0 + 15, z0 + 15, 1))
+    });
+    for (cx, cz) in chunks {
+        for sy in s0..=s1 {
+            game.world.dirty_sections.insert((cx, sy, cz));
         }
     }
 }
@@ -548,6 +582,7 @@ pub(super) fn tick(game: &mut Game<'_>) {
     });
     (horizon_rivers::__EXPORTS.tick)(ticks);
     show_output(game);
+    update_flow(game);
     flush_work(game);
 }
 
@@ -579,6 +614,7 @@ fn run_command(game: &mut Game<'_>, line: &str) {
         Err(t) => chat(game, Text::literal(t).with_color(text::RED)),
     }
     show_output(game);
+    update_flow(game);
 }
 
 /// `/rivers`' usages, in the server's command tree, so the chat box colours and completes them.
@@ -605,6 +641,8 @@ pub(super) fn client_level_unload(_game: &mut Game<'_>, dimension: &str) {
             c.level = None;
             c.out.clear();
             c.climate.clear();
+            c.flow = None;
+            horizon_client_render::rivers_flow::set(None);
         }
     });
 }
