@@ -2,7 +2,7 @@
 name = "horizon-rivers"
 version = "0.1.0"
 edition = "2024"
-description = "Horizon Rivers: the current of a Continents world's rivers, carrying boats and swimmers downstream."
+description = "Horizon Rivers: rivers that run, carrying boats and swimmers downstream and drawn flowing."
 license = "MIT"
 
 [lib]

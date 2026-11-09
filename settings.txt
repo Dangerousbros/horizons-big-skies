@@ -13,7 +13,8 @@ terrain=ranges
 # clouds, fog and weather back.
 skies=on
 
-# Horizon Rivers, the current of a Continents world's rivers (it does nothing in other worlds): on or off.
+# Horizon Rivers, rivers that run: boats and swimmers drift downstream, and river water is drawn flowing (toward the
+# sea in Ranges and vanilla worlds; along the map's rivers in Continents): on or off.
 rivers=on
 
 # Aurora, the game's own shader: soft sun and moon shadows, smooth torchlight, water with waves, reflections and
