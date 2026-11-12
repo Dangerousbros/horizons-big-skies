@@ -48,4 +48,3 @@ each change individually. Require the fixed grid hash to pass before comparing t
 | Share bilinear interpolation indices and fractions across the five climate grids and the roughness grid. | 1–3% warm | Run `column_golden` and the map tests. Keep each interpolation's operation order. |
 | Precompute neighbour offsets and reciprocal-distance candidates for the receiver pass, and reuse flood and receiver scratch buffers. Preserve the current distance division where multiplying by a reciprocal could change ties. | 7–14% cold if the erosion phase drops by 10–20% | Run `column_golden` and the map tests, then compare tile-wide receiver and lake arrays on multiple seeds. |
 | Precompute Catmull–Rom tap indices and weights for each axis in tile noise passes, where each row and column reuses the same coordinates. Keep the tap evaluation order. | 1–4% cold | Run `column_golden` and compare affected noise grids with the current implementation. |
-

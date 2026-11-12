@@ -195,7 +195,7 @@ frame:  Aurora shadow map ──► world + far terrain (lit by Aurora; its wate
 - **Skies:** edit `skies/mod`, then `tools\build.cmd` (or `python skies\tools\build.py` in a Visual Studio prompt).
   `tools\build.cmd` writes `skies/mod/.cargo/config.toml` so the mod builds against the local engine checkout.
 - **Rivers:** edit `rivers/mod`, then `tools\build.cmd` (or `python rivers\tools\build.py`).
-- **Ranges tuning:** see `ranges/README.md` (relief maps without starting the game).
+- **Ranges tuning:** see [the legacy Ranges preset](ranges/LEGACY.md). For Continents, see [the native Ranges mod](ranges/README.md).
 - **Aurora:** an engine change like any other (see Engine changes). `horizon-ctl aurora off|low|medium|high`
   switches it in a running game, and `horizon-ctl aurora debug` shows the light alone on terrain.
 - **Skies on upstream Horizon:** `python skies\tools\build_native.py` makes `skies\dist\skies.hnmod`, a native mod
