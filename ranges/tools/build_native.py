@@ -1,0 +1,83 @@
+"""Package Ranges as a native Horizon mod (`.hnmod`), for upstream Horizon's launcher.
+
+    python ranges/tools/build_native.py [--out ranges/dist/ranges.hnmod] [--bundle DIR]
+
+The bundle is ranges/native: the Continents map (continents/, joined here into one module, continents.rs), the world
+type (terrain.rs), the game glue (glue.rs) and the hooks. It carries no data of the game's: Continents worlds are made
+from the game's own vanilla data as it loads. `--bundle DIR` also writes the unpacked bundle (`DIR/ranges/`), for
+`horizon-mixins apply --mods DIR` or the launcher's `native-build DIR`.
+
+The bundle pins the upstream Horizon commit it was built and tested on (HORIZON below): it reaches into the world
+generator's internals (the density loader, the generator's settings), not only the stable hook points.
+"""
+import argparse, json, re, shutil, sys, zipfile
+from pathlib import Path
+
+# The upstream Horizon commit the bundle is made for (Nightly 2026-11-08, tag nightly-source/2026-11-08-fdc87ae) and
+# the horizon-mixins commit that Nightly's launcher builds with (its native_mods::MIXINS_REV).
+HORIZON = "fdc87aecdbd116bf1e08adcd062fcbaea8c2e2ca"
+MIXINS = "5a64af938ec86b00d53d16a408aabc0038fb3e57"
+VERSION = "0.1.0"
+
+HERE = Path(__file__).resolve().parent.parent
+NATIVE = HERE / "native"
+ID = "ranges"
+
+ap = argparse.ArgumentParser()
+ap.add_argument("--out", default=str(HERE / "dist" / f"{ID}.hnmod"))
+ap.add_argument("--bundle", help="also write the unpacked bundle into this folder (as DIR/ranges/)")
+args = ap.parse_args()
+
+
+def read(p: Path) -> str:
+    return p.read_text(encoding="utf-8")
+
+
+def continents() -> str:
+    """continents/mod.rs with its `pub mod ops;` and `pub mod tile;` written inline."""
+    text = read(NATIVE / "continents" / "mod.rs")
+    for name in ("ops", "tile"):
+        decl = f"pub mod {name};"
+        if text.count(decl) != 1:
+            sys.exit(f"continents/mod.rs no longer declares `{decl}`: update build_native.py")
+        body = read(NATIVE / "continents" / f"{name}.rs")
+        inner = "".join(f"    {line}" if line.strip() else "\n" for line in body.splitlines(keepends=True))
+        text = text.replace(decl, f"pub mod {name} {{\n{inner}}}")
+    return text
+
+
+files = {
+    "horizon-mixin.toml": read(NATIVE / "horizon-mixin.toml").replace("@VERSION@", VERSION).replace("@HORIZON@", HORIZON),
+    "continents.rs": continents(),
+    "terrain.rs": read(NATIVE / "terrain.rs"),
+    "glue.rs": read(NATIVE / "glue.rs").replace("@VERSION@", VERSION),
+}
+for helper in sorted((NATIVE / "hooks").glob("*.rs")):
+    files[helper.name] = read(helper)
+# A support module can't carry inner attributes or docs (`//!`): they become plain comments.
+for path in ("continents.rs", "terrain.rs", "glue.rs"):
+    files[path] = re.sub(r"(?m)^([ \t]*)//!", r"\1//", files[path])
+for path, text in files.items():
+    if "@VERSION@" in text or "@HORIZON@" in text:
+        sys.exit(f"{path} still has a placeholder")
+
+manifest = {"schema": 1, "id": ID, "version": VERSION, "game": "26.3", "horizon": HORIZON, "mixins": MIXINS}
+
+out = Path(args.out)
+out.parent.mkdir(parents=True, exist_ok=True)
+with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+    z.writestr("horizon-native.json", json.dumps(manifest, indent=2) + "\n")
+    for path, text in files.items():
+        z.writestr(f"mixins/{ID}/{path}", text)
+print(f"wrote {out} (Ranges {VERSION}, native, {len(files)} files, for Horizon {HORIZON[:9]})")
+
+if args.bundle:
+    root = Path(args.bundle) / ID
+    if root.exists():
+        shutil.rmtree(root)
+    for path, text in files.items():
+        p = root / path
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(text, encoding="utf-8")
+    (Path(args.bundle) / "horizon-native.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+    print(f"wrote the bundle {root}")

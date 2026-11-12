@@ -5,6 +5,7 @@
 __pycache__/
 /skies/mod/.cargo/config.toml
 /rivers/dist/
+/ranges/dist/
 /rivers/mod/target/
 /rivers/mod/.cargo/config.toml
 /launcher/target/

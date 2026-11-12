@@ -1,80 +1,301 @@
-// Ranges' terrain, inside Horizon's world generator (horizon-world): the samplers Ranges binds in place of vanilla's
-// own density functions. The generator asks for its functions by name while it loads a dimension's noise settings
-// (`density::Loader::resolve`); for the ones Ranges replaces, `replace` gives a sampler, which the loader binds
-// (`DensityGraph::bind`) as it would a function it decoded. Everything else stays vanilla's, and nothing of the
-// game's data is copied: the sampler is code.
+// Ranges' terrain inside Horizon's world generator (horizon-world), with no change to the game's code or data:
 //
-// Stage 0 (the spike): one replacement, `minecraft:overworld/offset` (the ground's base height), by a seeded
-// pattern of broad ridges no vanilla world has, switched on by RANGES_SPIKE=1 so it can't touch a normal world.
+// - A world is a Continents world when its overworld's generator names the noise settings `ranges:continents`
+//   (world_gen_settings, written so by `new_world` when Ranges makes new worlds Continents). Those settings are a
+//   copy of vanilla's own overworld settings whose functions are Ranges' (`ranges:continents/...`), added as the game
+//   reads its worldgen data (`bundle`); as a Continents world's generator is built, `begin` notes its seed.
+// - Each of those is made (`bundle`, `definition`) from vanilla's function of the same name, reshaped, or from
+//   the Continents map (horizon_core::ranges_continents): the ground's height and the five climate values, so
+//   vanilla's own biomes, caves, ores, structures and surface follow the map; the river channels cut into the
+//   final density; their water's level.
+// - `{"type": "ranges:continents", "field": F}` decodes (`decode`) to a sampler of the map, bound into the graph.
+//
+// Vanilla's data is read from the game's own prepared copy as it loads; nothing of it is in the mod.
 use horizon_core::density::{DensitySampler, Interval, SampleError, SamplerContext};
+use horizon_core::ranges_continents::{self as continents, World};
+use serde_json::{Value, json};
 use std::cell::Cell;
-use std::sync::Arc;
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex};
+
+/// The noise settings a Continents world's overworld names, and the prefix of its functions.
+pub const SETTINGS: &str = "ranges:continents";
+const PREFIX: &str = "ranges:continents/";
+const VANILLA: &str = "minecraft:overworld/";
+/// The density type that reads the map.
+const TYPE: &str = "ranges:continents";
+/// Vanilla's jagged peaks, times this: the map has its own mountains; these are their crags.
+const JAGGED: f64 = 0.4;
+/// The terrain's top slide, from vanilla's 240..256 to this, so the highest summits round off under the build limit.
+const TOP_SLIDE: (i64, i64) = (264, 316);
 
 thread_local! {
-    /// The world being built on this thread (`for_world_with_settings`): its seed, and whether Ranges shapes it.
-    static WORLD: Cell<(i64, bool)> = const { Cell::new((0, false)) };
+    /// The seed of the Continents world whose generator this thread is building (`begin`), for `decode`.
+    static BUILDING: Cell<Option<i64>> = const { Cell::new(None) };
+}
+/// The seeds of the Continents worlds built so far (for the glue's water, which runs on the server's thread).
+static WORLDS: Mutex<Vec<i64>> = Mutex::new(Vec::new());
+
+/// Whether the world with this seed is a Continents world this game has built a generator for.
+pub fn is_continents(seed: i64) -> bool {
+    WORLDS.lock().is_ok_and(|w| w.contains(&seed))
 }
 
-/// The HEAD on `OverworldGenerator::for_world_with_settings`: the next functions loaded on this thread are for this
-/// world and dimension.
-pub fn begin(seed: i64, preset: &str, dimension: &str) {
-    let on = dimension == "minecraft:overworld" && std::env::var("RANGES_SPIKE").is_ok_and(|v| v == "1");
-    let _ = preset;
-    WORLD.with(|w| w.set((seed, on)));
+/// What kind of world Ranges makes a new world of the Default type: `continents` or `vanilla`, from the environment
+/// (`RANGES_NEW_WORLDS`), else the game home's ranges.txt (`new_worlds=...`), else vanilla.
+pub fn new_worlds(home: Option<&std::path::Path>) -> String {
+    if let Ok(v) = std::env::var("RANGES_NEW_WORLDS")
+        && !v.trim().is_empty()
+    {
+        return v.trim().to_owned();
+    }
+    home.and_then(|h| std::fs::read_to_string(h.join("ranges.txt")).ok())
+        .and_then(|t| t.lines().find_map(|l| l.trim().strip_prefix("new_worlds=").map(|v| v.trim().to_owned())))
+        .unwrap_or_else(|| "vanilla".into())
 }
 
-/// What Ranges binds in place of the vanilla function `name`, if anything: the sampler, its range and the axes it
-/// varies on (bit 0 x, 1 y, 2 z).
-pub fn replace(name: &str) -> Option<(Arc<dyn DensitySampler>, Interval, u8)> {
-    let (seed, on) = WORLD.with(Cell::get);
-    if !on {
+/// Whether a new world of the Default type made in this game home is a Continents world (the MODIFY_VARIABLE on
+/// `overworld` in `save::write_world_gen_settings_with` names it so).
+pub fn new_worlds_continents(home: Option<&std::path::Path>) -> bool {
+    let on = new_worlds(home) == "continents";
+    if on {
+        log::info!("Ranges: making a Continents world");
+    }
+    on
+}
+
+/// The RETURN on `overrides::WorldgenOverrides::apply`, as the game reads its worldgen data: the noise settings
+/// (`bundle` "settings") get Ranges' own, `ranges:continents`, a copy of vanilla's overworld settings whose
+/// functions are Ranges' (`ranges:continents/...`), and the density functions (`densities`) get those functions,
+/// made from vanilla's of the same name (`definition`). The game builds every world's density registry from these,
+/// so in a world that isn't a Continents world they are there unused, reading 0.
+pub fn bundle(bundle: &str, mut base: BTreeMap<String, String>) -> BTreeMap<String, String> {
+    match bundle {
+        "settings" => {
+            if let Some(vanilla) = base.get("minecraft:overworld")
+                && !base.contains_key(SETTINGS)
+            {
+                let ours = rename(vanilla);
+                base.insert(SETTINGS.to_owned(), ours);
+            }
+        }
+        "densities" => {
+            let mut keys: Vec<String> =
+                base.keys().filter_map(|k| k.strip_prefix(VANILLA)).map(str::to_owned).collect();
+            keys.extend(EXTRA.iter().map(|k| (*k).to_owned()));
+            let mut made = Vec::new();
+            for key in keys {
+                let name = format!("{PREFIX}{key}");
+                if base.contains_key(&name) {
+                    continue;
+                }
+                match definition(&name, |n| base.get(n).cloned()) {
+                    Some(json) => made.push((name, json)),
+                    None => log::warn!("Ranges: couldn't make {name}"),
+                }
+            }
+            base.extend(made);
+        }
+        _ => {}
+    }
+    base
+}
+
+/// Ranges' functions with no vanilla function of the same name.
+const EXTRA: &[&str] = &["jaggedness_base", "terrain", "water_level", "water_bottom", "current_x", "current_z"];
+
+/// The HEAD on `OverworldGenerator::for_world_with_settings`: whether the generator about to be built is a
+/// Continents world's overworld (its stem names Ranges' noise settings), noted for `decode` with its seed.
+pub fn begin(seed: i64, dimension: &str, stem: Option<&Value>) {
+    let ours = dimension == "minecraft:overworld"
+        && stem.is_some_and(|s| s["generator"]["settings"].as_str() == Some(SETTINGS));
+    BUILDING.with(|b| b.set(ours.then_some(seed)));
+    if ours {
+        if let Ok(mut w) = WORLDS.lock()
+            && !w.contains(&seed)
+        {
+            w.push(seed);
+        }
+        log::info!("Ranges: building a Continents world (seed {seed})");
+    }
+}
+
+/// Vanilla's overworld functions' names in a JSON text, as Ranges' own.
+fn rename(text: &str) -> String {
+    text.replace(&format!("\"{VANILLA}"), &format!("\"{PREFIX}"))
+}
+
+/// The definition of Ranges' function `name`, made from vanilla's (`vanilla`: its JSON) or from the map. None for
+/// any other name.
+pub fn definition(name: &str, vanilla: impl Fn(&str) -> Option<String>) -> Option<String> {
+    let key = name.strip_prefix(PREFIX)?;
+    let field = |f: &str| json!({"type": TYPE, "field": f});
+    let cached = |f: &str| json!({"type": "minecraft:cache", "input": field(f)});
+    let made = match key {
+        "continents" => cached("continentalness"),
+        "erosion" => cached("erosion"),
+        "ridges" => cached("weirdness"),
+        "temperature" => cached("temperature"),
+        "vegetation" => cached("humidity"),
+        "offset" => cached("offset"),
+        "water_level" | "water_bottom" | "current_x" | "current_z" => field(key),
+        "jaggedness" => json!({"type": "minecraft:cache", "input": {
+            "type": "minecraft:mul", "left": JAGGED, "right": format!("{PREFIX}jaggedness_base")}}),
+        "jaggedness_base" => serde_json::from_str(&rename(&vanilla(&format!("{VANILLA}jaggedness"))?)).ok()?,
+        // the channels cut (air above a river's bed and walls), then the banks built (ground up to them)
+        "final_density" => json!({"type": "minecraft:max", "right": field("bank"), "left": {
+            "type": "minecraft:min", "left": format!("{PREFIX}terrain"), "right": field("carve")}}),
+        "terrain" => {
+            let mut d: Value = serde_json::from_str(&rename(&vanilla(&format!("{VANILLA}final_density"))?)).ok()?;
+            let mut moved = 0;
+            walk(&mut d, &mut |o| {
+                if o.get("type").and_then(Value::as_str) == Some("minecraft:gradient")
+                    && o.get("from_coordinate").and_then(Value::as_i64) == Some(240)
+                    && o.get("to_coordinate").and_then(Value::as_i64) == Some(256)
+                {
+                    o.insert("from_coordinate".into(), TOP_SLIDE.0.into());
+                    o.insert("to_coordinate".into(), TOP_SLIDE.1.into());
+                    moved += 1;
+                }
+            });
+            if moved == 0 {
+                log::warn!("Ranges: vanilla's final density has no 240..256 top slide; summits may be cut flat");
+            }
+            d
+        }
+        _ => serde_json::from_str(&rename(&vanilla(&format!("{VANILLA}{key}"))?)).ok()?,
+    };
+    Some(made.to_string())
+}
+
+fn walk(v: &mut Value, f: &mut impl FnMut(&mut serde_json::Map<String, Value>)) {
+    match v {
+        Value::Object(o) => {
+            f(o);
+            for c in o.values_mut() {
+                walk(c, f);
+            }
+        }
+        Value::Array(a) => {
+            for c in a {
+                walk(c, f);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// The cancellable HEAD on `density::Loader::decode`: a `ranges:continents` node's sampler, its range and axes.
+pub fn decode(raw: &str) -> Option<Result<(Arc<dyn DensitySampler>, Interval, u8), String>> {
+    if !raw.starts_with('{') || !raw.contains(TYPE) {
         return None;
     }
-    match name {
-        "minecraft:overworld/offset" => {
-            let ridges = Ridges::new(seed);
-            let range = Interval::new(ridges.low(), ridges.high()).ok()?;
-            Some((Arc::new(ridges), range, 0b101))
+    let v: Value = serde_json::from_str(raw).ok()?;
+    if v.get("type").and_then(Value::as_str) != Some(TYPE) {
+        return None;
+    }
+    let name = v.get("field").and_then(Value::as_str).unwrap_or_default();
+    let Some(field) = Field::parse(name) else {
+        return Some(Err(format!("unknown ranges:continents field: {name}")));
+    };
+    // outside a Continents world (every world's registry has Ranges' functions) the sampler reads 0
+    let world = BUILDING.with(Cell::get).map(continents::world);
+    let sampler = MapSampler { world, field };
+    Some(Ok((Arc::new(sampler), field.range(), field.axes())))
+}
+
+/// What a `ranges:continents` node reads from the map at a column.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Field {
+    /// The ground's height, as vanilla's overworld offset is (the ground at y = 128 + 128 * offset).
+    Offset,
+    Continentalness,
+    Erosion,
+    Weirdness,
+    Temperature,
+    Humidity,
+    /// Densities: the channel cut down to a river's bed and walls, and the ground kept up to its banks.
+    Carve,
+    Bank,
+    /// Where a river or lake's water fills: air under the level, down to the bottom.
+    WaterLevel,
+    WaterBottom,
+    /// The river's current, blocks a second east and south.
+    CurrentX,
+    CurrentZ,
+}
+
+impl Field {
+    fn parse(name: &str) -> Option<Self> {
+        Some(match name {
+            "offset" => Self::Offset,
+            "continentalness" => Self::Continentalness,
+            "erosion" => Self::Erosion,
+            "weirdness" => Self::Weirdness,
+            "temperature" => Self::Temperature,
+            "humidity" => Self::Humidity,
+            "carve" => Self::Carve,
+            "bank" => Self::Bank,
+            "water_level" => Self::WaterLevel,
+            "water_bottom" => Self::WaterBottom,
+            "current_x" => Self::CurrentX,
+            "current_z" => Self::CurrentZ,
+            _ => return None,
+        })
+    }
+    /// The coordinates it depends on (x 1, y 2, z 4).
+    fn axes(self) -> u8 {
+        match self {
+            Self::Carve | Self::Bank => 0b111,
+            _ => 0b101,
         }
-        _ => None,
+    }
+    fn range(self) -> Interval {
+        let (a, b) = match self {
+            Self::Offset => (-1.5, 1.5),
+            Self::Continentalness => (-1.2, 1.0),
+            Self::Carve | Self::Bank => (-64.0, 64.0),
+            Self::WaterLevel | Self::WaterBottom => (continents::DRY, 400.0),
+            Self::CurrentX | Self::CurrentZ => (-16.0, 16.0),
+            _ => (-1.0, 1.0),
+        };
+        Interval::new(a, b).unwrap_or(Interval::INFINITE)
     }
 }
 
-/// The spike's ground: long ridges 1.5 km apart running north-west, rising and falling along their length, over a
-/// floor a little below the sea. Seeded, so each world has its own.
-#[derive(Debug)]
-pub struct Ridges {
-    ox: f64,
-    oz: f64,
+/// How deep under a river's bank the bank's ground reaches.
+const BANK_BAND: f32 = 12.0;
+
+struct MapSampler {
+    world: Option<Arc<World>>,
+    field: Field,
 }
 
-impl Ridges {
-    const FLOOR: f32 = -0.12;
-    const HEIGHT: f32 = 0.42;
-
-    fn new(seed: i64) -> Self {
-        let s = seed as u64;
-        let a = s.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 11;
-        let b = s.wrapping_mul(0xC2B2_AE3D_27D4_EB4F).rotate_left(17) >> 11;
-        Self { ox: (a % 100_000) as f64, oz: (b % 100_000) as f64 }
-    }
-    fn low(&self) -> f32 {
-        Self::FLOOR
-    }
-    fn high(&self) -> f32 {
-        Self::FLOOR + Self::HEIGHT
-    }
-    fn at(&self, x: i32, z: i32) -> f32 {
-        let (x, z) = (f64::from(x) + self.ox, f64::from(z) + self.oz);
-        let across = (x + z) * std::f64::consts::TAU / 1500.0;
-        let along = (x - z) * std::f64::consts::TAU / 4000.0;
-        let ridge = across.cos().max(0.0).powf(1.5) * (0.6 + 0.4 * along.sin());
-        (Self::FLOOR as f64 + Self::HEIGHT as f64 * ridge.clamp(0.0, 1.0)) as f32
+impl std::fmt::Debug for MapSampler {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "ranges:continents({:?})", self.field)
     }
 }
 
-impl DensitySampler for Ridges {
-    fn sample_value(&self, _context: &mut SamplerContext, position: [i32; 3]) -> Result<f32, SampleError> {
-        Ok(self.at(position[0], position[2]))
+impl DensitySampler for MapSampler {
+    fn sample_value(&self, _: &mut SamplerContext, [x, y, z]: [i32; 3]) -> Result<f32, SampleError> {
+        let Some(world) = &self.world else { return Ok(0.0) };
+        let c = world.cached_column(x, z);
+        let y = y as f32;
+        Ok(match self.field {
+            Field::Offset => ((c.ground - 128.0) / 128.0).clamp(-1.5, 1.5),
+            Field::Continentalness => c.continentalness,
+            Field::Erosion => c.erosion,
+            Field::Weirdness => c.weirdness,
+            Field::Temperature => c.temperature,
+            Field::Humidity => c.humidity,
+            Field::Carve => ((c.floor.min(1000.0) - y) / 16.0).clamp(-64.0, 64.0),
+            // ground only in a band under the bank's top, so caves under it stay open
+            Field::Bank => ((c.bank - y).min(y - (c.bank - BANK_BAND)) / 16.0).clamp(-64.0, 64.0),
+            Field::WaterLevel => c.water,
+            Field::WaterBottom => c.bottom,
+            Field::CurrentX => c.current[0].clamp(-16.0, 16.0),
+            Field::CurrentZ => c.current[1].clamp(-16.0, 16.0),
+        })
     }
 }

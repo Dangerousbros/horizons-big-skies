@@ -1,5 +1,6 @@
-# Ranges on native Horizon (upstream horizon-rust/horizon): its terrain bound into the game's own world generator.
-# Stage 0, the spike: one vanilla density function replaced in code, near chunks and far terrain alike.
+# Ranges on native Horizon (upstream horizon-rust/horizon): Continents worlds, whole continents of ranges, plateaus,
+# lakes and coasts, made by the game's own world generator from vanilla's own data, reshaped in code as it loads.
+# tools/build_native.py fills in the version and the revision, and joins continents/ into one module.
 [mod]
 id = "ranges"
 version = "@VERSION@"
@@ -8,7 +9,15 @@ priority = 100
 [compatibility]
 horizon_revision = "@HORIZON@"
 
-# The samplers, in the world generator's crate (terrain.rs).
+# The Continents map (continents/: the land, the ranges, the climate, the rivers), in the core crate.
+[[module]]
+id = "continents"
+file = "crates/horizon-core/src/lib.rs"
+name = "ranges_continents"
+source = "continents.rs"
+visibility = "pub"
+
+# The world type: Ranges' noise settings and density functions, and the map's samplers (terrain.rs).
 [[module]]
 id = "terrain"
 file = "crates/horizon-world/src/worldgen.rs"
@@ -16,26 +25,127 @@ name = "ranges_terrain"
 source = "terrain.rs"
 visibility = "pub"
 
-# Which world and dimension the loader is about to build, and its seed.
+# In the game: the lakes' water, `/ranges` (glue.rs).
+[[module]]
+id = "glue"
+file = "crates/horizon-client/src/game.rs"
+name = "ranges_glue"
+source = "glue.rs"
+
+# Ranges' noise settings (`ranges:continents`) and density functions, made from vanilla's as the game reads its
+# worldgen data.
 [[injection]]
-id = "world_begin"
+id = "bundle"
+target = "horizon_world::worldgen::overrides::WorldgenOverrides::apply"
+kind = "RETURN"
+helper = "bundle.rs"
+bindings = [
+  { name = "bundle", ty = "&str", value = "bundle" },
+  { name = "value", ty = "BTreeMap<String, String>", value = "$value" },
+]
+
+# Which generator is about to be built: a Continents world's overworld, and its seed.
+[[injection]]
+id = "generator"
 target = "horizon_world::worldgen::generator::OverworldGenerator::for_world_with_settings"
 kind = "HEAD"
-helper = "world_begin.rs"
+helper = "generator.rs"
 bindings = [
+  { name = "data", ty = "&Arc<GeneratorData>", value = "&data" },
   { name = "seed", ty = "i64", value = "seed" },
-  { name = "preset", ty = "&str", value = "preset" },
+  { name = "dimension", ty = "&str", value = "dimension" },
+  { name = "saved_stem", ty = "Option<&Value>", value = "saved_stem" },
+]
+
+# A `ranges:continents` node: the map's sampler, bound into the graph.
+[[injection]]
+id = "decode"
+target = "horizon_world::worldgen::density::Loader::decode"
+kind = "HEAD"
+cancellable = true
+helper = "decode.rs"
+bindings = [
+  { name = "loader", ty = "&mut Loader", value = "&mut *self" },
+  { name = "raw", ty = "&RawValue", value = "raw" },
+]
+
+# A new world of the Default type, when Ranges makes new worlds Continents (`/ranges new continents`).
+[[injection]]
+id = "new_world"
+kind = "MODIFY_VARIABLE"
+target = "horizon_client::save::write_world_gen_settings_with"
+variable = { name = "overworld", ordinal = 0, at = "STORE" }
+require = 1
+ordinal = 0
+helper = "new_world.rs"
+bindings = [
+  { name = "value", ty = "Tag", value = "$value" },
+  { name = "options", ty = "&WorldGen", value = "&options" },
+  { name = "dir", ty = "&Path", value = "dir" },
+]
+
+[[injection]]
+id = "chunk_load"
+hook = "chunk_load"
+hook_version = 1
+kind = "HEAD"
+helper = "chunk_load.rs"
+bindings = [
+  { name = "game", ty = "&mut crate::game::Game<'_>", value = "&mut *self" },
+  { name = "dimension", ty = "&str", value = "dimension" },
+  { name = "chunk", ty = "[i32; 2]", value = "chunk" },
+  { name = "new", ty = "bool", value = "new" },
+]
+
+[[injection]]
+id = "level_tick_post"
+hook = "level_tick_post"
+hook_version = 1
+kind = "HEAD"
+helper = "level_tick_post.rs"
+bindings = [
+  { name = "game", ty = "&mut crate::game::Game<'_>", value = "&mut *self" },
   { name = "dimension", ty = "&str", value = "dimension" },
 ]
 
-# The loader asks for a vanilla function by name: Ranges' sampler, bound in its place, when Ranges replaces it.
 [[injection]]
-id = "resolve"
-target = "horizon_world::worldgen::density::Loader::resolve"
+id = "tick"
+hook = "tick"
+hook_version = 1
 kind = "HEAD"
-cancellable = true
-helper = "resolve.rs"
+helper = "tick.rs"
+bindings = [{ name = "game", ty = "&mut crate::game::Game<'_>", value = "&mut *self" }]
+
+[[injection]]
+id = "mods"
+hook = "mods"
+hook_version = 1
+kind = "HEAD"
+helper = "mods.rs"
 bindings = [
-  { name = "loader", ty = "&mut Loader", value = "&mut *self" },
-  { name = "name", ty = "&str", value = "name" },
+  { name = "game", ty = "&mut crate::game::Game<'_>", value = "&mut *self" },
+  { name = "mods", ty = "&mut Vec<crate::game::native_hooks::NativeMod>", value = "&mut *mods" },
+]
+
+[[injection]]
+id = "register_commands"
+hook = "register_commands"
+hook_version = 1
+kind = "HEAD"
+helper = "register_commands.rs"
+bindings = [
+  { name = "game", ty = "&mut crate::game::Game<'_>", value = "&mut *self" },
+  { name = "commands", ty = "&mut Vec<crate::mod_api::NativeCommand>", value = "&mut *commands" },
+]
+
+[[injection]]
+id = "perform_command"
+hook = "perform_command"
+hook_version = 1
+kind = "HEAD"
+helper = "perform_command.rs"
+bindings = [
+  { name = "game", ty = "&mut crate::game::Game<'_>", value = "&mut *self" },
+  { name = "command", ty = "&str", value = "command" },
+  { name = "ran", ty = "&mut bool", value = "&mut *ran" },
 ]
