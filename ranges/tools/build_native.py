@@ -36,7 +36,7 @@ def read(p: Path) -> str:
 def continents() -> str:
     """continents/mod.rs with its `pub mod ops;` and `pub mod tile;` written inline."""
     text = read(NATIVE / "continents" / "mod.rs")
-    for name in ("ops", "tile"):
+    for name in ("landform", "ops", "tile"):
         decl = f"pub mod {name};"
         if text.count(decl) != 1:
             sys.exit(f"continents/mod.rs no longer declares `{decl}`: update build_native.py")

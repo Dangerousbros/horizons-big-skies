@@ -3,6 +3,7 @@
 //! first use and shared by every thread. At each column it gives the terrain's height and vanilla's five climate
 //! values, and the rivers' channels, banks and water, to the block.
 
+pub mod landform;
 pub mod ops;
 pub mod tile;
 
@@ -13,8 +14,10 @@ use std::{
 };
 use tile::{N, SIZE, Tile};
 
-/// How far past a river's water its walls and banks reach, blocks.
-pub const REACH: f64 = 72.0;
+/// How far past a river's water its walls, banks and quiet ground (no landforms laid over the map) reach, blocks.
+pub const REACH: f64 = 160.0;
+/// The ground stays the map's within QUIET.0 blocks of a river's water, its landforms in full past QUIET.1.
+const QUIET: (f64, f64) = (14.0, 150.0);
 /// Where tiles join, the map is open ocean: these values over the last EDGE blocks of each tile, easing in over BLEND.
 const EDGE: f64 = 3000.0;
 const BLEND: f64 = 6000.0;
@@ -203,6 +206,14 @@ impl World {
         [(ux / len) as f32 * speed, (uz / len) as f32 * speed]
     }
 
+    /// The map point of the world column x z: the world's position from the home point, warped.
+    pub fn map_point(&self, x: i32, z: i32) -> (f64, f64) {
+        let [hx, hz] = self.home();
+        let (x, z) = (x as f64 + hx, z as f64 + hz);
+        let s = self.seed;
+        (x + WARP * ops::fbm(s ^ 0x57A1, x, z, WARP_PERIOD, 2), z + WARP * ops::fbm(s ^ 0x57A2, x, z, WARP_PERIOD, 2))
+    }
+
     pub fn column(&self, x: i32, z: i32) -> Column {
         let [hx, hz] = self.home();
         let (x, z) = (x as f64 + hx, z as f64 + hz);
@@ -263,6 +274,7 @@ impl World {
         let cidx = ci * N + cj;
         let (a, b) = (tile.start[cidx] as usize, tile.start[cidx + 1] as usize);
         let mut detail = 1.0 - lakeness;
+        let mut quiet = (1.0 - lakeness).powi(2);
         let mut valley = 0.0f64;
         let mut wet: Option<(f32, f32, [f32; 2])> = None; // (level, bed, current) of the highest water here
         let mut walls = f64::MAX;
@@ -285,7 +297,8 @@ impl World {
                 if sg.drop <= 0.0 || along >= 0.0 {
                     walls = walls.min(level + (d - half) / WALL);
                 }
-                if d < half + 6.0 {
+                // banks on land only: out in the sea a river's bank would stand as a wall on the sea floor
+                if d < half + 6.0 && height > -1.0 {
                     bank = bank.max(level + 1.0 - (d - half - 3.0).max(0.0));
                 }
             }
@@ -293,6 +306,7 @@ impl World {
                 valley = valley.max(1.0 - smooth(half + 4.0, half + 28.0, d));
             }
             detail = detail.min(smooth(half + 8.0, half + 70.0, d));
+            quiet = quiet.min(smooth(half + QUIET.0, half + QUIET.1, d));
         }
         match wet {
             Some((level, bed, current)) => {
@@ -320,6 +334,8 @@ impl World {
         let rough = lin(&tile.rough);
         let fine = ops::fbm(s ^ 0xF1E1, px, pz, 320.0, 4);
         height += rough * fine * detail.max(0.0);
+        // landforms: mountains, plateaus, coasts
+        height = landform::shape(s, px, pz, height, quiet);
         let mut ground = 63.0 + height;
         if lakeness > 0.0 {
             if lakeness >= shore {

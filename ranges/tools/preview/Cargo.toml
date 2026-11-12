@@ -1,0 +1,12 @@
+[package]
+name = "ranges-preview"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[[bin]]
+name = "ranges-preview"
+path = "src/main.rs"
+
+[profile.release]
+debug = false
