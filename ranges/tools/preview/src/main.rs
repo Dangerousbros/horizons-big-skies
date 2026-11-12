@@ -1,4 +1,5 @@
 //! Render the Continents map and find places to visit without starting the game.
+mod bench;
 #[path = "../../../native/continents/mod.rs"]
 #[allow(dead_code)]
 mod continents;
@@ -10,7 +11,8 @@ use std::{error::Error, path::Path, str::FromStr};
 const USAGE: &str = "ranges-preview view SEED X Z SIZE STEP OUT.png [--mode shade|climate|slope|contours]
 ranges-preview find SEED RADIUS
 ranges-preview tour SEED RADIUS OUT.json
-ranges-preview col SEED X Z [X Z ...]";
+ranges-preview col SEED X Z [X Z ...]
+ranges-preview bench SEED [WARM_COLUMNS [COLD_TILES]]";
 
 fn number<T: FromStr>(value: &str, name: &str) -> Result<T, Box<dyn Error>> {
     value.parse().map_err(|_| format!("invalid {name}: {value}").into())
@@ -53,6 +55,11 @@ fn run(args: &[String]) -> Result<(), Box<dyn Error>> {
             let seed = number(seed, "seed")?;
             let scan = tour::scan(seed, number(radius, "radius")?)?;
             scan.write(seed, Path::new(out))?;
+        }
+        ["bench", seed, counts @ ..] if counts.len() <= 2 => {
+            let warm = counts.first().map_or(Ok(1_000_000), |n| number(n, "warm columns"))?;
+            let cold = counts.get(1).map_or(Ok(3), |n| number(n, "cold tiles"))?;
+            bench::run(number(seed, "seed")?, warm, cold)?;
         }
         ["col", seed, points @ ..] if !points.is_empty() && points.len() % 2 == 0 => {
             let world = continents::world(number(seed, "seed")?);
