@@ -1,0 +1,288 @@
+"""Capture a Ranges tour from a throwaway Horizon world and compare heights with the preview."""
+
+import argparse
+import contextlib
+import ctypes
+from ctypes import wintypes
+import json
+import math
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+
+from world_gen_settings import world_gen_settings
+
+RANGES = Path(__file__).resolve().parents[1]
+LOG_ERRORS = re.compile(r"panic|\bERROR\b|unknown density|missing noise", re.IGNORECASE)
+NON_TERRAIN = {"air", "water", "lava", "bubble_column", "snow", "short_grass", "tall_grass", "seagrass",
+               "tall_seagrass", "fern", "large_fern", "kelp", "kelp_plant", "vine", "lily_pad", "dead_bush"}
+NON_TERRAIN_SUFFIXES = ("_leaves", "_log", "_wood", "_sapling", "_flower", "_mushroom", "_coral", "_coral_fan")
+HEIGHT_OFFSETS = ((0, 0), (16, 0), (0, 16))
+
+
+def run(*args, env=None, cwd=None, timeout=30):
+    result = subprocess.run(args, env=env, cwd=cwd, capture_output=True, encoding="utf-8", errors="replace",
+                            timeout=timeout)
+    if result.returncode:
+        label = args[3] if args[1] == "--timeout" else args[1]
+        raise RuntimeError(f"{Path(args[0]).name} {label}: {result.stdout.strip() or result.stderr.strip()}")
+    return result.stdout.strip()
+
+
+class ProcessEntry(ctypes.Structure):
+    _fields_ = [
+        ("dwSize", wintypes.DWORD), ("cntUsage", wintypes.DWORD), ("th32ProcessID", wintypes.DWORD),
+        ("th32DefaultHeapID", ctypes.c_size_t), ("th32ModuleID", wintypes.DWORD),
+        ("cntThreads", wintypes.DWORD), ("th32ParentProcessID", wintypes.DWORD),
+        ("pcPriClassBase", wintypes.LONG), ("dwFlags", wintypes.DWORD), ("szExeFile", wintypes.WCHAR * 260),
+    ]
+
+
+def running_clients():
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.CreateToolhelp32Snapshot.argtypes = (wintypes.DWORD, wintypes.DWORD)
+    kernel.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
+    kernel.Process32FirstW.argtypes = (wintypes.HANDLE, ctypes.POINTER(ProcessEntry))
+    kernel.Process32NextW.argtypes = kernel.Process32FirstW.argtypes
+    kernel.CloseHandle.argtypes = (wintypes.HANDLE,)
+    snapshot = kernel.CreateToolhelp32Snapshot(2, 0)  # TH32CS_SNAPPROCESS
+    if snapshot == ctypes.c_void_p(-1).value:
+        raise ctypes.WinError(ctypes.get_last_error())
+    entry = ProcessEntry(dwSize=ctypes.sizeof(ProcessEntry))
+    try:
+        if not kernel.Process32FirstW(snapshot, ctypes.byref(entry)):
+            raise ctypes.WinError(ctypes.get_last_error())
+        clients = set()
+        while True:
+            if entry.szExeFile.lower() == "horizon-client.exe":
+                clients.add(entry.th32ProcessID)
+            if not kernel.Process32NextW(snapshot, ctypes.byref(entry)):
+                if ctypes.get_last_error() != 18:  # ERROR_NO_MORE_FILES
+                    raise ctypes.WinError(ctypes.get_last_error())
+                return clients
+    finally:
+        kernel.CloseHandle(snapshot)
+
+
+@contextlib.contextmanager
+def game_process(pid):
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
+    kernel.OpenProcess.restype = wintypes.HANDLE
+    kernel.WaitForSingleObject.argtypes = (wintypes.HANDLE, wintypes.DWORD)
+    kernel.WaitForSingleObject.restype = wintypes.DWORD
+    kernel.CloseHandle.argtypes = (wintypes.HANDLE,)
+    handle = kernel.OpenProcess(0x100000, False, pid)  # SYNCHRONIZE
+    if not handle:
+        raise ctypes.WinError(ctypes.get_last_error())
+    try:
+        yield lambda seconds: kernel.WaitForSingleObject(handle, seconds * 1000) == 0
+    finally:
+        kernel.CloseHandle(handle)
+
+
+def settings(source, home, seed):
+    for name in ("options.txt", "horizon-graphics.txt"):
+        shutil.copyfile(source / name, home / name)
+    graphics = home / "horizon-graphics.txt"
+    overrides = {"lodDistance": "1024", "farTerrain": "smooth"}
+    lines = graphics.read_text(encoding="utf-8-sig").splitlines()
+    lines = [line for line in lines if line.partition(":")[0].strip() not in overrides]
+    lines.extend(f"{key}:{value}" for key, value in overrides.items())
+    graphics.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    data = home / "saves" / "cont" / "data" / "minecraft"
+    data.mkdir(parents=True)
+    (data / "world_gen_settings.dat").write_bytes(world_gen_settings(seed, "ranges:continents"))
+
+
+def load_tour(path):
+    tour = json.loads(path.read_text(encoding="utf-8"))
+    seed = tour["seed"]
+    if type(seed) is not int or not -(2**63) <= seed < 2**63 or not tour["spots"]:
+        raise ValueError("tour requires a 64-bit integer seed and at least one spot")
+    for spot in tour["spots"]:
+        if not re.fullmatch(r"[a-z_]+", spot["kind"]):
+            raise ValueError("tour spot kind must contain lower-case letters or underscores")
+        for key in ("x", "z"):
+            if type(spot["target"][key]) is not int:
+                raise ValueError(f"tour target {key} must be an integer")
+        for key in ("x", "y", "z", "yaw", "pitch"):
+            val = spot["camera"][key]
+            if type(val) not in (int, float) or not math.isfinite(val):
+                raise ValueError(f"tour camera {key} must be finite")
+    return seed, tour["spots"]
+
+
+def check_height(ctl, x, z, expected):
+    blocks = ctl("blocks", x, -64, z, x, 319, z)["blocks"]
+    heights = []
+    for _, y, _, state in blocks:
+        name = state.split("[", 1)[0].removeprefix("minecraft:")
+        if name not in NON_TERRAIN and not name.endswith(NON_TERRAIN_SUFFIXES):
+            heights.append(y)
+    top = max(heights, default=None)
+    delta = None if top is None else round(top - expected, 1)
+    return {"x": x, "z": z, "preview_ground": expected, "top_solid": top, "delta": delta,
+            "outside_tolerance": delta is None or abs(delta) > 8}
+
+
+def preview_heights(preview, seed, spots):
+    points = [(spot["target"]["x"] + dx, spot["target"]["z"] + dz)
+              for spot in spots for dx, dz in HEIGHT_OFFSETS]
+    output = run(preview, "col", str(seed), *(str(coord) for point in points for coord in point), timeout=90)
+    heights = {}
+    for line in output.splitlines():
+        x, z, label, value, *_ = line.split()
+        if label != "ground":
+            raise RuntimeError(f"unexpected preview output: {line}")
+        heights[int(x), int(z)] = float(value)
+    if set(heights) != set(points):
+        raise RuntimeError("preview returned heights for a different set of columns")
+    return heights
+
+
+def visit(ctl, spots, heights, out, settle, results):
+    deadline = time.monotonic() + 120
+    while True:
+        try:
+            ctl("options-get", "pauseOnLostFocus", timeout=10)
+            break
+        except (RuntimeError, subprocess.TimeoutExpired):
+            if time.monotonic() >= deadline:
+                raise
+            time.sleep(1)
+    ctl("options-set", "pauseOnLostFocus", "false")
+    ctl("wait-ready", 180, timeout=190)
+    for command in ("time set 5000", "gamerule minecraft:advance_time false", "weather clear",
+                    "gamerule minecraft:advance_weather false"):
+        ctl("command", command)
+    ctl("key", "f1", "tap")
+    ctl("command", "gamemode spectator")
+    for i, spot in enumerate(spots, 1):
+        camera, target = spot["camera"], spot["target"]
+        name = f"{i:02d}-{spot['kind']}"
+        print(f"Visiting {name} at {target['x']} {target['z']}", flush=True)
+        ctl("tp", *(camera[k] for k in ("x", "y", "z")))
+        ctl("look", camera["yaw"], camera["pitch"])
+        ctl("wait-ready", 180, timeout=190)
+        time.sleep(settle)
+        image = out / f"{name}.png"
+        ctl("screenshot", image, timeout=60)
+        if not image.is_file() or image.stat().st_size == 0:
+            raise RuntimeError(f"game did not write screenshot {image.name}")
+        samples = []
+        for dx, dz in HEIGHT_OFFSETS:
+            x, z = target["x"] + dx, target["z"] + dz
+            sample = check_height(ctl, x, z, heights[x, z])
+            samples.append(sample)
+            if sample["outside_tolerance"]:
+                print(f"  {x} {z}: game {sample['top_solid']}, preview {sample['preview_ground']}", flush=True)
+        results.append({"kind": spot["kind"], "screenshot": image.name, "heights": samples})
+
+
+def check(args, seed, spots, source, home):
+    if running_clients():
+        raise RuntimeError("horizon-client is already running. Close it before starting the check.")
+    heights = preview_heights(args.preview, seed, spots)
+    resources = Path(run(sys.executable, RANGES / "make_world.py", "--print-resources"))
+    if not resources.is_dir():
+        raise RuntimeError(f"prepared resource directory does not exist: {resources}")
+    if args.out.is_relative_to(home):
+        raise ValueError("screenshot output must be outside the throwaway home")
+    args.out.mkdir(parents=True, exist_ok=True)
+    if (args.out / "report.json").exists() or any(args.out.glob("[0-9][0-9]-*.png")):
+        raise RuntimeError("output folder already contains results from a tour")
+    if running_clients():
+        raise RuntimeError("horizon-client started while the check was preparing")
+    home.mkdir()
+    env = dict(os.environ, HORIZON_HOME=str(home), HORIZON_CONTROL=str(home / "control.json"))
+    env.pop("RANGES_NEW_WORLDS", None)
+
+    def ctl(*command, timeout=30):
+        output = run(args.ctl, "--timeout", str(timeout - 2), *(str(arg) for arg in command),
+                     env=env, cwd=home, timeout=timeout)
+        return json.loads(output)
+
+    report = {"seed": seed, "spots": [], "log_matches": []}
+    launch_attempted = False
+    exited = False
+    try:
+        settings(source, home, seed)
+        launch_attempted = True
+        info = ctl("launch", "--world", "cont", "--seed", seed, "--creative", "--game", args.game,
+                   "--resources", resources, "--game-dir", home, "--home", home, "--player-dir", home, timeout=315)
+        with game_process(info["pid"]) as wait_for_exit:
+            try:
+                # Give the world a chance to load before trusting height samples from the client.
+                visit(ctl, spots, heights, args.out, args.settle, report["spots"])
+            finally:
+                try:
+                    ctl("quit")
+                finally:
+                    exited = wait_for_exit(30)
+    except (OSError, RuntimeError, ValueError, subprocess.TimeoutExpired) as exc:
+        report["error"] = str(exc)
+        raise
+    finally:
+        try:
+            logs = ""
+            if (home / "logs" / "latest.log").is_file():
+                logs = run(args.ctl, "logs", "--lines", "100000", env=env, cwd=home)
+            launcher_log = home / "control.log"
+            if launcher_log.is_file():
+                logs += "\n" + launcher_log.read_text(encoding="utf-8", errors="replace")
+            report["log_matches"] = list(dict.fromkeys(line for line in logs.splitlines() if LOG_ERRORS.search(line)))
+        except (OSError, RuntimeError, ValueError, subprocess.TimeoutExpired) as exc:
+            report["log_error"] = str(exc)
+        try:
+            if launch_attempted and not exited and (home / "control.json").exists():
+                with contextlib.suppress(OSError, RuntimeError, ValueError, subprocess.TimeoutExpired):
+                    ctl("quit", timeout=10)
+            if not launch_attempted or exited or not running_clients():
+                # This exact, newly created path belongs to this invocation.
+                shutil.rmtree(home)
+            else:
+                report["cleanup_error"] = f"Horizon is still running; retained {home}"
+                print(report["cleanup_error"], file=sys.stderr)
+        finally:
+            (args.out / "report.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+    print(f"Wrote {args.out / 'report.json'} with {len(report['log_matches'])} matching log lines", flush=True)
+    return int(bool(report.get("cleanup_error") or report.get("log_error") or report["log_matches"] or any(
+        sample["outside_tolerance"] for spot in report["spots"] for sample in spot["heights"])))
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("tour", type=Path)
+    parser.add_argument("out", type=lambda path: Path(path).resolve())
+    parser.add_argument("--game", required=True, type=lambda path: Path(path).resolve())
+    parser.add_argument("--preview", required=True, type=lambda path: Path(path).resolve())
+    parser.add_argument("--ctl", type=lambda path: Path(path).resolve(),
+                        help="defaults to horizon-ctl.exe alongside --game")
+    parser.add_argument("--settle", type=float, default=30.0, help="seconds to settle after each wait-ready")
+    args = parser.parse_args()
+    if os.name != "nt":
+        parser.error("the Horizon check is for Windows")
+    if not math.isfinite(args.settle) or args.settle < 0:
+        parser.error("--settle must be a finite non-negative number")
+    args.ctl = args.ctl or args.game.with_name("horizon-ctl.exe")
+    try:
+        seed, spots = load_tour(args.tour)
+        for executable in (args.ctl, args.game, args.preview):
+            if not executable.is_file():
+                raise FileNotFoundError(executable)
+        source = Path(os.environ["APPDATA"]) / "horizon"
+        temp = Path(tempfile.gettempdir()).resolve()
+        return check(args, seed, spots, source, temp / "ranges-check")
+    except (OSError, RuntimeError, ValueError, TypeError, KeyError, subprocess.TimeoutExpired) as exc:
+        print(exc, file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
