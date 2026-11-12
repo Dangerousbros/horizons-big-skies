@@ -17,7 +17,7 @@ from pathlib import Path
 # the horizon-mixins commit that Nightly's launcher builds with (its native_mods::MIXINS_REV).
 HORIZON = "fdc87aecdbd116bf1e08adcd062fcbaea8c2e2ca"
 MIXINS = "5a64af938ec86b00d53d16a408aabc0038fb3e57"
-VERSION = "0.1.0"
+DEFAULT_VERSION = "0.1.0"
 
 HERE = Path(__file__).resolve().parent.parent
 NATIVE = HERE / "native"
@@ -25,8 +25,10 @@ ID = "ranges"
 
 ap = argparse.ArgumentParser()
 ap.add_argument("--out", default=str(HERE / "dist" / f"{ID}.hnmod"))
+ap.add_argument("--version", default=DEFAULT_VERSION, help="version written into the manifest and mod")
 ap.add_argument("--bundle", help="also write the unpacked bundle into this folder (as DIR/ranges/)")
 args = ap.parse_args()
+VERSION = args.version
 
 
 def read(p: Path) -> str:
