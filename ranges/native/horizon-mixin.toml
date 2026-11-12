@@ -1,0 +1,41 @@
+# Ranges on native Horizon (upstream horizon-rust/horizon): its terrain bound into the game's own world generator.
+# Stage 0, the spike: one vanilla density function replaced in code, near chunks and far terrain alike.
+[mod]
+id = "ranges"
+version = "@VERSION@"
+priority = 100
+
+[compatibility]
+horizon_revision = "@HORIZON@"
+
+# The samplers, in the world generator's crate (terrain.rs).
+[[module]]
+id = "terrain"
+file = "crates/horizon-world/src/worldgen.rs"
+name = "ranges_terrain"
+source = "terrain.rs"
+visibility = "pub"
+
+# Which world and dimension the loader is about to build, and its seed.
+[[injection]]
+id = "world_begin"
+target = "horizon_world::worldgen::generator::OverworldGenerator::for_world_with_settings"
+kind = "HEAD"
+helper = "world_begin.rs"
+bindings = [
+  { name = "seed", ty = "i64", value = "seed" },
+  { name = "preset", ty = "&str", value = "preset" },
+  { name = "dimension", ty = "&str", value = "dimension" },
+]
+
+# The loader asks for a vanilla function by name: Ranges' sampler, bound in its place, when Ranges replaces it.
+[[injection]]
+id = "resolve"
+target = "horizon_world::worldgen::density::Loader::resolve"
+kind = "HEAD"
+cancellable = true
+helper = "resolve.rs"
+bindings = [
+  { name = "loader", ty = "&mut Loader", value = "&mut *self" },
+  { name = "name", ty = "&str", value = "name" },
+]
