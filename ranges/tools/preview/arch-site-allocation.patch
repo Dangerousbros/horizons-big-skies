@@ -1,0 +1,9 @@
+--- a/ranges/native/continents/arch.rs
++++ b/ranges/native/continents/arch.rs
+@@ -64,5 +64,5 @@
+     let span = SITE as f64 - 2.0 * REACH;
+     // the candidates in a shuffled order
+-    let mut order: Vec<usize> = (0..SEARCH * SEARCH).collect();
++    let mut order: [usize; SEARCH * SEARCH] = std::array::from_fn(|i| i);
+     for i in (1..order.len()).rev() {
+         order.swap(i, r.int(0, i as i64 + 1) as usize);

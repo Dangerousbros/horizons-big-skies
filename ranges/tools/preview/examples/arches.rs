@@ -16,15 +16,13 @@ fn measure(n: usize, mut sample: impl FnMut(usize)) -> f64 {
     start.elapsed().as_secs_f64() * 1e9 / n as f64
 }
 
-fn field(world: &Arc<World>, x: i32, y: i32, z: i32, solid: bool) -> f64 {
+fn field(world: &Arc<World>, x: i32, y: i32, z: i32, solid: bool) -> f32 {
     let Some(a) = arch::near(world, x, z) else {
         return if solid { -64.0 } else { 64.0 };
     };
-    if solid {
-        a.solid(f64::from(x), f64::from(y), f64::from(z))
-    } else {
-        -a.opening(f64::from(x), f64::from(y), f64::from(z))
-    }
+    let (x, y, z) = (f64::from(x) + 0.5, f64::from(y) + 0.5, f64::from(z) + 0.5);
+    let density = if solid { a.solid(x, y, z) } else { -a.opening(x, y, z) };
+    (density / 8.0).clamp(-64.0, 64.0) as f32
 }
 
 fn main() {

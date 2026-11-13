@@ -102,8 +102,9 @@ indices. The column golden test and the full preview regression suite also passe
 
 ## Round 3: arch density cost
 
-Windows MSVC release on the i9-11900KF. This build uses local main at `fd91ab4` (the first committed
-arch implementation). Run `cargo run --release --manifest-path ranges/tools/preview/Cargo.toml --example arches`.
+Windows MSVC release on the i9-11900KF. The first measurements used `fd91ab4`. Run `cargo run --release --manifest-path ranges/tools/preview/Cargo.toml --example arches`.
+
+### First implementation
 
 The site timing visits 1,600 different site cells after warming the home tile. It includes the chance gate
 and the candidate search but excludes first-tile construction. The scalar benchmark uses a warmed
@@ -129,7 +130,7 @@ Sketch for a future patch to `terrain.rs` (unapplied):
 +    // Visit X/Z columns using DensityVolume's actual axis strides.
 +    // Resolve arch::near(world, x, z) once per column, then sample Y with the same half-block offsets.
 +    // For a missing site, write -64 (Arch) or +64 (Opening) to the column's output indices.
-+    // Preserve the existing scalar's -REACH/+REACH behavior outside a present arch's frame.
++    // Keep the present arch's existing geometry, scale and clamp at every sample.
 +    // Keep the default scalar loop for all other fields and honor sample_needed on the sparse path.
  }
 ```
@@ -137,3 +138,24 @@ Sketch for a future patch to `terrain.rs` (unapplied):
 A smaller `arch.rs` change would replace the candidate permutation's allocation with a stack array
 `std::array::from_fn::<_, 49, _>(|i| i)`, keeping the same shuffle and draws. Benchmark each change
 against the same sites and require the arch shape tests to pass before shipping.
+
+### Sea and desert rework at 358d179
+
+The example now uses the committed sea and desert search and the native scalar coordinate and scale rules. Each row picks the nearest
+accepted arch to spawn in the search square and a separate empty cell. The near scalar samples the
+middle of the opening at three adjacent Y values, so its latency is specific to that geometry.
+
+| Seed | Site average | Solid / opening, geometry only at arch | Geometry outside footprint | Solid / opening with lookup at arch | Both fields, 384 Y at arch | Both fields, 384 Y in empty cell |
+|---|---:|---:|---:|---:|---:|---:|
+| 20261112 | 127.28 µs | 499 / 102 ns | 6 / 2 ns | 688 / 173 ns | 188.36 µs | 40.07 µs |
+| 42 | 135.44 µs | 594 / 97 ns | 5 / 2 ns | 556 / 150 ns | 217.63 µs | 31.94 µs |
+| -7 | 121.77 µs | 450 / 85 ns | 5 / 2 ns | 491 / 133 ns | 139.56 µs | 30.06 µs |
+
+These are wall-clock microbenchmarks on the same machine. The other preview jobs were active, so
+repeat on an otherwise idle machine for finer comparisons. The timer includes the two geometry calls
+and TLS cache lookups per block, half-block coordinate adjustment, and final scale/clamp. The empty
+cell spends 30–40 µs on lookups alone. Relative to those empty columns, the three near-arch
+columns add 148.29, 185.69 and 109.50 µs, respectively. The test skips native graph dispatch.
+
+The [unapplied stack-array patch](arch-site-allocation.patch) keeps candidate order, RNG draws and
+coordinates identical. The main opportunity for empty-cell calls is the volume sampler sketch above.
