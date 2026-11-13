@@ -195,11 +195,15 @@ pub fn alpine_cooling(ground: f64) -> f64 {
     (ground - ALPINE).max(0.0) / ALPINE_LAPSE
 }
 
+/// The snow line (absolute y) where the climate's temperature is `t`, before its local wobble.
+pub fn snow_line(t: f64) -> f64 {
+    SNOW_LINE + SNOW_LAPSE * t.clamp(-0.8, 0.9)
+}
+
 /// How far a block stands above the snow line.
 fn snow(world: &Arc<World>, x: i32, y: f64, z: i32) -> f64 {
     let s = world.seed;
     let col = world.cached_column(x, z);
-    let t = (col.temperature as f64).clamp(-0.8, 0.9);
-    let line = SNOW_LINE + SNOW_LAPSE * t + 10.0 * ops::fbm(s ^ 0x5A0E, x as f64, z as f64, 400.0, 2);
+    let line = snow_line(col.temperature as f64) + 10.0 * ops::fbm(s ^ 0x5A0E, x as f64, z as f64, 400.0, 2);
     y - line
 }

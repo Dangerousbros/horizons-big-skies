@@ -2,10 +2,11 @@
 //! tarn will lie) under a steep headwall, open on its downhill side over a lip.
 //!
 //! They are sited one or none to a map cell, from the map alone, like arches: a point high on a mountain's flank
-//! (y 150..235), on a steady slope with a wall of ground well above it uphill, out of the hot country. The bowl is
+//! (y 150..235), on a steep slope with a tall wall of ground above it uphill, where glaciers would have lain: the
+//! floor no more than a little under the snow line and the wall's top above it. The bowl is
 //! cut into the slope there, its floor at the slope's height at that point, so the ground below stays as the lip.
 
-use super::{World, ops};
+use super::{World, ops, surface};
 use std::{cell::RefCell, collections::HashMap};
 
 /// The cells cirques are sited in (map blocks), and how likely a cell is to try for one.
@@ -17,8 +18,10 @@ const FLOOR: (f64, f64) = (150.0, 235.0);
 /// Its radius (blocks), least and most, and its hollow's depth.
 const RADIUS: (f64, f64) = (40.0, 80.0);
 const HOLLOW: (f64, f64) = (3.0, 7.0);
-/// No glaciers in the hot band.
-const HOT: f64 = 0.55;
+/// The most a moraine stands above the slope it lies on (blocks).
+const LIP: f64 = 5.0;
+/// How far under the snow line a floor may lie (blocks): ice reached that far down.
+const UNDER_SNOW: f64 = 25.0;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Cirque {
@@ -42,7 +45,8 @@ fn site(world: &World, ci: i64, cj: i64) -> Option<Cirque> {
         let radius = rng.uniform(RADIUS.0, RADIUS.1);
         let hollow = rng.uniform(HOLLOW.0, HOLLOW.1);
         let Some((y, t)) = world.raw(p[0], p[1]) else { continue };
-        if !(FLOOR.0..FLOOR.1).contains(&y) || t > HOT {
+        let line = surface::snow_line(t);
+        if !(FLOOR.0..FLOOR.1).contains(&y) || y < line - UNDER_SNOW {
             continue;
         }
         let h = |dx: f64, dz: f64| world.raw(p[0] + dx, p[1] + dz).map(|(y, _)| y);
@@ -52,13 +56,13 @@ fn site(world: &World, ci: i64, cj: i64) -> Option<Cirque> {
         };
         let (gx, gz) = ((e - w) / 48.0, (s - n) / 48.0);
         let slope = gx.hypot(gz);
-        if !(0.35..1.6).contains(&slope) {
+        if !(0.5..1.6).contains(&slope) {
             continue;
         }
         let dir = [-gx / slope, -gz / slope];
         // a wall behind: the ground uphill stands well above the floor
         let Some(back) = h(-dir[0] * radius * 1.1, -dir[1] * radius * 1.1) else { continue };
-        if back < y + 0.5 * radius {
+        if back < y + 0.8 * radius || back < line {
             continue;
         }
         // the bowl cut into the slope behind the point, its floor level with the ground there: below, the slope
@@ -117,18 +121,23 @@ impl Cirque {
         let cut = floor + 1.4 * self.wall * s.powf(1.8) + 200.0 * (d - 1.15).max(0.0);
         // open downhill: past the lip nothing is cut, the slope falls away on its own
         let ahead = ((px - self.centre[0]) * self.dir[0] + (pz - self.centre[1]) * self.dir[1]) / self.radius;
-        cut + 300.0 * ((ahead - 0.1) / 0.4).clamp(0.0, 1.0).powi(2)
+        cut + 120.0 * ((ahead - 0.2) / 0.7).clamp(0.0, 1.0).powi(2)
     }
 
-    /// The moraine across the bowl's mouth at a map point (its crest's height, y), which holds the hollow's water
-    /// in: a low ridge just below the floor's level, hummocky, its ends dying into the bowl's sides.
-    pub fn lip(&self, seed: u64, px: f64, pz: f64) -> f64 {
+    /// The moraine across the bowl's mouth at a map point, which holds the hollow's water in: the crest's height
+    /// (y), a little under the floor's level and hummocky, and how much of its full height stands here (0..1), least
+    /// at its edges and its ends, which die into the bowl's sides.
+    pub fn lip(&self, seed: u64, px: f64, pz: f64) -> (f64, f64) {
         let (dx, dz) = (px - self.centre[0], pz - self.centre[1]);
+        // an arc round the hollow's front, following the rim, dying out towards the sides
         let ahead = (dx * self.dir[0] + dz * self.dir[1]) / self.radius;
-        let across = (-dx * self.dir[1] + dz * self.dir[0]).abs() / self.radius;
-        let u = (ahead - 0.42) / 0.16;
+        let radial = dx.hypot(dz) / self.radius;
+        let front = ahead / radial.max(1e-6);
+        let u = (radial - 0.5) / 0.2;
         let hummocks = 1.0 * ops::fbm(seed ^ 0xC14F, px, pz, 9.0, 2);
-        self.floor - 0.5 + hummocks - 4.0 * u * u - 40.0 * (across - 0.55).max(0.0)
+        let crest = self.floor - 1.0 + hummocks - 4.0 * u * u - 12.0 * (0.55 - front).max(0.0);
+        let body = (1.0 - u * u).max(0.0) * ((front - 0.2) / 0.4).clamp(0.0, 1.0);
+        (crest, body)
     }
 }
 
@@ -142,7 +151,9 @@ pub fn carve(world: &World, px: f64, pz: f64, ground: f64) -> f64 {
         let h = (0.5 + 0.5 * (cut - g) / K).clamp(0.0, 1.0);
         g = cut + (g - cut) * h - K * h * (1.0 - h);
         // the moraine laid over the slope below the lip, a smooth maximum
-        let lip = c.lip(world.seed, px, pz);
+        // (a moraine is a low ridge: on a steep slope it stands a few blocks proud and holds no water)
+        let (crest, body) = c.lip(world.seed, px, pz);
+        let lip = crest.min(g + LIP * body);
         let h = (0.5 + 0.5 * (g - lip) / 2.0).clamp(0.0, 1.0);
         g = lip + (g - lip) * h + 2.0 * h * (1.0 - h);
     }
