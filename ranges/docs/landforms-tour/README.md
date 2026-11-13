@@ -1,5 +1,7 @@
 # In-game landform tour
 
+> Stop 7 (desert arch) predates the fin-window rework (`4fefe97`); the other stops still match `main`.
+
 Seed 20261112. Seven representative stops, with an eye-level view from the foot and a 30°
 view from above. The sea-arch foot camera is at the waterline. The run used the existing
 Ranges native stage build and an isolated game home. Each capture verifies the server

@@ -1,5 +1,8 @@
 # Sample cross-sections
 
+> The desert arch rows predate the fin-window rework (`4fefe97`). Desert arches are now windows cut
+> through fins in the hot band (nearest to spawn about 6000 21400). Re-render them with `--arch-near`.
+
 The source transects are rendered at one pixel per block. The contact sheet compresses X by half to fit six plots per row and crops to y 40–313. Use the commands below for equal scales. Sections are map profiles, with optional arch density evaluated before the game interpolates it. Ocean water is drawn to y 63 and map water uses its column interval. Ordinary sections draw the raw column ground, so river wall and bank overrides are not represented.
 
 ![Landform cross-sections](contact-sheet.png)

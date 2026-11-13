@@ -1,5 +1,9 @@
 # Water in the existing cirques
 
+> **Superseded.** Tarns landed in `c9b9022` with their own planner (`cirque::plan`): round hollows,
+> rock thresholds, a dense rim check and the `tarns_hold_their_water` preview test. This patch is kept for
+> reference only; its flood-fill leak check is the idea to borrow if a tarn ever leaks in game.
+
 The [unapplied patch](cirque-tarns.patch) uses the cirques on local main `90e8328`. It leaves
 their shape and position intact. The earlier alpine-tarns proposal created independent bowls
 and is superseded for this use.
