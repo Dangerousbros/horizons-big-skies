@@ -84,6 +84,33 @@ bindings = [
   { name = "z", ty = "f64", value = "z" },
 ]
 
+# A Continents world's biomes: in its biome source, vanilla's biomes that Ranges copies (terrain::CLONES) are swapped
+# for the copies, whose decoration has Ranges' features. Only while a Continents generator is built.
+[[injection]]
+id = "biome_source"
+target = "horizon_world::worldgen::biome_source::runtime::BiomeSourceDefinition::resolve"
+kind = "HEAD"
+cancellable = true
+helper = "biome_source.rs"
+bindings = [
+  { name = "definition", ty = "&BiomeSourceDefinition", value = "self" },
+  { name = "presets", ty = "&BTreeMap<String, String>", value = "presets" },
+]
+
+# ...and its decoration plan is its own: the plans are cached by the biome source's JSON, which a Continents world
+# shares with vanilla's overworld.
+[[injection]]
+id = "decoration"
+target = "horizon_world::worldgen::generator::GeneratorData::decoration_for"
+kind = "HEAD"
+cancellable = true
+helper = "decoration.rs"
+bindings = [
+  { name = "data", ty = "&Arc<GeneratorData>", value = "self" },
+  { name = "source_json", ty = "&str", value = "source_json" },
+  { name = "source", ty = "&ResolvedBiomeSource", value = "source" },
+]
+
 # A new world of the Default type, when Ranges makes new worlds Continents (`/ranges new continents`).
 [[injection]]
 id = "new_world"

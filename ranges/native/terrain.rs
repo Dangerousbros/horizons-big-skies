@@ -116,7 +116,44 @@ pub fn bundle(bundle: &str, mut base: BTreeMap<String, String>) -> BTreeMap<Stri
                 base.entry(format!("{PREFIX}{name}")).or_insert_with(|| noise.to_string());
             }
         }
+        "biomes" => {
+            for (vanilla, ours) in CLONES {
+                if base.contains_key(*ours) {
+                    continue;
+                }
+                match base.get(*vanilla).and_then(|v| clone_biome(ours, v)) {
+                    Some(json) => {
+                        base.insert((*ours).to_owned(), json);
+                    }
+                    None => log::warn!("Ranges: couldn't make {ours} from {vanilla}"),
+                }
+            }
+        }
+        "placed_features" => {
+            for (name, json) in placed_features() {
+                base.entry(name.to_owned()).or_insert_with(|| json.to_string());
+            }
+        }
+        // a clone is a member of every tag its vanilla biome is
+        "biome_tags" => {
+            for text in base.values_mut() {
+                let Ok(mut v) = serde_json::from_str::<Value>(text) else { continue };
+                let Some(values) = v.get_mut("values").and_then(Value::as_array_mut) else { continue };
+                let mut added = Vec::new();
+                for (vanilla, ours) in CLONES {
+                    if values.iter().any(|m| m.as_str() == Some(*vanilla)) && !values.iter().any(|m| m.as_str() == Some(*ours)) {
+                        added.push(Value::from(*ours));
+                    }
+                }
+                if !added.is_empty() {
+                    values.extend(added);
+                    *text = v.to_string();
+                }
+            }
+        }
+        "conditions" => clones_in_biome_lists(&mut base),
         "rules" => {
+            clones_in_biome_lists(&mut base);
             if let Some(vanilla) = base.get(VANILLA_RULE)
                 && !base.contains_key(SETTINGS)
             {
@@ -132,6 +169,89 @@ pub fn bundle(bundle: &str, mut base: BTreeMap<String, String>) -> BTreeMap<Stri
         _ => {}
     }
     base
+}
+
+/// The biomes a Continents world has in place of vanilla's: copies under Ranges' names (the same climate, colours,
+/// sounds, mobs, carvers and tags) whose decoration Ranges adds to. A vanilla world never names them, so it stays
+/// vanilla; in a Continents world's biome source (`biome_source`) every vanilla one here is swapped for its copy.
+pub const CLONES: &[(&str, &str)] = &[("minecraft:forest", "ranges:forest")];
+/// The decoration step vegetation is placed in (vanilla's `VEGETAL_DECORATION`).
+const VEGETAL: usize = 9;
+
+/// Ranges' placed features, added to its biomes' vegetation.
+fn placed_features() -> Vec<(&'static str, Value)> {
+    vec![(
+        // cherry trees in groves among the forest: where the biome-info noise is high, a few trees a chunk
+        "ranges:cherry_patch",
+        json!({"feature": "minecraft:cherry_bees_005", "placement": [
+            {"type": "minecraft:noise_threshold_count", "noise_level": 0.35, "below_noise": 0, "above_noise": 3},
+            {"type": "minecraft:in_square"},
+            {"type": "minecraft:surface_water_depth_filter", "max_water_depth": 0},
+            {"type": "minecraft:heightmap", "heightmap": "OCEAN_FLOOR"},
+            {"type": "minecraft:biome"},
+            {"type": "minecraft:block_predicate_filter",
+                "predicate": {"type": "minecraft:would_survive", "state": "minecraft:cherry_sapling"}},
+        ]}),
+    )]
+}
+
+/// The features each of Ranges' biomes adds to its vegetation.
+fn added_features(biome: &str) -> &'static [&'static str] {
+    match biome {
+        "ranges:forest" => &["ranges:cherry_patch"],
+        _ => &[],
+    }
+}
+
+/// A copy of a vanilla biome as Ranges' `ours`, with Ranges' features added to its vegetation.
+fn clone_biome(ours: &str, vanilla: &str) -> Option<String> {
+    let mut v: Value = serde_json::from_str(vanilla).ok()?;
+    let steps = v.get_mut("features")?.as_array_mut()?;
+    while steps.len() <= VEGETAL {
+        steps.push(json!([]));
+    }
+    let step = steps[VEGETAL].as_array_mut()?;
+    step.extend(added_features(ours).iter().map(|f| Value::from(*f)));
+    Some(v.to_string())
+}
+
+/// The vanilla biome's copy, if Ranges has one.
+pub fn clone_of(biome: &str) -> Option<&'static str> {
+    CLONES.iter().find(|(v, _)| *v == biome).map(|(_, ours)| *ours)
+}
+
+/// Wherever a material rule or condition names a vanilla biome Ranges copies (`biome_is`), it names the copy too, so
+/// the copy's ground is the same.
+fn clones_in_biome_lists(base: &mut BTreeMap<String, String>) {
+    for text in base.values_mut() {
+        if !CLONES.iter().any(|(v, _)| text.contains(v)) {
+            continue;
+        }
+        let Ok(mut v) = serde_json::from_str::<Value>(text) else { continue };
+        let mut changed = false;
+        walk(&mut v, &mut |o| {
+            let Some(list) = o.get_mut("biome_is") else { return };
+            if let Some(one) = list.as_str().map(str::to_owned)
+                && let Some(name) = clone_of(&one)
+            {
+                *list = json!([one, name]);
+                changed = true;
+            } else if let Some(names) = list.as_array_mut() {
+                let add: Vec<Value> = names.iter().filter_map(|n| n.as_str().and_then(clone_of)).map(Value::from).collect();
+                changed |= !add.is_empty();
+                names.extend(add);
+            }
+        });
+        if changed {
+            *text = v.to_string();
+        }
+    }
+}
+
+/// Whether this thread is building a Continents world's generator (since `begin`): its biome source gets Ranges'
+/// biomes, and its decoration is planned apart from vanilla's.
+pub fn building() -> bool {
+    BUILDING.with(Cell::get).is_some()
 }
 
 /// Vanilla's overworld material rule (the bundle `rules`), whose surface step Ranges' runs before.
