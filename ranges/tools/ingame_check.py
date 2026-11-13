@@ -87,11 +87,12 @@ def game_process(pid):
 
 
 def settings(source, home, seed):
-    for name in ("options.txt", "horizon-graphics.txt"):
-        shutil.copyfile(source / name, home / name)
     graphics = home / "horizon-graphics.txt"
+    if source is not None:
+        for name in ("options.txt", "horizon-graphics.txt"):
+            shutil.copyfile(source / name, home / name)
     overrides = {"lodDistance": "1024", "farTerrain": "smooth"}
-    lines = graphics.read_text(encoding="utf-8-sig").splitlines()
+    lines = graphics.read_text(encoding="utf-8-sig").splitlines() if graphics.exists() else []
     lines = [line for line in lines if line.partition(":")[0].strip() not in overrides]
     lines.extend(f"{key}:{value}" for key, value in overrides.items())
     graphics.write_text("\n".join(lines) + "\n", encoding="utf-8")
@@ -100,7 +101,7 @@ def settings(source, home, seed):
     (data / "world_gen_settings.dat").write_bytes(world_gen_settings(seed, "ranges:continents"))
 
 
-def load_tour(path):
+def load_tour(path, landforms=False):
     tour = json.loads(path.read_text(encoding="utf-8"))
     seed = tour["seed"]
     if type(seed) is not int or not -(2**63) <= seed < 2**63 or not tour["spots"]:
@@ -111,6 +112,13 @@ def load_tour(path):
         for key in ("x", "z"):
             if type(spot["target"][key]) is not int:
                 raise ValueError(f"tour target {key} must be an integer")
+        if landforms:
+            direction = spot["direction"]
+            if len(direction) != 2 or not all(isinstance(v, (int, float)) and math.isfinite(v) for v in direction):
+                raise ValueError("landform direction must be a finite X/Z pair")
+            if math.hypot(*direction) == 0 or not math.isfinite(spot["target"]["y"]):
+                raise ValueError("landform needs a nonzero direction and a finite target height")
+            continue
         for key in ("x", "y", "z", "yaw", "pitch"):
             val = spot["camera"][key]
             if type(val) not in (int, float) or not math.isfinite(val):
@@ -195,7 +203,8 @@ def move_camera(ctl, position, rotation, settle=0):
             if (abs(math.remainder(player["yaw"] - rotation[0], 360)) <= 0.25
                     and abs(player["pitch"] - rotation[1]) <= 0.25):
                 return
-    raise RuntimeError(f"camera position or rotation did not settle at {position}: {actual}. Command feedback: {reply.get('chat', [])}")
+    feedback = reply.get("chat", [])
+    raise RuntimeError(f"camera position or rotation did not settle at {position}: {actual}. Command feedback: {feedback}")
 
 
 def shot(ctl, preview, seed, target, direction, distance, image, settle=0, minimum_y=-math.inf):
@@ -204,13 +213,10 @@ def shot(ctl, preview, seed, target, direction, distance, image, settle=0, minim
     column = math.floor(position[0]), math.floor(position[2])
     ground = sample_heights(preview, seed, [column])[column]
     position, rotation = shot_pose(target, direction, distance, ground, minimum_y)
-    move_camera(ctl, position, rotation, settle)
-    ctl("screenshot", image, timeout=60)
-    if not image.is_file() or image.stat().st_size == 0:
-        raise RuntimeError(f"game did not write screenshot {image.name}")
+    capture_pose(ctl, position, rotation, image, settle)
 
 
-def visit(ctl, preview, seed, spots, heights, out, settle, results):
+def prepare_camera(ctl):
     deadline = time.monotonic() + 120
     while True:
         try:
@@ -227,6 +233,68 @@ def visit(ctl, preview, seed, spots, heights, out, settle, results):
         ctl("command", command)
     ctl("key", "f1", "tap")
     ctl("command", "gamemode spectator")
+
+
+def capture_pose(ctl, position, rotation, image, settle):
+    move_camera(ctl, position, rotation, settle)
+    ctl("screenshot", image, timeout=60)
+    if not image.is_file() or image.stat().st_size == 0:
+        raise RuntimeError(f"game did not write screenshot {image.name}")
+
+
+def visit_landforms(ctl, preview, seed, spots, out, settle, results):
+    # Probe the intended viewing ray. The foot should be clear of the feature, and the aerial seat should
+    # still be at exactly 30 degrees if steep foreground forces it farther out.
+    distances = (12, 18, 26, 36, 48, 64, 80, 100, 120, 150, 190, 230)
+    ranges = {"mesa": 48, "fin": 18, "inselberg": 48, "kopje": 12, "cirque": 80, "sea_arch": 36, "desert_arch": 36}
+
+    def ray(spot):
+        x, z = spot["target"]["x"], spot["target"]["z"]
+        dx, dz = spot["direction"]
+        length = math.hypot(dx, dz)
+        return [(x + d * dx / length, z + d * dz / length) for d in distances]
+
+    rays = [ray(spot) for spot in spots]
+    heights = sample_heights(preview, seed, [(math.floor(x), math.floor(z)) for points in rays for x, z in points])
+    for i, (spot, points) in enumerate(zip(spots, rays), 1):
+        target = spot["target"]
+        y = target["y"]
+        kind = spot["kind"]
+        trace = [(d, x, z, heights[math.floor(x), math.floor(z)]) for d, (x, z) in zip(distances, points)]
+        feet = [p for p in trace if p[0] >= ranges.get(kind, 36)]
+        foot = next((p for p in feet if p[3] < y - 2), feet[0])
+        aerial = next((p for p in trace if p[0] >= max(64, foot[0])
+                       and y + p[0] * math.tan(math.pi / 6) - 1.62 >= p[3] + 8), None)
+        if aerial is None:
+            raise RuntimeError(f"no clear aerial pose for {kind} at {target}")
+
+        def aim(x, feet_y, z, distance):
+            yaw = math.degrees(math.atan2(x - target["x"], target["z"] - z))
+            pitch = math.degrees(math.atan2(feet_y + 1.62 - y, distance))
+            return yaw, pitch
+
+        # Enter the area from above, so the chunks used to verify the foot position have loaded.
+        samples = []
+        for label, point in (("above", aerial), ("foot", foot)):
+            distance, x, z, ground = point
+            if label == "foot":
+                # The map is only a guide. Density interpolation and the ocean can raise the actual surface.
+                bx, bz = math.floor(x), math.floor(z)
+                surface = check_height(ctl, bx, bz, ground)
+                if surface["top_solid"] is None:
+                    raise RuntimeError(f"foot column is not loaded at {bx} {bz}")
+                feet_y = max(surface["top_solid"] + 1.1, 63.1 if kind == "sea_arch" else -64.0)
+            else:
+                feet_y = y + distance * math.tan(math.pi / 6) - 1.62
+            yaw, pitch = aim(x, feet_y, z, distance)
+            name = f"{i:02d}-{kind}-{label}.png"
+            capture_pose(ctl, (x, feet_y, z), (yaw, pitch), out / name, settle)
+            print(f"Captured {name} at pitch {pitch:.1f}", flush=True)
+            samples.append({"image": name, "position": [x, feet_y, z], "rotation": [yaw, pitch]})
+        results.append({"kind": kind, "target": target, "shots": samples, "heights": []})
+
+
+def visit(ctl, preview, seed, spots, heights, out, settle, results):
     for i, spot in enumerate(spots, 1):
         camera, target = spot["camera"], spot["target"]
         name = f"{i:02d}-{spot['kind']}"
@@ -252,7 +320,7 @@ def visit(ctl, preview, seed, spots, heights, out, settle, results):
 def check(args, seed, spots, source, home):
     if running_clients():
         raise RuntimeError("horizon-client is already running. Close it before starting the check.")
-    heights = preview_heights(args.preview, seed, spots)
+    heights = {} if args.landforms else preview_heights(args.preview, seed, spots)
     resources = Path(run(sys.executable, RANGES / "make_world.py", "--print-resources"))
     if not resources.is_dir():
         raise RuntimeError(f"prepared resource directory does not exist: {resources}")
@@ -274,16 +342,33 @@ def check(args, seed, spots, source, home):
 
     report = {"seed": seed, "spots": [], "log_matches": []}
     launch_attempted = False
+    process = None
+    launch_log = None
     exited = False
     try:
-        settings(source, home, seed)
+        settings(None if args.landforms else source, home, seed)
         launch_attempted = True
-        info = ctl("launch", "--world", "cont", "--seed", seed, "--creative", "--game", args.game,
-                   "--resources", resources, "--game-dir", home, "--home", home, "--player-dir", home, timeout=315)
-        with game_process(info["pid"]) as wait_for_exit:
+        if args.landforms:
+            # Launch the already-built client in this isolated home and keep its process handle for cleanup.
+            launch_log = (home / "control.log").open("wb")
+            env.update(WGPU_BACKEND="dx12", HORIZON_NO_AUDIO="1")
+            process = subprocess.Popen([args.game, "--world", "cont", "--seed", str(seed), "--creative",
+                                        "--resources", resources, "--game-dir", home, "--home", home,
+                                        "--player-dir", home, "--control-socket", env["HORIZON_CONTROL"],
+                                        "--render-distance", "12"],
+                                       env=env, cwd=home, stdout=launch_log, stderr=subprocess.STDOUT)
+            pid = process.pid
+        else:
+            info = ctl("launch", "--world", "cont", "--seed", seed, "--creative", "--game", args.game,
+                       "--resources", resources, "--game-dir", home, "--home", home, "--player-dir", home, timeout=315)
+            pid = info["pid"]
+        with game_process(pid) as wait_for_exit:
             try:
-                # Give the world a chance to load before trusting height samples from the client.
-                visit(ctl, args.preview, seed, spots, heights, args.out, args.settle, report["spots"])
+                prepare_camera(ctl)
+                if args.landforms:
+                    visit_landforms(ctl, args.preview, seed, spots, args.out, args.settle, report["spots"])
+                else:
+                    visit(ctl, args.preview, seed, spots, heights, args.out, args.settle, report["spots"])
             finally:
                 try:
                     ctl("quit")
@@ -293,6 +378,12 @@ def check(args, seed, spots, source, home):
         report["error"] = str(exc)
         raise
     finally:
+        if process is not None and process.poll() is None:
+            process.terminate()
+            process.wait(timeout=20)
+            exited = True
+        if launch_log is not None:
+            launch_log.close()
         try:
             logs = ""
             if (home / "logs" / "latest.log").is_file():
@@ -316,7 +407,9 @@ def check(args, seed, spots, source, home):
         finally:
             (args.out / "report.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     print(f"Wrote {args.out / 'report.json'} with {len(report['log_matches'])} matching log lines", flush=True)
-    return int(bool(report.get("cleanup_error") or report.get("log_error") or report["log_matches"] or any(
+    terrain_errors = [line for line in report["log_matches"]
+                      if not (args.landforms and "Failed to request Minecraft Services public key" in line)]
+    return int(bool(report.get("cleanup_error") or report.get("log_error") or terrain_errors or any(
         sample["outside_tolerance"] for spot in report["spots"] for sample in spot["heights"])))
 
 
@@ -328,6 +421,7 @@ def main():
     parser.add_argument("--preview", required=True, type=lambda path: Path(path).resolve())
     parser.add_argument("--ctl", type=lambda path: Path(path).resolve(),
                         help="defaults to horizon-ctl.exe alongside --game")
+    parser.add_argument("--landforms", action="store_true", help="capture foot and 30-degree shots from a site list")
     parser.add_argument("--settle", type=float, default=30.0, help="seconds to settle after each wait-ready")
     args = parser.parse_args()
     if os.name != "nt":
@@ -336,7 +430,7 @@ def main():
         parser.error("--settle must be a finite non-negative number")
     args.ctl = args.ctl or args.game.with_name("horizon-ctl.exe")
     try:
-        seed, spots = load_tour(args.tour)
+        seed, spots = load_tour(args.tour, args.landforms)
         for executable in (args.ctl, args.game, args.preview):
             if not executable.is_file():
                 raise FileNotFoundError(executable)

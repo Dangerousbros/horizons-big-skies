@@ -5,6 +5,7 @@ mod bench;
 mod continents;
 mod lakes;
 mod render;
+mod section;
 mod tour;
 
 use std::{error::Error, path::Path, str::FromStr};
@@ -15,6 +16,8 @@ ranges-preview tour SEED RADIUS OUT.json
 ranges-preview col SEED [--surface] X Z [X Z ...]
 ranges-preview bands SEED X Z RADIUS STEP
 ranges-preview arches SEED X Z RADIUS
+ranges-preview section SEED X0 Z0 X1 Z1 OUT.png [--arch]
+ranges-preview section SEED --arch-near X Z OUT.png
 ranges-preview lakes SEED
 ranges-preview bench SEED [WARM_COLUMNS [COLD_TILES]]";
 
@@ -91,6 +94,20 @@ fn run(args: &[String]) -> Result<(), Box<dyn Error>> {
                     continents::surface::slope(&world, x, z)
                 );
             }
+        }
+        ["section", seed, "--arch-near", x, z, out] => {
+            let world = continents::world(number(seed, "seed")?);
+            let arch = section::nearest(&world, number(x, "x")?, number(z, "z")?)
+                .ok_or("no nearest arch found within the search radius")?;
+            let [from, to] = section::arch_line(arch);
+            println!("{:?} arch at {:.2} {:.2}", arch.kind, arch.centre[0], arch.centre[1]);
+            section::render(&world, from, to, Path::new(out), true)?;
+        }
+        ["section", seed, x0, z0, x1, z1, out, flag @ ..] if flag.is_empty() || *flag == ["--arch"] => {
+            let world = continents::world(number(seed, "seed")?);
+            let from = [number(x0, "x0")?, number(z0, "z0")?];
+            let to = [number(x1, "x1")?, number(z1, "z1")?];
+            section::render(&world, from, to, Path::new(out), !flag.is_empty())?;
         }
         ["arches", seed, x, z, radius] => {
             let world = continents::world(number(seed, "seed")?);

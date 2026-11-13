@@ -159,3 +159,43 @@ columns add 148.29, 185.69 and 109.50 µs, respectively. The test skips native g
 
 The [unapplied stack-array patch](arch-site-allocation.patch) keeps candidate order, RNG draws and
 coordinates identical. The main opportunity for empty-cell calls is the volume sampler sketch above.
+
+## Round 4: landform column cost
+
+Windows MSVC release on the i9-11900KF. Exact native sources from `358d179` and `60e7159`
+were extracted into separate scratch builds. The timing calls `World::column` uncached in
+the same 256×256 window before and after. The home map tile and window were warmed first;
+the table is the median of five raster passes. Land classifications and sites use the after
+revision. Other preview runs were active, so repeat in isolation for small differences.
+
+| Seed | Window | Centre X Z | Before µs/column | After µs/column | Ratio |
+|---|---|---|---:|---:|---:|
+| 20261112 | Mountain | -14128 4816 | 2.421 | 5.349 | 2.21× |
+| 20261112 | Hot | -9008 10448 | 2.449 | 3.100 | 1.27× |
+| 20261112 | Savanna | -2864 3280 | 1.993 | 5.218 | 2.62× |
+| 20261112 | Home | 0 0 | 2.591 | 2.774 | 1.07× |
+| 42 | Mountain | -9520 3280 | 3.250 | 4.520 | 1.39× |
+| 42 | Hot | -16688 8400 | 2.832 | 4.505 | 1.59× |
+| 42 | Savanna | -3376 -1840 | 2.157 | 4.780 | 2.22× |
+| 42 | Home | 0 0 | 1.800 | 2.033 | 1.13× |
+| -7 | Mountain | -7984 8400 | 2.975 | 9.022 | 3.03× |
+| -7 | Hot | -1328 10448 | 2.706 | 4.508 | 1.67× |
+| -7 | Savanna | 1744 3280 | 1.948 | 4.369 | 2.24× |
+| -7 | Home | 0 0 | 1.811 | 2.932 | 1.62× |
+
+The direct site benchmark sampled 6,400 cells per seed with the tile already generated.
+It includes the chance gate, failed candidates and full `raw` probes where selected.
+
+| Seed | Accepted sites | µs per site search |
+|---|---:|---:|
+| 20261112 | 334 | 20.30 |
+| 42 | 381 | 16.19 |
+| -7 | 203 | 21.96 |
+
+On the measured windows the largest regressions were seed −7's mountain and the drier savanna
+windows. The hot sample on 20261112 includes high ground where the inland/mountain gate suppresses
+some of the mesa work. The timed hot path and site search are separate workloads.
+
+[Unapplied cirque reach patch](../../docs/cirque-reach.patch) uses a conservative lower bound on
+the cut and an upper bound on the lip to skip expensive geometry for distant cirques.
+It still performs the site-cache lookups. Compare output fingerprints and profile before applying.

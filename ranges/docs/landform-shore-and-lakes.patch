@@ -1,0 +1,17 @@
+diff --git a/ranges/native/continents/landform.rs b/ranges/native/continents/landform.rs
+--- a/ranges/native/continents/landform.rs
++++ b/ranges/native/continents/landform.rs
+@@ -217,3 +217,3 @@
+     // (where the climate or the ground only half suits them they grow fewer, not lower)
+-    let inland = smooth(1.0, 6.0, g) * quiet * (1.0 - m);
++    let inland = smooth(SHORE_BAND.0, SHORE_BAND.1, g) * quiet * (1.0 - m);
+     let arid = arid(temperature) * inland;
+diff --git a/ranges/native/continents/mod.rs b/ranges/native/continents/mod.rs
+--- a/ranges/native/continents/mod.rs
++++ b/ranges/native/continents/mod.rs
+@@ -361,3 +361,4 @@
+         // landforms: mountains, plateaus, coasts
+-        height = landform::shape(s, px, pz, height, quiet, c.temperature as f64, c.humidity as f64);
++        let feature_quiet = quiet * (1.0 - smooth(0.0, RIM, lakeness));
++        height = landform::shape(s, px, pz, height, feature_quiet, c.temperature as f64, c.humidity as f64);
+         let mut ground = 63.0 + height;
