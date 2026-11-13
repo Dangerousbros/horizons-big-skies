@@ -61,6 +61,9 @@ impl Scan {
                 }));
             }
         }
+        if spots.is_empty() {
+            return Err("no tour stops found, try a larger radius".into());
+        }
         let mut writer = BufWriter::new(File::create(out)?);
         serde_json::to_writer_pretty(&mut writer, &json!({ "seed": seed, "spots": spots }))?;
         writeln!(writer)?;

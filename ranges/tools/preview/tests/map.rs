@@ -183,10 +183,17 @@ fn offshore_columns_away_from_rivers_have_no_banks() {
 #[test]
 fn climate_values_are_in_range() {
     let world = continents::world(SEED);
-    for (x, z) in grid(0, 0, 10_000, 47).chain(grid(10_592, -19_744, 4_000, 47)) {
-        for value in climate(world.column(x, z)) {
+    let points = grid(0, 0, 10_000, 47)
+        .chain(grid(10_592, -19_744, 4_000, 47))
+        .chain([(-115_000, 9_898)]);
+    for (x, z) in points {
+        let c = world.column(x, z);
+        for value in [c.temperature, c.humidity, c.erosion, c.weirdness] {
             assert!((-1.0..=1.0).contains(&value), "climate value {value} at ({x}, {z})");
         }
+        // The engine permits deep-ocean continentalness below -1 for mushroom islands.
+        let value = c.continentalness;
+        assert!((-1.2..=1.0).contains(&value), "continentalness {value} at ({x}, {z})");
     }
 }
 

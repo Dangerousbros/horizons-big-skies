@@ -119,6 +119,10 @@ def load_tour(path):
 
 
 def check_height(ctl, x, z, expected):
+    # The bulk query also returns an empty list for unloaded chunks.
+    if ctl("block", x, -64, z)["loaded"] is False:
+        return {"x": x, "z": z, "preview_ground": expected, "top_solid": None, "delta": None,
+                "outside_tolerance": True, "chunk_loaded": False}
     blocks = ctl("blocks", x, -64, z, x, 319, z)["blocks"]
     heights = []
     for _, y, _, state in blocks:
@@ -128,21 +132,34 @@ def check_height(ctl, x, z, expected):
     top = max(heights, default=None)
     delta = None if top is None else round(top - expected, 1)
     return {"x": x, "z": z, "preview_ground": expected, "top_solid": top, "delta": delta,
-            "outside_tolerance": delta is None or abs(delta) > 8}
+            "outside_tolerance": delta is None or abs(delta) > 8, "chunk_loaded": True}
 
 
 def preview_heights(preview, seed, spots):
     points = [(spot["target"]["x"] + dx, spot["target"]["z"] + dz)
               for spot in spots for dx, dz in HEIGHT_OFFSETS]
-    output = run(preview, "col", str(seed), "--surface", *(str(coord) for point in points for coord in point), timeout=90)
+    # Overlapping tour stops can request the same column. Ask for each column once so duplicates in the reply
+    # are detectable instead of silently overwriting an earlier height.
+    requested = dict.fromkeys(points)
+    output = run(preview, "col", str(seed), "--surface", *(str(coord) for point in requested for coord in point),
+                 timeout=90)
     heights = {}
     for line in output.splitlines():
-        x, z, label, value, *_ = line.split()
-        if label != "ground":
-            raise RuntimeError(f"unexpected preview output: {line}")
-        heights[int(x), int(z)] = float(value)
-    if set(heights) != set(points):
-        raise RuntimeError("preview returned heights for a different set of columns")
+        try:
+            x, z, label, value, *_ = line.split()
+            point = int(x), int(z)
+            height = float(value)
+        except ValueError as exc:
+            raise RuntimeError(f"malformed preview column: {line}") from exc
+        if label != "ground" or not math.isfinite(height):
+            raise RuntimeError(f"invalid preview ground: {line}")
+        if point not in requested:
+            raise RuntimeError(f"unexpected preview column: {point}")
+        if point in heights:
+            raise RuntimeError(f"duplicate preview column: {point}")
+        heights[point] = height
+    if heights.keys() != requested.keys():
+        raise RuntimeError(f"preview omitted {len(requested) - len(heights)} requested columns")
     return heights
 
 
@@ -181,7 +198,10 @@ def visit(ctl, spots, heights, out, settle, results):
             sample = check_height(ctl, x, z, heights[x, z])
             samples.append(sample)
             if sample["outside_tolerance"]:
-                print(f"  {x} {z}: game {sample['top_solid']}, preview {sample['preview_ground']}", flush=True)
+                if sample["chunk_loaded"]:
+                    print(f"  {x} {z}: game {sample['top_solid']}, preview {sample['preview_ground']}", flush=True)
+                else:
+                    print(f"  {x} {z}: chunk is not loaded", flush=True)
         results.append({"kind": spot["kind"], "screenshot": image.name, "heights": samples})
 
 
