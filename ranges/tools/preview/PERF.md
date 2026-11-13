@@ -258,12 +258,21 @@ scratch passed the unchanged `fixed_grid_column_hash` and `tarns_hold_their_wate
 | Build | Target leaves | 50% | 90% | All sampled | Launch to all sampled |
 |---|---:|---:|---:|---:|---:|
 | 358d179 | 5755 | 10.87 s | 21.82 s | 23.37 s | 41.03 s |
-| 60e7159 | — | — | — | — | — |
-| 76732f1 | — | — | — | — | — |
-| 76732f1 + branch changes | — | — | — | — | — |
+| 60e7159 | 5755 | 10.02 s | 23.80 s | 27.02 s | 50.05 s |
+| 76732f1 | 5755 | 11.35 s | 23.18 s | 26.28 s | 46.21 s |
+| 76732f1 + branch changes | 5755 | 9.97 s | 21.52 s | 24.80 s | 46.12 s |
 | Existing staged build (revision unverified) | 5755 | 16.70 s | 30.51 s | 35.43 s | 67.59 s |
 
+The first live pair recorded 26.28 s before and 24.80 s after. Both used a stationary
+spawn camera. This difference is on the order of one control poll.
+The reverse-order repeat recorded 29.41 s before and 32.09 s after. A headless probe was
+finishing during the candidate's repeat, so that pair had unequal CPU load. The live results
+do not establish a repeatable whole-view speedup. The test covers stationary spawn, including
+the client's scheduling and near-detail work, and does not measure flying into new regions.
+
 The staged-build smoke test is a reference point only. Compare the revision-pinned rows.
+A separate throwaway mesa tour captured both foot and 30-degree views. Both records contain
+the client pose read immediately after the second teleport and just before screenshot capture.
 
 ### Instrumented profile on 76732f1
 
@@ -328,13 +337,15 @@ per ray. Arch hits do no map-column work; an arch-site search can query multiple
 
 | Window | 358d179 ms/grid | 60e7159 ms/grid | 76732f1 ms/grid | Candidate ms/grid | Exact output hash match |
 |---|---:|---:|---:|---:|---|
-| home | 23.393 | 24.525 | 34.851 | 23.310 | Yes |
-| mountain | 17.081 | 44.829 | 44.566 | 34.706 | Yes |
-| mountain-wide | 18.097 | 42.664 | 44.970 | 30.265 | Yes |
-| hot | 25.870 | 38.845 | 50.287 | 34.466 | Yes |
-| savanna | 23.912 | 38.018 | 34.221 | 25.505 | Yes |
-| sea | 21.769 | 33.446 | 28.219 | 24.020 | Yes |
+| home | 23.393 | 22.967 | 34.851 | 23.310 | Yes |
+| mountain | 17.081 | 27.997 | 44.566 | 34.706 | Yes |
+| mountain-wide | 18.097 | 31.569 | 44.970 | 30.265 | Yes |
+| hot | 25.870 | 28.266 | 50.287 | 34.466 | Yes |
+| savanna | 23.912 | 29.786 | 34.221 | 25.505 | Yes |
+| sea | 21.769 | 23.453 | 28.219 | 24.020 | Yes |
 
 The headless probe excludes warm-up and hashing from the timed interval. The six candidate output
 hashes cover the complete surface and span records across 13,824 output cells. Other builds were
-active during some early samples. For close comparisons use sequential runs on an idle system.
+active during these passes. In the same-stage probe series the baseline and candidate were
+within 7% across the six windows and results were mixed. Treat the larger isolated-probe
+deltas as exploratory. The consistent result across the builds was identical output hashes.
