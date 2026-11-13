@@ -25,7 +25,15 @@ name = "ranges_terrain"
 source = "terrain.rs"
 visibility = "pub"
 
-# In the game: the lakes' water, `/ranges` (glue.rs).
+# The rivers drawn running, for the game's fluid mesher (flow.rs).
+[[module]]
+id = "flow"
+file = "crates/horizon-client-render/src/lib.rs"
+name = "ranges_flow"
+source = "flow.rs"
+visibility = "pub"
+
+# In the game: the lakes' water, the rivers' current, `/ranges` (glue.rs).
 [[module]]
 id = "glue"
 file = "crates/horizon-client/src/game.rs"
@@ -190,4 +198,66 @@ bindings = [
   { name = "game", ty = "&mut crate::game::Game<'_>", value = "&mut *self" },
   { name = "command", ty = "&str", value = "command" },
   { name = "ran", ty = "&mut bool", value = "&mut *ran" },
+]
+
+# The rivers' current: the window asks the server for the world's seed (`ranges:hello`, answered on `ranges:map`) and
+# reads the map itself, off its own thread.
+[[injection]]
+id = "net_from_client"
+hook = "net_from_client"
+hook_version = 1
+kind = "HEAD"
+helper = "net_from_client.rs"
+bindings = [
+  { name = "game", ty = "&mut crate::game::Game<'_>", value = "&mut *self" },
+  { name = "player", ty = "u128", value = "player" },
+  { name = "channel", ty = "&str", value = "channel" },
+  { name = "data", ty = "&[u8]", value = "data" },
+]
+
+[[injection]]
+id = "net_from_server"
+hook = "net_from_server"
+hook_version = 1
+kind = "HEAD"
+helper = "net_from_server.rs"
+bindings = [
+  { name = "game", ty = "&mut crate::game::Game<'_>", value = "&mut *self" },
+  { name = "channel", ty = "&str", value = "channel" },
+  { name = "data", ty = "&[u8]", value = "data" },
+]
+
+[[injection]]
+id = "client_level_unload"
+hook = "client_level_unload"
+hook_version = 1
+kind = "HEAD"
+helper = "client_level_unload.rs"
+bindings = [
+  { name = "game", ty = "&mut crate::game::Game<'_>", value = "&mut *self" },
+  { name = "dimension", ty = "&str", value = "dimension" },
+]
+
+# Where the section being meshed is (the fluid mesher sees only its own section's blocks).
+[[injection]]
+id = "mesh_section"
+target = "horizon_client_render::mesher::Mesher<'_>::mesh_reusing"
+kind = "HEAD"
+helper = "mesh_section.rs"
+bindings = [
+  { name = "region", ty = "&[[Option<&crate::chunk::Chunk>; 3]; 3]", value = "region" },
+  { name = "sy", ty = "i32", value = "sy" },
+]
+
+# A still water source's top where a river runs: its neighbours downstream look a little lower to the mesher's
+# `flow_at`, which turns the flowing sprite downstream (flow.rs `neighbour`).
+[[injection]]
+id = "flow_neighbour"
+target = "horizon_client_render::mesher::fluid::<FlowView<'_> as FluidFlowWorld>::fluid"
+kind = "RETURN"
+helper = "flow_neighbour.rs"
+bindings = [
+  { name = "value", ty = "Result<FluidState, Infallible>", value = "$value" },
+  { name = "view", ty = "&FlowView<'_>", value = "&*self" },
+  { name = "p", ty = "horizon_core::position::BlockPos", value = "p" },
 ]

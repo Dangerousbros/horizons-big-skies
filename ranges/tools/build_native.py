@@ -53,11 +53,12 @@ files = {
     "continents.rs": continents(),
     "terrain.rs": read(NATIVE / "terrain.rs"),
     "glue.rs": read(NATIVE / "glue.rs").replace("@VERSION@", VERSION),
+    "flow.rs": read(NATIVE / "flow.rs"),
 }
 for helper in sorted((NATIVE / "hooks").glob("*.rs")):
     files[helper.name] = read(helper)
 # A support module can't carry inner attributes or docs (`//!`): they become plain comments.
-for path in ("continents.rs", "terrain.rs", "glue.rs"):
+for path in ("continents.rs", "terrain.rs", "glue.rs", "flow.rs"):
     files[path] = re.sub(r"(?m)^([ \t]*)//!", r"\1//", files[path])
 for path, text in files.items():
     if "@VERSION@" in text or "@HORIZON@" in text:
