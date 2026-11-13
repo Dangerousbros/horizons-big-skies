@@ -46,11 +46,57 @@ pub fn mix(parts: &[u64]) -> u64 {
     h
 }
 
+/// Split independent rows without letting simultaneous tiles each use the whole machine.
+pub fn rows<T: Send>(values: &mut [T], width: usize, work: impl Fn(usize, &mut [T]) + Sync) {
+    use std::sync::{
+        OnceLock,
+        atomic::{AtomicUsize, Ordering},
+    };
+
+    static WORKERS: AtomicUsize = AtomicUsize::new(0);
+    static LIMIT: OnceLock<usize> = OnceLock::new();
+    let limit = *LIMIT.get_or_init(|| std::thread::available_parallelism().map_or(1, |n| n.get()) / 2);
+    let height = values.len() / width;
+    let extra = limit.max(1).saturating_sub(1).min(height.saturating_sub(1));
+    let previous = WORKERS
+        .try_update(Ordering::Relaxed, Ordering::Relaxed, |used| {
+            Some(used + extra.min(limit.saturating_sub(used)))
+        })
+        .unwrap();
+    let taken = extra.min(limit.saturating_sub(previous));
+    if taken == 0 {
+        work(0, values);
+        return;
+    }
+    struct Workers<'a>(&'a AtomicUsize, usize);
+    impl Drop for Workers<'_> {
+        fn drop(&mut self) {
+            self.0.fetch_sub(self.1, Ordering::Relaxed);
+        }
+    }
+    let _workers = Workers(&WORKERS, taken);
+    let strip = height.div_ceil(taken + 1) * width;
+    std::thread::scope(|scope| {
+        let mut strips = values.chunks_mut(strip).enumerate();
+        let (_, first) = strips.next().unwrap();
+        for (i, rows) in strips {
+            let work = &work;
+            scope.spawn(move || work(i * strip, rows));
+        }
+        work(0, first);
+    });
+}
+
 /// Catmull-Rom weights for a fraction `t`.
 fn cubic(t: f64) -> [f64; 4] {
     let t2 = t * t;
     let t3 = t2 * t;
-    [-0.5 * t3 + t2 - 0.5 * t, 1.5 * t3 - 2.5 * t2 + 1.0, -1.5 * t3 + 2.0 * t2 + 0.5 * t, 0.5 * t3 - 0.5 * t2]
+    [
+        -0.5 * t3 + t2 - 0.5 * t,
+        1.5 * t3 - 2.5 * t2 + 1.0,
+        -1.5 * t3 + 2.0 * t2 + 0.5 * t,
+        0.5 * t3 - 0.5 * t2,
+    ]
 }
 
 /// A value of `grid` (side `n`) at fractional (z, x), Catmull-Rom between samples, clamped at the edges.
@@ -87,20 +133,36 @@ pub fn bilinear(grid: &[f32], n: usize, z: f64, x: f64) -> f64 {
 pub fn smooth_noise(rng: &mut Rng, n: usize, world_km: f64, period_km: f64, octaves: u32, gain: f64) -> Vec<f64> {
     let mut total = vec![0.0; n * n];
     let (mut amp, mut norm, mut period) = (1.0, 0.0, period_km);
-    let mut col = vec![0.0; n];
     for _ in 0..octaves {
         let cells = ((world_km / period).round() as usize + 3).max(2);
         let lattice: Vec<f32> = (0..cells * cells).map(|_| rng.normal() as f32).collect();
-        let at = |i: usize| 1.0 + i as f64 * (cells as f64 - 3.0) / (n as f64 - 1.0);
-        for j in 0..n {
-            col[j] = at(j);
-        }
-        for i in 0..n {
-            let zi = at(i);
-            for j in 0..n {
-                total[i * n + j] += amp * bicubic(&lattice, cells, zi, col[j]);
+        let taps: Vec<_> = (0..n)
+            .map(|i| {
+                let at = 1.0 + i as f64 * (cells as f64 - 3.0) / (n as f64 - 1.0);
+                let floor = at.floor();
+                let weights = cubic(at - floor);
+                let indices = std::array::from_fn::<_, 4, _>(|j| {
+                    (floor as i64 - 1 + j as i64).clamp(0, cells as i64 - 1) as usize
+                });
+                (indices, weights)
+            })
+            .collect();
+        rows(&mut total, n, |start, strip| {
+            for (i, row) in strip.chunks_mut(n).enumerate() {
+                let (iz, wz) = taps[start / n + i];
+                for (value, &(ix, wx)) in row.iter_mut().zip(&taps) {
+                    let mut acc = 0.0;
+                    for a in 0..4 {
+                        let mut r = 0.0;
+                        for b in 0..4 {
+                            r += wx[b] * lattice[iz[a] * cells + ix[b]] as f64;
+                        }
+                        acc += wz[a] * r;
+                    }
+                    *value += amp * acc;
+                }
             }
-        }
+        });
         norm += amp;
         amp *= gain;
         period /= 2.0;
@@ -202,34 +264,44 @@ fn kernel(sigma: f64) -> Vec<f64> {
 
 /// One-dimensional convolution of a line with a symmetric kernel, reflecting at the ends.
 fn convolve_line(src: &[f64], dst: &mut [f64], k: &[f64]) {
-    let n = src.len();
-    let r = (k.len() / 2) as i64;
-    for i in 0..n {
+    let radius = k.len() / 2;
+    for (i, out) in dst.iter_mut().enumerate() {
         let mut acc = 0.0;
-        for (t, w) in k.iter().enumerate() {
-            acc += w * src[reflect(i as i64 + t as i64 - r, n)];
+        if i >= radius && i + (k.len() - radius) <= src.len() {
+            for (&w, &v) in k.iter().zip(&src[i - radius..][..k.len()]) {
+                acc += w * v;
+            }
+        } else {
+            for (t, w) in k.iter().enumerate() {
+                acc += w * src[reflect(i as i64 + t as i64 - radius as i64, src.len())];
+            }
         }
-        dst[i] = acc;
+        *out = acc;
     }
 }
 
 /// Convolution of a grid with a separable kernel along both axes.
 fn separable(a: &[f64], n: usize, k: &[f64]) -> Vec<f64> {
+    let mut horizontal = vec![0.0; n * n];
+    rows(&mut horizontal, n, |start, strip| {
+        for (i, out) in strip.chunks_mut(n).enumerate() {
+            let at = start + i * n;
+            convolve_line(&a[at..at + n], out, k);
+        }
+    });
     let mut out = vec![0.0; n * n];
-    let mut line = vec![0.0; n];
-    let mut res = vec![0.0; n];
-    for i in 0..n {
-        convolve_line(&a[i * n..(i + 1) * n], &mut out[i * n..(i + 1) * n], k);
-    }
-    for j in 0..n {
-        for i in 0..n {
-            line[i] = out[i * n + j];
+    // Work across contiguous columns for each vertical tap, in the same order as the line pass.
+    rows(&mut out, n, |start, strip| {
+        for (i, out) in strip.chunks_mut(n).enumerate() {
+            let z = (start / n + i) as i64;
+            for (tap, &weight) in k.iter().enumerate() {
+                let at = reflect(z + tap as i64 - (k.len() / 2) as i64, n) * n;
+                for (out, &value) in out.iter_mut().zip(&horizontal[at..at + n]) {
+                    *out += weight * value;
+                }
+            }
         }
-        convolve_line(&line, &mut res, k);
-        for i in 0..n {
-            out[i * n + j] = res[i];
-        }
-    }
+    });
     out
 }
 

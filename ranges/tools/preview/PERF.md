@@ -65,3 +65,37 @@ Each timing is a single paired observation on the same tile and seed. The timing
 with a median 6.5% slowdown across the six pairs. Keep the current implementation. Exact receiver and lake
 hashes matched for all nine tiles, and the column golden hash passed with the prototype. A separate test of
 precomputed neighbour distances would isolate that change from buffer reuse.
+
+## Round 2 tile throughput
+
+Measured in release mode with MSVC on the i9-11900KF (8 physical cores, 16 logical CPUs). The
+`tiles` example generates the same three uncached tiles sequentially, then concurrently in one
+process. It uses seeds 20261112, 42 and -7, respectively. Build the same example against `f4a5064`
+for comparison.
+
+```powershell
+cargo run --offline --release --manifest-path ranges/tools/preview/Cargo.toml --example tiles
+cargo test --offline --release --manifest-path ranges/tools/preview/Cargo.toml --test tile_golden -- --ignored
+```
+
+| Workload | Baseline | Optimised | Speedup |
+|---|---:|---:|---:|
+| Three tiles sequential, first measurement | 43.839 s | 24.492 s | 1.79× |
+| Three tiles concurrent, first measurement | 22.428 s | 11.122 s | 2.02× |
+| Three tiles sequential, back-to-back rerun | 37.955 s | 27.595 s | 1.38× |
+| Three tiles concurrent, back-to-back rerun | 15.712 s | 10.772 s | 1.46× |
+
+The 3× target was not reached. The concurrent run took less wall-clock time than the sequential run
+in both measurements. Windows background load varied between measurements, so use the back-to-back
+rerun as the more conservative estimate.
+
+Noise interpolation precomputes the Catmull–Rom taps. Climate smoothing traverses contiguous rows
+in both passes. The noise, smoothing, uplift, receiver selection and hillslope passes use scoped
+workers, with at most half the logical CPUs per tile including the caller and a shared budget for
+helper threads. Priority flood uses the monotone height key and retains the old cell-order tie
+break. Accumulation and implicit erosion still run in dependency order, with the same floating-point
+arithmetic. A sampled optimised home tile still spent about 2.6 s in the serial priority flood.
+A further large speedup likely needs a new flood algorithm with an exact ordering proof.
+
+All nine full-array fingerprints matched the pre-change MSVC baseline, including the receiver
+indices. The column golden test and the full preview regression suite also passed.

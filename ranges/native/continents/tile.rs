@@ -12,7 +12,6 @@
 //!   rapids, cascades and waterfalls of 10 to 35 blocks where the land is steep.
 
 use super::ops::{self, Rng};
-use std::collections::BinaryHeap;
 
 pub const N: usize = 1024;
 pub const CELL: f64 = 250.0;
@@ -62,6 +61,8 @@ pub struct Tile {
     pub rough: Vec<f32>,
     /// A lake's surface, blocks above sea level, or i16::MIN.
     pub lake: Vec<i16>,
+    #[cfg(test)]
+    pub receivers: Vec<u32>,
     pub segments: Vec<Segment>,
     /// Segments near each cell: index[start[c]..start[c + 1]].
     pub start: Vec<u32>,
@@ -78,22 +79,76 @@ pub fn ocean_warmth(z: f64) -> f64 {
     0.5 + 0.35 * (std::f64::consts::PI * z / SIZE).sin()
 }
 
-#[derive(PartialEq)]
-struct Key(f64, u32);
-impl Eq for Key {}
-impl PartialOrd for Key {
-    fn partial_cmp(&self, o: &Self) -> Option<std::cmp::Ordering> {
-        Some(self.cmp(o))
-    }
+/// The flood only queues heights above the one it just popped. A radix queue exploits that monotonicity,
+/// retaining the old heap's total height order and the cell index tie break.
+struct FloodQueue {
+    last: u128,
+    occupied: u128,
+    buckets: [Vec<u128>; 97],
 }
-impl Ord for Key {
-    // reversed: the heap pops the lowest first
-    fn cmp(&self, o: &Self) -> std::cmp::Ordering {
-        o.0.total_cmp(&self.0).then(o.1.cmp(&self.1))
+
+impl FloodQueue {
+    fn new() -> Self {
+        Self {
+            last: 0,
+            occupied: 0,
+            buckets: std::array::from_fn(|_| Vec::new()),
+        }
+    }
+
+    fn bucket(&self, key: u128) -> usize {
+        (u128::BITS - (self.last ^ key).leading_zeros()) as usize
+    }
+
+    fn push(&mut self, height: f64, cell: u32) {
+        let bits = height.to_bits();
+        let ordered = bits ^ if bits >> 63 == 0 { 1 << 63 } else { u64::MAX };
+        let key = (u128::from(ordered) << 32) | u128::from(cell);
+        debug_assert!(key >= self.last);
+        let i = self.bucket(key);
+        self.buckets[i].push(key);
+        self.occupied |= 1 << i;
+    }
+
+    fn pop(&mut self) -> Option<(f64, u32)> {
+        if self.buckets[0].is_empty() {
+            if self.occupied == 0 {
+                return None;
+            }
+            let i = self.occupied.trailing_zeros() as usize;
+            self.occupied &= !(1 << i);
+            self.last = *self.buckets[i].iter().min().unwrap();
+            let mut pending = std::mem::take(&mut self.buckets[i]);
+            for key in pending.drain(..) {
+                let i = self.bucket(key);
+                self.buckets[i].push(key);
+                self.occupied |= 1 << i;
+            }
+            self.buckets[i] = pending;
+        }
+        let key = self.buckets[0].pop().unwrap();
+        if self.buckets[0].is_empty() {
+            self.occupied &= !1;
+        }
+        let ordered = (key >> 32) as u64;
+        let bits = ordered ^ if ordered >> 63 == 0 { u64::MAX } else { 1 << 63 };
+        Some((f64::from_bits(bits), key as u32))
     }
 }
 
 const NB: [(i64, i64); 8] = [(-1, -1), (-1, 0), (-1, 1), (0, -1), (0, 1), (1, -1), (1, 0), (1, 1)];
+
+// Land is inset by three percent, so neither it nor the ocean border can touch a grid edge.
+const NB_OFFSET: [isize; 8] = [
+    -(N as isize) - 1,
+    -(N as isize),
+    -(N as isize) + 1,
+    -1,
+    1,
+    N as isize - 1,
+    N as isize,
+    N as isize + 1,
+];
 
 struct Drain {
     land: Vec<bool>,
@@ -106,25 +161,23 @@ impl Drain {
         const EPS: f64 = 1e-4;
         let mut filled = h.to_vec();
         let mut done: Vec<bool> = self.land.iter().map(|l| !l).collect();
-        let mut heap: BinaryHeap<Key> = self.border.iter().map(|&c| Key(h[c as usize], c)).collect();
+        let mut heap = FloodQueue::new();
+        for &c in &self.border {
+            heap.push(h[c as usize], c);
+        }
         let mut order = Vec::with_capacity(N * N / 3);
-        while let Some(Key(lvl, c)) = heap.pop() {
+        while let Some((lvl, c)) = heap.pop() {
             // in the order they leave the heap, lowest first: a cell's steepest way down is always lower, so earlier
             if self.land[c as usize] {
                 order.push(c);
             }
-            let (cz, cx) = ((c as usize / N) as i64, (c as usize % N) as i64);
-            for (dz, dx) in NB {
-                let (z, x) = (cz + dz, cx + dx);
-                if z < 0 || x < 0 || z >= N as i64 || x >= N as i64 {
-                    continue;
-                }
-                let i = z as usize * N + x as usize;
+            for offset in NB_OFFSET {
+                let i = (c as isize + offset) as usize;
                 if !done[i] {
                     done[i] = true;
                     let v = if h[i] > lvl + EPS { h[i] } else { lvl + EPS };
                     filled[i] = v;
-                    heap.push(Key(v, i as u32));
+                    heap.push(v, i as u32);
                 }
             }
         }
@@ -133,30 +186,26 @@ impl Drain {
 
     /// Each cell's steepest-descent neighbour on the filled surface (itself at sea), and the distance to it.
     fn receivers(&self, f: &[f64]) -> (Vec<u32>, Vec<f64>) {
-        let mut rec: Vec<u32> = (0..(N * N) as u32).collect();
-        let mut dist = vec![CELL; N * N];
-        for c in 0..N * N {
-            if !self.land[c] {
-                continue;
-            }
-            let (cz, cx) = ((c / N) as i64, (c % N) as i64);
-            let mut best = 0.0;
-            for (dz, dx) in NB {
-                let (z, x) = (cz + dz, cx + dx);
-                if z < 0 || x < 0 || z >= N as i64 || x >= N as i64 {
+        let mut output = vec![(0, CELL); N * N];
+        let neighbours = NB.map(|(dz, dx)| CELL * ((dz * dz + dx * dx) as f64).sqrt());
+        ops::rows(&mut output, N, |start, strip| {
+            for (c, out) in (start..).zip(strip) {
+                *out = (c as u32, CELL);
+                if !self.land[c] {
                     continue;
                 }
-                let i = z as usize * N + x as usize;
-                let d = CELL * ((dz * dz + dx * dx) as f64).sqrt();
-                let s = (f[c] - f[i]) / d;
-                if s > best {
-                    best = s;
-                    rec[c] = i as u32;
-                    dist[c] = d;
+                let mut best = 0.0;
+                for (offset, d) in NB_OFFSET.into_iter().zip(neighbours) {
+                    let i = (c as isize + offset) as usize;
+                    let s = (f[c] - f[i]) / d;
+                    if s > best {
+                        best = s;
+                        *out = (i as u32, d);
+                    }
                 }
             }
-        }
-        (rec, dist)
+        });
+        output.into_iter().unzip()
     }
 }
 
@@ -180,7 +229,12 @@ struct Continent {
 }
 
 pub fn generate(world_seed: u64, tx: i32, tz: i32) -> Tile {
-    let mut rng = Rng::new(ops::mix(&[world_seed, tx as i64 as u64, tz as i64 as u64, 0xC0_17_1E_17]));
+    let mut rng = Rng::new(ops::mix(&[
+        world_seed,
+        tx as i64 as u64,
+        tz as i64 as u64,
+        0xC0_17_1E_17,
+    ]));
     let n = N;
     let noise =
         |rng: &mut Rng, period: f64, oct: u32, gain: f64| ops::smooth_noise(rng, n, WORLD_KM, period, oct, gain);
@@ -205,7 +259,9 @@ pub fn generate(world_seed: u64, tx: i32, tz: i32) -> Tile {
                 rng.uniform(1.4, 2.4),
             )
         };
-        let ok = seeds.iter().all(|s| ((p[0] - s.c[0]).powi(2) + (p[1] - s.c[1]).powi(2)).sqrt() > 1.25 * (r + s.r));
+        let ok = seeds
+            .iter()
+            .all(|s| ((p[0] - s.c[0]).powi(2) + (p[1] - s.c[1]).powi(2)).sqrt() > 1.25 * (r + s.r));
         let angle = rng.uniform(-35.0, 35.0).to_radians();
         let k = rng.int(2, 5);
         let lobes = (0..k)
@@ -220,7 +276,13 @@ pub fn generate(world_seed: u64, tx: i32, tz: i32) -> Tile {
             })
             .collect();
         if ok {
-            seeds.push(Continent { c: p, r, aspect: asp, angle, lobes });
+            seeds.push(Continent {
+                c: p,
+                r,
+                aspect: asp,
+                angle,
+                lobes,
+            });
         }
     }
     let wx0 = noise(&mut rng, w / 5.0, 4, 0.5);
@@ -240,20 +302,35 @@ pub fn generate(world_seed: u64, tx: i32, tz: i32) -> Tile {
     for (i, s) in seeds.iter().enumerate() {
         let (ca, sa) = (s.angle.cos(), s.angle.sin());
         let (hl, hw) = (s.r * s.aspect.sqrt(), s.r / s.aspect.sqrt());
-        for c in 0..n * n {
-            let dz = zc(c) + warp_z[c] - s.c[0];
-            let dx = xc(c) + warp_x[c] - s.c[1];
-            let an = (dz * ca + dx * sa) / hl;
-            let bn = (-dz * sa + dx * ca) / hw;
-            let mut sh = 1.0 - (an * an + bn * bn).sqrt();
-            for l in &s.lobes {
-                let (pa, pb) = ((an - l[0]) / l[2], (bn - l[1]) / l[2]);
-                let (cl, sl) = (l[4].cos(), l[4].sin());
-                let (u, v) = (pa * cl + pb * sl, -pa * sl + pb * cl);
-                sh = sh.max((1.0 - ((u / l[3].sqrt()).powi(2) + (v * l[3].sqrt()).powi(2)).sqrt()) * l[2]);
+        let lobes: Vec<_> = s
+            .lobes
+            .iter()
+            .map(|l| (l, l[4].cos(), l[4].sin(), l[3].sqrt()))
+            .collect();
+        let mut shape = vec![0.0; n * n];
+        ops::rows(&mut shape, n, |start, strip| {
+            for (c, value) in (start..).zip(strip) {
+                let dz = zc(c) + warp_z[c] - s.c[0];
+                let dx = xc(c) + warp_x[c] - s.c[1];
+                let an = (dz * ca + dx * sa) / hl;
+                let bn = (-dz * sa + dx * ca) / hw;
+                let mut sh = 1.0 - (an * an + bn * bn).sqrt();
+                for &(l, cl, sl, aspect) in &lobes {
+                    let (pa, pb) = ((an - l[0]) / l[2], (bn - l[1]) / l[2]);
+                    let (u, v) = (pa * cl + pb * sl, -pa * sl + pb * cl);
+                    sh = sh.max((1.0 - ((u / aspect).powi(2) + (v * aspect).powi(2)).sqrt()) * l[2]);
+                }
+                *value = sh + 0.3 * (c1[c] + 0.6 * c2[c]);
             }
-            let sh = sh + 0.3 * (c1[c] + 0.6 * c2[c]);
-            along[i][c] = an as f32;
+        });
+        ops::rows(&mut along[i], n, |start, strip| {
+            for (c, value) in (start..).zip(strip) {
+                let dz = zc(c) + warp_z[c] - s.c[0];
+                let dx = xc(c) + warp_x[c] - s.c[1];
+                *value = ((dz * ca + dx * sa) / hl) as f32;
+            }
+        });
+        for (c, sh) in shape.into_iter().enumerate() {
             if sh > best[c] {
                 best[c] = sh;
                 owner[c] = i as u8;
@@ -282,7 +359,10 @@ pub fn generate(world_seed: u64, tx: i32, tz: i32) -> Tile {
 
     // ---- uplift
     let mut u = vec![0.0f64; n * n];
-    let ridges: Vec<f64> = noise(&mut rng, w / 30.0, 4, 0.5).iter().map(|v| 1.0 - v.abs()).collect();
+    let ridges: Vec<f64> = noise(&mut rng, w / 30.0, 4, 0.5)
+        .iter()
+        .map(|v| 1.0 - v.abs())
+        .collect();
     let hills = noise(&mut rng, w / 25.0, 5, 0.55);
     for (i, s) in seeds.iter().enumerate() {
         let bend = noise(&mut rng, w / 8.0, 2, 0.5);
@@ -291,26 +371,34 @@ pub fn generate(world_seed: u64, tx: i32, tz: i32) -> Tile {
         let off = rng.uniform(0.15, 0.55);
         let second_k = rng.uniform(0.35, 0.6);
         let basins: Vec<[f64; 3]> = (0..rng.int(2, 6))
-            .map(|_| [rng.uniform(-0.75, 0.75), rng.uniform(-0.6, 0.7), rng.uniform(0.07, 0.15)])
+            .map(|_| {
+                [
+                    rng.uniform(-0.75, 0.75),
+                    rng.uniform(-0.6, 0.7),
+                    rng.uniform(0.07, 0.15),
+                ]
+            })
             .collect();
-        for c in 0..n * n {
-            if owner[c] as usize != i || !land[c] {
-                continue;
+        ops::rows(&mut u, n, |start, strip| {
+            for (c, value) in (start..).zip(strip) {
+                if owner[c] as usize != i || !land[c] {
+                    continue;
+                }
+                let a = along[i][c] as f64;
+                let b = across_of(s, c);
+                let spine_at = -0.42 + 0.2 * bend[c];
+                let spine = (-((b - spine_at) / width).powi(2)).exp() * (1.2 - a.abs()).clamp(0.0, 1.0).sqrt();
+                let second =
+                    (-(((b - off) - ang * a) / (width * 1.4)).powi(2)).exp() * (0.95 - a.abs()).clamp(0.0, 1.0).sqrt();
+                let belt = (spine * (0.7 + 0.3 * ridges[c])).max(second_k * second * (0.55 + 0.45 * ridges[c]));
+                let base = (0.03 + 0.06 * (coast_km[c] / 15.0).clamp(0.0, 1.0)) * (0.4 + 0.9 * (hills[c] + 1.0) / 2.0);
+                let mut v = base + belt;
+                for bs in &basins {
+                    v -= 0.45 * (-(((a - bs[0]) / (bs[2] * 1.6)).powi(2) + ((b - bs[1]) / bs[2]).powi(2))).exp();
+                }
+                *value = v * (coast_km[c] / 2.0).clamp(0.0, 1.0).powf(0.7);
             }
-            let a = along[i][c] as f64;
-            let b = across_of(s, c);
-            let spine_at = -0.42 + 0.2 * bend[c];
-            let spine = (-((b - spine_at) / width).powi(2)).exp() * (1.2 - a.abs()).clamp(0.0, 1.0).sqrt();
-            let second =
-                (-(((b - off) - ang * a) / (width * 1.4)).powi(2)).exp() * (0.95 - a.abs()).clamp(0.0, 1.0).sqrt();
-            let belt = (spine * (0.7 + 0.3 * ridges[c])).max(second_k * second * (0.55 + 0.45 * ridges[c]));
-            let base = (0.03 + 0.06 * (coast_km[c] / 15.0).clamp(0.0, 1.0)) * (0.4 + 0.9 * (hills[c] + 1.0) / 2.0);
-            let mut v = base + belt;
-            for bs in &basins {
-                v -= 0.45 * (-(((a - bs[0]) / (bs[2] * 1.6)).powi(2) + ((b - bs[1]) / bs[2]).powi(2))).exp();
-            }
-            u[c] = v * (coast_km[c] / 2.0).clamp(0.0, 1.0).powf(0.7);
-        }
+        });
     }
 
     // ---- climate
@@ -352,7 +440,11 @@ pub fn generate(world_seed: u64, tx: i32, tz: i32) -> Tile {
                 let c = z * n + x;
                 let cap = 0.5 + 0.8 * warm[c].clamp(0.0, 1.2);
                 let rise = (hs[c] - prev[z]).max(0.0);
-                let rate = if ocean[c] { 0.02 * KM } else { (0.05 * KM + 0.01 * rise).min(0.35) };
+                let rate = if ocean[c] {
+                    0.02 * KM
+                } else {
+                    (0.05 * KM + 0.01 * rise).min(0.35)
+                };
                 let p = m[z] * cap * rate;
                 rain[c] = p / KM;
                 m[z] -= 0.6 * p / cap;
@@ -381,10 +473,19 @@ pub fn generate(world_seed: u64, tx: i32, tz: i32) -> Tile {
         let d = ops::dilate(&land, n);
         (0..n * n).filter(|&c| d[c] && ocean[c]).map(|c| c as u32).collect()
     };
-    let drain = Drain { land: land.clone(), border };
+    let drain = Drain {
+        land: land.clone(),
+        border,
+    };
     let hn = noise(&mut rng, w / 20.0, 5, 0.5);
     let mut h: Vec<f64> = (0..n * n)
-        .map(|c| if land[c] { 2.0 + 3.0 * (hn[c] + 1.0) } else { -40.0 - 0.6 * sea_km[c].min(120.0) * 1.5 })
+        .map(|c| {
+            if land[c] {
+                2.0 + 3.0 * (hn[c] + 1.0)
+            } else {
+                -40.0 - 0.6 * sea_km[c].min(120.0) * 1.5
+            }
+        })
         .collect();
     const K: f64 = 0.08;
     const M_EXP: f64 = 0.5;
@@ -418,20 +519,25 @@ pub fn generate(world_seed: u64, tx: i32, tz: i32) -> Tile {
         }
         // hillslope creep rounds the ridges
         let mut next = h.clone();
-        for c in 0..n * n {
-            if !land[c] {
-                continue;
+        ops::rows(&mut next, n, |start, strip| {
+            for (c, value) in (start..).zip(strip) {
+                if !land[c] {
+                    continue;
+                }
+                let (i, j) = ((c / n) as i64, (c % n) as i64);
+                let at = |i: i64, j: i64| hf[i.clamp(0, n as i64 - 1) as usize * n + j.clamp(0, n as i64 - 1) as usize];
+                let lap = at(i - 1, j) + at(i + 1, j) + at(i, j - 1) + at(i, j + 1) - 4.0 * hf[c];
+                *value = hf[c] + D_HILL * lap;
             }
-            let (i, j) = ((c / n) as i64, (c % n) as i64);
-            let at = |i: i64, j: i64| hf[i.clamp(0, n as i64 - 1) as usize * n + j.clamp(0, n as i64 - 1) as usize];
-            let lap = at(i - 1, j) + at(i + 1, j) + at(i, j - 1) + at(i, j + 1) - 4.0 * hf[c];
-            next[c] = hf[c] + D_HILL * lap;
-        }
+        });
         h = next;
     }
 
     // ---- the final world
-    let top = (0..n * n).filter(|&c| land[c]).map(|c| h[c].max(0.0)).fold(1e-9, f64::max);
+    let top = (0..n * n)
+        .filter(|&c| land[c])
+        .map(|c| h[c].max(0.0))
+        .fold(1e-9, f64::max);
     let h: Vec<f64> = (0..n * n)
         .map(|c| {
             if !land[c] {
@@ -472,14 +578,24 @@ pub fn generate(world_seed: u64, tx: i32, tz: i32) -> Tile {
         humid[c] = k as f64 / (cnt - 1) as f64 * 2.0 - 1.0;
     }
     let hnoise = noise(&mut rng, 20.0, 3, 0.5);
-    let humidity: Vec<f32> = (0..n * n).map(|c| (humid[c] + 0.12 * hnoise[c]).clamp(-1.0, 1.0) as f32).collect();
+    let humidity: Vec<f32> = (0..n * n)
+        .map(|c| (humid[c] + 0.12 * hnoise[c]).clamp(-1.0, 1.0) as f32)
+        .collect();
     let mush = noise(&mut rng, 25.0, 3, 0.5);
     let inner = |c: usize| zc(c).min(xc(c)).min(w - zc(c)).min(w - xc(c)) > 12.0;
-    let remotest = (0..n * n).filter(|&c| inner(c) && wet[c] && !land[c]).map(|c| sea2[c]).fold(0.0, f64::max);
+    let remotest = (0..n * n)
+        .filter(|&c| inner(c) && wet[c] && !land[c])
+        .map(|c| sea2[c])
+        .fold(0.0, f64::max);
     let continentalness: Vec<f32> = (0..n * n)
         .map(|c| {
-            let inland =
-                |d: f64| ops::interp(d, &[0.0, 0.4, 1.2, 4.0, 12.0, 30.0], &[-0.18, -0.16, -0.11, 0.03, 0.3, 0.9]);
+            let inland = |d: f64| {
+                ops::interp(
+                    d,
+                    &[0.0, 0.4, 1.2, 4.0, 12.0, 30.0],
+                    &[-0.18, -0.16, -0.11, 0.03, 0.3, 0.9],
+                )
+            };
             if dry[c] {
                 inland(coast2[c]) as f32
             } else if land[c] {
@@ -524,7 +640,13 @@ pub fn generate(world_seed: u64, tx: i32, tz: i32) -> Tile {
         })
         .collect();
     let rough: Vec<f32> = (0..n * n)
-        .map(|c| if land[c] { (2.0 + 0.05 * h[c].max(0.0) + 40.0 * steep[c]).clamp(2.0, 16.0) as f32 } else { 1.0 })
+        .map(|c| {
+            if land[c] {
+                (2.0 + 0.05 * h[c].max(0.0) + 40.0 * steep[c]).clamp(2.0, 16.0) as f32
+            } else {
+                1.0
+            }
+        })
         .collect();
 
     // ---- the rivers, designed for Minecraft water
@@ -560,9 +682,13 @@ pub fn generate(world_seed: u64, tx: i32, tz: i32) -> Tile {
         let cells = ((n as f64 * CELL / 3000.0) as usize).max(2) + 3;
         let lattice: Vec<f32> = (0..cells * cells).map(|_| rng.f64() as f32).collect();
         let at = |i: usize| 1.0 + i as f64 * (cells as f64 - 3.0) / (n as f64 - 1.0);
-        let v: Vec<f64> = (0..n * n).map(|c| ops::bicubic(&lattice, cells, at(c / n), at(c % n))).collect();
+        let v: Vec<f64> = (0..n * n)
+            .map(|c| ops::bicubic(&lattice, cells, at(c / n), at(c % n)))
+            .collect();
         let (lo, hi) = v.iter().fold((f64::MAX, f64::MIN), |(a, b), &x| (a.min(x), b.max(x)));
-        v.iter().map(|x| ((x - lo) / (hi - lo + 1e-9)).clamp(0.0, 1.0)).collect::<Vec<f64>>()
+        v.iter()
+            .map(|x| ((x - lo) / (hi - lo + 1e-9)).clamp(0.0, 1.0))
+            .collect::<Vec<f64>>()
     };
     // which water cells have water flowing in (the others are springs, where a stream starts)
     let mut fed = vec![false; n * n];
@@ -601,7 +727,12 @@ pub fn generate(world_seed: u64, tx: i32, tz: i32) -> Tile {
         let ground = h[c].max(0.0).floor() as i32;
         surface[c] = if ground - below >= step { ground } else { below };
     }
-    let centre = |c: usize| [((c % n) as f64 - (n / 2) as f64) * CELL, ((c / n) as f64 - (n / 2) as f64) * CELL];
+    let centre = |c: usize| {
+        [
+            ((c % n) as f64 - (n / 2) as f64) * CELL,
+            ((c / n) as f64 - (n / 2) as f64) * CELL,
+        ]
+    };
     let jitter = |c: usize| {
         let hsh = ops::mix(&[world_seed, tx as i64 as u64, tz as i64 as u64, c as u64]);
         let a = ((hsh & 0xffff) as f64 / 65535.0 - 0.5) * CELL * 0.5;
@@ -633,11 +764,19 @@ pub fn generate(world_seed: u64, tx: i32, tz: i32) -> Tile {
         let q = flow[c].max(1e-3);
         let width = (2.5 * q.powf(0.45)).clamp(3.0, 80.0);
         let depth = (1.0 + 0.8 * q.powf(0.3)).clamp(2.0, 12.0);
-        let speed = if lake[c] { 0.3 } else { (0.6 + 0.35 * q.log10() + 30.0 * slope[c].sqrt()).clamp(0.5, 4.0) };
+        let speed = if lake[c] {
+            0.3
+        } else {
+            (0.6 + 0.35 * q.log10() + 30.0 * slope[c].sqrt()).clamp(0.5, 4.0)
+        };
         let (pa, pb) = (point(c), point(r));
         // a spring's stream starts where the ground, falling toward the water below, is a few blocks above it
         let rise = h[c] - down as f64;
-        let t0 = if fed[c] || lake[c] || rise <= 4.0 { 0.0 } else { (1.0 - 4.0 / rise).min(0.85) as f32 };
+        let t0 = if fed[c] || lake[c] || rise <= 4.0 {
+            0.0
+        } else {
+            (1.0 - 4.0 / rise).min(0.85) as f32
+        };
         segments.push(Segment {
             a: [pa[0] + (pb[0] - pa[0]) * t0, pa[1] + (pb[1] - pa[1]) * t0],
             b: pb,
@@ -646,7 +785,11 @@ pub fn generate(world_seed: u64, tx: i32, tz: i32) -> Tile {
             depth: depth as f32,
             speed: speed as f32,
             flow: q as f32,
-            drop: if fed[c] && !lake[c] { (surface[c] - down).max(0) as f32 } else { 0.0 },
+            drop: if fed[c] && !lake[c] {
+                (surface[c] - down).max(0) as f32
+            } else {
+                0.0
+            },
         });
     }
     // which segments reach each cell (out to the channel's walls and banks)
@@ -672,8 +815,15 @@ pub fn generate(world_seed: u64, tx: i32, tz: i32) -> Tile {
     }
     start.push(index.len() as u32);
 
-    let height: Vec<f32> =
-        (0..n * n).map(|c| if land[c] { h[c] as f32 } else { (h[c] * OCEAN_SCALE) as f32 }).collect();
+    let height: Vec<f32> = (0..n * n)
+        .map(|c| {
+            if land[c] {
+                h[c] as f32
+            } else {
+                (h[c] * OCEAN_SCALE) as f32
+            }
+        })
+        .collect();
     Tile {
         height,
         temperature,
@@ -683,6 +833,8 @@ pub fn generate(world_seed: u64, tx: i32, tz: i32) -> Tile {
         weirdness,
         rough,
         lake: lake_level,
+        #[cfg(test)]
+        receivers: rec,
         segments,
         start,
         index,
