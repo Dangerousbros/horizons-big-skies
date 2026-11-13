@@ -99,3 +99,41 @@ A further large speedup likely needs a new flood algorithm with an exact orderin
 
 All nine full-array fingerprints matched the pre-change MSVC baseline, including the receiver
 indices. The column golden test and the full preview regression suite also passed.
+
+## Round 3: arch density cost
+
+Windows MSVC release on the i9-11900KF. This build uses local main at `fd91ab4` (the first committed
+arch implementation). Run `cargo run --release --manifest-path ranges/tools/preview/Cargo.toml --example arches`.
+
+The site timing visits 1,600 different site cells after warming the home tile. It includes the chance gate
+and the candidate search but excludes first-tile construction. The scalar benchmark uses a warmed
+`arch::near` cache and reports the geometry calls alone as well as the complete lookup path. The column
+measurement directly times 384 Y levels with both fields, rather than extrapolating from crown-level calls.
+
+| Seed | Site average | Solid / opening, geometry only at arch | Geometry outside footprint | Solid / opening with lookup at arch | Both fields, 384 Y at arch | Both fields, 384 Y in empty cell |
+|---|---:|---:|---:|---:|---:|---:|
+| 20261112 | 14.89 µs | 321 / 12 ns | 2 / 3 ns | 378 / 66 ns | 100.14 µs | 31.18 µs |
+| 42 | 17.23 µs | 320 / 12 ns | 3 / 3 ns | 371 / 57 ns | 116.98 µs | 37.06 µs |
+| -7 | 12.99 µs | 354 / 14 ns | 4 / 3 ns | 437 / 58 ns | 107.87 µs | 43.32 µs |
+
+An empty cell still cost 44–65 ns per field for the cached lookup. These figures model a full-height
+column. The density graph often evaluates on a coarser lattice. The column test does not include graph
+dispatch, terrain interpolation, or chunk materialisation. The largest saving would be to perform
+one lookup per X/Z column and fill the empty-site constant for all Y values in the batch.
+
+Sketch for a future patch to `terrain.rs` (unapplied):
+
+```diff
+ impl DensitySampler for MapSampler {
++    // Override sample_volume for Arch/Opening. Validate the volume and buffer as the trait does.
++    // Visit X/Z columns using DensityVolume's actual axis strides.
++    // Resolve arch::near(world, x, z) once per column, then sample Y with the same half-block offsets.
++    // For a missing site, write -64 (Arch) or +64 (Opening) to the column's output indices.
++    // Preserve the existing scalar's -REACH/+REACH behavior outside a present arch's frame.
++    // Keep the default scalar loop for all other fields and honor sample_needed on the sparse path.
+ }
+```
+
+A smaller `arch.rs` change would replace the candidate permutation's allocation with a stack array
+`std::array::from_fn::<_, 49, _>(|i| i)`, keeping the same shuffle and draws. Benchmark each change
+against the same sites and require the arch shape tests to pass before shipping.
