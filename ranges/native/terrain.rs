@@ -174,31 +174,46 @@ pub fn bundle(bundle: &str, mut base: BTreeMap<String, String>) -> BTreeMap<Stri
 /// The biomes a Continents world has in place of vanilla's: copies under Ranges' names (the same climate, colours,
 /// sounds, mobs, carvers and tags) whose decoration Ranges adds to. A vanilla world never names them, so it stays
 /// vanilla; in a Continents world's biome source (`biome_source`) every vanilla one here is swapped for its copy.
-pub const CLONES: &[(&str, &str)] = &[("minecraft:forest", "ranges:forest")];
+pub const CLONES: &[(&str, &str)] = &[
+    ("minecraft:forest", "ranges:forest"),
+    ("minecraft:flower_forest", "ranges:flower_forest"),
+    ("minecraft:old_growth_birch_forest", "ranges:old_growth_birch_forest"),
+    ("minecraft:meadow", "ranges:meadow"),
+];
 /// The decoration step vegetation is placed in (vanilla's `VEGETAL_DECORATION`).
 const VEGETAL: usize = 9;
 
-/// Ranges' placed features, added to its biomes' vegetation.
+/// Ranges' placed features, added to its biomes' vegetation. Each comes in clumps where the biome-info noise is
+/// high (`noise_threshold_count`), so a forest has groves of them rather than single trees everywhere.
 fn placed_features() -> Vec<(&'static str, Value)> {
-    vec![(
-        // cherry trees in groves among the forest: where the biome-info noise is high, a few trees a chunk
-        "ranges:cherry_patch",
-        json!({"feature": "minecraft:cherry_bees_005", "placement": [
-            {"type": "minecraft:noise_threshold_count", "noise_level": 0.35, "below_noise": 0, "above_noise": 3},
+    let grove = |feature: &str, sapling: &str, level: f64, count: u32| {
+        json!({"feature": feature, "placement": [
+            {"type": "minecraft:noise_threshold_count", "noise_level": level, "below_noise": 0, "above_noise": count},
             {"type": "minecraft:in_square"},
             {"type": "minecraft:surface_water_depth_filter", "max_water_depth": 0},
             {"type": "minecraft:heightmap", "heightmap": "OCEAN_FLOOR"},
             {"type": "minecraft:biome"},
             {"type": "minecraft:block_predicate_filter",
-                "predicate": {"type": "minecraft:would_survive", "state": "minecraft:cherry_sapling"}},
-        ]}),
-    )]
+                "predicate": {"type": "minecraft:would_survive", "state": sapling}},
+        ]})
+    };
+    vec![
+        // cherry trees (with bees now and then) in groves among the forest
+        ("ranges:cherry_grove", grove("minecraft:cherry_bees_005", "minecraft:cherry_sapling", 0.5, 2)),
+        // a few lone cherries over a meadow
+        ("ranges:cherry_meadow", grove("minecraft:cherry_bees_005", "minecraft:cherry_sapling", 0.6, 1)),
+        // stands of spruce among broadleaf trees
+        ("ranges:spruce_stand", grove("minecraft:spruce", "minecraft:spruce_sapling", 0.3, 3)),
+    ]
 }
 
 /// The features each of Ranges' biomes adds to its vegetation.
 fn added_features(biome: &str) -> &'static [&'static str] {
     match biome {
-        "ranges:forest" => &["ranges:cherry_patch"],
+        "ranges:forest" => &["ranges:cherry_grove", "ranges:spruce_stand"],
+        "ranges:flower_forest" => &["ranges:cherry_grove", "ranges:spruce_stand"],
+        "ranges:old_growth_birch_forest" => &["ranges:spruce_stand"],
+        "ranges:meadow" => &["ranges:cherry_meadow"],
         _ => &[],
     }
 }
