@@ -7,6 +7,7 @@ pub enum Mode {
     Climate,
     Slope,
     Contours,
+    Lakes,
 }
 
 impl FromStr for Mode {
@@ -18,6 +19,7 @@ impl FromStr for Mode {
             "climate" => Ok(Self::Climate),
             "slope" => Ok(Self::Slope),
             "contours" => Ok(Self::Contours),
+            "lakes" => Ok(Self::Lakes),
             _ => Err(()),
         }
     }
@@ -41,17 +43,47 @@ pub fn view(seed: i64, cx: f64, cz: f64, size: f64, step: f64, out: &Path, mode:
     }
     let world = continents::world(seed);
     let n = n as usize;
+    let tarns = if matches!(mode, Mode::Lakes) {
+        crate::lakes::sites(
+            seed,
+            &world,
+            x0.floor() as i32,
+            z0.floor() as i32,
+            x1.ceil() as i32,
+            z1.ceil() as i32,
+        )
+        .into_iter()
+        .map(|t| {
+            (
+                (t.x.div_euclid(crate::lakes::SITE), t.z.div_euclid(crate::lakes::SITE)),
+                t,
+            )
+        })
+        .collect::<std::collections::HashMap<_, _>>()
+    } else {
+        Default::default()
+    };
     let cols: Vec<_> = (0..n * n)
-        .map(|k| world.column((x0 + (k % n) as f64 * step) as i32, (z0 + (k / n) as f64 * step) as i32))
+        .map(|k| {
+            let x = (x0 + (k % n) as f64 * step) as i32;
+            let z = (z0 + (k / n) as f64 * step) as i32;
+            let mut c = world.column(x, z);
+            let existing_lake = c.water > DRY && c.bottom == c.water - 48.0;
+            let old_water = c.water;
+            if let Some(tarn) = tarns.get(&(x.div_euclid(crate::lakes::SITE), z.div_euclid(crate::lakes::SITE))) {
+                tarn.apply(x, z, &mut c);
+            }
+            (c, existing_lake, c.water != old_water)
+        })
         .collect();
-    let heights: Vec<_> = cols.iter().copied().map(ground).collect();
+    let heights: Vec<_> = cols.iter().map(|&(c, _, _)| ground(c)).collect();
     let at = |i: usize, j: usize| heights[i.min(n - 1) * n + j.min(n - 1)];
     let mut img = Vec::with_capacity(n * n * 3);
     let (mut slope1, mut slope2) = (0, 0);
     for i in 0..n {
         for j in 0..n {
             let g = at(i, j);
-            let c = cols[i * n + j];
+            let (c, existing_lake, proposed_lake) = cols[i * n + j];
             let (right, left) = (at(i, j + 1), at(i, j.saturating_sub(1)));
             let (down, up) = (at(i + 1, j), at(i.saturating_sub(1), j));
             let (dx, dz) = ((right - left) / (2.0 * step), (down - up) / (2.0 * step));
@@ -63,13 +95,17 @@ pub fn view(seed: i64, cx: f64, cz: f64, size: f64, step: f64, out: &Path, mode:
             let shade = ((dx * 0.5 + 0.75 + dz * 0.5) / (1.0 + steep * steep).sqrt()).clamp(0.0, 1.0);
             let light = 0.35 + 0.85 * shade;
             let water = c.water > DRY && f64::from(c.water) > g;
-            let rgb = if g < 63.0 || water {
+            let rgb = if proposed_lake {
+                [213.0, 155.0, 64.0]
+            } else if matches!(mode, Mode::Lakes) && water && existing_lake {
+                [30.0, 225.0, 221.0]
+            } else if g < 63.0 || water {
                 let depth = if water { f64::from(c.water) - g } else { 63.0 - g };
                 let t = 1.0 - (depth / 40.0).min(1.0);
                 [40.0 + 40.0 * t, 110.0 + 80.0 * t, 170.0 + 50.0 * t]
             } else {
                 match mode {
-                    Mode::Shade => land(g, steep).map(|v| v * light),
+                    Mode::Shade | Mode::Lakes => land(g, steep).map(|v| v * light),
                     Mode::Climate => {
                         let t = (f64::from(c.temperature) + 1.0) / 2.0;
                         let h = (f64::from(c.humidity) + 1.0) / 2.0;
@@ -90,6 +126,34 @@ pub fn view(seed: i64, cx: f64, cz: f64, size: f64, step: f64, out: &Path, mode:
                 }
             };
             img.extend(rgb.map(|v| v.clamp(0.0, 255.0) as u8));
+        }
+    }
+
+    if matches!(mode, Mode::Lakes) {
+        let mut tarns: Vec<_> = tarns.values().collect();
+        tarns.sort_unstable_by_key(|tarn| (tarn.z, tarn.x));
+        for tarn in tarns {
+            let x = ((f64::from(tarn.x) - x0) / step).round() as i32;
+            let z = ((f64::from(tarn.z) - z0) / step).round() as i32;
+            if !(0..n as i32).contains(&x) || !(0..n as i32).contains(&z) {
+                continue;
+            }
+            println!(
+                "proposed tarn at {} {}: y {:.0}, diameter {:.0}",
+                tarn.x,
+                tarn.z,
+                tarn.level,
+                tarn.radius * 2.0
+            );
+            for dz in -3_i32..=3 {
+                for dx in -3_i32..=3 {
+                    let (x, z) = (x + dx, z + dz);
+                    if dx.abs() + dz.abs() <= 3 && (0..n as i32).contains(&x) && (0..n as i32).contains(&z) {
+                        let i = (z as usize * n + x as usize) * 3;
+                        img[i..i + 3].copy_from_slice(&[255, 185, 53]);
+                    }
+                }
+            }
         }
     }
 

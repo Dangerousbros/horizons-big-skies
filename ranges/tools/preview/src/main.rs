@@ -3,17 +3,19 @@ mod bench;
 #[path = "../../../native/continents/mod.rs"]
 #[allow(dead_code)]
 mod continents;
+mod lakes;
 mod render;
 mod tour;
 
 use std::{error::Error, path::Path, str::FromStr};
 
-const USAGE: &str = "ranges-preview view SEED X Z SIZE STEP OUT.png [--mode shade|climate|slope|contours]
+const USAGE: &str = "ranges-preview view SEED X Z SIZE STEP OUT.png [--mode shade|climate|slope|contours|lakes]
 ranges-preview find SEED RADIUS
 ranges-preview tour SEED RADIUS OUT.json
 ranges-preview col SEED [--surface] X Z [X Z ...]
 ranges-preview bands SEED X Z RADIUS STEP
 ranges-preview arches SEED X Z RADIUS
+ranges-preview lakes SEED
 ranges-preview bench SEED [WARM_COLUMNS [COLD_TILES]]";
 
 fn number<T: FromStr>(value: &str, name: &str) -> Result<T, Box<dyn Error>> {
@@ -43,6 +45,7 @@ fn run(args: &[String]) -> Result<(), Box<dyn Error>> {
                 mode,
             )?;
         }
+        ["lakes", seed] => lakes::report(number(seed, "seed")?),
         ["find", seed, radius] => {
             let scan = tour::scan(number(seed, "seed")?, number(radius, "radius")?)?;
             println!(

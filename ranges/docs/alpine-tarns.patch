@@ -1,0 +1,161 @@
+--- a/ranges/native/continents/mod.rs
++++ b/ranges/native/continents/mod.rs
+@@ -9,4 +9,5 @@
+ pub mod surface;
+ pub mod tile;
++pub mod tarn;
+
+ use std::{
+@@ -218,4 +219,13 @@
+
+     pub fn column(&self, x: i32, z: i32) -> Column {
++        let mut c = self.base_column(x, z);
++        if let Some(tarn) = tarn::near(self, x, z) {
++            tarn.apply(x, z, &mut c);
++        }
++        c
++    }
++
++    // Candidate probes must never recurse into the tarn overlay.
++    fn base_column(&self, x: i32, z: i32) -> Column {
+         let [hx, hz] = self.home();
+         let (x, z) = (x as f64 + hx, z as f64 + hz);
+diff --git a/ranges/native/continents/tarn.rs b/ranges/native/continents/tarn.rs
+new file mode 100644
+--- /dev/null
++++ b/ranges/native/continents/tarn.rs
+@@ -0,0 +1,125 @@
++use super::{
++    Column, DRY, World, ops,
++};
++
++pub const SITE: i32 = 384;
++const DIRECTIONS: [(f64, f64); 8] = [
++    (1.0, 0.0),
++    (std::f64::consts::FRAC_1_SQRT_2, std::f64::consts::FRAC_1_SQRT_2),
++    (0.0, 1.0),
++    (-std::f64::consts::FRAC_1_SQRT_2, std::f64::consts::FRAC_1_SQRT_2),
++    (-1.0, 0.0),
++    (-std::f64::consts::FRAC_1_SQRT_2, -std::f64::consts::FRAC_1_SQRT_2),
++    (0.0, -1.0),
++    (std::f64::consts::FRAC_1_SQRT_2, -std::f64::consts::FRAC_1_SQRT_2),
++];
++
++#[derive(Clone, Copy, Debug)]
++pub struct Tarn {
++    pub x: i32,
++    pub z: i32,
++    pub radius: f64,
++    pub level: f64,
++    pub depth: f64,
++}
++
++fn clear(c: Column) -> bool {
++    c.water == DRY && c.floor == f32::MAX && c.bank == DRY
++}
++
++pub fn site(seed: i64, cx: i32, cz: i32, column: impl Fn(i32, i32) -> Column) -> Option<Tarn> {
++    let mut rng = ops::Rng::new(ops::mix(&[seed as u64, cx as u64, cz as u64, 0x5441524e]));
++    for _ in 0..12 {
++        // Leave room for the wet footprint, the enclosing lip and the blend to the original ground.
++        let x = cx
++            .checked_mul(SITE)?
++            .checked_add(rng.int(96, i64::from(SITE - 96)) as i32)?;
++        let z = cz
++            .checked_mul(SITE)?
++            .checked_add(rng.int(96, i64::from(SITE - 96)) as i32)?;
++        let c = column(x, z);
++        if !(150.0..=228.0).contains(&c.ground) || !clear(c) {
++            continue;
++        }
++        let radius = rng.uniform(20.0, 75.0);
++        let at = |dx: f64, dz: f64, r: f64| column(x + (dx * r).round() as i32, z + (dz * r).round() as i32);
++        let rim = DIRECTIONS.map(|(dx, dz)| at(dx, dz, radius));
++        if !rim.iter().copied().all(clear) {
++            continue;
++        }
++        let lowest = rim.iter().map(|c| f64::from(c.ground)).fold(f64::INFINITY, f64::min);
++        let high = rim
++            .iter()
++            .map(|c| f64::from(c.ground))
++            .fold(f64::NEG_INFINITY, f64::max);
++        let centre = f64::from(c.ground);
++        if lowest < centre - 10.0 || lowest > centre + 14.0 || high < centre + 19.0 || high - lowest < 19.0 {
++            continue;
++        }
++        let level = (lowest.min(centre + 3.0) - 1.0).floor();
++        if !(150.0..=230.0).contains(&level) {
++            continue;
++        }
++        // Avoid filling over a mapped stream or lake, even where the centre and rim are dry.
++        let reach = (radius + 12.0).ceil() as i32;
++        if (-reach..=reach).any(|dz| {
++            (-reach..=reach)
++                .any(|dx| f64::from(dx).hypot(f64::from(dz)) <= radius + 12.0 && !clear(column(x + dx, z + dz)))
++        }) {
++            continue;
++        }
++        return Some(Tarn {
++            x,
++            z,
++            radius,
++            level,
++            depth: rng.uniform(4.0, 11.0),
++        });
++    }
++    None
++}
++
++impl Tarn {
++    pub fn apply(self, x: i32, z: i32, c: &mut Column) {
++        let r = (f64::from(x) - f64::from(self.x)).hypot(f64::from(z) - f64::from(self.z));
++        if !clear(*c) || r >= self.radius + 12.0 {
++            return;
++        }
++        if r < self.radius {
++            let t = r / self.radius;
++            let bed = self.level - self.depth * (1.0 - t * t).max(0.01);
++            c.ground = c.ground.min(bed as f32);
++            c.water = self.level as f32;
++            c.bottom = c.ground.floor();
++        } else {
++            // The dry rim closes the basin even between the sampled rim points.
++            let t = (r - self.radius) / 12.0;
++            let w = 1.0 - t * t * (3.0 - 2.0 * t);
++            let ground = f64::from(c.ground);
++            c.ground = (ground + (self.level + 1.0 - ground).max(0.0) * w) as f32;
++        }
++    }
++}
++
++// Keep this cache on the generation worker. A World's seed uniquely selects its map.
++pub fn near(world: &World, x: i32, z: i32) -> Option<Tarn> {
++    use std::{cell::RefCell, collections::HashMap};
++    type Key = (i64, i32, i32);
++    thread_local! {
++        static SITES: RefCell<HashMap<Key, Option<Tarn>>> = RefCell::new(HashMap::new());
++    }
++    let (cx, cz) = (x.div_euclid(SITE), z.div_euclid(SITE));
++    let key = (world.seed as i64, cx, cz);
++    SITES.with(|sites| {
++        let mut sites = sites.borrow_mut();
++        if let Some(&tarn) = sites.get(&key) {
++            return tarn;
++        }
++        let tarn = site(key.0, cx, cz, |x, z| world.base_column(x, z));
++        if sites.len() >= 4096 {
++            sites.clear();
++        }
++        sites.insert(key, tarn);
++        tarn
++    })
++}
+--- a/ranges/tools/build_native.py
++++ b/ranges/tools/build_native.py
+@@ -39,5 +39,5 @@
+     """continents/mod.rs with its `pub mod ops;` and `pub mod tile;` written inline."""
+     text = read(NATIVE / "continents" / "mod.rs")
+-    for name in ("arch", "landform", "ops", "surface", "tile"):
++    for name in ("arch", "landform", "ops", "surface", "tarn", "tile"):
+         decl = f"pub mod {name};"
+         if text.count(decl) != 1:
