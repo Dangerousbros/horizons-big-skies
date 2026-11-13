@@ -1,0 +1,46 @@
+--- a/ranges/native/continents/arch.rs
++++ b/ranges/native/continents/arch.rs
+@@ -62,5 +62,8 @@
+         return None;
+     }
+-    let span = SITE as f64 - 2.0 * REACH;
++    // The sea candidate can move up to 10.8 blocks offshore before its frame is placed.
++    // Keep the entire REACH frame inside its owner cell so a neighbour never needs its cache entry.
++    const INSET: f64 = 68.0; // ceil(40 * sqrt(2) + 10.8)
++    let span = SITE as f64 - 2.0 * INSET;
+     // the candidates in a shuffled order
+     let mut order: Vec<usize> = (0..SEARCH * SEARCH).collect();
+@@ -71,6 +74,6 @@
+         let (i, j) = (k % SEARCH, k / SEARCH);
+         let p = [
+-            (cx * SITE) as f64 + REACH + span * (i as f64 + r.f64()) / SEARCH as f64,
+-            (cz * SITE) as f64 + REACH + span * (j as f64 + r.f64()) / SEARCH as f64,
++            (cx * SITE) as f64 + INSET + span * (i as f64 + r.f64()) / SEARCH as f64,
++            (cz * SITE) as f64 + INSET + span * (j as f64 + r.f64()) / SEARCH as f64,
+         ];
+         let found = if roll < SEA_CHANCE { sea(world, p, seed) } else { None }
+@@ -205,5 +208,5 @@
+         return None;
+     }
+-    Some(Arch {
++    let arch = Arch {
+         kind: Kind::Desert,
+         centre: p,
+@@ -218,5 +221,16 @@
+         feet,
+         seed: r.next_u64(),
+-    })
++    };
++    // Check between the old five probes, across the whole painted footprint.
++    let [x, z] = arch.centre.map(|v| v.floor() as i32);
++    for dz in -40..=40 {
++        for dx in -40..=40 {
++            let p = [f64::from(x + dx) + 0.5, f64::from(z + dz) + 0.5];
++            if arch.covers(p[0], p[1]) && wet(world, p) {
++                return None;
++            }
++        }
++    }
++    Some(arch)
+ }
+ 

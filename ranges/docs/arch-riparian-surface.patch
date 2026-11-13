@@ -1,0 +1,18 @@
+--- a/ranges/native/continents/surface.rs
++++ b/ranges/native/continents/surface.rs
+@@ -93,5 +93,14 @@
+         0 => {
+             // an arch and the ground under it are bare rock
+-            let arch = super::arch::near(&c.world, bx, bz).is_some_and(|a| a.covers(x, z));
++            let arch = super::arch::near(&c.world, bx, bz).is_some_and(|a| {
++                if !a.covers(x, z) {
++                    return false;
++                }
++                if a.kind == super::arch::Kind::Sea {
++                    return true;
++                }
++                let column = c.world.cached_column(bx, bz);
++                column.floor == f32::MAX && column.bank == super::DRY && column.water == super::DRY
++            });
+             if arch { 10.0 } else { slope(&c.world, bx, bz) as f32 }
+         }
