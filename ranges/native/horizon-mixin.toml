@@ -69,6 +69,21 @@ bindings = [
   { name = "raw", ty = "&RawValue", value = "raw" },
 ]
 
+# One of Ranges' surface fields (continents::surface: slope, strata, snow), read by its surface rule as a noise: the
+# noise is known by its first layer (an amplitude no vanilla noise has) and answered from the map.
+[[injection]]
+id = "noise"
+target = "horizon_core::noise::stack::<NoiseStack as Noise>::get3"
+kind = "HEAD"
+cancellable = true
+helper = "noise.rs"
+bindings = [
+  { name = "stack", ty = "&NoiseStack", value = "self" },
+  { name = "x", ty = "f64", value = "x" },
+  { name = "y", ty = "f64", value = "y" },
+  { name = "z", ty = "f64", value = "z" },
+]
+
 # A new world of the Default type, when Ranges makes new worlds Continents (`/ranges new continents`).
 [[injection]]
 id = "new_world"

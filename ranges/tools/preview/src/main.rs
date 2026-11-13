@@ -74,7 +74,7 @@ fn run(args: &[String]) -> Result<(), Box<dyn Error>> {
                 let (x, z) = (number(point[0], "x")?, number(point[1], "z")?);
                 let c = world.column(x, z);
                 println!(
-                    "{x} {z} ground {:.1} water {:.1} t {:.2} h {:.2}",
+                    "{x} {z} ground {:.1} water {:.1} t {:.2} h {:.2} slope {:.2}",
                     if surface {
                         render::ground(c)
                     } else {
@@ -82,7 +82,8 @@ fn run(args: &[String]) -> Result<(), Box<dyn Error>> {
                     },
                     c.water,
                     c.temperature,
-                    c.humidity
+                    c.humidity,
+                    continents::surface::slope(&world, x, z)
                 );
             }
         }

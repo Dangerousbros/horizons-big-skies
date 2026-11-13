@@ -5,6 +5,7 @@
 
 pub mod landform;
 pub mod ops;
+pub mod surface;
 pub mod tile;
 
 use std::{

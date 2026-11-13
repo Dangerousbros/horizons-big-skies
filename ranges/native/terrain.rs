@@ -12,7 +12,7 @@
 //
 // Vanilla's data is read from the game's own prepared copy as it loads; nothing of it is in the mod.
 use horizon_core::density::{DensitySampler, Interval, SampleError, SamplerContext};
-use horizon_core::ranges_continents::{self as continents, World};
+use horizon_core::ranges_continents::{self as continents, World, surface};
 use serde_json::{Value, json};
 use std::cell::Cell;
 use std::collections::BTreeMap;
@@ -75,8 +75,16 @@ pub fn bundle(bundle: &str, mut base: BTreeMap<String, String>) -> BTreeMap<Stri
             if let Some(vanilla) = base.get("minecraft:overworld")
                 && !base.contains_key(SETTINGS)
             {
-                let ours = rename(vanilla);
-                base.insert(SETTINGS.to_owned(), ours);
+                let mut ours: Value = match serde_json::from_str(&rename(vanilla)) {
+                    Ok(v) => v,
+                    Err(e) => {
+                        log::warn!("Ranges: couldn't read vanilla's overworld settings: {e}");
+                        return base;
+                    }
+                };
+                // the ground's material by Ranges' rule (`rules`), which runs vanilla's after its own
+                ours["material_rule"] = SETTINGS.into();
+                base.insert(SETTINGS.to_owned(), ours.to_string());
             }
         }
         "densities" => {
@@ -96,9 +104,81 @@ pub fn bundle(bundle: &str, mut base: BTreeMap<String, String>) -> BTreeMap<Stri
             }
             base.extend(made);
         }
+        "noises" => {
+            // the map's surface fields, as noises the rule reads (`continents::surface`; the hook on
+            // NoiseStack::get3 knows them by their octave and amplitude)
+            for (id, name) in surface::FIELDS.iter().enumerate() {
+                let noise = json!({
+                    "base_octave": surface::FIELD_OCTAVE + id as i32,
+                    "base_amplitude": surface::MARK,
+                    "normalize": false,
+                });
+                base.entry(format!("{PREFIX}{name}")).or_insert_with(|| noise.to_string());
+            }
+        }
+        "rules" => {
+            if let Some(vanilla) = base.get(VANILLA_RULE)
+                && !base.contains_key(SETTINGS)
+            {
+                match rule(vanilla) {
+                    Some(ours) => {
+                        base.insert(SETTINGS.to_owned(), ours);
+                        base.insert(format!("{PREFIX}surface"), surface_rule().to_string());
+                    }
+                    None => log::warn!("Ranges: vanilla's overworld rule has no surface step; Ranges' rock and snow are off"),
+                }
+            }
+        }
         _ => {}
     }
     base
+}
+
+/// Vanilla's overworld material rule (the bundle `rules`), whose surface step Ranges' runs before.
+const VANILLA_RULE: &str = "minecraft:overworld";
+const VANILLA_SURFACE: &str = "minecraft:overworld/surface";
+
+/// Ranges' overworld material rule: vanilla's, with Ranges' surface (`ranges:continents/surface`) run first where
+/// vanilla runs its surface.
+fn rule(vanilla: &str) -> Option<String> {
+    let mut v: Value = serde_json::from_str(vanilla).ok()?;
+    let mut found = 0;
+    walk(&mut v, &mut |o| {
+        if o.get("then_run").and_then(Value::as_str) == Some(VANILLA_SURFACE) {
+            o.insert(
+                "then_run".into(),
+                json!({"type": "minecraft:sequence", "sequence": [format!("{PREFIX}surface"), VANILLA_SURFACE]}),
+            );
+            found += 1;
+        }
+    });
+    (found > 0).then(|| v.to_string())
+}
+
+/// Ranges' surface: banded rock where the ground is steep, snow above the snow line where it isn't.
+fn surface_rule() -> Value {
+    let noise = |field: &str, min: f64, max: f64, three: bool| {
+        json!({"type": "minecraft:noise_threshold", "noise": format!("{PREFIX}{field}"),
+            "min_threshold": min, "max_threshold": max, "is_3d": three})
+    };
+    let block = |name: &str| json!({"type": "minecraft:block", "result_state": name});
+    let when = |cond: Value, then: Value| json!({"type": "minecraft:condition", "if_true": cond, "then_run": then});
+    let beds: Vec<Value> = surface::ROCKS
+        .iter()
+        .enumerate()
+        .map(|(k, rock)| when(noise("strata", k as f64 - 0.5, k as f64 + 0.5, true), block(rock)))
+        .chain([block("minecraft:stone")])
+        .collect();
+    // the rock of a steep face, in its beds, through the outer blocks of the ground (so a face shows them
+    // whichever way it is cut), and over the top of the face as well
+    let outer = json!({"type": "minecraft:stone_depth", "offset": 24, "add_surface_depth": false,
+        "secondary_depth_range": 0, "surface_type": "floor"});
+    let rock = when(outer, when(noise("slope", surface::STEEP, f64::MAX, false),
+        json!({"type": "minecraft:sequence", "sequence": beds})));
+    // snow on the ground (not under water) above the snow line
+    let snow = when("minecraft:under_floor".into(), when(noise("snow", 0.0, f64::MAX, true),
+        when("minecraft:not_underwater".into(), block("minecraft:snow_block"))));
+    json!({"type": "minecraft:sequence", "sequence": [rock, snow]})
 }
 
 /// Ranges' functions with no vanilla function of the same name.
@@ -116,6 +196,7 @@ pub fn begin(seed: i64, dimension: &str, stem: Option<&Value>) {
         {
             w.push(seed);
         }
+        continents::surface::set_current(seed);
         log::info!("Ranges: building a Continents world (seed {seed})");
     }
 }
