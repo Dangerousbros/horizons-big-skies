@@ -95,7 +95,7 @@ fn run(args: &[String]) -> Result<(), Box<dyn Error>> {
             let arches = continents::arch::sites(&world, x - r, z - r, x + r, z + r);
             for a in &arches {
                 println!(
-                    "arch at {:.0} {:.0}: base y {:.0}, span {:.0}, rock {:.0}, breadth {:.0}, rise {:.2}, top y {:.0}",
+                    "arch at {:.0} {:.0}: base y {:.0}, span {:.0}, rock {:.0}, breadth {:.0}, rise {:.2}, top y {:.0}, dir {:.2} {:.2}",
                     a.centre[0],
                     a.centre[1],
                     a.base,
@@ -103,7 +103,9 @@ fn run(args: &[String]) -> Result<(), Box<dyn Error>> {
                     a.thick,
                     a.breadth,
                     a.rise,
-                    a.base + (a.radius + a.thick / 2.0) * a.rise
+                    a.base + (a.radius + a.thick / 2.0) * a.rise,
+                    a.dir[0],
+                    a.dir[1]
                 );
             }
             let cells = (2 * r / continents::arch::SITE + 1).pow(2);
