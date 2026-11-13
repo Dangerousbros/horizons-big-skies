@@ -27,6 +27,10 @@ const PEAK: f64 = 245.0;
 /// the land in each band.
 const HUMIDITY_SHARES: [f64; 6] = [0.0, 0.2, 0.4, 0.6, 0.8, 1.0];
 const HUMIDITY_BANDS: [f64; 6] = [-1.0, -0.35, -0.1, 0.1, 0.3, 1.0];
+/// Climate patches: their size (km), and how far they move temperature and land's humidity rank.
+const PATCH_KM: f64 = 6.0;
+const PATCH_TEMPERATURE: f64 = 0.6;
+const PATCH_HUMIDITY: f64 = 0.35;
 /// Ocean depths are this share of the map's (vanilla's oceans are shallower than real ones).
 pub const OCEAN_SCALE: f64 = 0.3;
 /// Streams from this much rain-km2, rivers (and vanilla's river biome) from RIVER.
@@ -566,9 +570,15 @@ pub fn generate(world_seed: u64, tx: i32, tz: i32) -> Tile {
     let wet: Vec<bool> = dry.iter().map(|d| !d).collect();
     let coast2: Vec<f64> = ops::distance(&dry, n).iter().map(|d| d * KM).collect();
     let sea2: Vec<f64> = ops::distance(&wet, n).iter().map(|d| d * KM).collect();
+    // climate patches a few km across within the zones, from their own random stream so the terrain (whose rain
+    // and uplift read the warmth) stays as it was
+    let mut crng = Rng::new(ops::mix(&[world_seed, tx as i64 as u64, tz as i64 as u64, 0xC11_7A7C]));
+    let tpatch = noise(&mut crng, PATCH_KM, 3, 0.5);
+    let hpatch = noise(&mut crng, PATCH_KM * 0.8, 3, 0.5);
     let mut temperature = vec![0f32; n * n];
     for c in 0..n * n {
-        temperature[c] = ((warm[c] + h[c].max(0.0) / 600.0 - 0.5) * 2.3).clamp(-1.0, 1.0) as f32;
+        let t = (warm[c] + h[c].max(0.0) / 600.0 - 0.5) * 2.3 + PATCH_TEMPERATURE * tpatch[c];
+        temperature[c] = t.clamp(-1.0, 1.0) as f32;
     }
     let mut land_idx: Vec<usize> = (0..n * n).filter(|&c| land[c]).collect();
     land_idx.sort_by(|&a, &b| rain[a].total_cmp(&rain[b]).then(a.cmp(&b)));
@@ -589,7 +599,7 @@ pub fn generate(world_seed: u64, tx: i32, tz: i32) -> Tile {
     let humidity: Vec<f32> = (0..n * n)
         .map(|c| {
             if rank[c] >= 0.0 {
-                let q = (rank[c] + 0.08 * hnoise[c]).clamp(0.0, 1.0);
+                let q = (rank[c] + 0.08 * hnoise[c] + PATCH_HUMIDITY * hpatch[c]).clamp(0.0, 1.0);
                 ops::interp(q, &HUMIDITY_SHARES, &HUMIDITY_BANDS) as f32
             } else {
                 (humid[c] + 0.12 * hnoise[c]).clamp(-1.0, 1.0) as f32

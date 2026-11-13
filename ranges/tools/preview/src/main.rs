@@ -119,14 +119,24 @@ fn bands(seed: i64, cx: i32, cz: i32, radius: i32, step: usize) {
     let mut grid = [[0usize; 5]; 5];
     let mut erosion = [0usize; 7];
     let mut land = 0usize;
+    // zone size: along rows, how often neighbouring land samples are in different temperature x humidity cells
+    let (mut pairs, mut changes) = (0usize, 0usize);
     for z in (cz - radius..=cz + radius).step_by(step) {
+        let mut last = None;
         for x in (cx - radius..=cx + radius).step_by(step) {
             let c = world.column(x, z);
             if c.continentalness < -0.11 {
+                last = None;
                 continue;
             }
             land += 1;
-            grid[band(c.temperature, &TEMPERATURE_BANDS)][band(c.humidity, &HUMIDITY_BANDS)] += 1;
+            let cell = (band(c.temperature, &TEMPERATURE_BANDS), band(c.humidity, &HUMIDITY_BANDS));
+            if let Some(prev) = last {
+                pairs += 1;
+                changes += usize::from(prev != cell);
+            }
+            last = Some(cell);
+            grid[cell.0][cell.1] += 1;
             erosion[band(c.erosion, &EROSION_BANDS)] += 1;
         }
     }
@@ -138,6 +148,7 @@ fn bands(seed: i64, cx: i32, cz: i32, radius: i32, step: usize) {
     }
     let cells: Vec<String> = erosion.iter().map(|&n| format!("{:5.1}", pct(n))).collect();
     println!("  erosion e0..e6 {}", cells.join(" "));
+    println!("  climate zone across: about {:.0} blocks", (pairs * step) as f64 / changes.max(1) as f64);
 }
 
 fn main() {
