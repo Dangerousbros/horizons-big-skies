@@ -154,7 +154,7 @@ fn main() -> Result<(), Error> {
     let map = horizon_core::ranges_continents::world(seed);
     // the arches of each kind nearest the origin
     use horizon_core::ranges_continents::arch::Kind;
-    let mut arches = horizon_core::ranges_continents::arch::sites(&map, -20000, -20000, 20000, 20000);
+    let mut arches = horizon_core::ranges_continents::arch::sites(&map, -32000, -32000, 32000, 32000);
     arches.sort_by(|a, b| a.centre[0].hypot(a.centre[1]).total_cmp(&b.centre[0].hypot(b.centre[1])));
     let arches: Vec<_> = [Kind::Sea, Kind::Desert]
         .into_iter()
@@ -168,11 +168,13 @@ fn main() -> Result<(), Error> {
             let chunk = worker.generate_proto(ChunkPos::new(x >> 4, z >> 4))?;
             Ok::<_, Error>(chunk.terrain.block(x & 15, y.floor() as i32, z & 15))
         };
-        let crown = block(&mut worker, 0.0, a.base + a.radius * a.rise)?;
-        let hole = block(&mut worker, 0.0, a.base + 2.0)?;
-        let leg = block(&mut worker, a.radius, a.base + 1.0)?;
         // a sea arch's hole is under sea level at first: water or air
         let water_state = registry.default_state("minecraft:water").ok_or("no water")?;
+        let crown = block(&mut worker, 0.0, a.base + a.radius * a.rise)?;
+        let hole = block(&mut worker, 0.0, a.base + 2.0)?;
+        // a leg each side, just past the span (a window's opening can reach the span's edge)
+        let legs = [block(&mut worker, a.radius + 1.5, a.base + 1.0)?, block(&mut worker, -a.radius - 1.5, a.base + 1.0)?];
+        let leg = if legs.iter().all(|&l| l != air && l != water_state) { legs[0] } else { air };
         let open = hole == air || hole == water_state;
         let ok = crown != air && open && leg != air && leg != water_state;
         checked += 1;

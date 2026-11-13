@@ -104,6 +104,9 @@ pub fn field(id: i32, x: f64, y: f64, z: f64) -> f32 {
             Some(a) if a.kind == super::arch::Kind::Sea && a.covers(x, z) => {
                 if ops::perlin(c.world.seed ^ 0xC0BE, x / 6.0, z / 6.0) > -0.15 { 1.0 } else { 2.0 }
             }
+            // the bed of map water (a lake, a river's pool or a cirque's tarn): the water fills after the trees
+            // are placed, so the bed is gravel, where no sapling survives
+            _ if submerged(&c.world, bx, bz) => 3.0,
             _ => -1.0,
         },
         1 => strata(&c, bx, y, bz) as f32,
@@ -115,6 +118,12 @@ pub fn field(id: i32, x: f64, y: f64, z: f64) -> f32 {
 /// The field's id from its first layer's frequency (2^(FIELD_OCTAVE + id)).
 pub fn field_id(frequency: f64) -> i32 {
     (frequency.log2() - FIELD_OCTAVE as f64).round() as i32
+}
+
+/// Whether map water stands over the ground at a column.
+fn submerged(world: &Arc<World>, x: i32, z: i32) -> bool {
+    let c = world.cached_column(x, z);
+    c.water != DRY && (c.water as f64) > ground(world, x, z) + 0.5
 }
 
 /// The ground as the world has it: down to a river's floor, up to its banks.

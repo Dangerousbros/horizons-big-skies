@@ -377,6 +377,13 @@ impl World {
             }
         }
         c.ground = ground as f32;
+        // a tarn in a cirque's hollow, away from rivers and lakes
+        if quiet > 0.5 && c.water == DRY && c.bank == DRY && c.floor == f32::MAX {
+            if let Some(level) = cirque::water(self, px, pz, ground) {
+                c.water = level as f32;
+                c.bottom = (ground - 1.0).floor() as f32;
+            }
+        }
         if t < 1.0 {
             let mix = |a: f32, b: f32| (a as f64 + (b as f64 - a as f64) * t) as f32;
             c.ground = mix(edge.ground, c.ground);
