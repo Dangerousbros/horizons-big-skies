@@ -1,0 +1,200 @@
+diff --git a/ranges/native/continents/mod.rs b/ranges/native/continents/mod.rs
+--- a/ranges/native/continents/mod.rs
++++ b/ranges/native/continents/mod.rs
+@@ -6,4 +6,5 @@
+ pub mod arch;
+ pub mod cirque;
++pub mod cirque_water;
+ pub mod landform;
+ pub mod ops;
+@@ -240,4 +241,14 @@
+ 
+     pub fn column(&self, x: i32, z: i32) -> Column {
++        let mut c = self.dry_column(x, z);
++        if c.water == DRY && (140.0..=236.0).contains(&c.ground) {
++            let (px, pz) = self.map_point(x, z);
++            cirque_water::paint(self, px, pz, x, z, &mut c);
++        }
++        c
++    }
++
++    // Lake plans read the final ground and existing water without recursively applying tarns.
++    fn dry_column(&self, x: i32, z: i32) -> Column {
+         let [hx, hz] = self.home();
+         let (x, z) = (x as f64 + hx, z as f64 + hz);
+diff --git a/ranges/tools/build_native.py b/ranges/tools/build_native.py
+--- a/ranges/tools/build_native.py
++++ b/ranges/tools/build_native.py
+@@ -39,5 +39,5 @@
+     """continents/mod.rs with its `pub mod ops;` and `pub mod tile;` written inline."""
+     text = read(NATIVE / "continents" / "mod.rs")
+-    for name in ("arch", "cirque", "landform", "ops", "surface", "tile"):
++    for name in ("arch", "cirque", "cirque_water", "landform", "ops", "surface", "tile"):
+         decl = f"pub mod {name};"
+         if text.count(decl) != 1:
+diff --git a/ranges/native/continents/cirque_water.rs b/ranges/native/continents/cirque_water.rs
+new file mode 100644
+--- /dev/null
++++ b/ranges/native/continents/cirque_water.rs
+@@ -0,0 +1,128 @@
++//! Conservative still water backed by the existing cirque's moraine.
++use super::{Column, DRY, World, cirque};
++use std::{cell::RefCell, collections::{HashMap, VecDeque}, sync::Arc};
++
++const CELL: f64 = 420.0;
++
++#[derive(Clone)]
++struct Tarn {
++    peak: i32,
++    x0: i32,
++    z0: i32,
++    side: i32,
++    beds: Vec<i16>,
++}
++
++type Cell = (usize, i64, i64);
++type Cached = HashMap<Cell, Vec<Arc<Tarn>>>;
++thread_local! {
++    static CACHE: RefCell<Cached> = RefCell::new(HashMap::new());
++}
++
++fn effective(c: Column) -> f32 {
++    c.ground.min(c.floor).max(c.bank)
++}
++
++fn plan(world: &World, q: cirque::Cirque) -> Option<Tarn> {
++    let (wx, wz) = world.unwarp(q.centre[0], q.centre[1]);
++    let (x, z) = (wx.round() as i32, wz.round() as i32);
++    // For each ray across the mouth, find the highest generated column through the moraine.
++    // Use the lowest of those ray crests as the spill height. The flood below checks the side seams.
++    let mut spill = f32::INFINITY;
++    let rays = (q.radius * 1.2).ceil() as i32;
++    for i in -rays..=rays {
++        let angle = f64::from(i) * 0.95 / f64::from(rays);
++        let (sin, cos) = angle.sin_cos();
++        let dx = q.dir[0] * cos - q.dir[1] * sin;
++        let dz = q.dir[1] * cos + q.dir[0] * sin;
++        let mut crest = f32::NEG_INFINITY;
++        for r in (0.38 * q.radius).floor() as i32..=(0.68 * q.radius).ceil() as i32 {
++            let p = world.unwarp(q.centre[0] + f64::from(r) * dx, q.centre[1] + f64::from(r) * dz);
++            let c = world.dry_column(p.0.round() as i32, p.1.round() as i32);
++            crest = crest.max(effective(c));
++        }
++        spill = spill.min(crest);
++    }
++    let peak = spill.floor() as i32 - 1;
++    let centre = world.dry_column(x, z);
++    if f64::from(peak) > q.floor || peak as f32 - effective(centre) < 2.0 || !clear(centre) {
++        return None;
++    }
++    let reach = (q.radius * 1.5).ceil() as i32 + 4;
++    let side = 2 * reach + 1;
++    let (x0, z0) = (x - reach, z - reach);
++    let mut beds = vec![i16::MIN; (side * side) as usize];
++    let mut seen = vec![false; beds.len()];
++    let mut todo = VecDeque::from([(reach, reach)]);
++    seen[(reach * side + reach) as usize] = true;
++    while let Some((i, j)) = todo.pop_front() {
++        let c = world.dry_column(x0 + i, z0 + j);
++        let h = effective(c);
++        // At this integer water level, cells within a full block of the surface need a dry barrier.
++        if h >= peak as f32 + 1.0 {
++            continue;
++        }
++        let (mx, mz) = world.map_point(x0 + i, z0 + j);
++        if !clear(c) || i == 0 || j == 0 || i == side - 1 || j == side - 1
++            || q.distance(world.seed, mx, mz) > 0.72
++        {
++            return None;
++        }
++        if h < peak as f32 {
++            beds[(j * side + i) as usize] = h.floor() as i16;
++        }
++        for (dx, dz) in [(-1, -1), (-1, 0), (-1, 1), (0, -1), (0, 1), (1, -1), (1, 0), (1, 1)] {
++            let next = ((j + dz) * side + i + dx) as usize;
++            if !seen[next] {
++                seen[next] = true;
++                todo.push_back((i + dx, j + dz));
++            }
++        }
++    }
++    Some(Tarn { peak, x0, z0, side, beds })
++}
++
++fn clear(c: Column) -> bool {
++    c.water == DRY && c.bank == DRY && c.current == [0.0; 2] && c.floor >= c.ground
++}
++
++fn candidates(world: &World, i: i64, j: i64) -> Vec<Arc<Tarn>> {
++    let key = (world as *const World as usize, i, j);
++    if let Some(v) = CACHE.with(|c| c.borrow().get(&key).cloned()) {
++        return v;
++    }
++    let v: Vec<_> = cirque::about(world, (i as f64 + 0.5) * CELL, (j as f64 + 0.5) * CELL)
++        .filter(|q| (q.centre[0] / CELL).floor() as i64 == i && (q.centre[1] / CELL).floor() as i64 == j)
++        .filter_map(|q| plan(world, q).map(Arc::new))
++        .collect();
++    CACHE.with(|c| {
++        let mut c = c.borrow_mut();
++        if c.len() >= 4096 {
++            c.clear();
++        }
++        c.insert(key, v.clone());
++    });
++    v
++}
++
++pub fn paint(world: &World, px: f64, pz: f64, x: i32, z: i32, c: &mut Column) {
++    if !clear(*c) || !(140.0..=236.0).contains(&c.ground) {
++        return;
++    }
++    let (i, j) = ((px / CELL).floor() as i64, (pz / CELL).floor() as i64);
++    for j in j - 1..=j + 1 {
++        for i in i - 1..=i + 1 {
++            for t in candidates(world, i, j) {
++                let (dx, dz) = (x - t.x0, z - t.z0);
++                if (0..t.side).contains(&dx) && (0..t.side).contains(&dz) {
++                    let bed = t.beds[(dz * t.side + dx) as usize];
++                    if bed != i16::MIN && (c.water == DRY || t.peak as f32 > c.water) {
++                        c.water = t.peak as f32;
++                        c.bottom = f32::from(bed);
++                        c.current = [0.0; 2];
++                    }
++                }
++            }
++        }
++    }
++}
+diff --git a/ranges/tools/preview/tests/cirque_tarns.rs b/ranges/tools/preview/tests/cirque_tarns.rs
+new file mode 100644
+--- /dev/null
++++ b/ranges/tools/preview/tests/cirque_tarns.rs
+@@ -0,0 +1,28 @@
++#[path = "../../../native/continents/mod.rs"]
++#[allow(dead_code)]
++mod continents;
++
++#[test]
++fn accepted_tarn_fills_two_blocks_and_is_surrounded_by_dry_ground() {
++    let world = continents::world(20261112);
++    let (x, z) = (-20769, -9798);
++    let c = world.column(x, z);
++    assert!(c.water - c.bottom >= 2.0);
++    assert_eq!(c.current, [0.0; 2]);
++    let mut seen = std::collections::HashSet::from([(x, z)]);
++    let mut pending = std::collections::VecDeque::from([(x, z)]);
++    while let Some((x0, z0)) = pending.pop_front() {
++        assert!((x - x0).abs().max((z - z0).abs()) < 145, "water reached the outer boundary");
++        for (dx, dz) in [(-1, 0), (1, 0), (0, -1), (0, 1)] {
++            let p = (x0 + dx, z0 + dz);
++            if !seen.insert(p) {
++                continue;
++            }
++            let next = world.column(p.0, p.1);
++            if next.ground.min(next.floor).max(next.bank) < c.water {
++                assert_eq!(next.water, c.water, "water reaches dry ground at {p:?}");
++                pending.push_back(p);
++            }
++        }
++    }
++}

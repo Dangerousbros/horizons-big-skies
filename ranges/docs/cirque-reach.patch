@@ -1,0 +1,19 @@
+diff --git a/ranges/native/continents/cirque.rs b/ranges/native/continents/cirque.rs
+--- a/ranges/native/continents/cirque.rs
++++ b/ranges/native/continents/cirque.rs
+@@ -148,2 +148,15 @@
+     for c in about(world, px, pz) {
++        // The Perlin corner dot product is at most sqrt(2) in magnitude before its 1.414 scale.
++        // The normalized fBm has the same bound, so distance is at least 0.56 of the elliptical distance.
++        const MIN_LOBE: f64 = 0.56;
++        let radius = c.radius;
++        let offset = (px - c.centre[0]).hypot(pz - c.centre[1]);
++        let min_d = offset * 0.8 * MIN_LOBE / radius;
++        // The cut is bounded below by floor - hollow - 3, before adding its outside ramp.
++        // Keep a margin around both smooth blends and retain the original arithmetic when inside it.
++        let min_cut = c.floor - c.hollow - 3.0 + 200.0 * (min_d - 1.15).max(0.0);
++        let max_lip = c.floor + 1.0;
++        if offset > 0.7 * radius && min_cut > g + K + 1.0 && max_lip < g - 2.0 {
++            continue;
++        }
+         // a smooth minimum, so the headwall's top rounds into the slope above it
