@@ -95,7 +95,8 @@ fn run(args: &[String]) -> Result<(), Box<dyn Error>> {
             let arches = continents::arch::sites(&world, x - r, z - r, x + r, z + r);
             for a in &arches {
                 println!(
-                    "arch at {:.0} {:.0}: base y {:.0}, span {:.0}, rock {:.0}, breadth {:.0}, rise {:.2}, top y {:.0}, dir {:.2} {:.2}",
+                    "{:?} arch at {:.0} {:.0}: base y {:.0}, span {:.0}, rock {:.0}, breadth {:.0}, rise {:.2}, top y {:.0}, dir {:.2} {:.2}",
+                    a.kind,
                     a.centre[0],
                     a.centre[1],
                     a.base,

@@ -54,6 +54,11 @@ pub fn plateau_region(seed: u64, x: f64, z: f64) -> f64 {
     smooth(0.12, 0.4, ops::fbm(seed ^ 0x9B71, x, z, PLATEAU_PERIOD, 2))
 }
 
+/// How cliffed the coast is at a map point (0 a beach, 1 cliffs), away from rivers.
+pub fn cliffed(seed: u64, x: f64, z: f64) -> f64 {
+    smooth(0.0, 0.35, ops::fbm(seed ^ 0xC058, x, z, 5000.0, 2))
+}
+
 /// The ground's height above sea level at a world point (x z, the map's own coordinates), from the map's smooth
 /// height `h` (blocks above sea level). `quiet` is 0 at a river or lake, 1 well away from them.
 pub fn shape(seed: u64, x: f64, z: f64, h: f64, quiet: f64) -> f64 {
@@ -92,7 +97,7 @@ pub fn shape(seed: u64, x: f64, z: f64, h: f64, quiet: f64) -> f64 {
     if near > 0.0 {
         // coves and headlands
         let shore = g + 8.0 * ops::fbm(seed ^ 0xC057, x, z, 240.0, 3) * near * quiet.max(0.3);
-        let cliffed = smooth(0.0, 0.35, ops::fbm(seed ^ 0xC058, x, z, 5000.0, 2)) * quiet;
+        let cliffed = cliffed(seed, x, z) * quiet;
         let cliff = CLIFF.0 + (CLIFF.1 - CLIFF.0) * (0.5 + 0.5 * ops::fbm(seed ^ 0xC059, x, z, 1600.0, 2));
         // the map's shore is gentle (a few blocks a hundred), so a cliffed coast's sea deepens fast off it and its
         // cliff stands in the water: the face from under the sea up to the top within a block of shore height

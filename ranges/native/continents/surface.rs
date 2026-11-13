@@ -174,8 +174,7 @@ fn strata(c: &Current, x: i32, y: f64, z: i32) -> f64 {
     let col = c.world.cached_column(x, z);
     // the climate's edges interlock rather than run straight; high ground is colder (its rock grey and dark
     // whatever the lowland's climate below it)
-    let t = col.temperature as f64 + 0.08 * ops::fbm(s ^ 0x57A9, fx, fz, 300.0, 2)
-        - (col.ground as f64 - ALPINE).max(0.0) / ALPINE_LAPSE;
+    let t = col.temperature as f64 + 0.08 * ops::fbm(s ^ 0x57A9, fx, fz, 300.0, 2) - alpine_cooling(col.ground as f64);
     let h = col.humidity as f64;
     let palette = if t > 0.5 && h < 0.1 {
         &HOT
@@ -189,6 +188,11 @@ fn strata(c: &Current, x: i32, y: f64, z: i32) -> f64 {
         &TEMPERATE
     };
     palette[kind] as f64
+}
+
+/// How much colder the rock's climate is on ground this high (absolute y).
+pub fn alpine_cooling(ground: f64) -> f64 {
+    (ground - ALPINE).max(0.0) / ALPINE_LAPSE
 }
 
 /// How far a block stands above the snow line.

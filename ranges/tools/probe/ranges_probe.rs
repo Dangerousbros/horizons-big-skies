@@ -152,9 +152,16 @@ fn main() -> Result<(), Error> {
     let air = registry.default_state("minecraft:air").ok_or("no air")?;
     let grass = registry.default_state("minecraft:grass_block").ok_or("no grass_block")?;
     let map = horizon_core::ranges_continents::world(seed);
-    let arches = horizon_core::ranges_continents::arch::sites(&map, -3000, -3000, 3000, 3000);
+    // the arches of each kind nearest the origin
+    use horizon_core::ranges_continents::arch::Kind;
+    let mut arches = horizon_core::ranges_continents::arch::sites(&map, -20000, -20000, 20000, 20000);
+    arches.sort_by(|a, b| a.centre[0].hypot(a.centre[1]).total_cmp(&b.centre[0].hypot(b.centre[1])));
+    let arches: Vec<_> = [Kind::Sea, Kind::Desert]
+        .into_iter()
+        .flat_map(|k| arches.iter().filter(move |a| a.kind == k).take(4).copied())
+        .collect();
     let (mut good, mut checked) = (0, 0);
-    for a in arches.iter().take(8) {
+    for a in &arches {
         let block = |worker: &mut horizon_world::worldgen::generator::GeneratorWorker, along: f64, y: f64| {
             let x = (a.centre[0] + a.dir[0] * along).floor() as i32;
             let z = (a.centre[1] + a.dir[1] * along).floor() as i32;
@@ -164,14 +171,17 @@ fn main() -> Result<(), Error> {
         let crown = block(&mut worker, 0.0, a.base + a.radius * a.rise)?;
         let hole = block(&mut worker, 0.0, a.base + 2.0)?;
         let leg = block(&mut worker, a.radius, a.base + 1.0)?;
-        let ok = crown != air && hole == air && leg != air;
+        // a sea arch's hole is under sea level at first: water or air
+        let water_state = registry.default_state("minecraft:water").ok_or("no water")?;
+        let open = hole == air || hole == water_state;
+        let ok = crown != air && open && leg != air && leg != water_state;
         checked += 1;
         good += usize::from(ok);
-        println!("arch at {:.0} {:.0} base {:.0}: crown {} grass {}, hole air {}, leg {}", a.centre[0], a.centre[1],
-            a.base, if crown == air { "air" } else { "rock" }, crown == grass, hole == air,
+        println!("{:?} arch at {:.0} {:.0} base {:.0}: crown {} grass {}, hole open {}, leg {}", a.kind, a.centre[0], a.centre[1],
+            a.base, if crown == air { "air" } else { "rock" }, crown == grass, open,
             if leg == air { "air" } else { "rock" });
     }
-    println!("arches: {good} of {checked} with rock at the crown and a leg and air in the hole");
+    println!("arches: {good} of {checked} with rock at the crown and a leg and the hole open");
     // a slice along the first arch's span, from the generated blocks (# ground, . air, ~ water)
     if let Some(a) = arches.first() {
         let water = registry.default_state("minecraft:water").ok_or("no water")?;

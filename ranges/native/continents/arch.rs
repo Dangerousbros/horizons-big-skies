@@ -1,27 +1,44 @@
-//! Natural arches: rings of rock standing on rugged ground and cliffed coasts, at most one in each SITE-block cell
-//! of the world. terrain.rs reads them as two densities: `solid` (the ring, its legs down into the ground) and
-//! `opening` (the hole under the ring, cut through whatever ground fills it). They are found from the map alone, so
-//! every chunk agrees on them whichever is generated first.
-use super::{DRY, World, ops};
+//! Natural arches, where erosion makes them: at most one in each SITE-block cell of the world.
+//!
+//! - Sea arches: on cliffed coasts, a headland's arch, the span out from the cliff into the sea with the sea through
+//!   the hole, rising to about the cliff's top.
+//! - Desert arches: in warm dry country, on benches among mesas' and plateaus' risers, a window over a low fin of
+//!   rock (their rock is the dry country's sandstone and terracotta beds).
+//!
+//! terrain.rs reads them as two densities: `solid` (the ring, its fin and the rock round its feet) and `opening` (the
+//! hole under the ring, cut through whatever ground fills it). They are found from the map alone, so every chunk
+//! agrees on them whichever is generated first.
+use super::{DRY, World, landform, ops};
 use std::{cell::RefCell, collections::HashMap, f64::consts::PI, sync::Arc};
 
 /// The cell each arch site belongs to, in blocks.
 pub const SITE: i32 = 384;
-/// The share of cells offered an arch (before the ground is checked).
-const CHANCE: f64 = 0.4;
+/// The share of cells searched for an arch: on a cliffed coast, and in dry country.
+const SEA_CHANCE: f64 = 0.45;
+const DESERT_CHANCE: f64 = 0.45;
 /// The largest reach of an arch from its centre: sites keep this far inside their cell, so a block only ever needs
 /// its own cell's arch.
 const REACH: f64 = 40.0;
-/// Sea level: arches stand at least a block above it.
+/// Sea level, and a sea arch's springing line (a block under it, so the sea runs through).
 const SEA: f64 = 63.0;
+const SEA_BASE: f64 = 61.0;
+/// Candidate points searched in a cell (a square grid of this many a side).
+const SEARCH: usize = 7;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    Sea,
+    Desert,
+}
 
 /// One arch.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Arch {
+    pub kind: Kind,
     /// Its centre (x, z), and the direction its span runs (a unit vector).
     pub centre: [f64; 2],
     pub dir: [f64; 2],
-    /// The height its ring stands on (the springing line): its legs meet the ground under it.
+    /// The height its ring stands on (the springing line): below it, legs (and a desert arch's fin) to the ground.
     pub base: f64,
     /// The ring's radius to the middle of its rock, the rock's thickness and the arch's breadth across its span.
     pub radius: f64,
@@ -29,62 +46,178 @@ pub struct Arch {
     pub breadth: f64,
     /// Height over width: above 1 a tall arch, below a flat one.
     pub rise: f64,
-    /// How far down the legs reach (absolute y): a few blocks into the lower foot's ground.
+    /// The ring's squareness: 2 round, higher flatter at the crown and straighter in the legs.
+    pub square: f64,
+    /// The ground at its two feet (+dir, -dir), and how far down its rock reaches (absolute y).
+    pub feet: [f64; 2],
     pub floor: f64,
     seed: u64,
 }
 
 /// The arch of a site cell, if it has one.
 pub fn site(world: &Arc<World>, cx: i32, cz: i32) -> Option<Arch> {
-    let mut r = ops::Rng::new(ops::mix(&[world.seed, cx as i64 as u64, cz as i64 as u64, 0xA2C4]));
-    if r.f64() >= CHANCE {
+    let mut r = ops::Rng::new(ops::mix(&[world.seed, cx as i64 as u64, cz as i64 as u64, 0xA2C5]));
+    let (roll, seed) = (r.f64(), r.next_u64());
+    if roll >= SEA_CHANCE.max(DESERT_CHANCE) {
         return None;
     }
     let span = SITE as f64 - 2.0 * REACH;
-    let centre = [
-        (cx * SITE) as f64 + REACH + r.f64() * span,
-        (cz * SITE) as f64 + REACH + r.f64() * span,
-    ];
-    let angle = r.f64() * PI;
-    let dir = [angle.cos(), angle.sin()];
-    let radius = r.uniform(9.0, 20.0);
-    let thick = r.uniform(4.0, 2.0 + radius * 0.35);
-    let breadth = r.uniform(5.0, 4.0 + radius * 0.5);
-    let rise = r.uniform(0.8, 1.35);
-    let seed = r.next_u64();
+    // the candidates in a shuffled order
+    let mut order: Vec<usize> = (0..SEARCH * SEARCH).collect();
+    for i in (1..order.len()).rev() {
+        order.swap(i, r.int(0, i as i64 + 1) as usize);
+    }
+    for k in order {
+        let (i, j) = (k % SEARCH, k / SEARCH);
+        let p = [
+            (cx * SITE) as f64 + REACH + span * (i as f64 + r.f64()) / SEARCH as f64,
+            (cz * SITE) as f64 + REACH + span * (j as f64 + r.f64()) / SEARCH as f64,
+        ];
+        let found = if roll < SEA_CHANCE { sea(world, p, seed) } else { None }
+            .or_else(|| if roll < DESERT_CHANCE { desert(world, p, seed) } else { None });
+        if found.is_some() {
+            return found;
+        }
+    }
+    None
+}
 
-    let at = |dx: f64, dz: f64| world.cached_column((centre[0] + dx).floor() as i32, (centre[1] + dz).floor() as i32);
-    // no river or lake under it: its water would be cut off by the legs
-    let wet = |c: &super::Column| c.floor < f32::MAX || c.bank != DRY || (c.water != DRY && c.ground >= SEA as f32);
-    let feet = [at(dir[0] * radius, dir[1] * radius), at(-dir[0] * radius, -dir[1] * radius)];
-    let middle = at(0.0, 0.0);
-    if feet.iter().chain([&middle]).any(wet) {
+fn column(world: &Arc<World>, p: [f64; 2]) -> super::Column {
+    world.cached_column(p[0].floor() as i32, p[1].floor() as i32)
+}
+
+fn ground(world: &Arc<World>, p: [f64; 2]) -> f64 {
+    column(world, p).ground as f64
+}
+
+/// A river or lake at a point (an arch's legs would cut its water off).
+fn wet(world: &Arc<World>, p: [f64; 2]) -> bool {
+    let c = column(world, p);
+    c.floor < f32::MAX || c.bank != DRY || c.water != DRY
+}
+
+/// The direction the ground rises at a point, over `d` blocks either way (None where it's level).
+fn uphill(world: &Arc<World>, p: [f64; 2], d: f64) -> Option<[f64; 2]> {
+    let gx = ground(world, [p[0] + d, p[1]]) - ground(world, [p[0] - d, p[1]]);
+    let gz = ground(world, [p[0], p[1] + d]) - ground(world, [p[0], p[1] - d]);
+    let len = gx.hypot(gz);
+    (len > 1.0).then(|| [gx / len, gz / len])
+}
+
+fn at(p: [f64; 2], dir: [f64; 2], along: f64) -> [f64; 2] {
+    [p[0] + dir[0] * along, p[1] + dir[1] * along]
+}
+
+/// A sea arch at a waterline point of a cliffed coast.
+fn sea(world: &Arc<World>, p: [f64; 2], seed: u64) -> Option<Arch> {
+    let g = ground(world, p);
+    if !(SEA - 5.0..=SEA).contains(&g) {
         return None;
     }
-    let (g1, g2, gm) = (feet[0].ground as f64, feet[1].ground as f64, middle.ground as f64);
-    // one foot at least on land, the two not a cliff's height apart, and not on a summit's snow
-    if g1.max(g2) < SEA + 1.0 || (g1 - g2).abs() > radius * 0.8 || g1.max(g2) > 220.0 {
+    let (mx, mz) = world.map_point(p[0].floor() as i32, p[1].floor() as i32);
+    if landform::cliffed(world.seed, mx, mz) < 0.6 {
         return None;
     }
-    // rugged ground or a coast: the relief around it
-    let mut low = f64::MAX;
-    let mut high = f64::MIN;
+    let inland = uphill(world, p, 8.0)?;
+    let top = ground(world, at(p, inland, 18.0));
+    // cliffs inland; sea off it (under sea level, and not a lake, which has a water level of its own), even over a
+    // shallow shelf
+    let sea_off = |d: f64| {
+        let c = column(world, at(p, inland, -d));
+        (c.ground as f64) < SEA - 1.0 && c.water == DRY
+    };
+    // (far enough out that a basin under sea level inland, which fills like a lake, isn't taken for the sea)
+    if top < SEA + 9.0 || ![22.0, 40.0, 64.0, 96.0].into_iter().all(sea_off) {
+        return None;
+    }
+    if [0.0, 10.0, 20.0].iter().any(|&d| wet(world, at(p, inland, d))) {
+        return None;
+    }
+    let mut r = ops::Rng::new(seed);
+    // a headland's arch: the span out from the cliff, one leg in its foot and one in the sea, the crown about the
+    // cliff's top (along the shore it would stand against the cliff's face and not be seen)
+    let dir = inland;
+    let rise = r.uniform(0.85, 1.3);
+    let thick = r.uniform(4.0, 7.0);
+    let radius = ((top - SEA_BASE) / rise - thick / 2.0).clamp(7.0, 18.0);
+    let centre = at(p, inland, -radius * r.uniform(0.3, 0.6));
+    let breadth = r.uniform(5.0, 4.0 + radius * 0.5);
+    let feet = [ground(world, at(centre, dir, radius)), ground(world, at(centre, dir, -radius))];
+    Some(Arch {
+        kind: Kind::Sea,
+        centre,
+        dir,
+        base: SEA_BASE,
+        radius,
+        thick,
+        breadth,
+        rise,
+        square: r.uniform(2.0, 2.8),
+        floor: feet[0].min(feet[1]).min(ground(world, centre)) - 6.0,
+        feet,
+        seed: r.next_u64(),
+    })
+}
+
+/// A desert arch on a bench among risers in warm dry country.
+fn desert(world: &Arc<World>, p: [f64; 2], seed: u64) -> Option<Arch> {
+    let c = column(world, p);
+    // the dry country of the rock's palettes (surface.rs: dry warm and hot, high ground cooled as there)
+    let t = c.temperature as f64 - super::surface::alpine_cooling(c.ground as f64);
+    if t < 0.25 || c.humidity > -0.1 || (c.ground as f64) < SEA + 3.0 {
+        return None;
+    }
+    // a bench (level where it stands) with risers about it
+    if super::surface::slope(world, p[0].floor() as i32, p[1].floor() as i32) > 0.35 {
+        return None;
+    }
+    let (mut low, mut high) = (f64::MAX, f64::MIN);
     for k in 0..8 {
         let a = k as f64 * PI / 4.0;
-        let g = at(a.cos() * 36.0, a.sin() * 36.0).ground as f64;
+        let g = ground(world, at(p, [a.cos(), a.sin()], 32.0));
         low = low.min(g);
         high = high.max(g);
     }
-    let coast = low < SEA - 1.0;
-    if high - low < 12.0 && !coast {
+    if high - low < 12.0 {
         return None;
     }
-    let base = g1.max(g2).max(SEA + 1.0) + 1.0;
-    // a ring buried more than half its height under the ground between its feet is a tunnel, not an arch
-    if gm > base + radius * rise * 0.5 {
+    let mut r = ops::Rng::new(seed);
+    // along the risers (across the broad slope), so its feet stand level
+    let dir = match uphill(world, p, 24.0) {
+        Some(u) => [-u[1], u[0]],
+        None => {
+            let a = r.f64() * PI;
+            [a.cos(), a.sin()]
+        }
+    };
+    let radius = r.uniform(7.0, 16.0);
+    let thick = r.uniform(4.0, 3.0 + radius * 0.45);
+    let breadth = r.uniform(4.0, 3.0 + radius * 0.4);
+    let feet = [ground(world, at(p, dir, radius)), ground(world, at(p, dir, -radius))];
+    if (feet[0] - feet[1]).abs() > radius * 0.5
+        || [-1.0, -0.5, 0.0, 0.5, 1.0].iter().any(|&f| wet(world, at(p, dir, f * radius)))
+    {
         return None;
     }
-    Some(Arch { centre, dir, base, radius, thick, breadth, rise, floor: g1.min(g2).min(gm) - 6.0, seed })
+    // a window over a fin a few blocks high
+    let base = feet[0].max(feet[1]) + r.uniform(1.0, 7.0);
+    if ground(world, p) > base + radius * 0.3 {
+        return None;
+    }
+    Some(Arch {
+        kind: Kind::Desert,
+        centre: p,
+        dir,
+        base,
+        radius,
+        thick,
+        breadth,
+        rise: r.uniform(0.7, 1.15),
+        square: r.uniform(2.2, 3.4),
+        floor: feet[0].min(feet[1]).min(ground(world, p)) - 6.0,
+        feet,
+        seed: r.next_u64(),
+    })
 }
 
 /// The arch whose cell holds a block column, from a small per-thread cache (most samples ask the same few cells).
@@ -116,22 +249,43 @@ fn frame(a: &Arch, x: f64, y: f64, z: f64) -> (f64, f64, f64) {
 }
 
 impl Arch {
+    /// The ring's "radius" at a point of its plane: a superellipse's, square-ish as `square` rises.
+    fn ring_r(&self, u: f64, h: f64) -> f64 {
+        (u.abs().powf(self.square) + h.abs().powf(self.square)).powf(1.0 / self.square)
+    }
+
     /// How far (blocks) a point lies inside the rock: positive in it.
     pub fn solid(&self, x: f64, y: f64, z: f64) -> f64 {
         let (u, v, h) = frame(self, x, y, z);
         if u.abs() > REACH || v.abs() > REACH || y < self.floor {
             return -REACH;
         }
-        // the ring above the springing line, upright legs below it, thicker towards the ground
-        let (r, theta) = if h >= 0.0 { (u.hypot(h), h.atan2(u.abs())) } else { (u.abs(), 0.0) };
-        let lumpy = 1.0 + 0.18 * ops::perlin(self.seed, theta * 2.5, 0.37);
-        let thick = self.thick * lumpy * (1.0 + 0.35 * (1.0 - theta / (PI / 2.0)) + 0.06 * (-h).max(0.0));
+        // the ring above the springing line, upright legs below it; thickness wandering along it
+        let (r, theta) = if h >= 0.0 { (self.ring_r(u, h), h.atan2(u.abs())) } else { (u.abs(), 0.0) };
+        let side = if u >= 0.0 { 0.0 } else { 7.0 };
+        let lumpy = 1.0 + 0.3 * ops::perlin(self.seed, theta * 1.7 + side, 0.37);
+        let thick = self.thick * lumpy * (1.0 + 0.25 * (1.0 - theta / (PI / 2.0)));
         let ring = thick / 2.0 - (r - self.radius).abs();
-        // narrower at the crown than at the feet
-        let breadth = self.breadth * (0.75 + 0.25 * theta.cos()) * (1.0 + 0.05 * (-h).max(0.0));
-        let side = breadth / 2.0 - v.abs();
+        let breadth =
+            self.breadth * (0.8 + 0.2 * theta.cos()) * (1.0 + 0.2 * ops::perlin(self.seed ^ 2, theta * 2.0, 1.3));
+        let mut rock = ring.min(breadth / 2.0 - v.abs());
+        // a desert arch's fin: rock between its legs, under the window
+        if self.kind == Kind::Desert && h < 0.0 {
+            rock = rock.max((self.radius + thick / 2.0 - u.abs()).min(breadth * 0.45 - v.abs()));
+        }
+        // rock round each foot, flaring out at the ground
+        for (k, foot) in [self.radius, -self.radius].into_iter().enumerate() {
+            let d = (u - foot).hypot(v * 0.8);
+            let above = y - self.feet[k];
+            if above > 7.0 {
+                continue;
+            }
+            let flare = (1.0 - above / 7.0).min(1.0);
+            // (never into the hole: at most most of the way in from the foot), ending 7 blocks over the ground
+            rock = rock.max(((self.thick * 0.6 + 3.5 * flare).min(self.radius * 0.6) - d).min(7.0 - above));
+        }
         let rough = 0.8 * ops::perlin(self.seed ^ 1, (u + v) * 0.25, y * 0.25);
-        ring.min(side) + rough
+        rock + rough
     }
 
     /// How far (blocks) a point lies inside the hole under the ring: positive in it.
@@ -141,13 +295,13 @@ impl Arch {
             return -REACH;
         }
         let inner = self.radius - self.thick * 0.5;
-        (inner - u.hypot(h)).min(self.breadth / 2.0 + 2.0 - v.abs())
+        (inner - self.ring_r(u, h)).min(self.breadth / 2.0 + 1.0 - v.abs())
     }
 
-    /// Whether a column is under the arch's rock (for bare rock there, not grass).
+    /// Whether a column is under the arch's rock (for bare rock there, not grass or sand).
     pub fn covers(&self, x: f64, z: f64) -> bool {
         let (u, v, _) = frame(self, x, self.base, z);
-        u.abs() <= self.radius + self.thick && v.abs() <= self.breadth / 2.0 + 1.0
+        u.abs() <= self.radius + self.thick + 3.0 && v.abs() <= self.breadth / 2.0 + 3.0
     }
 }
 
