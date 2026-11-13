@@ -4,6 +4,7 @@
 //! values, and the rivers' channels, banks and water, to the block.
 
 pub mod arch;
+pub mod cirque;
 pub mod landform;
 pub mod ops;
 pub mod surface;
@@ -216,6 +217,27 @@ impl World {
         (x + WARP * ops::fbm(s ^ 0x57A1, x, z, WARP_PERIOD, 2), z + WARP * ops::fbm(s ^ 0x57A2, x, z, WARP_PERIOD, 2))
     }
 
+    /// The ground (y) and temperature at a map point, roughly: the map's height with its fine detail and landforms
+    /// as if no river or lake were near, for siting features (cirques) from the map alone. None near a tile's edge.
+    fn raw(&self, px: f64, pz: f64) -> Option<(f64, f64)> {
+        let s = self.seed;
+        let tx = ((px + SIZE / 2.0) / SIZE).floor();
+        let tz = ((pz + SIZE / 2.0) / SIZE).floor();
+        let (lx, lz) = (px - tx * SIZE, pz - tz * SIZE);
+        if SIZE / 2.0 - lx.abs().max(lz.abs()) < EDGE + BLEND {
+            return None;
+        }
+        let cell = self.tile(tx as i32, tz as i32);
+        let tile = cell.get()?;
+        let half = (N / 2) as f64;
+        let (mi, mj) = (lz / tile::CELL + half, lx / tile::CELL + half);
+        let lin = |g: &[f32]| ops::bilinear(g, N, mi, mj);
+        let (t, h) = (lin(&tile.temperature), lin(&tile.humidity));
+        let mut height = ops::bicubic(&tile.height, N, mi, mj);
+        height += lin(&tile.rough) * ops::fbm(s ^ 0xF1E1, px, pz, 320.0, 4);
+        Some((63.0 + landform::shape(s, px, pz, height, 1.0, t, h), t))
+    }
+
     pub fn column(&self, x: i32, z: i32) -> Column {
         let [hx, hz] = self.home();
         let (x, z) = (x as f64 + hx, z as f64 + hz);
@@ -337,8 +359,12 @@ impl World {
         let fine = ops::fbm(s ^ 0xF1E1, px, pz, 320.0, 4);
         height += rough * fine * detail.max(0.0);
         // landforms: mountains, plateaus, coasts
-        height = landform::shape(s, px, pz, height, quiet);
+        height = landform::shape(s, px, pz, height, quiet, c.temperature as f64, c.humidity as f64);
         let mut ground = 63.0 + height;
+        // cirques high on the mountains, none by the water
+        if quiet > 0.0 {
+            ground += (cirque::carve(self, px, pz, ground) - ground) * quiet;
+        }
         if lakeness > 0.0 {
             if lakeness >= shore {
                 // the lake's bed: under its water, deepening away from the shore
