@@ -359,8 +359,12 @@ pub fn definition(name: &str, vanilla: impl Fn(&str) -> Option<String>) -> Optio
             "type": "minecraft:mul", "left": JAGGED, "right": format!("{PREFIX}jaggedness_base")}}),
         "jaggedness_base" => serde_json::from_str(&rename(&vanilla(&format!("{VANILLA}jaggedness"))?)).ok()?,
         // the channels cut (air above a river's bed and walls), then the banks built (ground up to them)
-        "final_density" => json!({"type": "minecraft:max", "right": field("bank"), "left": {
-            "type": "minecraft:min", "left": format!("{PREFIX}terrain"), "right": field("carve")}}),
+        // the channels cut (air above a river's bed and walls), then the banks built (ground up to them), then the
+        // arches: the holes under them cut, their rock built
+        "final_density" => json!({"type": "minecraft:max", "right": field("arch"), "left": {
+            "type": "minecraft:min", "right": field("opening"), "left": {
+            "type": "minecraft:max", "right": field("bank"), "left": {
+            "type": "minecraft:min", "left": format!("{PREFIX}terrain"), "right": field("carve")}}}}),
         "terrain" => {
             let mut d: Value = serde_json::from_str(&rename(&vanilla(&format!("{VANILLA}final_density"))?)).ok()?;
             let mut moved = 0;
@@ -439,6 +443,9 @@ enum Field {
     /// The river's current, blocks a second east and south.
     CurrentX,
     CurrentZ,
+    /// Densities: an arch's rock (solid in it), and the hole under it (air in it).
+    Arch,
+    Opening,
 }
 
 impl Field {
@@ -456,13 +463,15 @@ impl Field {
             "water_bottom" => Self::WaterBottom,
             "current_x" => Self::CurrentX,
             "current_z" => Self::CurrentZ,
+            "arch" => Self::Arch,
+            "opening" => Self::Opening,
             _ => return None,
         })
     }
     /// The coordinates it depends on (x 1, y 2, z 4).
     fn axes(self) -> u8 {
         match self {
-            Self::Carve | Self::Bank => 0b111,
+            Self::Carve | Self::Bank | Self::Arch | Self::Opening => 0b111,
             _ => 0b101,
         }
     }
@@ -470,7 +479,7 @@ impl Field {
         let (a, b) = match self {
             Self::Offset => (-1.5, 1.5),
             Self::Continentalness => (-1.2, 1.0),
-            Self::Carve | Self::Bank => (-64.0, 64.0),
+            Self::Carve | Self::Bank | Self::Arch | Self::Opening => (-64.0, 64.0),
             Self::WaterLevel | Self::WaterBottom => (continents::DRY, 400.0),
             Self::CurrentX | Self::CurrentZ => (-16.0, 16.0),
             _ => (-1.0, 1.0),
@@ -496,6 +505,21 @@ impl std::fmt::Debug for MapSampler {
 impl DensitySampler for MapSampler {
     fn sample_value(&self, _: &mut SamplerContext, [x, y, z]: [i32; 3]) -> Result<f32, SampleError> {
         let Some(world) = &self.world else { return Ok(0.0) };
+        // an arch's fields: no ground (or no cut) away from them
+        match self.field {
+            Field::Arch | Field::Opening => {
+                let Some(a) = continents::arch::near(world, x, z) else {
+                    return Ok(if self.field == Field::Arch { -64.0 } else { 64.0 });
+                };
+                let p = (x as f64 + 0.5, y as f64 + 0.5, z as f64 + 0.5);
+                return Ok(if self.field == Field::Arch {
+                    (a.solid(p.0, p.1, p.2) / 8.0).clamp(-64.0, 64.0) as f32
+                } else {
+                    (-a.opening(p.0, p.1, p.2) / 8.0).clamp(-64.0, 64.0) as f32
+                });
+            }
+            _ => {}
+        }
         let c = world.cached_column(x, z);
         let y = y as f32;
         Ok(match self.field {
@@ -512,6 +536,7 @@ impl DensitySampler for MapSampler {
             Field::WaterBottom => c.bottom,
             Field::CurrentX => c.current[0].clamp(-16.0, 16.0),
             Field::CurrentZ => c.current[1].clamp(-16.0, 16.0),
+            Field::Arch | Field::Opening => unreachable!("answered above"),
         })
     }
 }

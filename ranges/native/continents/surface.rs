@@ -90,7 +90,11 @@ pub fn field(id: i32, x: f64, y: f64, z: f64) -> f32 {
     };
     let (bx, bz) = (x.floor() as i32, z.floor() as i32);
     match id {
-        0 => slope(&c.world, bx, bz) as f32,
+        0 => {
+            // an arch and the ground under it are bare rock
+            let arch = super::arch::near(&c.world, bx, bz).is_some_and(|a| a.covers(x, z));
+            if arch { 10.0 } else { slope(&c.world, bx, bz) as f32 }
+        }
         1 => strata(&c, bx, y, bz) as f32,
         2 => snow(&c.world, bx, y, bz) as f32,
         _ => -1.0,

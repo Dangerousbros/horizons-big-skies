@@ -13,6 +13,7 @@ ranges-preview find SEED RADIUS
 ranges-preview tour SEED RADIUS OUT.json
 ranges-preview col SEED [--surface] X Z [X Z ...]
 ranges-preview bands SEED X Z RADIUS STEP
+ranges-preview arches SEED X Z RADIUS
 ranges-preview bench SEED [WARM_COLUMNS [COLD_TILES]]";
 
 fn number<T: FromStr>(value: &str, name: &str) -> Result<T, Box<dyn Error>> {
@@ -87,6 +88,26 @@ fn run(args: &[String]) -> Result<(), Box<dyn Error>> {
                     continents::surface::slope(&world, x, z)
                 );
             }
+        }
+        ["arches", seed, x, z, radius] => {
+            let world = continents::world(number(seed, "seed")?);
+            let (x, z, r): (i32, i32, i32) = (number(x, "x")?, number(z, "z")?, number(radius, "radius")?);
+            let arches = continents::arch::sites(&world, x - r, z - r, x + r, z + r);
+            for a in &arches {
+                println!(
+                    "arch at {:.0} {:.0}: base y {:.0}, span {:.0}, rock {:.0}, breadth {:.0}, rise {:.2}, top y {:.0}",
+                    a.centre[0],
+                    a.centre[1],
+                    a.base,
+                    2.0 * a.radius,
+                    a.thick,
+                    a.breadth,
+                    a.rise,
+                    a.base + (a.radius + a.thick / 2.0) * a.rise
+                );
+            }
+            let cells = (2 * r / continents::arch::SITE + 1).pow(2);
+            println!("{} arches in about {cells} cells", arches.len());
         }
         ["bands", seed, x, z, radius, step] => {
             bands(

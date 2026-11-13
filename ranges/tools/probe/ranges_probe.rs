@@ -147,5 +147,50 @@ fn main() -> Result<(), Error> {
         println!("{name}: {chunks} chunks decorated, cherry logs {cherries}, spruce logs {spruces}");
     }
     println!("feature roots placed {placed}, failed {failed}");
+
+    // arches: the blocks at a few arches' crowns, legs and holes, as the game generates them
+    let air = registry.default_state("minecraft:air").ok_or("no air")?;
+    let grass = registry.default_state("minecraft:grass_block").ok_or("no grass_block")?;
+    let map = horizon_core::ranges_continents::world(seed);
+    let arches = horizon_core::ranges_continents::arch::sites(&map, -3000, -3000, 3000, 3000);
+    let (mut good, mut checked) = (0, 0);
+    for a in arches.iter().take(8) {
+        let block = |worker: &mut horizon_world::worldgen::generator::GeneratorWorker, along: f64, y: f64| {
+            let x = (a.centre[0] + a.dir[0] * along).floor() as i32;
+            let z = (a.centre[1] + a.dir[1] * along).floor() as i32;
+            let chunk = worker.generate_proto(ChunkPos::new(x >> 4, z >> 4))?;
+            Ok::<_, Error>(chunk.terrain.block(x & 15, y.floor() as i32, z & 15))
+        };
+        let crown = block(&mut worker, 0.0, a.base + a.radius * a.rise)?;
+        let hole = block(&mut worker, 0.0, a.base + 2.0)?;
+        let leg = block(&mut worker, a.radius, a.base + 1.0)?;
+        let ok = crown != air && hole == air && leg != air;
+        checked += 1;
+        good += usize::from(ok);
+        println!("arch at {:.0} {:.0} base {:.0}: crown {} grass {}, hole air {}, leg {}", a.centre[0], a.centre[1],
+            a.base, if crown == air { "air" } else { "rock" }, crown == grass, hole == air,
+            if leg == air { "air" } else { "rock" });
+    }
+    println!("arches: {good} of {checked} with rock at the crown and a leg and air in the hole");
+    // a slice along the first arch's span, from the generated blocks (# ground, . air, ~ water)
+    if let Some(a) = arches.first() {
+        let water = registry.default_state("minecraft:water").ok_or("no water")?;
+        let reach = (a.radius + a.thick + 8.0) as i32;
+        let top = (a.base + (a.radius + a.thick) * a.rise) as i32 + 3;
+        let mut rows = vec![String::new(); (top - a.base as i32 + 12) as usize];
+        for along in -reach..=reach {
+            let x = (a.centre[0] + a.dir[0] * along as f64).floor() as i32;
+            let z = (a.centre[1] + a.dir[1] * along as f64).floor() as i32;
+            let chunk = worker.generate_proto(ChunkPos::new(x >> 4, z >> 4))?;
+            for (i, row) in rows.iter_mut().enumerate() {
+                let s = chunk.terrain.block(x & 15, top - i as i32, z & 15);
+                row.push(if s == air { '.' } else if s == water { '~' } else { '#' });
+            }
+        }
+        println!("slice along the arch at {:.0} {:.0} (y {top} down):", a.centre[0], a.centre[1]);
+        for row in rows {
+            println!("  {row}");
+        }
+    }
     Ok(())
 }

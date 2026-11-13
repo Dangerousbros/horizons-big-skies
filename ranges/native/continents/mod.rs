@@ -3,6 +3,7 @@
 //! first use and shared by every thread. At each column it gives the terrain's height and vanilla's five climate
 //! values, and the rivers' channels, banks and water, to the block.
 
+pub mod arch;
 pub mod landform;
 pub mod ops;
 pub mod surface;
