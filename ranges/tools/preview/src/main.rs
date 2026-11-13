@@ -12,6 +12,7 @@ const USAGE: &str = "ranges-preview view SEED X Z SIZE STEP OUT.png [--mode shad
 ranges-preview find SEED RADIUS
 ranges-preview tour SEED RADIUS OUT.json
 ranges-preview col SEED [--surface] X Z [X Z ...]
+ranges-preview bands SEED X Z RADIUS STEP
 ranges-preview bench SEED [WARM_COLUMNS [COLD_TILES]]";
 
 fn number<T: FromStr>(value: &str, name: &str) -> Result<T, Box<dyn Error>> {
@@ -87,10 +88,56 @@ fn run(args: &[String]) -> Result<(), Box<dyn Error>> {
                 );
             }
         }
+        ["bands", seed, x, z, radius, step] => {
+            bands(
+                number(seed, "seed")?,
+                number(x, "x")?,
+                number(z, "z")?,
+                number(radius, "radius")?,
+                number(step, "step")?,
+            );
+        }
         [] | ["-h" | "--help"] => println!("{USAGE}"),
         _ => return Err(USAGE.into()),
     }
     Ok(())
+}
+
+/// Vanilla's biome bands: the thresholds between them, for temperature, humidity and erosion.
+const TEMPERATURE_BANDS: [f32; 4] = [-0.45, -0.15, 0.2, 0.55];
+const HUMIDITY_BANDS: [f32; 4] = [-0.35, -0.1, 0.1, 0.3];
+const EROSION_BANDS: [f32; 6] = [-0.78, -0.375, -0.2225, 0.05, 0.45, 0.55];
+
+fn band(value: f32, edges: &[f32]) -> usize {
+    edges.iter().take_while(|&&e| value >= e).count()
+}
+
+/// How the land's columns around a point fall in vanilla's temperature x humidity bands (the grid that picks
+/// most land biomes), and in its erosion bands: per cent of the land sampled.
+fn bands(seed: i64, cx: i32, cz: i32, radius: i32, step: usize) {
+    let world = continents::world(seed);
+    let mut grid = [[0usize; 5]; 5];
+    let mut erosion = [0usize; 7];
+    let mut land = 0usize;
+    for z in (cz - radius..=cz + radius).step_by(step) {
+        for x in (cx - radius..=cx + radius).step_by(step) {
+            let c = world.column(x, z);
+            if c.continentalness < -0.11 {
+                continue;
+            }
+            land += 1;
+            grid[band(c.temperature, &TEMPERATURE_BANDS)][band(c.humidity, &HUMIDITY_BANDS)] += 1;
+            erosion[band(c.erosion, &EROSION_BANDS)] += 1;
+        }
+    }
+    let pct = |n: usize| 100.0 * n as f64 / land.max(1) as f64;
+    println!("{land} land columns; per cent by temperature band (rows, cold first) and humidity band (dry first):");
+    for (t, row) in grid.iter().enumerate() {
+        let cells: Vec<String> = row.iter().map(|&n| format!("{:5.1}", pct(n))).collect();
+        println!("  t{t} {}", cells.join(" "));
+    }
+    let cells: Vec<String> = erosion.iter().map(|&n| format!("{:5.1}", pct(n))).collect();
+    println!("  erosion e0..e6 {}", cells.join(" "));
 }
 
 fn main() {

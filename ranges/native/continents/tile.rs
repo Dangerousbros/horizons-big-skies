@@ -23,6 +23,10 @@ const CONTINENTS: usize = 6;
 const STEPS: usize = 60;
 /// The highest summit, blocks above sea level.
 const PEAK: f64 = 245.0;
+/// Land's humidity by its rank in rain: the ranks at vanilla's humidity band edges (-0.35, -0.1, 0.1, 0.3), a fifth of
+/// the land in each band.
+const HUMIDITY_SHARES: [f64; 6] = [0.0, 0.2, 0.4, 0.6, 0.8, 1.0];
+const HUMIDITY_BANDS: [f64; 6] = [-1.0, -0.35, -0.1, 0.1, 0.3, 1.0];
 /// Ocean depths are this share of the map's (vanilla's oceans are shallower than real ones).
 pub const OCEAN_SCALE: f64 = 0.3;
 /// Streams from this much rain-km2, rivers (and vanilla's river biome) from RIVER.
@@ -573,13 +577,24 @@ pub fn generate(world_seed: u64, tx: i32, tz: i32) -> Tile {
     for c in 0..n * n {
         humid[c] = (rain[c] / rmax * 2.0 - 1.0).clamp(-1.0, 1.0);
     }
+    // land by its rank in rain (0 driest .. 1 wettest), shared out so each of vanilla's five humidity bands gets a
+    // fifth of the land: its bands are uneven (the driest a third of the range), so an even spread of ranks would put
+    // most land in the driest and wettest bands, and a whole region in one of them
+    let mut rank = vec![-1.0f64; n * n];
     let cnt = land_idx.len().max(2);
     for (k, &c) in land_idx.iter().enumerate() {
-        humid[c] = k as f64 / (cnt - 1) as f64 * 2.0 - 1.0;
+        rank[c] = k as f64 / (cnt - 1) as f64;
     }
     let hnoise = noise(&mut rng, 20.0, 3, 0.5);
     let humidity: Vec<f32> = (0..n * n)
-        .map(|c| (humid[c] + 0.12 * hnoise[c]).clamp(-1.0, 1.0) as f32)
+        .map(|c| {
+            if rank[c] >= 0.0 {
+                let q = (rank[c] + 0.08 * hnoise[c]).clamp(0.0, 1.0);
+                ops::interp(q, &HUMIDITY_SHARES, &HUMIDITY_BANDS) as f32
+            } else {
+                (humid[c] + 0.12 * hnoise[c]).clamp(-1.0, 1.0) as f32
+            }
+        })
         .collect();
     let mush = noise(&mut rng, 25.0, 3, 0.5);
     let inner = |c: usize| zc(c).min(xc(c)).min(w - zc(c)).min(w - xc(c)) > 12.0;
