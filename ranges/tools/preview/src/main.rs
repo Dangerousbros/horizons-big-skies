@@ -11,7 +11,7 @@ use std::{error::Error, path::Path, str::FromStr};
 const USAGE: &str = "ranges-preview view SEED X Z SIZE STEP OUT.png [--mode shade|climate|slope|contours]
 ranges-preview find SEED RADIUS
 ranges-preview tour SEED RADIUS OUT.json
-ranges-preview col SEED X Z [X Z ...]
+ranges-preview col SEED [--surface] X Z [X Z ...]
 ranges-preview bench SEED [WARM_COLUMNS [COLD_TILES]]";
 
 fn number<T: FromStr>(value: &str, name: &str) -> Result<T, Box<dyn Error>> {
@@ -61,14 +61,28 @@ fn run(args: &[String]) -> Result<(), Box<dyn Error>> {
             let cold = counts.get(1).map_or(Ok(3), |n| number(n, "cold tiles"))?;
             bench::run(number(seed, "seed")?, warm, cold)?;
         }
-        ["col", seed, points @ ..] if !points.is_empty() && points.len() % 2 == 0 => {
+        ["col", seed, points @ ..] => {
+            let (surface, points) = match points {
+                ["--surface", points @ ..] => (true, points),
+                _ => (false, points),
+            };
+            if points.is_empty() || points.len() % 2 != 0 {
+                return Err(USAGE.into());
+            }
             let world = continents::world(number(seed, "seed")?);
             for point in points.chunks_exact(2) {
                 let (x, z) = (number(point[0], "x")?, number(point[1], "z")?);
                 let c = world.column(x, z);
                 println!(
                     "{x} {z} ground {:.1} water {:.1} t {:.2} h {:.2}",
-                    c.ground, c.water, c.temperature, c.humidity
+                    if surface {
+                        render::ground(c)
+                    } else {
+                        f64::from(c.ground)
+                    },
+                    c.water,
+                    c.temperature,
+                    c.humidity
                 );
             }
         }

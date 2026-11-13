@@ -134,7 +134,7 @@ def check_height(ctl, x, z, expected):
 def preview_heights(preview, seed, spots):
     points = [(spot["target"]["x"] + dx, spot["target"]["z"] + dz)
               for spot in spots for dx, dz in HEIGHT_OFFSETS]
-    output = run(preview, "col", str(seed), *(str(coord) for point in points for coord in point), timeout=90)
+    output = run(preview, "col", str(seed), "--surface", *(str(coord) for point in points for coord in point), timeout=90)
     heights = {}
     for line in output.splitlines():
         x, z, label, value, *_ = line.split()

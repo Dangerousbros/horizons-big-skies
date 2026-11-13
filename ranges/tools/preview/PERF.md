@@ -48,3 +48,20 @@ each change individually. Require the fixed grid hash to pass before comparing t
 | Share bilinear interpolation indices and fractions across the five climate grids and the roughness grid. | 1–3% warm | Run `column_golden` and the map tests. Keep each interpolation's operation order. |
 | Precompute neighbour offsets and reciprocal-distance candidates for the receiver pass, and reuse flood and receiver scratch buffers. Preserve the current distance division where multiplying by a reciprocal could change ties. | 7–14% cold if the erosion phase drops by 10–20% | Run `column_golden` and the map tests, then compare tile-wide receiver and lake arrays on multiple seeds. |
 | Precompute Catmull–Rom tap indices and weights for each axis in tile noise passes, where each row and column reuses the same coordinates. Keep the tap evaluation order. | 1–4% cold | Run `column_golden` and compare affected noise grids with the current implementation. |
+
+## Erosion buffer reuse experiment
+
+A temporary build reused the priority-flood heap and its visited, height and order buffers, plus the receiver
+and distance buffers, across the 60 erosion steps and the final drainage pass. The experiment kept neighbour
+order and slope arithmetic intact.
+
+| Seed | First column in new tile, baseline / reuse | Direct tile, baseline / reuse |
+|---|---:|---:|
+| 20261112 | 9.91 / 10.51 s | 12.00 / 9.78 s |
+| 20261113 | 13.07 / 11.20 s | 10.57 / 11.31 s |
+| 42 | 11.14 / 13.26 s | 11.09 / 11.97 s |
+
+Each timing is a single paired observation on the same tile and seed. The timings varied in both directions,
+with a median 6.5% slowdown across the six pairs. Keep the current implementation. Exact receiver and lake
+hashes matched for all nine tiles, and the column golden hash passed with the prototype. A separate test of
+precomputed neighbour distances would isolate that change from buffer reuse.

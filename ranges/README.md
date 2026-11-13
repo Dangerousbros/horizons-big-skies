@@ -39,4 +39,15 @@ cargo run --release --manifest-path ranges/tools/preview/Cargo.toml -- view 2026
 cargo run --release --manifest-path ranges/tools/preview/Cargo.toml -- tour 20261112 24000 tour.json
 ```
 
+The same [three-stop tour](tools/continents-smoke-tour.json) can be run after changes to surfaces or features.
+From a Windows desktop session, close Horizon and run the check with a Ranges-enabled game executable and
+the release preview binary:
+
+```powershell
+python ranges/tools/ingame_check.py ranges/tools/continents-smoke-tour.json ranges/dist/smoke-check --game "<Horizon client path>" --preview "<ranges-preview path>"
+```
+
+The check uses a temporary game home and writes screenshots and a height report to the output folder. Use a
+fresh output folder for each run. The expected height includes the map's river cuts and banks.
+
 The [legacy Ranges preset](LEGACY.md) documents `play.cmd`, `make_world.py` and the data-pack setup.
