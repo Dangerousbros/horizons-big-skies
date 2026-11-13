@@ -135,9 +135,7 @@ def check_height(ctl, x, z, expected):
             "outside_tolerance": delta is None or abs(delta) > 8, "chunk_loaded": True}
 
 
-def preview_heights(preview, seed, spots):
-    points = [(spot["target"]["x"] + dx, spot["target"]["z"] + dz)
-              for spot in spots for dx, dz in HEIGHT_OFFSETS]
+def sample_heights(preview, seed, points):
     # Overlapping tour stops can request the same column. Ask for each column once so duplicates in the reply
     # are detectable instead of silently overwriting an earlier height.
     requested = dict.fromkeys(points)
@@ -163,7 +161,56 @@ def preview_heights(preview, seed, spots):
     return heights
 
 
-def visit(ctl, spots, heights, out, settle, results):
+def preview_heights(preview, seed, spots):
+    points = [(spot["target"]["x"] + dx, spot["target"]["z"] + dz)
+              for spot in spots for dx, dz in HEIGHT_OFFSETS]
+    return sample_heights(preview, seed, points)
+
+
+def shot_pose(target, direction, distance, ground, minimum_y=-math.inf):
+    """Direction points from the target towards the camera, in world X/Z."""
+    tx, ty, tz = target
+    dx, dz = direction
+    length = math.hypot(dx, dz)
+    if not all(map(math.isfinite, (*target, length, distance, ground))) or length == 0 or distance <= 0:
+        raise ValueError("shot needs a finite target, ground, nonzero direction and positive distance")
+    x, z = tx + dx / length * distance, tz + dz / length * distance
+    y = max(ground + 18, ty + 8, minimum_y)
+    yaw = math.degrees(math.atan2(x - tx, tz - z))
+    pitch = math.degrees(math.atan2(y + 1.62 - ty, distance))
+    return (x, y, z), (yaw, pitch)
+
+
+def move_camera(ctl, position, rotation, settle=0):
+    for attempt in range(2):
+        # Integrated commands move the server player. Direct ctl tp only moves the client copy.
+        reply = ctl("command", "tp @s " + " ".join(f"{value:.6f}" for value in (*position, *rotation)))
+        ctl("wait-ready", 180, timeout=190)
+        if settle and attempt == 0:
+            time.sleep(settle)
+        state = ctl("state")
+        player = state.get("player") or {}
+        actual = player.get("position", [])
+        if len(actual) == 3 and math.dist(actual, position) <= 0.25:
+            if (abs(math.remainder(player["yaw"] - rotation[0], 360)) <= 0.25
+                    and abs(player["pitch"] - rotation[1]) <= 0.25):
+                return
+    raise RuntimeError(f"camera position or rotation did not settle at {position}: {actual}. Command feedback: {reply.get('chat', [])}")
+
+
+def shot(ctl, preview, seed, target, direction, distance, image, settle=0, minimum_y=-math.inf):
+    # Use the same integer column as the preview and the block coordinate under the spectator.
+    position, _ = shot_pose(target, direction, distance, target[1])
+    column = math.floor(position[0]), math.floor(position[2])
+    ground = sample_heights(preview, seed, [column])[column]
+    position, rotation = shot_pose(target, direction, distance, ground, minimum_y)
+    move_camera(ctl, position, rotation, settle)
+    ctl("screenshot", image, timeout=60)
+    if not image.is_file() or image.stat().st_size == 0:
+        raise RuntimeError(f"game did not write screenshot {image.name}")
+
+
+def visit(ctl, preview, seed, spots, heights, out, settle, results):
     deadline = time.monotonic() + 120
     while True:
         try:
@@ -184,14 +231,11 @@ def visit(ctl, spots, heights, out, settle, results):
         camera, target = spot["camera"], spot["target"]
         name = f"{i:02d}-{spot['kind']}"
         print(f"Visiting {name} at {target['x']} {target['z']}", flush=True)
-        ctl("tp", *(camera[k] for k in ("x", "y", "z")))
-        ctl("look", camera["yaw"], camera["pitch"])
-        ctl("wait-ready", 180, timeout=190)
-        time.sleep(settle)
+        dx, dz = camera["x"] - target["x"], camera["z"] - target["z"]
         image = out / f"{name}.png"
-        ctl("screenshot", image, timeout=60)
-        if not image.is_file() or image.stat().st_size == 0:
-            raise RuntimeError(f"game did not write screenshot {image.name}")
+        y = target.get("y", heights[target["x"], target["z"]])
+        shot(ctl, preview, seed, (target["x"], y, target["z"]), (dx, dz), math.hypot(dx, dz), image,
+             settle, minimum_y=camera["y"])
         samples = []
         for dx, dz in HEIGHT_OFFSETS:
             x, z = target["x"] + dx, target["z"] + dz
@@ -239,7 +283,7 @@ def check(args, seed, spots, source, home):
         with game_process(info["pid"]) as wait_for_exit:
             try:
                 # Give the world a chance to load before trusting height samples from the client.
-                visit(ctl, spots, heights, args.out, args.settle, report["spots"])
+                visit(ctl, args.preview, seed, spots, heights, args.out, args.settle, report["spots"])
             finally:
                 try:
                     ctl("quit")

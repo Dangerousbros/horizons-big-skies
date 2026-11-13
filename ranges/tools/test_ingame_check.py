@@ -1,7 +1,8 @@
+import math
 import unittest
 from unittest.mock import Mock, patch
 
-from ingame_check import check_height, preview_heights
+from ingame_check import check_height, move_camera, preview_heights, shot_pose
 
 
 class PreviewHeightsTest(unittest.TestCase):
@@ -46,6 +47,28 @@ class HeightCheckTest(unittest.TestCase):
         self.assertEqual(result["top_solid"], 104)
         self.assertEqual(result["delta"], -1.0)
         self.assertFalse(result["outside_tolerance"])
+
+
+class CameraTest(unittest.TestCase):
+    def test_cardinal_directions_and_clearance(self):
+        for direction, yaw in [((0, -2), 0), ((2, 0), 90), ((0, 2), 180), ((-2, 0), -90)]:
+            with self.subTest(direction=direction):
+                (x, y, z), (actual_yaw, pitch) = shot_pose((10, 80, 20), direction, 30, 96)
+                self.assertAlmostEqual(math.hypot(x - 10, z - 20), 30)
+                self.assertEqual(y, 114)
+                self.assertAlmostEqual(math.remainder(actual_yaw - yaw, 360), 0)
+                self.assertAlmostEqual(pitch, math.degrees(math.atan2(115.62 - 80, 30)))
+
+    def test_retries_one_corrected_teleport(self):
+        commands = []
+        states = iter([{"position": [0, 0, 0]}, {"position": [1.25, 90, 2.5], "yaw": 360, "pitch": 10}])
+
+        def ctl(command, *args, **kwargs):
+            commands.append(command)
+            return {"player": next(states)} if command == "state" else {}
+
+        move_camera(ctl, (1.25, 90, 2.5), (0, 10))
+        self.assertEqual(commands, ["command", "wait-ready", "state"] * 2)
 
 
 if __name__ == "__main__":
