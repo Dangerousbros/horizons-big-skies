@@ -110,10 +110,30 @@ fn cell(world: &World, ci: i64, cj: i64) -> Option<Cirque> {
     c
 }
 
-/// The cirques whose cells lie about a map point.
-pub fn about(world: &World, px: f64, pz: f64) -> impl Iterator<Item = Cirque> + '_ {
-    let (ci, cj) = ((px / CELL).floor() as i64, (pz / CELL).floor() as i64);
-    (-1..=1).flat_map(move |dj| (-1..=1).filter_map(move |di| cell(world, ci + di, cj + dj)))
+type Neighbourhood = ((usize, i64, i64), [Option<Cirque>; 9]);
+thread_local! {
+    static LAST: std::cell::Cell<Option<Neighbourhood>> = const { std::cell::Cell::new(None) };
+}
+
+fn cell_coords(px: f64, pz: f64) -> (i64, i64) {
+    ((px / CELL).floor() as i64, (pz / CELL).floor() as i64)
+}
+
+/// The cirques whose cells lie about a map point, in their original carve order.
+pub fn about(world: &World, px: f64, pz: f64) -> impl Iterator<Item = Cirque> {
+    let (ci, cj) = cell_coords(px, pz);
+    let key = (world as *const World as usize, ci, cj);
+    let sites = LAST.with(|last| {
+        if let Some((old_key, sites)) = last.get()
+            && old_key == key
+        {
+            return sites;
+        }
+        let sites = std::array::from_fn(|index| cell(world, ci + index as i64 % 3 - 1, cj + index as i64 / 3 - 1));
+        last.set(Some((key, sites)));
+        sites
+    });
+    sites.into_iter().flatten()
 }
 
 impl Cirque {
@@ -264,11 +284,24 @@ pub fn tarn(world: &World, c: &Cirque) -> Option<f64> {
 
 /// A tarn's water in a column at a map point, if one lies there: its level, over ground lower than it.
 pub fn water(world: &World, px: f64, pz: f64, ground: f64) -> Option<f64> {
-    about(world, px, pz).find_map(|c| {
-        let near = (px - c.centre[0]).hypot(pz - c.centre[1]) < TARN * c.radius;
-        if !near {
-            return None;
+    if PLANNING.with(|p| p.get()) {
+        return None;
+    }
+    // Every candidate centre is inset by at least 0.15 * CELL (63 blocks) and the
+    // largest tarn radius is 0.46 * 80 (36.8 blocks). A neighbour's tarn cannot reach us.
+    let (ci, cj) = cell_coords(px, pz);
+    let key = (world as *const World as usize, ci, cj);
+    let c = LAST.with(|last| {
+        if let Some((old, sites)) = last.get()
+            && old == key
+        {
+            return sites[4];
         }
-        tarn(world, &c).filter(|&level| ground < level)
-    })
+        cell(world, ci, cj)
+    })?;
+    let near = (px - c.centre[0]).hypot(pz - c.centre[1]) < TARN * c.radius;
+    if !near {
+        return None;
+    }
+    tarn(world, &c).filter(|&level| ground < level)
 }

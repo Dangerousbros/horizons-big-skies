@@ -12,6 +12,10 @@
 //
 // Vanilla's data is read from the game's own prepared copy as it loads; nothing of it is in the mod.
 use horizon_core::density::{DensitySampler, Interval, SampleError, SamplerContext};
+use horizon_core::{
+    geometry::Axis,
+    noise::{DensityError, DensityVolume},
+};
 use horizon_core::ranges_continents::{self as continents, World, surface};
 use serde_json::{Value, json};
 use std::cell::Cell;
@@ -515,27 +519,10 @@ impl std::fmt::Debug for MapSampler {
     }
 }
 
-impl DensitySampler for MapSampler {
-    fn sample_value(&self, _: &mut SamplerContext, [x, y, z]: [i32; 3]) -> Result<f32, SampleError> {
-        let Some(world) = &self.world else { return Ok(0.0) };
-        // an arch's fields: no ground (or no cut) away from them
-        match self.field {
-            Field::Arch | Field::Opening => {
-                let Some(a) = continents::arch::near(world, x, z) else {
-                    return Ok(if self.field == Field::Arch { -64.0 } else { 64.0 });
-                };
-                let p = (x as f64 + 0.5, y as f64 + 0.5, z as f64 + 0.5);
-                return Ok(if self.field == Field::Arch {
-                    (a.solid(p.0, p.1, p.2) / 8.0).clamp(-64.0, 64.0) as f32
-                } else {
-                    (-a.opening(p.0, p.1, p.2) / 8.0).clamp(-64.0, 64.0) as f32
-                });
-            }
-            _ => {}
-        }
-        let c = world.cached_column(x, z);
+impl Field {
+    fn column_value(self, c: continents::Column, y: i32) -> f32 {
         let y = y as f32;
-        Ok(match self.field {
+        match self {
             Field::Offset => ((c.ground - 128.0) / 128.0).clamp(-1.5, 1.5),
             Field::Continentalness => c.continentalness,
             Field::Erosion => c.erosion,
@@ -549,7 +536,70 @@ impl DensitySampler for MapSampler {
             Field::WaterBottom => c.bottom,
             Field::CurrentX => c.current[0].clamp(-16.0, 16.0),
             Field::CurrentZ => c.current[1].clamp(-16.0, 16.0),
-            Field::Arch | Field::Opening => unreachable!("answered above"),
+            Field::Arch | Field::Opening => unreachable!("arch fields use site geometry"),
+        }
+    }
+}
+
+fn arch_value(field: Field, arch: Option<continents::arch::Arch>, x: i32, y: i32, z: i32) -> f32 {
+    let Some(a) = arch else {
+        return if field == Field::Arch { -64.0 } else { 64.0 };
+    };
+    let p = (f64::from(x) + 0.5, f64::from(y) + 0.5, f64::from(z) + 0.5);
+    let density = if field == Field::Arch { a.solid(p.0, p.1, p.2) } else { -a.opening(p.0, p.1, p.2) };
+    (density / 8.0).clamp(-64.0, 64.0) as f32
+}
+
+impl DensitySampler for MapSampler {
+    fn sample_value(&self, _: &mut SamplerContext, [x, y, z]: [i32; 3]) -> Result<f32, SampleError> {
+        let Some(world) = &self.world else { return Ok(0.0) };
+        Ok(match self.field {
+            Field::Arch | Field::Opening => arch_value(self.field, continents::arch::near(world, x, z), x, y, z),
+            field => field.column_value(world.cached_column(x, z), y),
         })
+    }
+
+    fn sample_volume(
+        &self,
+        _: &mut SamplerContext,
+        buffer: &mut [f32],
+        volume: DensityVolume,
+    ) -> Result<(), SampleError> {
+        let output = buffer.get_mut(..volume.size()).ok_or(DensityError::BufferTooShort)?;
+        let Some(world) = &self.world else {
+            output.fill(0.0);
+            return Ok(());
+        };
+        let [sx, sy, _] = volume.sizes();
+        // Native density buffers are Z/X/Y ordered. Hold the map column (or arch site) for the
+        // entire Y span instead of asking the thread-local cache for the same value at every Y.
+        for (index, out) in output.chunks_exact_mut(sy).enumerate() {
+            let x = volume.block(Axis::X, index % sx).unwrap();
+            let z = volume.block(Axis::Z, index / sx).unwrap();
+            match self.field {
+                Field::Arch | Field::Opening => {
+                    let arch = continents::arch::near(world, x, z);
+                    if arch.is_none() {
+                        out.fill(arch_value(self.field, None, x, 0, z));
+                    } else {
+                        for (iy, value) in out.iter_mut().enumerate() {
+                            let y = volume.block(Axis::Y, iy).unwrap();
+                            *value = arch_value(self.field, arch, x, y, z);
+                        }
+                    }
+                }
+                field => {
+                    let c = world.cached_column(x, z);
+                    if field.axes() == 0b101 {
+                        out.fill(field.column_value(c, 0));
+                    } else {
+                        for (iy, value) in out.iter_mut().enumerate() {
+                            *value = field.column_value(c, volume.block(Axis::Y, iy).unwrap());
+                        }
+                    }
+                }
+            }
+        }
+        Ok(())
     }
 }
