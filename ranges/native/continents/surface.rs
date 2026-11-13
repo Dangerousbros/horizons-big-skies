@@ -7,14 +7,15 @@
 //! - strata: the rock of a bed at a block, in beds a few blocks thick that keep their height across a whole range
 //!   (warped gently, so they bend with it), of rocks that follow the climate: grey stone with andesite, tuff and
 //!   calcite in temperate country, deepslate in the cold, sandstone in warm dry country, terracotta in the hottest;
-//! - snow: how far a block stands above the snow line, which is low in the cold and high in the heat.
+//! - snow: how far a block stands above the snow line, which is low in the cold and high in the heat;
+//! - cover: what grows on top of an arch: 1 moss, 2 turf (a sea arch's), else nothing.
 //!
 //! The fields read the world whose generator was built last (`set_current`): a game has one world open at a time.
 use super::{DRY, World, ops};
 use std::sync::{Arc, RwLock};
 
 /// The fields, as the surface rule names them (`ranges:continents/<name>`), in the order of their ids.
-pub const FIELDS: [&str; 3] = ["slope", "strata", "snow"];
+pub const FIELDS: [&str; 4] = ["slope", "strata", "snow", "cover"];
 /// A field's noise is defined with octave `FIELD_OCTAVE + id` and amplitude `MARK`: no vanilla noise is near either,
 /// so the hook knows it by its first layer.
 pub const FIELD_OCTAVE: i32 = -32;
@@ -91,10 +92,20 @@ pub fn field(id: i32, x: f64, y: f64, z: f64) -> f32 {
     let (bx, bz) = (x.floor() as i32, z.floor() as i32);
     match id {
         0 => {
-            // an arch and the ground under it are bare rock
-            let arch = super::arch::near(&c.world, bx, bz).is_some_and(|a| a.covers(x, z));
+            // an arch is bare rock, and the ground under a sea arch; a desert window's fin above its sill (no sand
+            // left lying on its span, nor a patch of bare rock on the sand beside it)
+            let arch = super::arch::near(&c.world, bx, bz).is_some_and(|a| {
+                a.covers(x, z) && (a.kind == super::arch::Kind::Sea || ground(&c.world, bx, bz) > a.base + 1.0)
+            });
             if arch { 10.0 } else { slope(&c.world, bx, bz) as f32 }
         }
+        3 => match super::arch::near(&c.world, bx, bz) {
+            // a sea arch's top grown over, in patches of moss and turf
+            Some(a) if a.kind == super::arch::Kind::Sea && a.covers(x, z) => {
+                if ops::perlin(c.world.seed ^ 0xC0BE, x / 6.0, z / 6.0) > -0.15 { 1.0 } else { 2.0 }
+            }
+            _ => -1.0,
+        },
         1 => strata(&c, bx, y, bz) as f32,
         2 => snow(&c.world, bx, y, bz) as f32,
         _ => -1.0,

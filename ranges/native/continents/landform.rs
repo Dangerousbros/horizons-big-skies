@@ -97,9 +97,7 @@ fn mesa(seed: u64, x: f64, z: f64, g: f64, amount: f64) -> f64 {
     // fins: in some districts, thin ridges along the joints (one direction across a district) by the tables' feet
     let district = smooth(0.25, 0.45, ops::fbm(seed ^ 0xA28, x, z, 2500.0, 2));
     if district > 0.0 {
-        // one joint set for the world: an angle that varied over the map would, turning about the origin, shear
-        // the fins far from it
-        let a = std::f64::consts::PI * (ops::mix(&[seed, 0xA29]) >> 11) as f64 / (1u64 << 53) as f64;
+        let a = joint_angle(seed);
         let (u, v) = (x * a.cos() + z * a.sin(), -x * a.sin() + z * a.cos());
         // joints JOINT blocks apart, wandering a little; each fin a few blocks thick, sheer-sided and flat-topped,
         // broken into lengths along the joint
@@ -114,6 +112,12 @@ fn mesa(seed: u64, x: f64, z: f64, g: f64, amount: f64) -> f64 {
         d = d.max(tall * fin * smooth(0.0, 0.5, district * foot));
     }
     d
+}
+
+/// The direction fins run in (radians from the map's x axis): one joint set for the world, since an angle that varied
+/// over the map would, turning about the origin, shear the fins far from it.
+pub fn joint_angle(seed: u64) -> f64 {
+    std::f64::consts::PI * (ops::mix(&[seed, 0xA29]) >> 11) as f64 / (1u64 << 53) as f64
 }
 
 /// Savanna's rise at a point: inselbergs (big domes of bare rock, steep-sided and rounded over) standing alone on

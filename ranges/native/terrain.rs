@@ -310,10 +310,20 @@ fn surface_rule() -> Value {
         "secondary_depth_range": 0, "surface_type": "floor"});
     let rock = when(outer, when(noise("slope", surface::STEEP, f64::MAX, false),
         json!({"type": "minecraft:sequence", "sequence": beds})));
+    // moss and turf on top of a sea arch (and its headland about it), above the sea
+    let open_top = |b: &str| {
+        let top = json!({"type": "minecraft:stone_depth", "offset": 0, "add_surface_depth": false,
+            "secondary_depth_range": 0, "surface_type": "floor"});
+        when(top, when("minecraft:not_underwater".into(), block(b)))
+    };
+    let cover = json!({"type": "minecraft:sequence", "sequence": [
+        when(noise("cover", 0.5, 1.5, false), open_top("minecraft:moss_block")),
+        when(noise("cover", 1.5, 2.5, false), open_top("minecraft:grass_block")),
+    ]});
     // snow on the ground (not under water) above the snow line
     let snow = when("minecraft:under_floor".into(), when(noise("snow", 0.0, f64::MAX, true),
         when("minecraft:not_underwater".into(), block("minecraft:snow_block"))));
-    json!({"type": "minecraft:sequence", "sequence": [rock, snow]})
+    json!({"type": "minecraft:sequence", "sequence": [cover, rock, snow]})
 }
 
 /// Ranges' functions with no vanilla function of the same name.

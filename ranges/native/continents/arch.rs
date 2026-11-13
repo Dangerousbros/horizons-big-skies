@@ -1,13 +1,12 @@
 //! Natural arches, where erosion makes them: at most one in each SITE-block cell of the world.
 //!
 //! - Sea arches: on cliffed coasts, a headland's arch, the span out from the cliff into the sea with the sea through
-//!   the hole, rising to about the cliff's top.
-//! - Desert arches: in warm dry country, on benches among mesas' and plateaus' risers, a window over a low fin of
-//!   rock (their rock is the dry country's sandstone and terracotta beds).
+//!   the hole, rising to about the cliff's top, its top grown over with turf and moss (surface.rs).
+//! - Desert arches: in the hot country's fin districts, a window worn through a fin, its crest left as the span.
 //!
-//! terrain.rs reads them as two densities: `solid` (the ring, its fin and the rock round its feet) and `opening` (the
-//! hole under the ring, cut through whatever ground fills it). They are found from the map alone, so every chunk
-//! agrees on them whichever is generated first.
+//! terrain.rs reads them as two densities: `solid` (a sea arch's ring and the rock round its feet; a desert arch adds
+//! none) and `opening` (the hole under the ring, cut through whatever ground fills it). They are found from the map
+//! alone, so every chunk agrees on them whichever is generated first.
 use super::{DRY, World, landform, ops};
 use std::{cell::RefCell, collections::HashMap, f64::consts::PI, sync::Arc};
 
@@ -15,7 +14,7 @@ use std::{cell::RefCell, collections::HashMap, f64::consts::PI, sync::Arc};
 pub const SITE: i32 = 384;
 /// The share of cells searched for an arch: on a cliffed coast, and in dry country.
 const SEA_CHANCE: f64 = 0.45;
-const DESERT_CHANCE: f64 = 0.45;
+const DESERT_CHANCE: f64 = 0.8;
 /// The largest reach of an arch from its centre: sites keep this far inside their cell, so a block only ever needs
 /// its own cell's arch.
 const REACH: f64 = 40.0;
@@ -24,6 +23,10 @@ const SEA: f64 = 63.0;
 const SEA_BASE: f64 = 61.0;
 /// Candidate points searched in a cell (a square grid of this many a side).
 const SEARCH: usize = 7;
+/// How far either side of a fin's crest its feet are looked for, and a desert window's breadth: through the fin
+/// (3 to 9 blocks thick) and short of the next fin over (the joints are 26 apart).
+const FIN_SIDE: f64 = 8.0;
+const FIN_WINDOW: f64 = 14.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -159,63 +162,64 @@ fn sea(world: &Arc<World>, p: [f64; 2], seed: u64) -> Option<Arch> {
     })
 }
 
-/// A desert arch on a bench among risers in warm dry country.
+/// A desert arch: a window worn through a fin of the hot country's rock (landform.rs), the fin's crest left as its
+/// span. Nothing is added: the window is only cut, so the arch is the fin's own rock, and it stands only where the
+/// fin runs on solid either side of it.
 fn desert(world: &Arc<World>, p: [f64; 2], seed: u64) -> Option<Arch> {
     let c = column(world, p);
-    // the dry country of the rock's palettes (surface.rs: dry warm and hot, high ground cooled as there)
-    let t = c.temperature as f64 - super::surface::alpine_cooling(c.ground as f64);
-    if t < 0.25 || c.humidity > -0.1 || (c.ground as f64) < SEA + 3.0 {
+    if landform::arid(c.temperature as f64) < 0.5 {
         return None;
     }
-    // a bench (level where it stands) with risers about it
-    if super::surface::slope(world, p[0].floor() as i32, p[1].floor() as i32) > 0.35 {
+    // onto the highest ground across the joints within half their spacing: a fin's crest, if one is there
+    let a = landform::joint_angle(world.seed);
+    let normal = [-a.sin(), a.cos()];
+    let p = (-13..=13)
+        .map(|s| at(p, normal, s as f64))
+        .max_by(|x, y| ground(world, *x).total_cmp(&ground(world, *y)))
+        .unwrap_or(p);
+    let crest = ground(world, p);
+    if crest < SEA + 8.0 || wet(world, p) {
         return None;
     }
-    let (mut low, mut high) = (f64::MAX, f64::MIN);
-    for k in 0..8 {
-        let a = k as f64 * PI / 4.0;
-        let g = ground(world, at(p, [a.cos(), a.sin()], 32.0));
-        low = low.min(g);
-        high = high.max(g);
-    }
-    if high - low < 12.0 {
+    // a fin: the ground falls away across the joints on both sides, by a fin's height (not a mountain ridge's)
+    let across = normal;
+    let drop = (crest - ground(world, at(p, across, FIN_SIDE))).min(crest - ground(world, at(p, across, -FIN_SIDE)));
+    let rise_over = crest - ground(world, at(p, across, FIN_SIDE)).min(ground(world, at(p, across, -FIN_SIDE)));
+    if drop < 9.0 || rise_over > 26.0 {
         return None;
     }
+    let dir = [a.cos(), a.sin()];
     let mut r = ops::Rng::new(seed);
-    // along the risers (across the broad slope), so its feet stand level
-    let dir = match uphill(world, p, 24.0) {
-        Some(u) => [-u[1], u[0]],
-        None => {
-            let a = r.f64() * PI;
-            [a.cos(), a.sin()]
+    // the window's sill a little above the fin's feet, its top a few blocks under the crest
+    let foot = ground(world, at(p, across, FIN_SIDE)).max(ground(world, at(p, across, -FIN_SIDE)));
+    let base = foot + r.uniform(1.0, 3.0);
+    let crown = r.uniform(2.5, 4.5);
+    let rise = r.uniform(0.55, 1.0);
+    let inner = ((crest - crown - base) / rise).min(r.uniform(5.0, 11.0));
+    if inner < 4.0 {
+        return None;
+    }
+    // the fin runs on, as high, past both ends of the window
+    for s in [inner * 0.5, inner, inner + 4.0] {
+        for side in [1.0, -1.0] {
+            if ground(world, at(p, dir, s * side)) < crest - 3.0 {
+                return None;
+            }
         }
-    };
-    let radius = r.uniform(7.0, 16.0);
-    let thick = r.uniform(4.0, 3.0 + radius * 0.45);
-    let breadth = r.uniform(4.0, 3.0 + radius * 0.4);
-    let feet = [ground(world, at(p, dir, radius)), ground(world, at(p, dir, -radius))];
-    if (feet[0] - feet[1]).abs() > radius * 0.5
-        || [-1.0, -0.5, 0.0, 0.5, 1.0].iter().any(|&f| wet(world, at(p, dir, f * radius)))
-    {
-        return None;
     }
-    // a window over a fin a few blocks high
-    let base = feet[0].max(feet[1]) + r.uniform(1.0, 7.0);
-    if ground(world, p) > base + radius * 0.3 {
-        return None;
-    }
+    let thick = 2.0;
     Some(Arch {
         kind: Kind::Desert,
         centre: p,
         dir,
         base,
-        radius,
+        radius: inner + thick / 2.0,
         thick,
-        breadth,
-        rise: r.uniform(0.7, 1.15),
-        square: r.uniform(2.2, 3.4),
-        floor: feet[0].min(feet[1]).min(ground(world, p)) - 6.0,
-        feet,
+        breadth: FIN_WINDOW,
+        rise,
+        square: r.uniform(2.0, 2.6),
+        floor: foot - 6.0,
+        feet: [foot, foot],
         seed: r.next_u64(),
     })
 }
@@ -257,7 +261,7 @@ impl Arch {
     /// How far (blocks) a point lies inside the rock: positive in it.
     pub fn solid(&self, x: f64, y: f64, z: f64) -> f64 {
         let (u, v, h) = frame(self, x, y, z);
-        if u.abs() > REACH || v.abs() > REACH || y < self.floor {
+        if self.kind == Kind::Desert || u.abs() > REACH || v.abs() > REACH || y < self.floor {
             return -REACH;
         }
         // the ring above the springing line, upright legs below it; thickness wandering along it
@@ -269,10 +273,6 @@ impl Arch {
         let breadth =
             self.breadth * (0.8 + 0.2 * theta.cos()) * (1.0 + 0.2 * ops::perlin(self.seed ^ 2, theta * 2.0, 1.3));
         let mut rock = ring.min(breadth / 2.0 - v.abs());
-        // a desert arch's fin: rock between its legs, under the window
-        if self.kind == Kind::Desert && h < 0.0 {
-            rock = rock.max((self.radius + thick / 2.0 - u.abs()).min(breadth * 0.45 - v.abs()));
-        }
         // rock round each foot, flaring out at the ground
         for (k, foot) in [self.radius, -self.radius].into_iter().enumerate() {
             let d = (u - foot).hypot(v * 0.8);
