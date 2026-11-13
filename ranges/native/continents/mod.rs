@@ -25,7 +25,7 @@ const QUIET: (f64, f64) = (14.0, 150.0);
 const EDGE: f64 = 3000.0;
 const BLEND: f64 = 6000.0;
 const EDGE_HEIGHT: f64 = -148.0 * tile::OCEAN_SCALE;
-/// A river's walls rise one block for every WALL blocks out from its water.
+/// A river's walls rise one block for every WALL blocks out from its water (steep: gorges stay gorges).
 const WALL: f64 = 0.8;
 /// The domain warp that hides the map's cells: blocks, and its features' size.
 const WARP: f64 = 90.0;
@@ -124,6 +124,30 @@ fn find_home(t: &Tile) -> [f64; 2] {
 fn smooth(a: f64, b: f64, x: f64) -> f64 {
     let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
+}
+
+/// A bounded meander in the existing map coordinates. It rejoins both segment endpoints.
+fn channel_distance(p: [f64; 2], a: [f32; 2], b: [f32; 2], half: f64) -> (f64, f64) {
+    let (d, along) = to_segment(p, a, b);
+    if !(0.0..1.0).contains(&along) {
+        return (d, along);
+    }
+    let (dx, dz) = (f64::from(b[0]) - f64::from(a[0]), f64::from(b[1]) - f64::from(a[1]));
+    let len = dx.hypot(dz);
+    let (nx, nz) = (-dz / len, dx / len);
+    let bend = (half * 0.2).min(3.0) * (std::f64::consts::TAU * along).sin()
+        * (std::f64::consts::PI * along).sin().powi(2);
+    let side = (p[0] - f64::from(a[0])) * nx + (p[1] - f64::from(a[1])) * nz;
+    ((side - bend).abs(), along)
+}
+
+/// A river's bed `distance` from its middle: a V across a stream, a U across a river (`flow` from tile::RIVER up),
+/// never steeper across than about a block a block, and kept fractional for the density to smooth.
+fn channel_bed(level: f64, depth: f64, half: f64, flow: f32, distance: f64) -> f64 {
+    let t = (distance / half).clamp(0.0, 1.0);
+    let power = if flow < tile::RIVER as f32 { 1 } else { 2 };
+    let depth = depth.min(1.2 * half / f64::from(power));
+    level - depth * (1.0 - t.powi(power))
 }
 
 /// Distance from p to the segment a-b, and how far along it p lies (0..1 beside it, under 0 before its start).
@@ -305,16 +329,16 @@ impl World {
         let mut bank = DRY as f64;
         for &k in &tile.index[a..b] {
             let sg = &tile.segments[k as usize];
-            let (d, along) = to_segment(p, sg.a, sg.b);
             let half = sg.half as f64;
+            let (d, along) = channel_distance(p, sg.a, sg.b, half);
             let level = sg.level as f64;
             if d < half {
-                let bed = level - sg.depth as f64 * (1.0 - (d / half).powi(2)).max(0.0).sqrt().max(0.25);
+                let bed = channel_bed(level, f64::from(sg.depth), half, sg.flow, d);
                 if wet.is_none_or(|(l, _, _)| sg.level > l) {
                     let (dx, dz) = (sg.b[0] - sg.a[0], sg.b[1] - sg.a[1]);
                     let len = dx.hypot(dz).max(1e-3);
                     let speed = sg.speed * (1.0 - CURRENT_EDGE * (d / half).powi(2) as f32);
-                    wet = Some((sg.level, bed.floor() as f32, [dx / len * speed, dz / len * speed]));
+                    wet = Some((sg.level, bed as f32, [dx / len * speed, dz / len * speed]));
                 }
             } else {
                 // below a fall the gorge ends in a headwall under the lip: no cut behind the segment's start
@@ -323,7 +347,12 @@ impl World {
                 }
                 // banks on land only: out in the sea a river's bank would stand as a wall on the sea floor
                 if d < half + 6.0 && height > -1.0 {
-                    bank = bank.max(level + 1.0 - (d - half - 3.0).max(0.0));
+                    let offset = d - half;
+                    let height = (63.0 + height).max(level).min(level + 3.0);
+                    let ramp = smooth(0.0, 3.0, offset) * (1.0 - smooth(3.0, 6.0, offset));
+                    if ramp > 0.0 {
+                        bank = bank.max(level + (height - level) * ramp);
+                    }
                 }
             }
             if sg.flow as f64 >= tile::RIVER {

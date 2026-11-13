@@ -50,5 +50,5 @@ fn fixed_grid_column_hash() {
             }
         }
     }
-    assert_eq!(hash, 0xc4be_60a8_936b_802a, "column grid hash changed: {hash:#018x}");
+    assert_eq!(hash, 0x002d_ae41_5ced_c78b, "column grid hash changed: {hash:#018x}");
 }
