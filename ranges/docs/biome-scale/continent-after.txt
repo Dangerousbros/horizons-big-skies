@@ -1,0 +1,18 @@
+vanilla biome parameters: the Horizon launcher's nightly-2026-11-08-fdc87ae 26.3 overworld.json (56 biomes)
+wrote ranges/docs/biome-scale/continent-after.png: 1000x1000, a pixel every 128 blocks
+  deep_ocean                  16.3%
+  deep_lukewarm_ocean         15.7%
+  deep_cold_ocean             15.0%
+  cold_ocean                   4.8%
+  ocean                        4.6%
+  warm_ocean                   4.5%
+  lukewarm_ocean               4.4%
+  deep_frozen_ocean            4.4%
+  snowy_plains                 3.3%
+  savanna                      3.3%
+  desert                       3.2%
+  plains                       1.9%
+  frozen_ocean                 1.6%
+  forest                       1.5%
+  beach                        1.4%
+  sunflower_plains             1.2%

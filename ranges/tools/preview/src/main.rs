@@ -1,5 +1,6 @@
 //! Render the Continents map and find places to visit without starting the game.
 mod bench;
+mod biomes;
 #[path = "../../../native/continents/mod.rs"]
 #[allow(dead_code)]
 mod continents;
@@ -21,7 +22,10 @@ ranges-preview section SEED X0 Z0 X1 Z1 OUT.png [--arch]
 ranges-preview section SEED --arch-near X Z OUT.png
 ranges-preview lakes SEED
 ranges-preview rivers SEED [TX TZ]
-ranges-preview bench SEED [WARM_COLUMNS [COLD_TILES]]";
+ranges-preview bench SEED [WARM_COLUMNS [COLD_TILES]]
+ranges-preview patches SEED X Z RADIUS STEP SPACING [--params overworld.json]
+ranges-preview biomemap SEED X Z SIZE STEP OUT.png [--params overworld.json]
+ranges-preview biome SEED X Z [X Z ...] [--params overworld.json]";
 
 fn number<T: FromStr>(value: &str, name: &str) -> Result<T, Box<dyn Error>> {
     value.parse().map_err(|_| format!("invalid {name}: {value}").into())
@@ -49,6 +53,61 @@ fn run(args: &[String]) -> Result<(), Box<dyn Error>> {
                 Path::new(out),
                 mode,
             )?;
+        }
+        ["patches" | "biomemap" | "biome", ..] => {
+            let mut rest = args[1..].to_vec();
+            let params = match rest.iter().position(|&a| a == "--params") {
+                Some(i) => {
+                    let p = rest.get(i + 1).ok_or("missing --params file")?.to_string();
+                    rest.drain(i..i + 2);
+                    Some(std::path::PathBuf::from(p))
+                }
+                None => None,
+            };
+            let params = biomes::Params::load(params.as_deref())?;
+            println!("vanilla biome parameters: {} ({} biomes)", params.path.display(), params.names.len());
+            match (args[0], rest.as_slice()) {
+                ("patches", [seed, x, z, radius, step, spacing]) => {
+                    let r = biomes::measure(
+                        number(seed, "seed")?,
+                        &params,
+                        number(x, "x")?,
+                        number(z, "z")?,
+                        number(radius, "radius")?,
+                        number(step, "step")?,
+                        number(spacing, "spacing")?,
+                    );
+                    biomes::print(&r);
+                }
+                ("biomemap", [seed, x, z, size, step, out]) => biomes::map(
+                    number(seed, "seed")?,
+                    &params,
+                    number(x, "x")?,
+                    number(z, "z")?,
+                    number(size, "size")?,
+                    number(step, "step")?,
+                    Path::new(out),
+                )?,
+                ("biome", [seed, points @ ..]) if !points.is_empty() && points.len() % 2 == 0 => {
+                    let world = continents::world(number(seed, "seed")?);
+                    for point in points.chunks_exact(2) {
+                        let (x, z) = (number(point[0], "x")?, number(point[1], "z")?);
+                        let c = world.column(x, z);
+                        println!(
+                            "{x} {z} {} t {:.3} h {:.3} c {:.3} e {:.3} w {:.3} ground {:.1} water {:.1}",
+                            params.name(params.find(&c)),
+                            c.temperature,
+                            c.humidity,
+                            c.continentalness,
+                            c.erosion,
+                            c.weirdness,
+                            c.ground,
+                            c.water
+                        );
+                    }
+                }
+                _ => return Err(USAGE.into()),
+            }
         }
         ["lakes", seed] => lakes::report(number(seed, "seed")?),
         ["rivers", seed] => rivers::report(number(seed, "seed")?, 0, 0),
