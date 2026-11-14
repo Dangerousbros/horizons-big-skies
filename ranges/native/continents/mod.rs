@@ -10,6 +10,7 @@ pub mod landform;
 pub mod ops;
 pub mod surface;
 pub mod tile;
+pub mod valley;
 
 use std::{
     cell::RefCell,
@@ -54,6 +55,8 @@ pub const GRAVEL: u8 = 3;
 pub const SAND: u8 = 4;
 pub const CLAY: u8 = 5;
 pub const MUD: u8 = 6;
+/// Bare rock among boulders, on a steep river's bed (the surface rule lays the rock of the beds about it).
+pub const STONE: u8 = 7;
 
 /// What one column of the world is, from the map.
 #[derive(Clone, Copy, Debug, Default)]
@@ -75,7 +78,8 @@ pub struct Column {
     /// The river's current at the surface, blocks a second east (x) and south (z): downstream along its channel at
     /// the river's speed, slower toward its banks; nothing in a lake or out of the water.
     pub current: [f32; 2],
-    /// What the bed of the water (or of a dry wash) here is made of: GRAVEL, SAND, CLAY or MUD (0 for no bed).
+    /// What the bed of the water (or of a dry wash) here is made of: GRAVEL, SAND, CLAY, MUD or STONE (0 for no
+    /// bed).
     pub bed: u8,
     /// A desert wash's dry bed.
     pub wash: bool,
@@ -145,36 +149,16 @@ fn arid(temperature: f64, humidity: f64) -> f64 {
     smooth(-0.15, -0.55, humidity) * (0.35 + 0.65 * smooth(0.0, 0.45, temperature))
 }
 
-/// What a river's bed is made of: gravel where it runs fast or braids (and on its bars), sand in dry country, mud
-/// and clay where it is slow or still (mud in the warm and wet), patches of sand among the gravel elsewhere.
-fn bed_of(sg: &tile::Segment, bar: bool, temperature: f64, humidity: f64, noise: f64) -> u8 {
-    let swamp = smooth(0.25, 0.55, temperature) * smooth(0.0, 0.35, humidity);
-    if bar || sg.braid > 0.3 || (sg.speed > 1.6 && !sg.still) {
-        GRAVEL
-    } else if arid(temperature, humidity) > 0.5 {
-        SAND
-    } else if sg.still || sg.speed < 0.9 {
-        if swamp > 0.5 {
-            MUD
-        } else if noise > -0.1 {
-            CLAY
-        } else {
-            SAND
-        }
-    } else if noise > 0.25 {
-        SAND
-    } else {
-        GRAVEL
-    }
-}
-
 /// A river's bed `distance` from its middle: a V across a stream, a U across a river (`flow` from tile::RIVER up),
 /// never steeper across than about a block a block, and kept fractional for the density to smooth.
 fn channel_bed(level: f64, depth: f64, half: f64, flow: f32, distance: f64) -> f64 {
     let t = (distance / half).clamp(0.0, 1.0);
     let power = if flow < tile::RIVER as f32 { 1 } else { 2 };
     let depth = depth.min(1.2 * half / f64::from(power));
-    level - depth * (1.0 - t.powi(power))
+    // deep enough at the lattice's points in the water to stay open once the engine interpolates them against the
+    // banks about it (valley.rs: MIN_DEPTH), shallowing only near the edge
+    let floor = valley::MIN_DEPTH * (1.0 - t.powi(4));
+    level - (depth * (1.0 - t.powi(power))).max(floor)
 }
 
 /// Distance from p to the segment a-b, and how far along it p lies (0..1 beside it, under 0 before its start).
@@ -364,7 +348,23 @@ impl World {
         let mut walls = f64::MAX;
         let mut bank = DRY as f64;
         let (temperature, humidity) = (c.temperature as f64, c.humidity as f64);
+        // the falls near, and the valleys the ground is brought down into
+        let mut lips = valley::Lips::default();
         for pieces in tile.near(cidx, lx, lz) {
+            lips.add(pieces);
+        }
+        if lips.any() {
+            for pieces in tile.near(cidx, lx, lz) {
+                lips.widen(pieces);
+            }
+        }
+        let mut vale = valley::Vale::default();
+        let mut bumps = None;
+        for pieces in tile.near(cidx, lx, lz) {
+            // past the lip of a fall it pours over, a stretch has no say: the fall and the valley below shape it
+            if lips.beyond(pieces, p) {
+                continue;
+            }
             // the nearest piece of the stretch
             let (mut d, mut k) = (f64::MAX, 0);
             for (i, sg) in pieces.iter().enumerate() {
@@ -376,11 +376,13 @@ impl World {
             let sg = &pieces[k];
             let first = &pieces[0];
             let (_, along) = to_segment(p, first.a, first.b);
-            let half = sg.half as f64;
+            let half = (sg.half as f64).max(valley::MIN_HALF);
             let level = sg.level as f64;
+            // behind a fall's lip the stretch below cuts nothing: the headwall stands square across under the lip
+            let behind = k == 0 && lips.behind(pieces, p).unwrap_or(first.drop > 0.0 && along < 0.0);
             // how far out from its water (under 0 in it), and its bed there
             let mut off = d - half;
-            let mut bed = (d < half).then(|| channel_bed(level, f64::from(sg.depth), half, sg.flow, d));
+            let mut bed = (d < half && !behind).then(|| channel_bed(level, f64::from(sg.depth), half, sg.flow, d));
             // the plunge pool under a fall, scoured just below the lip
             if first.pool > 0.0 && along >= 0.0 {
                 let (dx, dz) = (f64::from(first.b[0] - first.a[0]), f64::from(first.b[1] - first.a[1]));
@@ -428,12 +430,13 @@ impl World {
                             [dx / len * speed, dz / len * speed]
                         };
                         let noise = ops::fbm(s ^ 0xBED5, px, pz, 18.0, 2);
-                        wet = Some((sg.level, b as f32, current, bed_of(sg, bar, temperature, humidity, noise)));
+                        let kind = valley::bed(pieces, k, p, d, half, bar, temperature, humidity, noise);
+                        wet = Some((sg.level, b as f32, current, kind));
                     }
                 }
                 None => {
                     // below a fall the gorge ends in a headwall under the lip: no cut behind the stretch's start
-                    if first.drop <= 0.0 || along >= 0.0 || k > 0 {
+                    if !behind {
                         walls = walls.min(level + off / f64::from(sg.wall));
                     }
                     // banks on land only: out in the sea a river's bank would stand as a wall on the sea floor
@@ -445,6 +448,9 @@ impl World {
                         }
                     }
                 }
+            }
+            if !behind && !sg.dry {
+                vale.add(sg, off, || *bumps.get_or_insert_with(|| ops::fbm(s ^ 0xF10D, px, pz, 90.0, 2)));
             }
             if sg.flow as f64 >= tile::RIVER && !sg.dry {
                 valley = valley.max(climate::valley(off));
@@ -479,9 +485,21 @@ impl World {
                 }
                 c.bank = bank as f32;
                 if lakeness >= shore {
-                    c.bed = if arid(temperature, humidity) > 0.5 { SAND } else { GRAVEL };
+                    let deep = (lakeness - shore) / (1.0 - shore).max(0.05);
+                    let noise = ops::fbm(s ^ 0xBED5, px, pz, 18.0, 2);
+                    c.bed = valley::lake_bed(deep, temperature, humidity, noise);
                 }
             }
+        }
+        // a waterfall's curtain against its headwall: open from the pool below, water up to the pool above
+        if let Some((high, low)) = lips.curtain(p) {
+            let bottom = wet.map_or(low - 1.0, |w| f64::from(w.1)).min(low - 1.0) as f32;
+            c.floor = c.floor.min(bottom);
+            c.bank = DRY;
+            c.wash = false;
+            c.water = c.water.max(high as f32);
+            c.bottom = bottom;
+            c.bed = STONE;
         }
         // within a delta's fan: how far (0 .. 1), and no landforms there
         let (mut fan, mut rise) = (0.0f64, 0.0f64);
@@ -522,6 +540,8 @@ impl World {
         if quiet > 0.0 {
             ground += (cirque::carve(self, px, pz, ground) - ground) * quiet;
         }
+        // the rivers' valleys: their floodplains and sides, eased into the land
+        ground = vale.apply(ground);
         // a delta's plain: low islands among its distributaries, built out into the sea
         if fan > 0.0 && ground < 63.0 + DELTA_HIGH {
             // rising gently back toward its apex, with lagoons and channels among its islands

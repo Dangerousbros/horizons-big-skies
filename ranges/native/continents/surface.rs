@@ -9,7 +9,7 @@
 //!   calcite in temperate country, deepslate in the cold, sandstone in warm dry country, terracotta in the hottest;
 //! - snow: how far a block stands above the snow line, which is low in the cold and high in the heat;
 //! - cover: what grows on top of an arch: 1 moss, 2 turf (a sea arch's); what a bed under map water or a dry wash
-//!   is made of: 3 gravel, 4 sand, 5 clay, 6 mud; else nothing.
+//!   is made of: 3 gravel, 4 sand, 5 clay, 6 mud, 7 bare rock (the beds' own); else nothing.
 //!
 //! The fields read the world whose generator was built last (`set_current`): a game has one world open at a time.
 use super::{DRY, World, ops};
