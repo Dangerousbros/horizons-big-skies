@@ -349,3 +349,59 @@ hashes cover the complete surface and span records across 13,824 output cells. O
 active during these passes. In the same-stage probe series the baseline and candidate were
 within 7% across the six windows and results were mixed. Treat the larger isolated-probe
 deltas as exploratory. The consistent result across the builds was identical output hashes.
+
+### Follow-up: flying into new terrain
+
+The one-client-at-a-time runs below used the same revision-pinned executables as the spawn test,
+fresh Continents saves on seed 20261112, Full far detail unless noted, near distance 8 and
+far distance 1024. After the spawn view filled, Horizon's `fly` command moved the camera
+south at y=230 for 24 seconds. The long route is a 1,024-block/s stress test. The shorter
+route runs at about 171 blocks/s. These are scripted camera speeds.
+
+The moving metric is sampled target leaves divided by currently requested target leaves, averaged
+over status polls from second 4 to 24. It excludes the initial loaded view and can drop even while
+a coarse parent mesh is still drawn. It does not measure the fraction of pixels or terrain area
+rendered. Recovery is from arrival until all destination targets were sampled and nearby chunks
+settled. The benchmark verifies the final pose. The flights ran sequentially in fresh homes.
+
+| Build | Detail | Route (blocks) | Run | Avg. sampled leaves while moving | Lowest sampled leaves | Recovery | Frame time p95 |
+|---|---|---:|---:|---:|---:|---:|---:|
+| Before landforms | Full | 24,576 | 1 | 7.6% | 1.2% | 27.49 s | 33.9 ms |
+| Baseline | Full | 24,576 | 1 | 7.8% | 1.2% | 44.53 s | 33.8 ms |
+| Baseline | Full | 24,576 | 2 | 7.7% | 1.2% | 49.29 s | 33.8 ms |
+| Candidate | Full | 24,576 | 1 | 7.5% | 1.3% | 44.12 s | 33.7 ms |
+| Candidate | Full | 24,576 | 2 | 7.9% | 1.2% | 43.99 s | 34.0 ms |
+| Baseline | Reduced | 24,576 | 1 | 7.1% | 1.2% | 18.33 s | 33.3 ms |
+| Baseline | Full | 4,096 | 1 | 41.7% | 30.3% | 26.30 s | 33.8 ms |
+| Candidate | Full | 4,096 | 1 | 42.3% | 31.8% | 26.08 s | 33.9 ms |
+
+
+At the highest speed, the before-landforms control and both later Full-detail builds sampled
+about 8% of requested leaves during the measured part of the flight. The regression showed up
+after stopping: 27.49 s before landforms compared with 44.53–49.29 s on the Round 5 baseline.
+The candidate gave 43.99–44.12 s and did not materially change moving coverage. On the shorter
+route, the candidate and baseline recovered in about 26 s. These runs do not isolate how much
+of the recovery regression came from landforms, arches, or the other changes between revisions.
+
+Reduced detail cut post-flight recovery to 18.33 s in one run. It also asked for only 2,003
+leaves at the last moving poll, compared with about 6,337 on Full. Its percentage therefore
+uses a different denominator and does not imply less visible terrain while moving.
+
+The client rebuilds its quadtree when the camera crosses a chunk boundary. In
+`horizon-client-render/src/lod.rs`, `replan` drops queued samples outside that plan and
+`finish_sample` discards completed samples if they are outside the new plan. The sampler
+prioritises the near seam and coarse backdrop before the rest of the requested leaves. This
+creates a separate moving-view workload even when two terrain samplers produce the same output.
+A native column optimisation cannot change how many new leaves the renderer asks for on this route.
+
+An upstream scheduler experiment should count each completed sample as admitted or outside-plan,
+and separate cancellations from work that actually ran. Also track coarse-backdrop readiness and
+near-detail work. That would test whether retaining a short-lived, bounded sample cache across
+view-plan changes or prefetching ahead beats speeding up individual samples. The built-in leaf
+counter alone cannot distinguish those causes.
+
+The follow-up deliberately kept the original round-5 baseline. Changes on the newer river branch
+were outside this comparison.
+
+Reproduce the long Full-detail run with
+`python ranges/tools/probe/lod_fill.py CLIENT CTL RESOURCES --flight 0 230 0 0 230 24576 24`.
