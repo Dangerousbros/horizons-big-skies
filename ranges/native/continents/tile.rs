@@ -867,8 +867,10 @@ pub fn generate(world_seed: u64, tx: i32, tz: i32) -> Tile {
             surface[c] = below;
             continue;
         }
+        // a fall no taller than the land falls over a cell or few (more in hard rock), so the gorge it leaves
+        // below as it holds the water down is short
         let step = if slope[c] > 1.0 / 50.0 {
-            (10.0 + 25.0 * rock[c]).round() as i32
+            ((1.0 + 1.5 * rock[c]) * slope[c] * CELL).clamp(6.0, 10.0 + 25.0 * rock[c]).round() as i32
         } else if slope[c] > 1.0 / 170.0 {
             (3.0 + 5.0 * rock[c]).round() as i32
         } else {
@@ -1292,7 +1294,8 @@ pub fn generate(world_seed: u64, tx: i32, tz: i32) -> Tile {
         .iter()
         .map(|l| {
             let pieces = &segments[l[0] as usize..l[1] as usize];
-            let reach = pieces.iter().map(|s| s.half.max(s.pool)).fold(0.0f32, f32::max) + super::REACH as f32;
+            let reach = pieces.iter().map(|s| s.half.max(s.pool)).fold(0.0f32, f32::max)
+                + pieces.iter().map(|s| super::valley::reach(s) as f32).fold(0.0f32, f32::max);
             Link {
                 first: l[0],
                 last: l[1],

@@ -8,6 +8,7 @@ mod render;
 mod rivers;
 mod section;
 mod tour;
+mod valleys;
 
 use std::{error::Error, path::Path, str::FromStr};
 
@@ -21,7 +22,9 @@ ranges-preview section SEED X0 Z0 X1 Z1 OUT.png [--arch]
 ranges-preview section SEED --arch-near X Z OUT.png
 ranges-preview lakes SEED
 ranges-preview rivers SEED [TX TZ]
-ranges-preview bench SEED [WARM_COLUMNS [COLD_TILES]]";
+ranges-preview bench SEED [WARM_COLUMNS [COLD_TILES]]
+ranges-preview river-section SEED X0 Z0 X1 Z1 LO HI SCALE OUT.png
+ranges-preview profile SEED X Z UP DOWN OUT.png";
 
 fn number<T: FromStr>(value: &str, name: &str) -> Result<T, Box<dyn Error>> {
     value.parse().map_err(|_| format!("invalid {name}: {value}").into())
@@ -114,6 +117,18 @@ fn run(args: &[String]) -> Result<(), Box<dyn Error>> {
             let from = [number(x0, "x0")?, number(z0, "z0")?];
             let to = [number(x1, "x1")?, number(z1, "z1")?];
             section::render(&world, from, to, Path::new(out), !flag.is_empty())?;
+        }
+        ["river-section", seed, x0, z0, x1, z1, lo, hi, scale, out] => {
+            let world = continents::world(number(seed, "seed")?);
+            let from = [number(x0, "x0")?, number(z0, "z0")?];
+            let to = [number(x1, "x1")?, number(z1, "z1")?];
+            let (lo, hi, scale) = (number(lo, "lo")?, number(hi, "hi")?, number(scale, "scale")?);
+            valleys::section(&world, from, to, lo, hi, scale, Path::new(out))?;
+        }
+        ["profile", seed, x, z, up, down, out] => {
+            let world = continents::world(number(seed, "seed")?);
+            let (up, down) = (number(up, "up")?, number(down, "down")?);
+            valleys::profile(&world, number(x, "x")?, number(z, "z")?, up, down, Path::new(out))?;
         }
         ["arches", seed, x, z, radius] => {
             let world = continents::world(number(seed, "seed")?);
