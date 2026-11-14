@@ -6,6 +6,7 @@
 pub mod arch;
 pub mod cirque;
 pub mod climate;
+pub mod delta;
 pub mod landform;
 pub mod ops;
 pub mod surface;
@@ -29,10 +30,6 @@ const BLEND: f64 = 6000.0;
 const EDGE_HEIGHT: f64 = -148.0 * tile::OCEAN_SCALE;
 /// A plunge pool is scoured this share of its fall deeper than the river (1.5 to 8 blocks).
 const POOL_DEEPEN: f64 = 0.35;
-/// A delta's plain is levelled where the ground is under this many blocks above the sea.
-const DELTA_HIGH: f64 = 14.0;
-/// How far a delta's plain rises from the sea to its apex, blocks.
-const DELTA_RISE: f64 = 4.0;
 /// The domain warp that hides the map's cells: blocks, and its features' size.
 const WARP: f64 = 90.0;
 const WARP_PERIOD: f64 = 1400.0;
@@ -501,34 +498,18 @@ impl World {
             c.bottom = bottom;
             c.bed = STONE;
         }
-        // within a delta's fan: how far (0 .. 1), and no landforms there
-        let (mut fan, mut rise) = (0.0f64, 0.0f64);
-        if height < DELTA_HIGH {
-            for dl in &tile.deltas {
-                let (vx, vz) = (lx - f64::from(dl.apex[0]), lz - f64::from(dl.apex[1]));
-                let (ux, uz) = (f64::from(dl.dir[0]), f64::from(dl.dir[1]));
-                let along = vx * ux + vz * uz;
-                let reach = f64::from(dl.reach);
-                if along <= 0.0 || along > 1.6 * reach + 150.0 {
-                    continue;
-                }
-                // lobed: its edges wander
-                let lobe = 0.3 * ops::fbm(s ^ 0xDE15, px, pz, 500.0, 2);
-                let angle = (vz * ux - vx * uz).abs().atan2(along) + lobe;
-                let spread = f64::from(dl.spread);
-                let reach = reach * (1.0 + 0.6 * lobe);
-                let inside = (1.0 - smooth(0.7 * spread, spread + 0.2, angle))
-                    * smooth(0.0, 400.0, along)
-                    * (1.0 - smooth(0.8 * reach, reach + 150.0, along));
-                if inside > fan {
-                    (fan, rise) = (inside, 1.0 - (along / reach).clamp(0.0, 1.0));
-                }
-            }
-            quiet = quiet.min(1.0 - fan);
-            detail = detail.min(1.0 - fan);
+        // ---- deltas (delta.rs): within a delta's fan, no landforms (its swamp climate is set below)
+        let fan = delta::fan_at(tile, s, px, pz, p);
+        if let Some(f) = fan {
+            quiet = quiet.min(1.0 - f.mask);
+            detail = detail.min(1.0 - f.mask);
         }
         climate::rivers(&mut c, valley, riparian);
         climate::lake(&mut c, lakeness, shore);
+        // ---- deltas: the fan's swamp climate, over the mosaic and the rivers' strips
+        if let Some(f) = fan {
+            delta::climate(&mut c, f.mask);
+        }
         // fine detail: hills and knolls the map's cells are too coarse for, none near the water
         let rough = lin(&tile.rough);
         let fine = ops::fbm(s ^ 0xF1E1, px, pz, 320.0, 4);
@@ -542,14 +523,22 @@ impl World {
         }
         // the rivers' valleys: their floodplains and sides, eased into the land
         ground = vale.apply(ground);
-        // a delta's plain: low islands among its distributaries, built out into the sea
-        if fan > 0.0 && ground < 63.0 + DELTA_HIGH {
-            // rising gently back toward its apex, with lagoons and channels among its islands
-            let plain = 63.0 + 0.4 + DELTA_RISE * rise + 1.6 * ops::fbm(s ^ 0xDE17, px, pz, 70.0, 3);
-            // built up out of shallow water only, and the land about it brought down to the water
-            let build = if ground < 63.0 { smooth(63.0 - 7.0, 63.0 - 2.0, ground) } else { 1.0 };
-            let fade = 1.0 - smooth(63.0 + DELTA_HIGH - 6.0, 63.0 + DELTA_HIGH, ground);
-            ground += (plain - ground) * fan * build * fade;
+        // ---- deltas: the plain among its channels, and mud and clay under its water
+        if let Some(f) = fan {
+            ground = f.level(ground);
+            if f.mask > 0.3 && lakeness <= 0.0 {
+                if ground < 63.0 {
+                    // no river banks standing as ridges out in the delta's open water
+                    c.bank = DRY;
+                    if c.water == DRY {
+                        c.water = 63.0;
+                        c.bottom = (ground - 1.0).floor() as f32;
+                    }
+                }
+                if c.water != DRY {
+                    c.bed = delta::bed(f64::from(c.temperature), ops::fbm(s ^ 0xBED7, px, pz, 24.0, 2));
+                }
+            }
         }
         if lakeness > 0.0 {
             if lakeness >= shore {

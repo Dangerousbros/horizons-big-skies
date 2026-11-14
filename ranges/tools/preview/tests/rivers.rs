@@ -92,17 +92,14 @@ fn distributaries_reach_the_sea() {
     let cell = world.tile(0, 0);
     let t = cell.get().unwrap();
     let mut ends = 0;
-    for l in &t.links {
-        let last = &t.segments[l.last as usize - 1];
-        let first = &t.segments[l.first as usize];
-        // a distributary: level with the sea, running from a delta's apex
-        if last.level != 63.0 || last.still || !t.deltas.iter().any(|d| d.apex == first.a) {
-            continue;
+    for d in &t.deltas {
+        for l in &t.links[d.links[0] as usize..d.links[1] as usize] {
+            let last = &t.segments[l.last as usize - 1];
+            let c = column_at(&world, [f64::from(last.b[0]), f64::from(last.b[1])]);
+            let ground = c.ground.min(c.floor).max(c.bank);
+            assert!(ground < 63.0 || c.water >= 63.0, "a distributary ends on dry land: {c:?}");
+            ends += 1;
         }
-        let c = column_at(&world, [f64::from(last.b[0]), f64::from(last.b[1])]);
-        let ground = c.ground.min(c.floor).max(c.bank);
-        assert!(ground < 63.0 || c.water >= 63.0, "a distributary ends on dry land: {c:?}");
-        ends += 1;
     }
     assert!(ends >= 2, "only {ends} distributaries");
 }

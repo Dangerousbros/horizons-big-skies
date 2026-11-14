@@ -53,13 +53,8 @@ const OXBOW: f64 = 0.5;
 const OXBOW_WALL: f64 = 0.35;
 /// Walls this steep or steeper (`Segment::wall` under it) make a canyon.
 pub const CANYON_WALL: f32 = 0.6;
-/// Rivers from this much rain-km2 build a delta where they reach a low coast; its distributaries run this far out
-/// to sea past the river's mouth (blocks).
+/// Rivers from this much rain-km2 build a delta where they reach a low coast (delta.rs).
 const DELTA_FLOW: f64 = 100.0;
-const DELTA_SEAWARD: f64 = 150.0;
-/// A delta's fan reaches at most this far from its apex (blocks), and opens this wide to either side (radians).
-const DELTA_REACH: f64 = 1200.0;
-const DELTA_SPREAD: f64 = 0.55;
 /// The map's height (blocks) under which a river has reached the shore, for its delta.
 const DELTA_SHORE: f64 = 0.5;
 /// How far from a channel's edge the landforms are quieted (blocks), in soft rock: hard rock keeps more of them.
@@ -107,15 +102,7 @@ pub struct Link {
     pub hi: [f32; 2],
 }
 
-/// A river's delta: its apex, the way it opens to the sea, how far it reaches past the apex and how wide it fans
-/// (radians to either side).
-#[derive(Clone, Copy, Debug)]
-pub struct Delta {
-    pub apex: [f32; 2],
-    pub dir: [f32; 2],
-    pub reach: f32,
-    pub spread: f32,
-}
+pub use super::delta::Delta;
 
 /// One stretch's character while the rivers are laid out.
 struct Plan {
@@ -1052,7 +1039,7 @@ pub fn generate(world_seed: u64, tx: i32, tz: i32) -> Tile {
 
     let mut segments: Vec<Segment> = Vec::new();
     let mut links: Vec<[u32; 2]> = Vec::new();
-    let mut deltas: Vec<Delta> = Vec::new();
+    let mut delta_sites: Vec<super::delta::Site> = Vec::new();
     let mut waterfalls = 0;
     let mut oxbows = 0;
     let mut falls: Vec<[f32; 4]> = Vec::new();
@@ -1190,106 +1177,16 @@ pub fn generate(world_seed: u64, tx: i32, tz: i32) -> Tile {
         }
 
         // a delta: a big river reaching a low coast (where it crosses the shore: the map's land runs on under the
-        // sea in drowned valleys) spreads into distributaries over a plain of low islands
+        // sea in drowned valleys), laid out by delta.rs once every stretch is
         let shore = |c: usize| !land[c] || h[c] < DELTA_SHORE;
         if !shore(c) && shore(r) && q >= DELTA_FLOW && h[c] < 6.0 && !plan.dry && !lake[c] {
-            let mut apex = c;
-            for _ in 0..2 {
-                let u = up[apex];
-                if u == u32::MAX || lake[u as usize] || surface[u as usize] != 0 || h[u as usize] > 8.0 {
-                    break;
-                }
-                apex = u as usize;
-            }
-            // the way out to sea: a few cells on down the water
-            let mut e = r;
-            for _ in 0..4 {
-                let next = rec[e] as usize;
-                if next == e {
-                    break;
-                }
-                e = next;
-            }
-            let a = point(apex);
-            let e = point(e);
-            let reach = (e[0] - a[0]).hypot(e[1] - a[1]).max(CELL);
-            let dir = [(e[0] - a[0]) / reach, (e[1] - a[1]) / reach];
-            let reach = reach.min(DELTA_REACH);
-            let extra = ((q / DELTA_FLOW).sqrt() * 1.5).round().clamp(2.0, 4.0) as usize;
-            let spread = DELTA_SPREAD;
-            let mut made = 0;
-            for j in 0..extra {
-                // fanned to both sides, at random within its share
-                let side = if j % 2 == 0 { 1.0 } else { -1.0 };
-                let share = (j / 2 + 1) as f64 / ((extra + 1) / 2) as f64;
-                let angle = side * spread * (0.35 + 0.65 * share) * (0.8 + 0.4 * chance(c, 0xDE1 + j as u64));
-                let (ca, sa) = (angle.cos(), angle.sin());
-                let d = [dir[0] * ca - dir[1] * sa, dir[0] * sa + dir[1] * ca];
-                let long = reach * (1.0 + 0.3 * chance(c, 0xDE2 + j as u64)) + DELTA_SEAWARD;
-                // winding: through two points swung to either side of the straight line
-                let swing = (0.12 + 0.08 * chance(c, 0xDE3 + j as u64)) * long;
-                let turn = if chance(c, 0xDE4 + j as u64) < 0.5 { 1.0 } else { -1.0 };
-                let at = |f: f64, side: f64| {
-                    [a[0] + d[0] * long * f - d[1] * side * swing, a[1] + d[1] * long * f + d[0] * side * swing]
-                };
-                let (m1, m2) = (at(0.33, turn), at(0.67, -0.8 * turn));
-                let end = [a[0] + d[0] * long, a[1] + d[1] * long];
-                let before = [a[0] - dir[0] * 200.0, a[1] - dir[1] * 200.0];
-                let after = [end[0] + d[0] * 200.0, end[1] + d[1] * 200.0];
-                let mut path = vec![a];
-                for (q0, q1, q2, q3) in [(before, a, m1, m2), (a, m1, m2, end), (m1, m2, end, after)] {
-                    let span = (q2[0] - q1[0]).hypot(q2[1] - q1[1]);
-                    let pieces = ((span / 30.0).ceil() as usize).clamp(2, 24);
-                    for i in 1..=pieces {
-                        path.push(catmull(q0, q1, q2, q3, i as f64 / pieces as f64).0);
-                    }
-                }
-                // across low ground to the sea, and a little way out: no distributary cuts a gorge through a hill
-                // or ends on dry land
-                let Some(sea) = path.iter().position(|&pp| shore(cell_of(pp))) else { continue };
-                if path[..sea].iter().any(|&pp| h[cell_of(pp)] >= 8.0) {
-                    continue;
-                }
-                let mut out = 0.0;
-                let mut keep = sea;
-                while keep + 1 < path.len() && out < DELTA_SEAWARD {
-                    out += (path[keep + 1][0] - path[keep][0]).hypot(path[keep + 1][1] - path[keep][1]);
-                    keep += 1;
-                }
-                let first = segments.len() as u32;
-                for w in path[..=keep].windows(2) {
-                    let (last, next) = (w[0], w[1]);
-                    segments.push(Segment {
-                        a: [last[0] as f32, last[1] as f32],
-                        b: [next[0] as f32, next[1] as f32],
-                        level: 63.0,
-                        half: (0.6 * plan.width / 2.0).max(2.5) as f32,
-                        depth: (0.6 * plan.depth).max(2.0) as f32,
-                        speed: 0.6,
-                        flow: (q / (extra + 1) as f64) as f32,
-                        drop: 0.0,
-                        pool: 0.0,
-                        wall: plan.wall.max(1.0) as f32,
-                        open: QUIET_OPEN as f32,
-                        braid: 0.0,
-                        order: strahler[c],
-                        still: false,
-                        dry: false,
-                    });
-                }
-                links.push([first, segments.len() as u32]);
-                made += 1;
-            }
-            if made > 0 {
-                deltas.push(Delta {
-                    apex: [a[0] as f32, a[1] as f32],
-                    dir: [dir[0] as f32, dir[1] as f32],
-                    reach: (reach + DELTA_SEAWARD) as f32,
-                    spread: spread as f32,
-                });
-            }
+            let main = links.iter().rposition(|l| l[0] == first).expect("the stretch's link");
+            delta_sites.push(super::delta::Site { c, q, main });
         }
     }
+    let shore = |c: usize| !land[c] || h[c] < DELTA_SHORE;
+    let delta_map = super::delta::Map { n, h: &h, land: &land, lake: &lake, rec: &rec, shore: &shore, chance: &chance };
+    let deltas = super::delta::lay_out(&delta_map, &mut delta_sites, &mut segments, &mut links);
     // which stretches reach each cell (out to the channel's walls and banks)
     let mut lists: Vec<Vec<u32>> = vec![Vec::new(); n * n];
     let links: Vec<Link> = links
