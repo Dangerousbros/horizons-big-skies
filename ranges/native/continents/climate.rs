@@ -35,10 +35,9 @@ const WEIRDNESS_PERIOD: f64 = 1200.0;
 /// river biome. (The map holds its cells this far from 0 too, but read between two cells of opposite sign it passed
 /// through 0, laying a strip of river biome a cell wide across dry land wherever weirdness changed sign.)
 const WEIRD_MIN: f64 = 0.06;
-/// A lake's water is vanilla's river biome (weirdness 0) where this share of the four cells about it are lake
-/// (between LAKE_FROM and LAKE_TO, eased).
-const LAKE_FROM: f64 = 0.05;
-const LAKE_TO: f64 = 0.3;
+/// A lake's water is vanilla's river biome (weirdness 0), eased in over LAKE_FRINGE of lakeness (the share of the
+/// four cells about a column that are lake: about 10 blocks) outside its shore.
+const LAKE_FRINGE: f64 = 0.04;
 /// Erosion: a little noise, so its contours (peaks and groves against forest, on the mountains' flanks) do not run
 /// straight down a long slope. Small, as vanilla's terrain splines (factor, jaggedness) read erosion too.
 const EROSION: f64 = 0.15;
@@ -73,12 +72,12 @@ const RIPARIAN_BASE: f64 = 0.6;
 pub fn mosaic(seed: u64, tile: &Tile, px: f64, pz: f64, mi: f64, mj: f64) -> [f64; 4] {
     let s = seed;
     let (wi, wj) = (
-        mi + WARP / CELL * ops::fbm(s ^ 0xC1A1, px, pz, WARP_PERIOD, 3),
-        mj + WARP / CELL * ops::fbm(s ^ 0xC1A2, px, pz, WARP_PERIOD, 3),
+        mi + WARP / CELL * fbm(s ^ 0xC1A1, px, pz, WARP_PERIOD, 3),
+        mj + WARP / CELL * fbm(s ^ 0xC1A2, px, pz, WARP_PERIOD, 3),
     );
     let at = |g: &[f32], i: f64, j: f64| ops::bilinear(g, N, i, j);
-    let t = at(&tile.temperature, wi, wj) + TEMPERATURE * ops::fbm(s ^ 0xC1A3, px, pz, TEMPERATURE_PERIOD, 3);
-    let mut h = at(&tile.humidity, wi, wj) + HUMIDITY * ops::fbm(s ^ 0xC1A4, px, pz, HUMIDITY_PERIOD, 3);
+    let t = at(&tile.temperature, wi, wj) + TEMPERATURE * fbm(s ^ 0xC1A3, px, pz, TEMPERATURE_PERIOD, 3);
+    let mut h = at(&tile.humidity, wi, wj) + HUMIDITY * fbm(s ^ 0xC1A4, px, pz, HUMIDITY_PERIOD, 3);
     // the lie of the land, on land
     let ground = at(&tile.height, mi, mj);
     let land = smooth(0.0, 3.0, ground);
@@ -92,23 +91,65 @@ pub fn mosaic(seed: u64, tile: &Tile, px: f64, pz: f64, mi: f64, mj: f64) -> [f6
                 + at(&tile.height, mi, mj + r));
         h += land * (HOLLOW * smooth(0.0, HOLLOW_DEPTH, around - ground) - LEE * smooth(0.0, LEE_SLOPE, -east));
     }
-    // weirdness unwarped, kept off 0 but on a lake
-    let w = at(&tile.weirdness, mi, mj) + WEIRDNESS * ops::fbm(s ^ 0xC1A5, px, pz, WEIRDNESS_PERIOD, 3);
+    // weirdness unwarped, kept off 0 (a lake's water is brought to 0 by `lake`, where its shore is known)
+    let w = at(&tile.weirdness, mi, mj) + WEIRDNESS * fbm(s ^ 0xC1A5, px, pz, WEIRDNESS_PERIOD, 3);
     let w = if w < 0.0 { w.min(-WEIRD_MIN) } else { w.max(WEIRD_MIN) };
-    let w = w * (1.0 - smooth(LAKE_FROM, LAKE_TO, lake_share(tile, mi, mj)));
-    let e = at(&tile.erosion, mi, mj) + EROSION * ops::fbm(s ^ 0xC1A7, px, pz, EROSION_PERIOD, 2);
+    let e = at(&tile.erosion, mi, mj) + EROSION * fbm(s ^ 0xC1A7, px, pz, EROSION_PERIOD, 2);
     [t.clamp(-1.0, 1.0), h.clamp(-1.0, 1.0), w.clamp(-1.0, 1.0), e.clamp(-1.0, 1.0)]
 }
 
-/// The share of the four cells about cell (mi, mj) that are lake, bilinear.
-fn lake_share(tile: &Tile, mi: f64, mj: f64) -> f64 {
-    let last = (N - 2) as f64;
-    let (i0, j0) = (mi.floor().clamp(0.0, last) as usize, mj.floor().clamp(0.0, last) as usize);
-    let (fi, fj) = ((mi - i0 as f64).clamp(0.0, 1.0), (mj - j0 as f64).clamp(0.0, 1.0));
-    let lake = |di: usize, dj: usize| f64::from(u8::from(tile.lake[(i0 + di) * N + j0 + dj] != i16::MIN));
-    (lake(0, 0) * (1.0 - fj) + lake(0, 1) * fj) * (1.0 - fi) + (lake(1, 0) * (1.0 - fj) + lake(1, 1) * fj) * fi
+/// Gradient noise (about -1..1) like `ops::perlin`, its gradients from a table of 16 directions rather than a cosine
+/// and sine at each corner: the mosaic reads 17 octaves a column, and this is several times cheaper.
+fn gradient(seed: u64, x: f64, z: f64) -> f64 {
+    const DIRS: [(f64, f64); 16] = {
+        let mut d = [(0.0, 0.0); 16];
+        // cos and sin of k * 22.5 degrees
+        let c = [1.0, 0.9238795, 0.70710677, 0.38268343, 0.0, -0.38268343, -0.70710677, -0.9238795];
+        let mut k = 0;
+        while k < 16 {
+            let (a, b) = (k % 16, (k + 12) % 16);
+            let cos = if a < 8 { c[a] } else { -c[a - 8] };
+            let sin = if b < 8 { c[b] } else { -c[b - 8] };
+            d[k] = (cos, sin);
+            k += 1;
+        }
+        d
+    };
+    let (xf, zf) = (x.floor(), z.floor());
+    let (xi, zi) = (xf as i64, zf as i64);
+    let (fx, fz) = (x - xf, z - zf);
+    let grad = |i: i64, k: i64, dx: f64, dz: f64| {
+        let (gx, gz) = DIRS[(ops::mix(&[seed, i as u64, k as u64]) >> 60) as usize];
+        gx * dx + gz * dz
+    };
+    let fade = |t: f64| t * t * t * (t * (t * 6.0 - 15.0) + 10.0);
+    let (u, v) = (fade(fx), fade(fz));
+    let g00 = grad(xi, zi, fx, fz);
+    let a = g00 + u * (grad(xi + 1, zi, fx - 1.0, fz) - g00);
+    let g01 = grad(xi, zi + 1, fx, fz - 1.0);
+    let b = g01 + u * (grad(xi + 1, zi + 1, fx - 1.0, fz - 1.0) - g01);
+    (a + v * (b - a)) * 1.414
 }
 
+/// Octaves of `gradient`, features about `period` across (as `ops::fbm`).
+fn fbm(seed: u64, x: f64, z: f64, period: f64, octaves: u32) -> f64 {
+    let (mut amp, mut norm, mut acc, mut f) = (1.0, 0.0, 0.0, 1.0 / period);
+    for o in 0..octaves {
+        acc += amp * gradient(seed.wrapping_add(u64::from(o) * 0x9E37), x * f, z * f);
+        norm += amp;
+        amp *= 0.5;
+        f *= 2.0;
+    }
+    acc / norm
+}
+
+/// A lake's part in a column's climate: vanilla's river biome on its water (`lakeness` at its `shore` or more) and a
+/// few blocks out.
+pub fn lake(c: &mut Column, lakeness: f64, shore: f64) {
+    if lakeness > 0.0 {
+        c.weirdness = (f64::from(c.weirdness) * (1.0 - smooth(shore - LAKE_FRINGE, shore, lakeness))) as f32;
+    }
+}
 /// How much a column `off` blocks out from a lasting river's water (under 0 in it) is the river's valley (vanilla's
 /// river biome), 0..1.
 pub fn valley(off: f64) -> f64 {
@@ -123,7 +164,7 @@ pub fn riparian(seed: u64, px: f64, pz: f64, off: f64, flow: f32) -> f64 {
     if off > width * (1.0 + RIPARIAN_RAGGED) {
         return 0.0;
     }
-    let width = width * (1.0 + RIPARIAN_RAGGED * ops::fbm(seed ^ 0xC1A6, px, pz, 160.0, 2));
+    let width = width * (1.0 + RIPARIAN_RAGGED * fbm(seed ^ 0xC1A6, px, pz, 160.0, 2));
     1.0 - smooth(0.6 * width, width, off)
 }
 

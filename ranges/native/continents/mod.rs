@@ -285,7 +285,9 @@ impl World {
         let half = (N / 2) as f64;
         let (mi, mj) = (lz / tile::CELL + half, lx / tile::CELL + half);
         let lin = |g: &[f32]| ops::bilinear(g, N, mi, mj);
-        let [t, h, _, _] = climate::mosaic(s, tile, px, pz, mi, mj);
+        // the map's climate without the mosaic (climate.rs): cirques are sited on the mountains, where the landforms
+        // that read the climate (arid tables, savanna domes) are not, and this is called many times a column
+        let (t, h) = (lin(&tile.temperature), lin(&tile.humidity));
         let mut height = ops::bicubic(&tile.height, N, mi, mj);
         height += lin(&tile.rough) * ops::fbm(s ^ 0xF1E1, px, pz, 320.0, 4);
         Some((63.0 + landform::shape(s, px, pz, height, 1.0, t, h), t))
@@ -508,6 +510,7 @@ impl World {
             detail = detail.min(1.0 - fan);
         }
         climate::rivers(&mut c, valley, riparian);
+        climate::lake(&mut c, lakeness, shore);
         // fine detail: hills and knolls the map's cells are too coarse for, none near the water
         let rough = lin(&tile.rough);
         let fine = ops::fbm(s ^ 0xF1E1, px, pz, 320.0, 4);

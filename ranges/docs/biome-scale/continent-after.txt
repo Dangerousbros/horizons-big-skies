@@ -6,10 +6,10 @@ wrote ranges/docs/biome-scale/continent-after.png: 1000x1000, a pixel every 128 
   cold_ocean                   4.8%
   ocean                        4.6%
   warm_ocean                   4.5%
-  deep_frozen_ocean            4.4%
   lukewarm_ocean               4.4%
-  savanna                      3.3%
+  deep_frozen_ocean            4.4%
   snowy_plains                 3.3%
+  savanna                      3.3%
   desert                       3.2%
   plains                       1.9%
   frozen_ocean                 1.6%

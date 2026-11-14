@@ -9,7 +9,6 @@ const SEED: i64 = 20261112;
 /// Vanilla's river biome (weirdness within 0.05 of 0, its valley slice) only on water and a few blocks about it: never
 /// a strip across dry land (as where the map's weirdness changed sign between two cells, read through 0).
 #[test]
-#[ignore = "fails at -16497 -15399 (weirdness 0.03, no water within 12 blocks; likely a lake rim, where lake_share fades weirdness): to investigate"]
 fn dry_land_is_never_a_river_valley() {
     let world = continents::world(SEED);
     let (mut land, mut valleys) = (0, 0);
