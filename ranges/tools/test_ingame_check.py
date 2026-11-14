@@ -2,7 +2,7 @@ import math
 import unittest
 from unittest.mock import Mock, patch
 
-from ingame_check import check_height, move_camera, preview_heights, shot_pose
+from ingame_check import capture_pose, check_height, move_camera, preview_heights, shot_pose
 
 
 class PreviewHeightsTest(unittest.TestCase):
@@ -58,6 +58,19 @@ class CameraTest(unittest.TestCase):
                 self.assertEqual(y, 114)
                 self.assertAlmostEqual(math.remainder(actual_yaw - yaw, 360), 0)
                 self.assertAlmostEqual(pitch, math.degrees(math.atan2(115.62 - 80, 30)))
+
+    def test_reaims_and_reads_pose_before_screenshot(self):
+        image = Mock()
+        image.is_file.return_value = True
+        pose = {"position": [1.0, 90, 2.0], "yaw": -10.0, "pitch": 12.0}
+        ctl = Mock(side_effect=lambda command, *_, **__: {"player": pose} if command == "state" else {})
+        with patch("ingame_check.time.sleep") as sleep:
+            result = capture_pose(ctl, (1.0, 90, 2.0), (-10, 12), image, 0)
+        commands = [call.args[0] for call in ctl.call_args_list]
+        self.assertEqual(commands, ["command", "wait-ready", "state", "command", "state", "screenshot"])
+        self.assertEqual(ctl.call_args_list[0], ctl.call_args_list[3])
+        sleep.assert_called_once_with(1.0)
+        self.assertEqual(result, pose)
 
     def test_retries_one_corrected_teleport(self):
         commands = []

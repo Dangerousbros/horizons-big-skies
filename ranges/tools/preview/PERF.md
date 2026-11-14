@@ -199,3 +199,209 @@ some of the mesa work. The timed hot path and site search are separate workloads
 [Unapplied cirque reach patch](../../docs/cirque-reach.patch) uses a conservative lower bound on
 the cut and an upper bound on the lip to skip expensive geometry for distant cirques.
 It still performs the site-cache lookups. Compare output fingerprints and profile before applying.
+
+## Round 5: far terrain
+
+### Method
+
+The client fill test launches a clean Continents save on seed 20261112 from a scratch game home.
+It uses DX12, Full far detail, a far distance of 1024 chunks, and a near render distance of eight.
+The camera stays at spawn. The clock starts at the first poll with a nonzero target, and the final
+milestone is the first poll with all target leaves sampled. This measures sampling plus scheduling,
+with the renderer running. Mesh upload and optional full-detail refinement can continue after the
+last leaf has sampled. Polling is at 1.5-second intervals plus control-response latency.
+
+Reproduce the live measurement with `python ranges/tools/probe/lod_fill.py CLIENT CTL RESOURCES`.
+To reproduce the direct sampler test, place `ranges/tools/probe/ranges_lod.rs` in the staged
+`crates/horizon-world/examples/` and build it through vcvars with
+`cargo build --offline --locked --profile fast -p horizon-world --example ranges_lod`.
+
+The pinned client renderer creates separate far sampling and meshing workers
+(`horizon-client-render/src/lod.rs::sampling_threads` and the worker loop). Each sampler forks its
+own generator worker. The i9's 16 logical CPUs give eight sampling workers under the current cap.
+Column, arch, cirque-site and tarn caches are thread-local. The world map and its tile results are
+shared, but another worker's cached site or tarn decision is not reused. Every worker that visits
+a site can compute its plan independently. Near decorated detail is scheduled separately.
+
+The direct `GeneratorWorker::lod_grid` path evaluates `FinalDensity` and paints the top eight
+solid layers through the surface rules. Reduced detail uses two layers at widths of at least 16.
+Slope probes four neighbouring columns at offsets of three blocks. Strata, snow and cover can
+also read the column, and slope/cover may ask for the arch. This work is distinct from density
+field calls.
+
+`SamplerContext` has a private sparse flag used by LOD's density evaluation and no public
+LOD/width getter. The biome and material stage uses ordinary cached contexts. A sampler can see
+the `DensityVolume` steps during a bulk call, but the effective X/Z step is clamped to at least
+four and those steps are also used by other paths. The scalar call cannot recover the actual
+LOD width. A native API would need to expose a purpose and the requested width explicitly.
+
+### Candidate
+
+Each volume field now resolves the column or arch once per X/Z slice. Arch-less slices fill the
+existing constants. Two-dimensional fields fill one result down Y, preserving already-sliced
+graph paths. The unchanged shape formulas and interpolation retain the same values. The
+cirque worker keeps its most recent 3×3 neighbourhood in thread-local storage, and tarn lookup
+only asks for the owner cell. Its centre inset is at least 63 blocks and its maximum water
+reach is 36.8, so neighbour-cell tarns cannot affect the queried column. Planning also skips
+the redundant water query while collecting ring columns.
+
+The optional [two-way column cache patch](../../docs/lod-column-cache.patch) applies to
+`continents/mod.rs`. In a synthetic 25-grid access replay at each of four strides, the original
+hit rate was 94.46–94.73% and the two-way cache yielded 95.07–95.08%. Recomputed columns
+fell by roughly 7–11%. The replay models density revisits and four slope neighbours.
+The two-way patch is optional and was not included in the candidate’s native timings.
+No small-scale terrain features were approximated. Both the branch and the cache patch in
+scratch passed the unchanged `fixed_grid_column_hash` and `tarns_hold_their_water` tests.
+
+### Live fill
+
+| Build | Target leaves | 50% | 90% | All sampled | Launch to all sampled |
+|---|---:|---:|---:|---:|---:|
+| 358d179 | 5755 | 10.87 s | 21.82 s | 23.37 s | 41.03 s |
+| 60e7159 | 5755 | 10.02 s | 23.80 s | 27.02 s | 50.05 s |
+| 76732f1 | 5755 | 11.35 s | 23.18 s | 26.28 s | 46.21 s |
+| 76732f1 + branch changes | 5755 | 9.97 s | 21.52 s | 24.80 s | 46.12 s |
+| Existing staged build (revision unverified) | 5755 | 16.70 s | 30.51 s | 35.43 s | 67.59 s |
+
+The first live pair recorded 26.28 s before and 24.80 s after. Both used a stationary
+spawn camera. This difference is on the order of one control poll.
+The reverse-order repeat recorded 29.41 s before and 32.09 s after. A headless probe was
+finishing during the candidate's repeat, so that pair had unequal CPU load. The live results
+do not establish a repeatable whole-view speedup. The test covers stationary spawn, including
+the client's scheduling and near-detail work, and does not measure flying into new regions.
+
+The staged-build smoke test is a reference point only. Compare the revision-pinned rows.
+A separate throwaway mesa tour captured both foot and 30-degree views. Both records contain
+the client pose read immediately after the second teleport and just before screenshot capture.
+
+### Instrumented profile on 76732f1
+
+WPR CPU tracing was blocked by Windows (0xc5585011). A separately built scratch copy instead
+counted every event and timed sampled function calls inside the pinned generator's real
+`lod_grid` path. Each row aggregates nine 16×16 grids. The home map tile was warmed before
+measurement, with worker caches warming naturally over the grids. Timing is inclusive and
+overlapping, particularly for surface and water functions that call columns. The percentages
+are estimates for these grids, not shares of total game CPU. Zero tarn requests means no
+fill candidate was reached in that window.
+
+| Window | Cache requests / output cell | Column builds / cell | Column hit | Cirque cell hit | Tarn hit | Arch hit |
+|---|---:|---:|---:|---:|---:|---:|
+| home | 128.70 | 6.05 | 95.30% | 99.99% | — | 100.00% |
+| mountain | 146.12 | 7.97 | 94.68% | 100.00% | 99.76% | 100.00% |
+| mountain-wide | 100.72 | 11.44 | 88.88% | 99.99% | 97.62% | 99.99% |
+| hot | 155.40 | 11.37 | 92.69% | 99.99% | — | 100.00% |
+| savanna | 157.03 | 8.76 | 94.42% | 99.99% | — | 100.00% |
+| sea | 156.97 | 8.16 | 94.80% | 99.99% | — | 100.00% |
+
+| Window | Column | Landform | Cirque carve | Cirque water | Arch near | Surface fields | Tarn plan |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| home | 54.06% | 36.73% | 2.79% | 2.71% | 25.30% | 14.45% | 0.00% |
+| mountain | 55.74% | 6.57% | 22.55% | 16.98% | 4.14% | 24.10% | 2.69% |
+| mountain-wide | 47.17% | 16.51% | 21.22% | 3.54% | 15.31% | 23.78% | 1.22% |
+| hot | 48.34% | 26.68% | 4.71% | 3.80% | 5.50% | 19.31% | 0.00% |
+| savanna | 42.10% | 25.41% | 4.24% | 3.44% | 15.38% | 23.85% | 0.00% |
+| sea | 25.38% | 8.75% | 4.84% | 1.53% | 12.52% | 16.25% | 0.00% |
+
+| Window | Shape calls / cell | Carve / cell | Water / cell | Arch near / cell | Surface fields / cell | Cold tarn plans (nine grids) |
+|---|---:|---:|---:|---:|---:|---:|
+| home | 6.09 | 6.05 | 6.05 | 99.95 | 5.28 | 0 |
+| mountain | 8.09 | 7.97 | 7.97 | 112.63 | 6.66 | 1 |
+| mountain-wide | 11.67 | 11.44 | 11.44 | 73.20 | 3.91 | 2 |
+| hot | 11.45 | 11.37 | 11.37 | 106.10 | 5.90 | 0 |
+| savanna | 8.85 | 8.76 | 8.76 | 112.60 | 5.52 | 0 |
+| sea | 8.23 | 8.10 | 2.92 | 112.62 | 5.83 | 0 |
+
+The column cache has high aggregate hit rates because 3D Y slices revisit X/Z. The misses still
+build several columns per output cell. Tarn planning occurred once in the narrow mountain
+batch and twice in the wide one. Site caches in both were already near 100% hit after reuse.
+
+| Window | Carve, Bank, Arch and Opening each / cell | Offset, Continentalness, Erosion and Weirdness each | Temperature and Humidity each | Slope | Strata | Snow | Cover |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| home | 49.00 | 4.39 | 2.38 | 0.97 | 0.00 | 3.33 | 0.97 |
+| mountain | 55.32 | 5.33 | 2.20 | 1.00 | 2.25 | 2.42 | 1.00 |
+| mountain-wide | 35.62 | 5.38 | 0.25 | 0.98 | 0.29 | 1.66 | 0.98 |
+| hot | 52.06 | 7.82 | 2.75 | 0.99 | 0.59 | 3.34 | 0.99 |
+| savanna | 55.32 | 7.99 | 2.86 | 0.98 | 0.15 | 3.41 | 0.98 |
+| sea | 55.32 | 7.92 | 2.79 | 0.99 | 0.39 | 3.45 | 0.99 |
+
+WaterLevel, WaterBottom, CurrentX and CurrentZ had zero density-sampler calls. The full
+17×17 lattice with 49 levels accounts for 55.32 calls per output cell per 3D field.
+The climate and offset fields can be read by distinct graph passes, but the counts are
+far below once per Y. Native bulk sampling collapses remaining repeated Y work. Shape and
+carve normally receive the existing column ground, so they make no column-cache request
+themselves. Cirque site misses use World::raw instead. Water normally does site-cache
+lookups, but a cold plan calls World::column directly for its centre and two ring samples
+per ray. Arch hits do no map-column work; an arch-site search can query multiple columns.
+
+### Direct generator comparison
+
+| Window | 358d179 ms/grid | 60e7159 ms/grid | 76732f1 ms/grid | Candidate ms/grid | Exact output hash match |
+|---|---:|---:|---:|---:|---|
+| home | 23.393 | 22.967 | 34.851 | 23.310 | Yes |
+| mountain | 17.081 | 27.997 | 44.566 | 34.706 | Yes |
+| mountain-wide | 18.097 | 31.569 | 44.970 | 30.265 | Yes |
+| hot | 25.870 | 28.266 | 50.287 | 34.466 | Yes |
+| savanna | 23.912 | 29.786 | 34.221 | 25.505 | Yes |
+| sea | 21.769 | 23.453 | 28.219 | 24.020 | Yes |
+
+The headless probe excludes warm-up and hashing from the timed interval. The six candidate output
+hashes cover the complete surface and span records across 13,824 output cells. Other builds were
+active during these passes. In the same-stage probe series the baseline and candidate were
+within 7% across the six windows and results were mixed. Treat the larger isolated-probe
+deltas as exploratory. The consistent result across the builds was identical output hashes.
+
+### Follow-up: flying into new terrain
+
+The one-client-at-a-time runs below used the same revision-pinned executables as the spawn test,
+fresh Continents saves on seed 20261112, Full far detail unless noted, near distance 8 and
+far distance 1024. After the spawn view filled, Horizon's `fly` command moved the camera
+south at y=230 for 24 seconds. The long route is a 1,024-block/s stress test. The shorter
+route runs at about 171 blocks/s. These are scripted camera speeds.
+
+The moving metric is sampled target leaves divided by currently requested target leaves, averaged
+over status polls from second 4 to 24. It excludes the initial loaded view and can drop even while
+a coarse parent mesh is still drawn. It does not measure the fraction of pixels or terrain area
+rendered. Recovery is from arrival until all destination targets were sampled and nearby chunks
+settled. The benchmark verifies the final pose. The flights ran sequentially in fresh homes.
+
+| Build | Detail | Route (blocks) | Run | Avg. sampled leaves while moving | Lowest sampled leaves | Recovery | Frame time p95 |
+|---|---|---:|---:|---:|---:|---:|---:|
+| Before landforms | Full | 24,576 | 1 | 7.6% | 1.2% | 27.49 s | 33.9 ms |
+| Baseline | Full | 24,576 | 1 | 7.8% | 1.2% | 44.53 s | 33.8 ms |
+| Baseline | Full | 24,576 | 2 | 7.7% | 1.2% | 49.29 s | 33.8 ms |
+| Candidate | Full | 24,576 | 1 | 7.5% | 1.3% | 44.12 s | 33.7 ms |
+| Candidate | Full | 24,576 | 2 | 7.9% | 1.2% | 43.99 s | 34.0 ms |
+| Baseline | Reduced | 24,576 | 1 | 7.1% | 1.2% | 18.33 s | 33.3 ms |
+| Baseline | Full | 4,096 | 1 | 41.7% | 30.3% | 26.30 s | 33.8 ms |
+| Candidate | Full | 4,096 | 1 | 42.3% | 31.8% | 26.08 s | 33.9 ms |
+
+
+At the highest speed, the before-landforms control and both later Full-detail builds sampled
+about 8% of requested leaves during the measured part of the flight. The regression showed up
+after stopping: 27.49 s before landforms compared with 44.53–49.29 s on the Round 5 baseline.
+The candidate gave 43.99–44.12 s and did not materially change moving coverage. On the shorter
+route, the candidate and baseline recovered in about 26 s. These runs do not isolate how much
+of the recovery regression came from landforms, arches, or the other changes between revisions.
+
+Reduced detail cut post-flight recovery to 18.33 s in one run. It also asked for only 2,003
+leaves at the last moving poll, compared with about 6,337 on Full. Its percentage therefore
+uses a different denominator and does not imply less visible terrain while moving.
+
+The client rebuilds its quadtree when the camera crosses a chunk boundary. In
+`horizon-client-render/src/lod.rs`, `replan` drops queued samples outside that plan and
+`finish_sample` discards completed samples if they are outside the new plan. The sampler
+prioritises the near seam and coarse backdrop before the rest of the requested leaves. This
+creates a separate moving-view workload even when two terrain samplers produce the same output.
+A native column optimisation cannot change how many new leaves the renderer asks for on this route.
+
+An upstream scheduler experiment should count each completed sample as admitted or outside-plan,
+and separate cancellations from work that actually ran. Also track coarse-backdrop readiness and
+near-detail work. That would test whether retaining a short-lived, bounded sample cache across
+view-plan changes or prefetching ahead beats speeding up individual samples. The built-in leaf
+counter alone cannot distinguish those causes.
+
+The follow-up deliberately kept the original round-5 baseline. Changes on the newer river branch
+were outside this comparison.
+
+Reproduce the long Full-detail run with
+`python ranges/tools/probe/lod_fill.py CLIENT CTL RESOURCES --flight 0 230 0 0 230 24576 24`.

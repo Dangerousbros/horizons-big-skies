@@ -1,0 +1,43 @@
+--- a/ranges/native/continents/mod.rs
++++ b/ranges/native/continents/mod.rs
+@@ -398,24 +398,31 @@
+ 
+     /// The column at (x, z), from a small per-thread cache: generation asks for each column's values many times.
+     pub fn cached_column(self: &Arc<Self>, x: i32, z: i32) -> Column {
+-        const SLOTS: usize = 4096;
++        const SETS: usize = 4096;
++        type Entry = (usize, i32, i32, Column);
+         thread_local! {
+-            static CACHE: RefCell<Vec<(usize, i32, i32, Column)>> = const { RefCell::new(Vec::new()) };
++            static CACHE: RefCell<Vec<[Entry; 2]>> = const { RefCell::new(Vec::new()) };
+         }
+         let id = Arc::as_ptr(self) as usize;
+         let slot =
+-            (((x as u32).wrapping_mul(0x9E37_79B1) ^ (z as u32).wrapping_mul(0x85EB_CA77)) >> 20) as usize % SLOTS;
++            (((x as u32).wrapping_mul(0x9E37_79B1) ^ (z as u32).wrapping_mul(0x85EB_CA77)) >> 20) as usize;
+         CACHE.with(|cache| {
+             let mut cache = cache.borrow_mut();
+             if cache.is_empty() {
+-                cache.resize(SLOTS, (0, 0, 0, Column::default()));
+-            }
+-            let e = &cache[slot];
+-            if e.0 == id && e.1 == x && e.2 == z {
+-                return e.3;
++                cache.resize(SETS, [(0, 0, 0, Column::default()); 2]);
++            }
++            let set = &mut cache[slot];
++            let matches = |e: &Entry| e.0 == id && e.1 == x && e.2 == z;
++            if matches(&set[0]) {
++                return set[0].3;
++            }
++            if matches(&set[1]) {
++                set.swap(0, 1);
++                return set[0].3;
+             }
+             let col = self.column(x, z);
+-            cache[slot] = (id, x, z, col);
++            set[1] = set[0];
++            set[0] = (id, x, z, col);
+             col
+         })
+     }

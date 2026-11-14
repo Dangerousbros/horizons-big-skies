@@ -189,12 +189,13 @@ def shot_pose(target, direction, distance, ground, minimum_y=-math.inf):
     return (x, y, z), (yaw, pitch)
 
 
-def move_camera(ctl, position, rotation, settle=0):
+def move_camera(ctl, position, rotation, settle=0, *, wait_ready=True):
     for attempt in range(2):
         # Integrated commands move the server player. Direct ctl tp only moves the client copy.
         reply = ctl("command", "tp @s " + " ".join(f"{value:.6f}" for value in (*position, *rotation)))
-        ctl("wait-ready", 180, timeout=190)
-        if settle and attempt == 0:
+        if wait_ready:
+            ctl("wait-ready", 180, timeout=190)
+        if settle:
             time.sleep(settle)
         state = ctl("state")
         player = state.get("player") or {}
@@ -202,7 +203,7 @@ def move_camera(ctl, position, rotation, settle=0):
         if len(actual) == 3 and math.dist(actual, position) <= 0.25:
             if (abs(math.remainder(player["yaw"] - rotation[0], 360)) <= 0.25
                     and abs(player["pitch"] - rotation[1]) <= 0.25):
-                return
+                return {"position": actual, "yaw": player["yaw"], "pitch": player["pitch"]}
     feedback = reply.get("chat", [])
     raise RuntimeError(f"camera position or rotation did not settle at {position}: {actual}. Command feedback: {feedback}")
 
@@ -213,7 +214,7 @@ def shot(ctl, preview, seed, target, direction, distance, image, settle=0, minim
     column = math.floor(position[0]), math.floor(position[2])
     ground = sample_heights(preview, seed, [column])[column]
     position, rotation = shot_pose(target, direction, distance, ground, minimum_y)
-    capture_pose(ctl, position, rotation, image, settle)
+    return capture_pose(ctl, position, rotation, image, settle)
 
 
 def prepare_camera(ctl):
@@ -237,9 +238,11 @@ def prepare_camera(ctl):
 
 def capture_pose(ctl, position, rotation, image, settle):
     move_camera(ctl, position, rotation, settle)
+    pose = move_camera(ctl, position, rotation, 1.0, wait_ready=False)
     ctl("screenshot", image, timeout=60)
     if not image.is_file() or image.stat().st_size == 0:
         raise RuntimeError(f"game did not write screenshot {image.name}")
+    return pose
 
 
 def visit_landforms(ctl, preview, seed, spots, out, settle, results):
@@ -288,9 +291,10 @@ def visit_landforms(ctl, preview, seed, spots, out, settle, results):
                 feet_y = y + distance * math.tan(math.pi / 6) - 1.62
             yaw, pitch = aim(x, feet_y, z, distance)
             name = f"{i:02d}-{kind}-{label}.png"
-            capture_pose(ctl, (x, feet_y, z), (yaw, pitch), out / name, settle)
+            pose = capture_pose(ctl, (x, feet_y, z), (yaw, pitch), out / name, settle)
             print(f"Captured {name} at pitch {pitch:.1f}", flush=True)
-            samples.append({"image": name, "position": [x, feet_y, z], "rotation": [yaw, pitch]})
+            samples.append({"image": name, "position": [x, feet_y, z], "rotation": [yaw, pitch],
+                            "pose_before_shot": pose})
         results.append({"kind": kind, "target": target, "shots": samples, "heights": []})
 
 
@@ -302,7 +306,7 @@ def visit(ctl, preview, seed, spots, heights, out, settle, results):
         dx, dz = camera["x"] - target["x"], camera["z"] - target["z"]
         image = out / f"{name}.png"
         y = target.get("y", heights[target["x"], target["z"]])
-        shot(ctl, preview, seed, (target["x"], y, target["z"]), (dx, dz), math.hypot(dx, dz), image,
+        pose = shot(ctl, preview, seed, (target["x"], y, target["z"]), (dx, dz), math.hypot(dx, dz), image,
              settle, minimum_y=camera["y"])
         samples = []
         for dx, dz in HEIGHT_OFFSETS:
@@ -314,7 +318,8 @@ def visit(ctl, preview, seed, spots, heights, out, settle, results):
                     print(f"  {x} {z}: game {sample['top_solid']}, preview {sample['preview_ground']}", flush=True)
                 else:
                     print(f"  {x} {z}: chunk is not loaded", flush=True)
-        results.append({"kind": spot["kind"], "screenshot": image.name, "heights": samples})
+        results.append({"kind": spot["kind"], "screenshot": image.name, "pose_before_shot": pose,
+                        "heights": samples})
 
 
 def check(args, seed, spots, source, home):
