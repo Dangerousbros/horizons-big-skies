@@ -117,8 +117,15 @@ pub fn summary(t: &Tile, place: &dyn Fn([f32; 2]) -> String) {
         })
         .collect();
     println!("{} basins; largest: {}", big.len(), top.join(", "));
-    for d in t.deltas.iter().take(8) {
-        println!("  delta apex at {}, toward {:.2} {:.2}, reach {:.0}", place(d.apex), d.dir[0], d.dir[1], d.reach);
+    for d in &t.deltas {
+        println!(
+            "  delta apex at {}, toward {:.2} {:.2}, reach {:.0}, {} distributaries",
+            place(d.apex),
+            d.dir[0],
+            d.dir[1],
+            d.reach,
+            d.links[1] - d.links[0]
+        );
     }
     let oxbows: Vec<String> = t
         .links
