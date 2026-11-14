@@ -18,12 +18,14 @@ use horizon_core::{
 };
 use horizon_core::ranges_continents::{self as continents, World, surface};
 use serde_json::{Value, json};
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 /// The noise settings a Continents world's overworld names, and the prefix of its functions.
 pub const SETTINGS: &str = "ranges:continents";
+const OVERWORLD: &str = "minecraft:overworld";
 const PREFIX: &str = "ranges:continents/";
 const VANILLA: &str = "minecraft:overworld/";
 /// The density type that reads the map.
@@ -36,13 +38,47 @@ const TOP_SLIDE: (i64, i64) = (264, 316);
 thread_local! {
     /// The seed of the Continents world whose generator this thread is building (`begin`), for `decode`.
     static BUILDING: Cell<Option<i64>> = const { Cell::new(None) };
+    /// This thread's answer to `continents_world` for the last seed it asked about, and `EPOCH` then.
+    static KNOWN: RefCell<Option<(i64, usize, Option<Arc<World>>)>> = const { RefCell::new(None) };
 }
-/// The seeds of the Continents worlds built so far (for the glue's water, which runs on the server's thread).
-static WORLDS: Mutex<Vec<i64>> = Mutex::new(Vec::new());
+/// The Continents worlds built so far, by seed, with their saved level stem (for the glue's water, which runs on the
+/// server's thread, the generation-time water, and the far decoration's own generator).
+/// (A stem is kept for the game's life: one small JSON object a Continents world opened.)
+static WORLDS: Mutex<Vec<(i64, &'static Value)>> = Mutex::new(Vec::new());
+/// Bumped whenever `WORLDS` changes, so the threads' `KNOWN` answers are asked again.
+static EPOCH: AtomicUsize = AtomicUsize::new(0);
 
 /// Whether the world with this seed is a Continents world this game has built a generator for.
+///
+/// Known caveat: worlds are told apart by seed only. A vanilla world opened after a Continents world with the same
+/// seed, in the same game, counts as a Continents world until its own overworld generator is built from its saved
+/// stem (`begin` forgets the seed then); a data pack's own overworld never passes a stem, so it isn't told apart.
 pub fn is_continents(seed: i64) -> bool {
-    WORLDS.lock().is_ok_and(|w| w.contains(&seed))
+    WORLDS.lock().is_ok_and(|w| w.iter().any(|(s, _)| *s == seed))
+}
+
+/// The map of the Continents world with this seed, or None; cheap on a hot path (a thread-local answer, asked again
+/// only when the set of Continents worlds changes).
+pub fn continents_world(seed: i64) -> Option<Arc<World>> {
+    let epoch = EPOCH.load(Ordering::Acquire);
+    KNOWN.with_borrow_mut(|known| match known {
+        Some((s, e, world)) if *s == seed && *e == epoch => world.clone(),
+        _ => {
+            let world = is_continents(seed).then(|| continents::world(seed));
+            *known = Some((seed, epoch, world.clone()));
+            world
+        }
+    })
+}
+
+/// The saved level stem of the Continents world with this seed, if `dimension` is its overworld: what the far
+/// decoration's generator is built from in place of vanilla's (the MODIFY_ARG on `OverworldGenerator::build`, which
+/// `for_dimension` calls).
+pub fn saved_stem(seed: i64, dimension: &str) -> Option<&'static Value> {
+    if dimension != OVERWORLD {
+        return None;
+    }
+    WORLDS.lock().ok()?.iter().find(|(s, _)| *s == seed).map(|(_, stem)| *stem)
 }
 
 /// What kind of world Ranges makes a new world of the Default type: `continents` or `vanilla`, from the environment
@@ -345,18 +381,175 @@ const EXTRA: &[&str] = &["jaggedness_base", "terrain", "water_level", "water_bot
 /// The HEAD on `OverworldGenerator::for_world_with_settings`: whether the generator about to be built is a
 /// Continents world's overworld (its stem names Ranges' noise settings), noted for `decode` with its seed.
 pub fn begin(seed: i64, dimension: &str, stem: Option<&Value>) {
-    let ours = dimension == "minecraft:overworld"
-        && stem.is_some_and(|s| s["generator"]["settings"].as_str() == Some(SETTINGS));
+    let ours = dimension == OVERWORLD && stem.is_some_and(|s| s["generator"]["settings"].as_str() == Some(SETTINGS));
     BUILDING.with(|b| b.set(ours.then_some(seed)));
-    if ours {
-        if let Ok(mut w) = WORLDS.lock()
-            && !w.contains(&seed)
-        {
-            w.push(seed);
+    if let Ok(mut w) = WORLDS.lock() {
+        let had = w.iter().position(|(s, _)| *s == seed);
+        let changed = match (ours, had, stem) {
+            (true, None, Some(stem)) => {
+                w.push((seed, Box::leak(Box::new(stem.clone()))));
+                true
+            }
+            // a world's own overworld stem that isn't Ranges': a vanilla world with a Continents world's seed (an
+            // overworld built with no stem, like vanilla's far decoration before Ranges' fix, says nothing)
+            (false, Some(i), Some(_)) if dimension == OVERWORLD => {
+                w.remove(i);
+                log::info!("Ranges: seed {seed} is a vanilla world's now");
+                true
+            }
+            _ => false,
+        };
+        if changed {
+            EPOCH.fetch_add(1, Ordering::AcqRel);
         }
+    }
+    if ours {
         continents::surface::set_current(seed);
         log::info!("Ranges: building a Continents world (seed {seed})");
     }
+}
+
+// ---- the map's water, placed as the terrain is generated -------------------------------------------------------
+//
+// The map's lakes and river pools stand above the sea, where vanilla's aquifers put no water. Horizon's aquifers
+// (`NoiseBasedAquifer`, `DisabledAquifer`) and the generator (`Pipeline<R>`) are generic, which horizon-mixins can't
+// target, and the fluid picker they ask (`<GlobalFluidPicker as FluidPicker>::compute`) is handed only y (its
+// parameter is `[_, y, _]`), and only at the aquifer's cell centres. So the water is added where it can be reached:
+// - each chunk as the generator finishes its terrain (RETURN on `GeneratorWorker::generate_proto`: noise, aquifers,
+//   surface and carvers done, decoration not yet, so no plant grows in the river's bed), and
+// - each far column the client draws from the generator's direct far sampling (`lod_grid`), as the client makes it
+//   (cancellable HEAD on `VanillaLodSampler::preview_column`: `far_water` below). `native_generate::far_column`,
+//   where the sample and its runs are made, can't be hooked (no HEAD reaches its `spans`, and an OVERWRITE refuses
+//   its closures). The far tiles the far decoration fills from whole chunks come from `generate_proto`.
+
+/// How deep a lake fills at most, from its level down.
+pub const DEEPEST: i32 = 64;
+
+/// The water a map column holds: the highest and lowest y of its blocks of water, or None where it is dry.
+pub fn water_span(c: &continents::Column) -> Option<(i32, i32)> {
+    if c.water <= continents::DRY || c.water <= c.bottom {
+        return None;
+    }
+    // blocks y < level are water, down to the bottom
+    let top = c.water.ceil() as i32 - 1;
+    let bottom = (c.bottom.floor() as i32).max(top - DEEPEST);
+    (bottom <= top).then_some((top, bottom))
+}
+
+/// The RETURN on `GeneratorWorker::generate_proto`: a Continents overworld chunk's lakes and rivers filled, air from
+/// the water's bottom up to its level, as its terrain is generated. Where the water's surface stands over a lower
+/// neighbour (a fall's lip), the top block is marked for a fluid update, so it pours over once the chunk is in place.
+pub fn fill_proto(
+    (dimension, seed, flat): (&str, i64, bool),
+    data: &crate::worldgen::generator::GeneratorData,
+    chunk: &mut crate::worldgen::generator::ProtoChunk,
+) {
+    use crate::heightmap::HeightmapState;
+    if flat || dimension != OVERWORLD {
+        return;
+    }
+    let Some(world) = continents_world(seed) else { return };
+    let Some(water) = data.registry().default_state("minecraft:water") else { return };
+    let pos = chunk.position();
+    let (x0, z0) = (pos.x * 16, pos.z * 16);
+    // the map's water round the chunk (a ring wider, for the lips)
+    let mut spans = [[None; 18]; 18];
+    let mut any = false;
+    for (j, row) in spans.iter_mut().enumerate() {
+        for (i, s) in row.iter_mut().enumerate() {
+            *s = water_span(&world.cached_column(x0 + i as i32 - 1, z0 + j as i32 - 1));
+            any |= s.is_some() && (1..17).contains(&i) && (1..17).contains(&j);
+        }
+    }
+    if !any {
+        return;
+    }
+    let (min_y, max_y) = (chunk.terrain.min_y(), chunk.terrain.min_y() + chunk.terrain.height() - 1);
+    for dz in 0..16 {
+        for dx in 0..16 {
+            let Some((top, bottom)) = spans[dz + 1][dx + 1] else { continue };
+            let (x, z) = (x0 + dx as i32, z0 + dz as i32);
+            let mut top_placed = false;
+            for y in (bottom.max(min_y)..=top.min(max_y)).rev() {
+                let old = chunk.terrain.block(x, y, z);
+                if !chunk.terrain.block_properties(old).is_air() {
+                    continue;
+                }
+                if chunk.terrain.set_block_worldgen(x, y, z, water).is_ok() {
+                    top_placed |= y == top;
+                }
+            }
+            let lower = |s: Option<(i32, i32)>| s.is_none_or(|(t, _)| t < top);
+            if top_placed
+                && (lower(spans[dz][dx + 1])
+                    || lower(spans[dz + 2][dx + 1])
+                    || lower(spans[dz + 1][dx])
+                    || lower(spans[dz + 1][dx + 2]))
+            {
+                chunk.terrain.mark_postprocessing(x, top, z);
+            }
+        }
+    }
+}
+
+/// Whether the far column at x z of this world (dimension, seed, flat) has the map's water: a cheap test before
+/// `far_water`.
+pub fn far_wet((dimension, seed, flat): (&str, i64, bool), x: i32, z: i32) -> bool {
+    !flat
+        && dimension == OVERWORLD
+        && continents_world(seed).is_some_and(|world| water_span(&world.cached_column(x, z)).is_some())
+}
+
+/// A far column of a Continents overworld (the cancellable HEAD on the client's `VanillaLodSampler::preview_column`)
+/// gets the map's water over its ground: in its surface sample, and in its runs of blocks (descending, half-open, air
+/// left out) the air between them from the water's bottom up to its level. Whether it changed anything.
+pub fn far_water(
+    (dimension, seed, flat): (&str, i64, bool),
+    data: &crate::worldgen::generator::GeneratorData,
+    [x, z]: [i32; 2],
+    sample: &mut Option<crate::worldgen::generator::SurfaceSample>,
+    spans: &mut Vec<(i32, i32, crate::registry::BlockStateId)>,
+) -> bool {
+    if flat || dimension != OVERWORLD {
+        return false;
+    }
+    let Some(world) = continents_world(seed) else { return false };
+    let Some((top, bottom)) = water_span(&world.cached_column(x, z)) else { return false };
+    let Some(water) = data.registry().default_state("minecraft:water") else { return false };
+    let mut changed = false;
+    // the sample: water over the ground, unless the column already has some there
+    if let Some(s) = sample.as_mut()
+        && s.water.is_none()
+        && s.height <= top
+    {
+        s.water = Some((top + 1, water));
+        changed = true;
+    }
+    // the runs: the gaps in [bottom, top + 1)
+    let (lo, hi) = (bottom, top + 1);
+    let mut runs: Vec<(i32, i32)> = spans.iter().map(|&(a, b, _)| (a, b)).filter(|&(a, b)| a < hi && b > lo).collect();
+    runs.sort_by_key(|&(a, _)| std::cmp::Reverse(a));
+    let mut gaps = Vec::new();
+    let mut at = hi;
+    for (a, b) in runs {
+        if b < at {
+            gaps.push((b.max(lo), at));
+        }
+        at = at.min(a);
+        if at <= lo {
+            break;
+        }
+    }
+    if at > lo {
+        gaps.push((lo, at));
+    }
+    gaps.retain(|(a, b)| a < b);
+    if !gaps.is_empty() {
+        spans.extend(gaps.into_iter().map(|(a, b)| (a, b, water)));
+        spans.sort_by_key(|&(a, _, _)| std::cmp::Reverse(a));
+        changed = true;
+    }
+    changed
 }
 
 /// Vanilla's overworld functions' names in a JSON text, as Ranges' own.

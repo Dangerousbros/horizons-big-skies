@@ -1,5 +1,11 @@
 # Far-terrain water
 
+> **Status.** Ranges now adds far water without the `far_column` prototype below. A cancellable HEAD on the
+> client's `VanillaLodSampler::preview_column` remakes each wet far column with the map's water added
+> (`terrain.rs` `far_water`). The far decoration's whole-chunk tiles get their water from `generate_proto`
+> (`terrain.rs` `fill_proto`). An OVERWRITE of `far_column` is refused, because its body has closures. The same-seed
+> caveat below still applies. The rest of this note is kept as the analysis of the generator side.
+
 ## What Horizon does at fdc87ae
 
 `GeneratorWorker::{surface_sample,surface_column,lod_grid}` in `generator.rs` first samples the pipeline,
