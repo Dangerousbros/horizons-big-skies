@@ -5,6 +5,7 @@
 
 pub mod arch;
 pub mod cirque;
+pub mod climate;
 pub mod landform;
 pub mod ops;
 pub mod surface;
@@ -284,7 +285,7 @@ impl World {
         let half = (N / 2) as f64;
         let (mi, mj) = (lz / tile::CELL + half, lx / tile::CELL + half);
         let lin = |g: &[f32]| ops::bilinear(g, N, mi, mj);
-        let (t, h) = (lin(&tile.temperature), lin(&tile.humidity));
+        let [t, h, _, _] = climate::mosaic(s, tile, px, pz, mi, mj);
         let mut height = ops::bicubic(&tile.height, N, mi, mj);
         height += lin(&tile.rough) * ops::fbm(s ^ 0xF1E1, px, pz, 320.0, 4);
         Some((63.0 + landform::shape(s, px, pz, height, 1.0, t, h), t))
@@ -310,13 +311,14 @@ impl World {
         let half = (N / 2) as f64;
         let (mi, mj) = (lz / tile::CELL + half, lx / tile::CELL + half);
         let lin = |g: &[f32]| ops::bilinear(g, N, mi, mj);
+        let [temperature, humidity, weirdness, erosion] = climate::mosaic(s, tile, px, pz, mi, mj);
         let mut c = Column {
             ground: 0.0,
-            temperature: lin(&tile.temperature) as f32,
-            humidity: lin(&tile.humidity) as f32,
+            temperature: temperature as f32,
+            humidity: humidity as f32,
             continentalness: lin(&tile.continentalness) as f32,
-            erosion: lin(&tile.erosion) as f32,
-            weirdness: lin(&tile.weirdness) as f32,
+            erosion: erosion as f32,
+            weirdness: weirdness as f32,
             floor: f32::MAX,
             bank: DRY,
             water: DRY,
@@ -352,7 +354,7 @@ impl World {
         let cidx = ci * N + cj;
         let mut detail = 1.0 - lakeness;
         let mut quiet = (1.0 - lakeness).powi(2);
-        let mut valley = 0.0f64;
+        let (mut valley, mut riparian) = (0.0f64, 0.0f64);
         // the highest water here: its level, bed, current and what its bed is made of
         let mut wet: Option<(f32, f32, [f32; 2], u8)> = None;
         // the bed of a dry wash here
@@ -443,7 +445,8 @@ impl World {
                 }
             }
             if sg.flow as f64 >= tile::RIVER && !sg.dry {
-                valley = valley.max(1.0 - smooth(4.0, 28.0, off));
+                valley = valley.max(climate::valley(off));
+                riparian = riparian.max(climate::riparian(s, px, pz, off, sg.flow));
             }
             detail = detail.min(smooth(8.0, 70.0, off));
             quiet = quiet.min(smooth(QUIET, f64::from(sg.open).max(QUIET + 20.0), off));
@@ -504,7 +507,7 @@ impl World {
             quiet = quiet.min(1.0 - fan);
             detail = detail.min(1.0 - fan);
         }
-        c.weirdness = (c.weirdness as f64 * (1.0 - valley)) as f32;
+        climate::rivers(&mut c, valley, riparian);
         // fine detail: hills and knolls the map's cells are too coarse for, none near the water
         let rough = lin(&tile.rough);
         let fine = ops::fbm(s ^ 0xF1E1, px, pz, 320.0, 4);

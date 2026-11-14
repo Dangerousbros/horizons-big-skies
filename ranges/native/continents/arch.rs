@@ -208,6 +208,12 @@ fn desert(world: &Arc<World>, p: [f64; 2], seed: u64) -> Option<Arch> {
         }
     }
     let thick = 2.0;
+    // and at its legs stands over the window's top
+    for side in [1.0, -1.0] {
+        if ground(world, at(p, dir, (inner + thick / 2.0) * side)) <= base + inner * rise {
+            return None;
+        }
+    }
     Some(Arch {
         kind: Kind::Desert,
         centre: p,

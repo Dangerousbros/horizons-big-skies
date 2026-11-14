@@ -721,7 +721,7 @@ pub fn generate(world_seed: u64, tx: i32, tz: i32) -> Tile {
         rank[c] = k as f64 / (cnt - 1) as f64;
     }
     let hnoise = noise(&mut rng, 20.0, 3, 0.5);
-    let humidity: Vec<f32> = (0..n * n)
+    let mut humidity: Vec<f32> = (0..n * n)
         .map(|c| {
             if rank[c] >= 0.0 {
                 let q = (rank[c] + 0.08 * hnoise[c] + PATCH_HUMIDITY * hpatch[c]).clamp(0.0, 1.0);
@@ -731,6 +731,8 @@ pub fn generate(world_seed: u64, tx: i32, tz: i32) -> Tile {
             }
         })
         .collect();
+    // the land's humidity out over the sea near it, for the warped lookup at the coast (see climate::spread_to_sea)
+    super::climate::spread_to_sea(&mut humidity, &land, n, 8);
     let mush = noise(&mut rng, 25.0, 3, 0.5);
     let inner = |c: usize| zc(c).min(xc(c)).min(w - zc(c)).min(w - xc(c)) > 12.0;
     let remotest = (0..n * n)

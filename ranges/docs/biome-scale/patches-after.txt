@@ -1,0 +1,38 @@
+vanilla biome parameters: the Horizon launcher's nightly-2026-11-08-fdc87ae 26.3 overworld.json (56 biomes)
+patch run lengths along transects, blocks:
+  land biomes (no strips)      runs   4904  median    416  p90   1776  length-weighted median   1520
+  climate zones (1.5 km mean)  runs   1909  median   1344  p90   4960  length-weighted median   3648
+per biome (share of land sampled):
+  savanna 12.8%                runs    412  median    736  p90   3264  length-weighted median   2576
+  snowy_plains 10.9%           runs    375  median    656  p90   2720  length-weighted median   2496
+  desert 9.4%                  runs    207  median    864  p90   4320  length-weighted median   4064
+  plains 6.8%                  runs    499  median    400  p90   1328  length-weighted median    960
+  forest 4.9%                  runs    434  median    272  p90   1168  length-weighted median    944
+  sunflower_plains 4.7%        runs    268  median    416  p90   1856  length-weighted median   1552
+  dappled_forest 4.3%          runs    244  median    432  p90   1776  length-weighted median   1488
+  beach 4.0%                   runs    230  median    544  p90   1440  length-weighted median   1120
+  dark_forest 3.6%             runs    127  median    608  p90   2576  length-weighted median   2320
+  wooded_badlands 3.2%         runs     90  median    656  p90   3552  length-weighted median   3536
+  flower_forest 2.7%           runs    167  median    368  p90   1536  length-weighted median   1232
+  ice_spikes 2.6%              runs    206  median    368  p90   1328  length-weighted median    912
+  badlands 2.6%                runs    147  median    512  p90   1520  length-weighted median   1136
+  jungle 2.5%                  runs    195  median    272  p90   1344  length-weighted median   1152
+  river 2.3%                   runs    126  median     48  p90   2592  length-weighted median   4576
+  bamboo_jungle 2.2%           runs    119  median    400  p90   1808  length-weighted median   1472
+  old_growth_spruce_taiga 1.9% runs     79  median    512  p90   2544  length-weighted median   2144
+  swamp 1.8%                   runs     95  median    416  p90   1696  length-weighted median   1376
+  taiga 1.6%                   runs    109  median    320  p90   1696  length-weighted median   1360
+  grove 1.6%                   runs    151  median    272  p90   1152  length-weighted median    688
+  old_growth_pine_taiga 1.5%   runs     92  median    512  p90   1440  length-weighted median   1104
+  windswept_gravelly_hills 1.3% runs    105  median    384  p90   1136  length-weighted median    768
+  snowy_taiga 1.3%             runs    107  median    304  p90   1152  length-weighted median    944
+  snowy_beach 1.1%             runs     76  median    592  p90   1296  length-weighted median    976
+  eroded_badlands 1.1%         runs     83  median    336  p90   1280  length-weighted median    944
+  sparse_jungle 1.1%           runs     76  median    496  p90   1536  length-weighted median   1008
+  savanna_plateau 0.9%         runs     89  median    240  p90    944  length-weighted median    704
+  frozen_peaks 0.9%            runs     63  median    336  p90   1792  length-weighted median   1136
+  windswept_savanna 0.8%       runs     57  median    336  p90   1504  length-weighted median   1344
+  snowy_slopes 0.8%            runs     73  median    320  p90   1088  length-weighted median    672
+  stony_peaks 0.7%             runs     51  median    288  p90   1472  length-weighted median   1344
+  birch_forest 0.7%            runs     58  median    336  p90   1280  length-weighted median    912
+  stony_shore 0.7%             runs     41  median    448  p90   1456  length-weighted median   1040
