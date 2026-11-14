@@ -149,7 +149,15 @@ fn run(game: &Game<'_>, line: &str) -> (String, bool) {
             Ok(()) => (format!("Ranges: new Default worlds will be {kind}. Worlds made before keep their own."), false),
             Err(e) => (format!("Ranges: couldn't save that: {e}"), true),
         },
-        _ => ("/ranges [status] | new continents|vanilla".into(), true),
+        ["river", x, z] => match (x.parse::<i32>(), z.parse::<i32>(), game.native_world_seed()) {
+            (Ok(x), Ok(z), Some(seed)) if horizon_world::worldgen::ranges_terrain::is_continents(seed) => {
+                let world = horizon_core::ranges_continents::world(seed);
+                (format!("Ranges: at {x} {z}: {}.", world.watershed(x, z)), false)
+            }
+            (Ok(_), Ok(_), _) => ("Ranges: this is not a Continents world.".into(), true),
+            _ => ("/ranges river X Z".into(), true),
+        },
+        _ => ("/ranges [status] | river X Z | new continents|vanilla".into(), true),
     }
 }
 
@@ -167,7 +175,13 @@ pub(super) fn perform_command(game: &mut Game<'_>, command: &str, ran: &mut bool
     *ran = true;
 }
 
-const USAGES: &[&str] = &["ranges", "ranges status", "ranges new continents", "ranges new vanilla"];
+const USAGES: &[&str] = &[
+    "ranges",
+    "ranges status",
+    "ranges river <x:integer> <z:integer>",
+    "ranges new continents",
+    "ranges new vanilla",
+];
 
 /// The `register_commands` hook: `/ranges` in the server's command tree, so the chat sends and completes it.
 pub(super) fn register_commands(game: &mut Game<'_>, commands: &mut Vec<crate::mod_api::NativeCommand>) {

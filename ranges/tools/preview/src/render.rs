@@ -8,6 +8,10 @@ pub enum Mode {
     Slope,
     Contours,
     Lakes,
+    /// The rivers' beds by what they are made of, and the washes.
+    Rivers,
+    /// Each river basin in its own colour, the water over it.
+    Basins,
 }
 
 impl FromStr for Mode {
@@ -20,6 +24,8 @@ impl FromStr for Mode {
             "slope" => Ok(Self::Slope),
             "contours" => Ok(Self::Contours),
             "lakes" => Ok(Self::Lakes),
+            "rivers" => Ok(Self::Rivers),
+            "basins" => Ok(Self::Basins),
             _ => Err(()),
         }
     }
@@ -76,6 +82,26 @@ pub fn view(seed: i64, cx: f64, cz: f64, size: f64, step: f64, out: &Path, mode:
             (c, existing_lake, c.water != old_water)
         })
         .collect();
+    // each column's basin (its mouth's cell, with the tile), for the basins view
+    let basins: Vec<u64> = if matches!(mode, Mode::Basins) {
+        (0..n * n)
+            .map(|k| {
+                let x = (x0 + (k % n) as f64 * step) as i32;
+                let z = (z0 + (k / n) as f64 * step) as i32;
+                let (mx, mz) = world.map_point(x, z);
+                let size = continents::tile::SIZE;
+                let (tx, tz) = (((mx + size / 2.0) / size).floor(), ((mz + size / 2.0) / size).floor());
+                let cell = world.tile(tx as i32, tz as i32);
+                let Some(tile) = cell.get() else { return 0 };
+                let nn = continents::tile::N;
+                let at = |v: f64| (v / continents::tile::CELL + (nn / 2) as f64).round().clamp(0.0, (nn - 1) as f64) as usize;
+                let c = at(mz - tz * size) * nn + at(mx - tx * size);
+                (u64::from(tile.basin[c]) << 16) ^ ((tx as i64 as u64) << 8) ^ (tz as i64 as u64)
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
     let heights: Vec<_> = cols.iter().map(|&(c, _, _)| ground(c)).collect();
     let at = |i: usize, j: usize| heights[i.min(n - 1) * n + j.min(n - 1)];
     let mut img = Vec::with_capacity(n * n * 3);
@@ -95,7 +121,30 @@ pub fn view(seed: i64, cx: f64, cz: f64, size: f64, step: f64, out: &Path, mode:
             let shade = ((dx * 0.5 + 0.75 + dz * 0.5) / (1.0 + steep * steep).sqrt()).clamp(0.0, 1.0);
             let light = 0.35 + 0.85 * shade;
             let water = c.water > DRY && f64::from(c.water) > g;
-            let rgb = if proposed_lake {
+            let rgb = if matches!(mode, Mode::Rivers) && water && c.bed != 0 && c.bottom != c.water - 48.0 {
+                match c.bed {
+                    continents::GRAVEL => [95.0, 120.0, 150.0],
+                    continents::SAND => [90.0, 175.0, 190.0],
+                    continents::CLAY => [130.0, 150.0, 200.0],
+                    _ => [60.0, 85.0, 95.0],
+                }
+            } else if matches!(mode, Mode::Rivers) && c.wash {
+                [230.0, 120.0, 40.0]
+            } else if matches!(mode, Mode::Basins) && !water && g >= 63.0 {
+                let h = basins[i * n + j].wrapping_mul(0x9E37_79B9_7F4A_7C15);
+                // a hue of its own, fairly strong
+                let hue = ((h >> 40) & 0xffff) as f64 / 65536.0 * 6.0;
+                let x = 1.0 - (hue % 2.0 - 1.0).abs();
+                let [r, g, b] = match hue as u32 {
+                    0 => [1.0, x, 0.0],
+                    1 => [x, 1.0, 0.0],
+                    2 => [0.0, 1.0, x],
+                    3 => [0.0, x, 1.0],
+                    4 => [x, 0.0, 1.0],
+                    _ => [1.0, 0.0, x],
+                };
+                [r, g, b].map(|v| (70.0 + 150.0 * v) * light)
+            } else if proposed_lake {
                 [213.0, 155.0, 64.0]
             } else if matches!(mode, Mode::Lakes) && water && existing_lake {
                 [30.0, 225.0, 221.0]
@@ -105,7 +154,7 @@ pub fn view(seed: i64, cx: f64, cz: f64, size: f64, step: f64, out: &Path, mode:
                 [40.0 + 40.0 * t, 110.0 + 80.0 * t, 170.0 + 50.0 * t]
             } else {
                 match mode {
-                    Mode::Shade | Mode::Lakes => land(g, steep).map(|v| v * light),
+                    Mode::Shade | Mode::Lakes | Mode::Rivers | Mode::Basins => land(g, steep).map(|v| v * light),
                     Mode::Climate => {
                         let t = (f64::from(c.temperature) + 1.0) / 2.0;
                         let h = (f64::from(c.humidity) + 1.0) / 2.0;

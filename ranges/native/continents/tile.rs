@@ -34,11 +34,34 @@ const PATCH_HUMIDITY: f64 = 0.35;
 /// Ocean depths are this share of the map's (vanilla's oceans are shallower than real ones).
 pub const OCEAN_SCALE: f64 = 0.3;
 /// Streams from this much rain-km2, rivers (and vanilla's river biome) from RIVER.
-const STREAM: f64 = 4.0;
+const STREAM: f64 = 2.5;
 pub const RIVER: f64 = 25.0;
 const BROOK: f64 = 1.0;
 /// Drops under RAPID blocks are rapids, under FALL cascades, else waterfalls.
 pub const FALL: i32 = 10;
+/// In a desert, streams under this much rain-km2 (with none that lasts flowing in) are washes: dry beds.
+const WASH_FLOW: f64 = 25.0;
+/// Rivers from this much rain-km2 may braid, in dry or cold country.
+const BRAID_FLOW: f64 = 10.0;
+/// A meander's wavelength, in channel widths (about 11 in nature; longer, as a block river is wide for its flow),
+/// and its greatest swing to either side, blocks.
+const MEANDER_WAVE: f64 = 12.0;
+const MEANDER_MAX: f64 = 90.0;
+/// The chance a strongly meandering stretch has a cut-off bend (an oxbow lake) beside it.
+const OXBOW: f64 = 0.5;
+/// An oxbow lake's banks rise this gently (rise over run).
+const OXBOW_WALL: f64 = 0.35;
+/// Rivers from this much rain-km2 build a delta where they reach a low coast; its distributaries run this far out
+/// to sea past the river's mouth (blocks).
+const DELTA_FLOW: f64 = 100.0;
+const DELTA_SEAWARD: f64 = 150.0;
+/// A delta's fan reaches at most this far from its apex (blocks), and opens this wide to either side (radians).
+const DELTA_REACH: f64 = 1200.0;
+const DELTA_SPREAD: f64 = 0.55;
+/// The map's height (blocks) under which a river has reached the shore, for its delta.
+const DELTA_SHORE: f64 = 0.5;
+/// How far from a channel's edge the landforms are quieted (blocks), in soft rock: hard rock keeps more of them.
+const QUIET_OPEN: f64 = 150.0;
 
 /// A river's stretch from one cell to the next downstream: its centre line (blocks from the tile's centre, x and z),
 /// the water's surface (an absolute height: water fills the blocks under it), its half width and depth, its current
@@ -55,6 +78,84 @@ pub struct Segment {
     /// How far the water falls at its start (a waterfall, cascade or rapid there; 0 for none): its gorge ends in a
     /// headwall under the lip rather than cutting round it.
     pub drop: f32,
+    /// The radius of the plunge pool scoured at its start, under a fall (0 for none).
+    pub pool: f32,
+    /// How steep its walls are (rise over run; canyons in hard rock and dry country, gentle in soft).
+    pub wall: f32,
+    /// How far from its edge the landforms about it are quieted (blocks).
+    pub open: f32,
+    /// How braided it is (0 .. 1): many threads among gravel bars.
+    pub braid: f32,
+    /// Its Strahler order (0 for an oxbow lake).
+    pub order: u8,
+    /// Still water: a lake's or an oxbow's.
+    pub still: bool,
+    /// A desert wash: a dry bed.
+    pub dry: bool,
+}
+
+/// A stretch from one cell to the next (or an oxbow lake, or a delta's distributary): its pieces
+/// segments[first..last], and the box (blocks from the tile's centre) out of which it touches nothing.
+#[derive(Clone, Copy, Debug)]
+pub struct Link {
+    pub first: u32,
+    pub last: u32,
+    pub lo: [f32; 2],
+    pub hi: [f32; 2],
+}
+
+/// A river's delta: its apex, the way it opens to the sea, how far it reaches past the apex and how wide it fans
+/// (radians to either side).
+#[derive(Clone, Copy, Debug)]
+pub struct Delta {
+    pub apex: [f32; 2],
+    pub dir: [f32; 2],
+    pub reach: f32,
+    pub spread: f32,
+}
+
+/// One stretch's character while the rivers are laid out.
+struct Plan {
+    c: u32,
+    width: f64,
+    depth: f64,
+    speed: f64,
+    wall: f64,
+    braid: f64,
+    meander: f64,
+    /// half-waves along it, its swing to either side and their wavelength
+    k: u32,
+    amp: f64,
+    wave: f64,
+    /// which side the first bend swings to
+    sign: f64,
+    dry: bool,
+}
+
+fn plans_at(plan_of: &[u32], c: usize) -> Option<usize> {
+    match plan_of[c] {
+        u32::MAX => None,
+        i => Some(i as usize),
+    }
+}
+
+/// A Catmull-Rom curve's point between p1 and p2 (t 0 .. 1), and its direction there.
+fn catmull(p0: [f64; 2], p1: [f64; 2], p2: [f64; 2], p3: [f64; 2], t: f64) -> ([f64; 2], [f64; 2]) {
+    let (t2, t3) = (t * t, t * t * t);
+    let mut p = [0.0; 2];
+    let mut d = [0.0; 2];
+    for i in 0..2 {
+        p[i] = 0.5
+            * (2.0 * p1[i]
+                + (p2[i] - p0[i]) * t
+                + (2.0 * p0[i] - 5.0 * p1[i] + 4.0 * p2[i] - p3[i]) * t2
+                + (3.0 * p1[i] - p0[i] - 3.0 * p2[i] + p3[i]) * t3);
+        d[i] = 0.5
+            * ((p2[i] - p0[i])
+                + 2.0 * (2.0 * p0[i] - 5.0 * p1[i] + 4.0 * p2[i] - p3[i]) * t
+                + 3.0 * (3.0 * p1[i] - p0[i] - 3.0 * p2[i] + p3[i]) * t2);
+    }
+    (p, d)
 }
 
 pub struct Tile {
@@ -72,9 +173,16 @@ pub struct Tile {
     #[cfg(test)]
     pub receivers: Vec<u32>,
     pub segments: Vec<Segment>,
-    /// Segments near each cell: index[start[c]..start[c + 1]].
+    pub links: Vec<Link>,
+    /// Links near each cell: index[start[c]..start[c + 1]].
     pub start: Vec<u32>,
     pub index: Vec<u32>,
+    /// The watershed: for each cell, the cell its water leaves the land from (itself for the sea).
+    pub basin: Vec<u32>,
+    /// Each water cell's Strahler order (0 for dry land).
+    pub stream_order: Vec<u8>,
+    pub deltas: Vec<Delta>,
+    pub oxbows: usize,
     pub waterfalls: usize,
     /// Each waterfall: its lip (x, z, blocks from the tile's centre), the pool above it (an absolute height: its
     /// water's surface) and the drop, tallest first.
@@ -93,6 +201,20 @@ struct FloodQueue {
     last: u128,
     occupied: u128,
     buckets: [Vec<u128>; 97],
+}
+
+impl Tile {
+    /// The stretches that may touch a point (blocks from the tile's centre) in cell `c`: each one's pieces.
+    pub fn near(&self, c: usize, x: f64, z: f64) -> impl Iterator<Item = &[Segment]> + '_ {
+        let (x, z) = (x as f32, z as f32);
+        self.index[self.start[c] as usize..self.start[c + 1] as usize].iter().filter_map(move |&k| {
+            let l = &self.links[k as usize];
+            if x < l.lo[0] || x > l.hi[0] || z < l.lo[1] || z > l.hi[1] {
+                return None;
+            }
+            Some(&self.segments[l.first as usize..l.last as usize])
+        })
+    }
 }
 
 impl FloodQueue {
@@ -752,6 +874,62 @@ pub fn generate(world_seed: u64, tx: i32, tz: i32) -> Tile {
         let ground = h[c].max(0.0).floor() as i32;
         surface[c] = if ground - below >= step { ground } else { below };
     }
+    // ---- the watershed: the cell each cell's water leaves the land from (its basin), and each stream's order
+    // (Strahler: 1 for a stream with none flowing in, one more where two of the same order meet)
+    let mut basin = vec![u32::MAX; n * n];
+    for &c in &order {
+        let c = c as usize;
+        let r = rec[c] as usize;
+        basin[c] = if r == c || !land[r] { c as u32 } else { basin[r] };
+    }
+    let mut strahler = vec![0u8; n * n];
+    let mut inflow = vec![(0u8, 0u8); n * n];
+    // the main stream into each water cell: the largest flowing in
+    let mut up = vec![u32::MAX; n * n];
+    for &c in order.iter().rev() {
+        let c = c as usize;
+        if !water[c] {
+            continue;
+        }
+        let (m, k) = inflow[c];
+        let o = if m == 0 {
+            1
+        } else if k >= 2 {
+            m.saturating_add(1)
+        } else {
+            m
+        };
+        strahler[c] = o;
+        let r = rec[c] as usize;
+        if r != c && water[r] {
+            let t = &mut inflow[r];
+            if o > t.0 {
+                *t = (o, 1);
+            } else if o == t.0 {
+                t.1 = t.1.saturating_add(1);
+            }
+            if up[r] == u32::MAX || flow[c] > flow[up[r] as usize] {
+                up[r] = c as u32;
+            }
+        }
+    }
+    // how dry (warm deserts; cool dry country much less) and how cold each cell is (0 .. 1)
+    let arid = |c: usize| super::arid(temperature[c] as f64, humidity[c] as f64);
+    let cold = |c: usize| super::smooth(-0.3, -0.6, temperature[c] as f64);
+    // desert streams too small to last the dry season are washes, dry beds, unless one that lasts runs into them
+    let mut lasting = vec![false; n * n];
+    for &c in order.iter().rev() {
+        let c = c as usize;
+        if !water[c] {
+            continue;
+        }
+        lasting[c] |= lake[c] || flow[c] >= WASH_FLOW || arid(c) < 0.5;
+        let r = rec[c] as usize;
+        if r != c && water[r] {
+            lasting[r] |= lasting[c];
+        }
+    }
+
     let centre = |c: usize| {
         [
             ((c % n) as f64 - (n / 2) as f64) * CELL,
@@ -767,11 +945,21 @@ pub fn generate(world_seed: u64, tx: i32, tz: i32) -> Tile {
     let point = |c: usize| {
         let p = centre(c);
         let j = if land[c] { jitter(c) } else { [0.0, 0.0] };
-        [(p[0] + j[0]) as f32, (p[1] + j[1]) as f32]
+        [p[0] + j[0], p[1] + j[1]]
     };
-    let mut segments = Vec::new();
-    let mut waterfalls = 0;
-    let mut falls: Vec<[f32; 4]> = Vec::new();
+    // a cell's own random numbers (0 .. 1), apart from the terrain's
+    let chance = |c: usize, salt: u64| {
+        (ops::mix(&[world_seed, tx as i64 as u64, tz as i64 as u64, c as u64, salt]) >> 11) as f64 / (1u64 << 53) as f64
+    };
+    let cell_of = |p: [f64; 2]| {
+        let i = (p[1] / CELL + (n / 2) as f64).round().clamp(0.0, (n - 1) as f64) as usize;
+        let j = (p[0] / CELL + (n / 2) as f64).round().clamp(0.0, (n - 1) as f64) as usize;
+        i * n + j
+    };
+
+    // ---- each stretch's character, from its climate, its rock and its gradient
+    let mut plan_of = vec![u32::MAX; n * n];
+    let mut plans: Vec<Plan> = Vec::new();
     for c in 0..n * n {
         if !water[c] {
             continue;
@@ -780,54 +968,346 @@ pub fn generate(world_seed: u64, tx: i32, tz: i32) -> Tile {
         if r == c || (lake[c] && lake[r]) {
             continue;
         }
+        let q = flow[c].max(1e-3);
+        let (dry, cold, hard) = (arid(c), cold(c), rock[c]);
+        let s = slope[c];
+        // lowland: meanders where the gradient is gentle
+        let low = 1.0 - super::smooth(1.0 / 900.0, 1.0 / 150.0, s);
+        // braided: many threads between gravel bars, in dry or cold country on a middling gradient
+        let braid = if q >= BRAID_FLOW && !lake[c] {
+            super::smooth(0.35, 0.75, dry.max(cold)) * super::smooth(1.0 / 2500.0, 1.0 / 900.0, s)
+                * (1.0 - super::smooth(1.0 / 120.0, 1.0 / 60.0, s))
+        } else {
+            0.0
+        };
+        let wet = 1.0 - dry;
+        // (a wash's floods run straight down its fan: barely winding)
+        let meander = if lake[c] {
+            0.0
+        } else {
+            low * (1.0 - 0.75 * hard) * (1.0 - braid) * (0.45 + 0.55 * wet) * if lasting[c] { 1.0 } else { 0.25 }
+        };
+        let mut width = (2.5 * q.powf(0.45)).clamp(3.0, 80.0);
+        let mut depth = (1.0 + 0.8 * q.powf(0.3)).clamp(2.0, 12.0);
+        width *= 1.0 + 0.9 * braid;
+        depth *= 1.0 - 0.5 * braid;
+        // a wash: broad and flat-floored, cut by flash floods
+        if !lasting[c] {
+            width *= 1.8;
+            depth *= 0.7;
+        }
+        let speed = if lake[c] { 0.3 } else { (0.6 + 0.35 * q.log10() + 30.0 * s.sqrt()).clamp(0.5, 4.0) };
+        // the walls: steep in hard rock and dry country (canyons), gentle in soft rock
+        let wall = (1.35 - 1.0 * hard) * (1.0 - 0.3 * dry);
+        let (pa, pb) = (point(c), point(r));
+        let len = (pb[0] - pa[0]).hypot(pb[1] - pa[1]).max(1.0);
+        let wave = (MEANDER_WAVE * width).clamp(120.0, 1400.0);
+        let k = ((2.0 * len / wave).round() as u32).max(1);
+        let wave = 2.0 * len / k as f64;
+        let mut amp = (meander * 0.3 * wave).min(0.3 * len).min(MEANDER_MAX);
+        if q < STREAM * 2.0 {
+            amp *= 0.5;
+        }
+        plan_of[c] = plans.len() as u32;
+        plans.push(Plan {
+            c: c as u32,
+            width,
+            depth,
+            speed,
+            wall: wall.max(0.25),
+            braid,
+            meander,
+            k,
+            amp,
+            wave,
+            sign: 1.0,
+            dry: !lasting[c],
+        });
+    }
+    // the meanders' sides: down the main stream each bend carries on from the one below (so it curves on smoothly
+    // through each cell's point), elsewhere at random
+    for &c in &order {
+        let c = c as usize;
+        let Some(i) = plans_at(&plan_of, c) else { continue };
+        let r = rec[c] as usize;
+        let sign = match plans_at(&plan_of, r) {
+            Some(j) if up[r] == c as u32 => plans[j].sign * if plans[i].k % 2 == 1 { -1.0 } else { 1.0 },
+            _ => {
+                if chance(c, 0x5161) < 0.5 {
+                    -1.0
+                } else {
+                    1.0
+                }
+            }
+        };
+        plans[i].sign = sign;
+    }
+
+    let mut segments: Vec<Segment> = Vec::new();
+    let mut links: Vec<[u32; 2]> = Vec::new();
+    let mut deltas: Vec<Delta> = Vec::new();
+    let mut waterfalls = 0;
+    let mut oxbows = 0;
+    let mut falls: Vec<[f32; 4]> = Vec::new();
+    for plan in &plans {
+        let c = plan.c as usize;
+        let r = rec[c] as usize;
         let down = if land[r] { surface[r] } else { 0 };
+        let level = (63 + down) as f32;
+        let drop = if fed[c] && !lake[c] { (surface[c] - down).max(0) } else { 0 };
         if surface[c] - down >= FALL {
             waterfalls += 1;
             let p = point(c);
-            falls.push([p[0], p[1], (63 + surface[c]) as f32, (surface[c] - down) as f32]);
+            falls.push([p[0] as f32, p[1] as f32, (63 + surface[c]) as f32, (surface[c] - down) as f32]);
         }
-        let q = flow[c].max(1e-3);
-        let width = (2.5 * q.powf(0.45)).clamp(3.0, 80.0);
-        let depth = (1.0 + 0.8 * q.powf(0.3)).clamp(2.0, 12.0);
-        let speed = if lake[c] {
-            0.3
+        // the centre line: a smooth curve through the cells' points (the main stream in above, the water below),
+        // swung from side to side in its bends
+        let p1 = point(c);
+        let p2 = point(r);
+        let p0 = if up[c] != u32::MAX { point(up[c] as usize) } else { [2.0 * p1[0] - p2[0], 2.0 * p1[1] - p2[1]] };
+        let p3 = if land[r] && water[r] && rec[r] as usize != r {
+            point(rec[r] as usize)
         } else {
-            (0.6 + 0.35 * q.log10() + 30.0 * slope[c].sqrt()).clamp(0.5, 4.0)
+            [2.0 * p2[0] - p1[0], 2.0 * p2[1] - p1[1]]
         };
-        let (pa, pb) = (point(c), point(r));
+        let base = |t: f64| catmull(p0, p1, p2, p3, t);
+        let (k, amp, sign) = (plan.k as f64, plan.amp, plan.sign);
+        let (phase, skew) = (chance(c, 0x5EA), 0.3 * (chance(c, 0x5EB) - 0.5));
+        let at = |t: f64| {
+            let (p, d) = base(t);
+            let l = d[0].hypot(d[1]).max(1e-9);
+            // each bend its own size, and leaning downstream
+            let th = std::f64::consts::PI * k * t;
+            let size = 1.0 + 0.35 * (std::f64::consts::TAU * (0.7 * t + phase)).sin();
+            let o = amp * sign * size * (th.sin() + skew * (2.0 * th).sin()) / (1.0 + skew.abs() * 0.5);
+            [p[0] - d[1] / l * o, p[1] + d[0] / l * o]
+        };
         // a spring's stream starts where the ground, falling toward the water below, is a few blocks above it
         let rise = h[c] - down as f64;
-        let t0 = if fed[c] || lake[c] || rise <= 4.0 {
-            0.0
-        } else {
-            (1.0 - 4.0 / rise).min(0.85) as f32
-        };
-        segments.push(Segment {
-            a: [pa[0] + (pb[0] - pa[0]) * t0, pa[1] + (pb[1] - pa[1]) * t0],
-            b: pb,
-            level: (63 + down) as f32,
-            half: (width / 2.0) as f32,
-            depth: depth as f32,
-            speed: speed as f32,
-            flow: q as f32,
-            drop: if fed[c] && !lake[c] {
-                (surface[c] - down).max(0) as f32
-            } else {
-                0.0
-            },
-        });
+        let t0 = if fed[c] || lake[c] || rise <= 4.0 { 0.0 } else { (1.0 - 4.0 / rise).min(0.85) };
+        let len = (p2[0] - p1[0]).hypot(p2[1] - p1[1]) * (1.0 - t0);
+        let piece = if amp < 2.0 { 64.0 } else { (plan.wave / 10.0).clamp(14.0, 60.0) };
+        let pieces = ((len / piece).ceil() as usize).clamp(1, 32);
+        let half = (plan.width / 2.0) as f32;
+        let q = flow[c].max(1e-3);
+        let first = segments.len() as u32;
+        let mut last = at(t0);
+        for i in 1..=pieces {
+            let t = t0 + (1.0 - t0) * i as f64 / pieces as f64;
+            let next = at(t);
+            segments.push(Segment {
+                a: [last[0] as f32, last[1] as f32],
+                b: [next[0] as f32, next[1] as f32],
+                level,
+                half,
+                depth: plan.depth as f32,
+                speed: plan.speed as f32,
+                flow: q as f32,
+                drop: if i == 1 { drop as f32 } else { 0.0 },
+                // a plunge pool at the foot of a fall or a cascade
+                pool: if i == 1 && drop >= 3 {
+                    (1.4 * plan.width / 2.0 + 0.25 * drop as f64).clamp(3.0, 14.0) as f32
+                } else {
+                    0.0
+                },
+                wall: plan.wall as f32,
+                open: (QUIET_OPEN * (plan.wall / 1.35).clamp(0.25, 1.0)) as f32,
+                braid: plan.braid as f32,
+                order: strahler[c],
+                still: lake[c],
+                dry: plan.dry,
+            });
+            last = next;
+        }
+        links.push([first, segments.len() as u32]);
+
+        // an oxbow lake: a bend of the river cut off on its floodplain, beyond a strong bend's crest
+        if plan.meander > 0.4 && plan.width >= 6.0 && amp >= 0.12 * plan.wave && !plan.dry && chance(c, 0x0B0) < OXBOW {
+            let j = (chance(c, 0x0B1) * k).floor().min(k - 1.0);
+            let tc = (j + 0.5) / k;
+            if tc > t0 {
+                let crest = at(tc);
+                let (_, d) = base(tc);
+                let l = d[0].hypot(d[1]).max(1e-9);
+                let side = sign * (std::f64::consts::PI * k * tc).sin().signum();
+                let out = [-d[1] / l * side, d[0] / l * side];
+                let radius = (0.22 * plan.wave).clamp(20.0, 70.0);
+                let ox_half = (0.2 * plan.width).clamp(2.5, 7.0);
+                let gap = plan.width / 2.0 + ox_half + 8.0 + 0.15 * radius;
+                let o = [crest[0] + out[0] * (radius + gap), crest[1] + out[1] * (radius + gap)];
+                let oc = cell_of(o);
+                // on the river's own floodplain, a little above its water, with no other water near
+                let inside = (1..n - 1).contains(&(oc % n)) && (1..n - 1).contains(&(oc / n));
+                let above = h[oc] - f64::from(down);
+                let plain = inside && land[oc] && !water[oc] && (-1.0..5.0).contains(&above) && h[oc] > 1.5;
+                let clear = plain && NB.iter().all(|&(dz, dx)| {
+                    let i = (oc as i64 + dz * n as i64 + dx) as usize;
+                    !water[i] || i == c || i == r || i as u32 == up[c]
+                });
+                if clear {
+                    let first = segments.len() as u32;
+                    let axis = (out[1]).atan2(out[0]);
+                    let sweep = 2.0;
+                    let arc = |u: f64| {
+                        let a = axis - sweep + 2.0 * sweep * u;
+                        [o[0] + radius * a.cos(), o[1] + radius * a.sin()]
+                    };
+                    const PIECES: usize = 14;
+                    for i in 0..PIECES {
+                        let (u0, u1) = (i as f64 / PIECES as f64, (i + 1) as f64 / PIECES as f64);
+                        let (a, b) = (arc(u0), arc(u1));
+                        let taper = 0.45 + 0.55 * (std::f64::consts::PI * (u0 + u1) / 2.0).sin();
+                        segments.push(Segment {
+                            a: [a[0] as f32, a[1] as f32],
+                            b: [b[0] as f32, b[1] as f32],
+                            level,
+                            half: (ox_half * taper) as f32,
+                            depth: (0.6 * plan.depth).max(2.0) as f32,
+                            speed: 0.0,
+                            flow: q as f32,
+                            drop: 0.0,
+                            pool: 0.0,
+                            // a floodplain's shallow hollow, not a trench
+                            wall: OXBOW_WALL as f32,
+                            open: QUIET_OPEN as f32,
+                            braid: 0.0,
+                            order: 0,
+                            still: true,
+                            dry: false,
+                        });
+                    }
+                    links.push([first, segments.len() as u32]);
+                    oxbows += 1;
+                }
+            }
+        }
+
+        // a delta: a big river reaching a low coast (where it crosses the shore: the map's land runs on under the
+        // sea in drowned valleys) spreads into distributaries over a plain of low islands
+        let shore = |c: usize| !land[c] || h[c] < DELTA_SHORE;
+        if !shore(c) && shore(r) && q >= DELTA_FLOW && h[c] < 6.0 && !plan.dry && !lake[c] {
+            let mut apex = c;
+            for _ in 0..2 {
+                let u = up[apex];
+                if u == u32::MAX || lake[u as usize] || surface[u as usize] != 0 || h[u as usize] > 8.0 {
+                    break;
+                }
+                apex = u as usize;
+            }
+            // the way out to sea: a few cells on down the water
+            let mut e = r;
+            for _ in 0..4 {
+                let next = rec[e] as usize;
+                if next == e {
+                    break;
+                }
+                e = next;
+            }
+            let a = point(apex);
+            let e = point(e);
+            let reach = (e[0] - a[0]).hypot(e[1] - a[1]).max(CELL);
+            let dir = [(e[0] - a[0]) / reach, (e[1] - a[1]) / reach];
+            let reach = reach.min(DELTA_REACH);
+            let extra = ((q / DELTA_FLOW).sqrt() * 1.5).round().clamp(2.0, 4.0) as usize;
+            let spread = DELTA_SPREAD;
+            let mut made = 0;
+            for j in 0..extra {
+                // fanned to both sides, at random within its share
+                let side = if j % 2 == 0 { 1.0 } else { -1.0 };
+                let share = (j / 2 + 1) as f64 / ((extra + 1) / 2) as f64;
+                let angle = side * spread * (0.35 + 0.65 * share) * (0.8 + 0.4 * chance(c, 0xDE1 + j as u64));
+                let (ca, sa) = (angle.cos(), angle.sin());
+                let d = [dir[0] * ca - dir[1] * sa, dir[0] * sa + dir[1] * ca];
+                let long = reach * (1.0 + 0.3 * chance(c, 0xDE2 + j as u64)) + DELTA_SEAWARD;
+                // winding: through two points swung to either side of the straight line
+                let swing = (0.12 + 0.08 * chance(c, 0xDE3 + j as u64)) * long;
+                let turn = if chance(c, 0xDE4 + j as u64) < 0.5 { 1.0 } else { -1.0 };
+                let at = |f: f64, side: f64| {
+                    [a[0] + d[0] * long * f - d[1] * side * swing, a[1] + d[1] * long * f + d[0] * side * swing]
+                };
+                let (m1, m2) = (at(0.33, turn), at(0.67, -0.8 * turn));
+                let end = [a[0] + d[0] * long, a[1] + d[1] * long];
+                let before = [a[0] - dir[0] * 200.0, a[1] - dir[1] * 200.0];
+                let after = [end[0] + d[0] * 200.0, end[1] + d[1] * 200.0];
+                let mut path = vec![a];
+                for (q0, q1, q2, q3) in [(before, a, m1, m2), (a, m1, m2, end), (m1, m2, end, after)] {
+                    let span = (q2[0] - q1[0]).hypot(q2[1] - q1[1]);
+                    let pieces = ((span / 30.0).ceil() as usize).clamp(2, 24);
+                    for i in 1..=pieces {
+                        path.push(catmull(q0, q1, q2, q3, i as f64 / pieces as f64).0);
+                    }
+                }
+                // across low ground to the sea, and a little way out: no distributary cuts a gorge through a hill
+                // or ends on dry land
+                let Some(sea) = path.iter().position(|&pp| shore(cell_of(pp))) else { continue };
+                if path[..sea].iter().any(|&pp| h[cell_of(pp)] >= 8.0) {
+                    continue;
+                }
+                let mut out = 0.0;
+                let mut keep = sea;
+                while keep + 1 < path.len() && out < DELTA_SEAWARD {
+                    out += (path[keep + 1][0] - path[keep][0]).hypot(path[keep + 1][1] - path[keep][1]);
+                    keep += 1;
+                }
+                let first = segments.len() as u32;
+                for w in path[..=keep].windows(2) {
+                    let (last, next) = (w[0], w[1]);
+                    segments.push(Segment {
+                        a: [last[0] as f32, last[1] as f32],
+                        b: [next[0] as f32, next[1] as f32],
+                        level: 63.0,
+                        half: (0.6 * plan.width / 2.0).max(2.5) as f32,
+                        depth: (0.6 * plan.depth).max(2.0) as f32,
+                        speed: 0.6,
+                        flow: (q / (extra + 1) as f64) as f32,
+                        drop: 0.0,
+                        pool: 0.0,
+                        wall: plan.wall.max(1.0) as f32,
+                        open: QUIET_OPEN as f32,
+                        braid: 0.0,
+                        order: strahler[c],
+                        still: false,
+                        dry: false,
+                    });
+                }
+                links.push([first, segments.len() as u32]);
+                made += 1;
+            }
+            if made > 0 {
+                deltas.push(Delta {
+                    apex: [a[0] as f32, a[1] as f32],
+                    dir: [dir[0] as f32, dir[1] as f32],
+                    reach: (reach + DELTA_SEAWARD) as f32,
+                    spread: spread as f32,
+                });
+            }
+        }
     }
-    // which segments reach each cell (out to the channel's walls and banks)
+    // which stretches reach each cell (out to the channel's walls and banks)
     let mut lists: Vec<Vec<u32>> = vec![Vec::new(); n * n];
-    for (k, s) in segments.iter().enumerate() {
-        let reach = s.half as f64 + super::REACH;
-        let lo_x = s.a[0].min(s.b[0]) as f64 - reach;
-        let hi_x = s.a[0].max(s.b[0]) as f64 + reach;
-        let lo_z = s.a[1].min(s.b[1]) as f64 - reach;
-        let hi_z = s.a[1].max(s.b[1]) as f64 + reach;
-        let cell = |v: f64| (v / CELL + (n / 2) as f64).round() as i64;
-        for i in cell(lo_z).max(0)..=cell(hi_z).min(n as i64 - 1) {
-            for j in cell(lo_x).max(0)..=cell(hi_x).min(n as i64 - 1) {
+    let links: Vec<Link> = links
+        .iter()
+        .map(|l| {
+            let pieces = &segments[l[0] as usize..l[1] as usize];
+            let reach = pieces.iter().map(|s| s.half.max(s.pool)).fold(0.0f32, f32::max) + super::REACH as f32;
+            Link {
+                first: l[0],
+                last: l[1],
+                lo: [
+                    pieces.iter().map(|s| s.a[0].min(s.b[0])).fold(f32::MAX, f32::min) - reach,
+                    pieces.iter().map(|s| s.a[1].min(s.b[1])).fold(f32::MAX, f32::min) - reach,
+                ],
+                hi: [
+                    pieces.iter().map(|s| s.a[0].max(s.b[0])).fold(f32::MIN, f32::max) + reach,
+                    pieces.iter().map(|s| s.a[1].max(s.b[1])).fold(f32::MIN, f32::max) + reach,
+                ],
+            }
+        })
+        .collect();
+    for (k, l) in links.iter().enumerate() {
+        let cell = |v: f32| (v as f64 / CELL + (n / 2) as f64).round() as i64;
+        for i in cell(l.lo[1]).max(0)..=cell(l.hi[1]).min(n as i64 - 1) {
+            for j in cell(l.lo[0]).max(0)..=cell(l.hi[0]).min(n as i64 - 1) {
                 lists[i as usize * n + j as usize].push(k as u32);
             }
         }
@@ -861,8 +1341,13 @@ pub fn generate(world_seed: u64, tx: i32, tz: i32) -> Tile {
         #[cfg(test)]
         receivers: rec,
         segments,
+        links,
         start,
         index,
+        basin: basin.iter().enumerate().map(|(c, &b)| if b == u32::MAX { c as u32 } else { b }).collect(),
+        stream_order: strahler,
+        deltas,
+        oxbows,
         waterfalls,
         falls: {
             falls.sort_by(|a, b| b[3].total_cmp(&a[3]));

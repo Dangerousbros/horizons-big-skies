@@ -8,7 +8,8 @@
 //!   (warped gently, so they bend with it), of rocks that follow the climate: grey stone with andesite, tuff and
 //!   calcite in temperate country, deepslate in the cold, sandstone in warm dry country, terracotta in the hottest;
 //! - snow: how far a block stands above the snow line, which is low in the cold and high in the heat;
-//! - cover: what grows on top of an arch: 1 moss, 2 turf (a sea arch's), else nothing.
+//! - cover: what grows on top of an arch: 1 moss, 2 turf (a sea arch's); what a bed under map water or a dry wash
+//!   is made of: 3 gravel, 4 sand, 5 clay, 6 mud; else nothing.
 //!
 //! The fields read the world whose generator was built last (`set_current`): a game has one world open at a time.
 use super::{DRY, World, ops};
@@ -104,9 +105,9 @@ pub fn field(id: i32, x: f64, y: f64, z: f64) -> f32 {
             Some(a) if a.kind == super::arch::Kind::Sea && a.covers(x, z) => {
                 if ops::perlin(c.world.seed ^ 0xC0BE, x / 6.0, z / 6.0) > -0.15 { 1.0 } else { 2.0 }
             }
-            // the bed of map water (a lake, a river's pool or a cirque's tarn): the water fills after the trees
-            // are placed, so the bed is gravel, where no sapling survives
-            _ if submerged(&c.world, bx, bz) => 3.0,
+            // the bed of map water (a lake, a river or a cirque's tarn), or of a desert wash: the water fills after
+            // the trees are placed, so the bed is gravel, sand, clay or mud, where no sapling survives
+            _ if submerged(&c.world, bx, bz) || bar_or_wash(&c.world, bx, bz) => bed(&c.world, bx, bz),
             _ => -1.0,
         },
         1 => strata(&c, bx, y, bz) as f32,
@@ -124,6 +125,20 @@ pub fn field_id(frequency: f64) -> i32 {
 fn submerged(world: &Arc<World>, x: i32, z: i32) -> bool {
     let c = world.cached_column(x, z);
     c.water != DRY && (c.water as f64) > ground(world, x, z) + 0.5
+}
+
+/// A dry wash's bed, or a braided river's gravel bar standing out of its water.
+fn bar_or_wash(world: &Arc<World>, x: i32, z: i32) -> bool {
+    let c = world.cached_column(x, z);
+    c.wash || (c.bed != 0 && c.water != DRY)
+}
+
+/// What the bed is made of at a column under map water or in a wash (a tarn's, with none given, gravel).
+fn bed(world: &Arc<World>, x: i32, z: i32) -> f32 {
+    match world.cached_column(x, z).bed {
+        0 => super::GRAVEL as f32,
+        b => b as f32,
+    }
 }
 
 /// The ground as the world has it: down to a river's floor, up to its banks.

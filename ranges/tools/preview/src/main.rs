@@ -5,12 +5,13 @@ mod bench;
 mod continents;
 mod lakes;
 mod render;
+mod rivers;
 mod section;
 mod tour;
 
 use std::{error::Error, path::Path, str::FromStr};
 
-const USAGE: &str = "ranges-preview view SEED X Z SIZE STEP OUT.png [--mode shade|climate|slope|contours|lakes]
+const USAGE: &str = "ranges-preview view SEED X Z SIZE STEP OUT.png [--mode shade|climate|slope|contours|lakes|rivers|basins]
 ranges-preview find SEED RADIUS
 ranges-preview tour SEED RADIUS OUT.json
 ranges-preview col SEED [--surface] X Z [X Z ...]
@@ -19,6 +20,7 @@ ranges-preview arches SEED X Z RADIUS
 ranges-preview section SEED X0 Z0 X1 Z1 OUT.png [--arch]
 ranges-preview section SEED --arch-near X Z OUT.png
 ranges-preview lakes SEED
+ranges-preview rivers SEED [TX TZ]
 ranges-preview bench SEED [WARM_COLUMNS [COLD_TILES]]";
 
 fn number<T: FromStr>(value: &str, name: &str) -> Result<T, Box<dyn Error>> {
@@ -49,6 +51,8 @@ fn run(args: &[String]) -> Result<(), Box<dyn Error>> {
             )?;
         }
         ["lakes", seed] => lakes::report(number(seed, "seed")?),
+        ["rivers", seed] => rivers::report(number(seed, "seed")?, 0, 0),
+        ["rivers", seed, tx, tz] => rivers::report(number(seed, "seed")?, number(tx, "tx")?, number(tz, "tz")?),
         ["find", seed, radius] => {
             let scan = tour::scan(number(seed, "seed")?, number(radius, "radius")?)?;
             println!(
@@ -82,7 +86,7 @@ fn run(args: &[String]) -> Result<(), Box<dyn Error>> {
                 let (x, z) = (number(point[0], "x")?, number(point[1], "z")?);
                 let c = world.column(x, z);
                 println!(
-                    "{x} {z} ground {:.1} water {:.1} t {:.2} h {:.2} slope {:.2}",
+                    "{x} {z} ground {:.1} water {:.1} t {:.2} h {:.2} slope {:.2} bed {}{}",
                     if surface {
                         render::ground(c)
                     } else {
@@ -91,7 +95,9 @@ fn run(args: &[String]) -> Result<(), Box<dyn Error>> {
                     c.water,
                     c.temperature,
                     c.humidity,
-                    continents::surface::slope(&world, x, z)
+                    continents::surface::slope(&world, x, z),
+                    c.bed,
+                    if c.wash { " wash" } else { "" }
                 );
             }
         }

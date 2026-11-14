@@ -175,12 +175,14 @@ fn find_water_features(world: &World, radius: i32, lakes: &mut Vec<Point>, mouth
                 }
             }
         }
-        for s in &tile.segments {
+        for l in &tile.links {
+            let s = &tile.segments[l.last as usize - 1];
+            let a = tile.segments[l.first as usize].a;
             let destination = coord(s.b[1]) * N + coord(s.b[0]);
-            if f64::from(s.flow) < RIVER || s.level != 63.0 || tile.height[destination] > 0.0 {
+            if f64::from(s.flow) < RIVER || s.level != 63.0 || s.still || tile.height[destination] > 0.0 {
                 continue;
             }
-            let (ax, az) = local(s.a);
+            let (ax, az) = local(a);
             let (bx, bz) = local(s.b);
             if bx.abs().max(bz.abs()) > f64::from(radius) {
                 continue;

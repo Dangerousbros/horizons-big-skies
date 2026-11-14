@@ -156,10 +156,7 @@ fn offshore_columns_away_from_rivers_have_no_banks() {
                 .clamp(0.0, (n - 1) as f64) as usize
         };
         let i = index(lz) * n + index(lx);
-        let near_river = tile.index[tile.start[i] as usize..tile.start[i + 1] as usize]
-            .iter()
-            .any(|&j| {
-                let segment = tile.segments[j as usize];
+        let near_river = tile.near(i, lx, lz).flatten().any(|segment| {
                 let [ax, az] = segment.a.map(f64::from);
                 let [bx, bz] = segment.b.map(f64::from);
                 let (dx, dz) = (bx - ax, bz - az);
