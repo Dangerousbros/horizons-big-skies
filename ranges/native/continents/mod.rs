@@ -154,7 +154,10 @@ fn channel_bed(level: f64, depth: f64, half: f64, flow: f32, distance: f64) -> f
     let t = (distance / half).clamp(0.0, 1.0);
     let power = if flow < tile::RIVER as f32 { 1 } else { 2 };
     let depth = depth.min(1.2 * half / f64::from(power));
-    level - depth * (1.0 - t.powi(power))
+    // deep enough at the lattice's points in the water to stay open once the engine interpolates them against the
+    // banks about it (valley.rs: MIN_DEPTH), shallowing only near the edge
+    let floor = valley::MIN_DEPTH * (1.0 - t.powi(4));
+    level - (depth * (1.0 - t.powi(power))).max(floor)
 }
 
 /// Distance from p to the segment a-b, and how far along it p lies (0..1 beside it, under 0 before its start).

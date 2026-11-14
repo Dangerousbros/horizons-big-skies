@@ -16,6 +16,8 @@ use super::{CLAY, GRAVEL, MUD, SAND, STONE, arid, smooth, tile::{self, Segment}}
 
 /// The narrowest channel cut, as a half width (blocks).
 pub const MIN_HALF: f64 = 3.0;
+/// The shallowest a channel is cut in its middle (blocks under the water), for the same reason.
+pub const MIN_DEPTH: f64 = 4.0;
 /// How far a waterfall's curtain stands out from its headwall (blocks): within a lattice cell of the face, where
 /// the densities leave the face's slope.
 const CURTAIN: f64 = 3.5;
