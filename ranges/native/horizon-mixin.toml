@@ -65,6 +65,55 @@ bindings = [
   { name = "saved_stem", ty = "Option<&Value>", value = "saved_stem" },
 ]
 
+# The far decoration's own generator (horizon-client vanillagen/lod.rs, its "Far decoration" threads) is built with
+# `OverworldGenerator::for_dimension`, which passes no saved stem (`build`: `for_world_with_settings(.., None)`), so it
+# would be vanilla's overworld: for a Continents world's overworld the stem is the world's own (terrain::saved_stem),
+# so the `generator` hook above binds the map on that thread. (`for_dimension` returns `Result<Self, _>`, which a
+# cancellable HEAD can't name; this is the call it makes.) Upstream: docs/far-decoration-upstream.md.
+[[injection]]
+id = "far_generator"
+target = "horizon_world::worldgen::generator::OverworldGenerator::build"
+kind = "MODIFY_ARG"
+selector = "Self::for_world_with_settings"
+require = 1
+ordinal = 0
+argument = 5
+helper = "far_generator.rs"
+bindings = [
+  { name = "value", ty = "Option<&'static Value>", value = "$value" },
+  { name = "seed", ty = "i64", value = "seed" },
+  { name = "dimension", ty = "&str", value = "dimension" },
+]
+
+# The map's lakes and rivers, as a chunk's terrain is generated (noise, aquifers, surface and carvers done; decoration
+# not yet): terrain::fill_proto. Every chunk, the world's and the far decoration's, is made here.
+[[injection]]
+id = "water_proto"
+target = "horizon_world::worldgen::generator::GeneratorWorker::generate_proto"
+kind = "RETURN"
+helper = "water_proto.rs"
+bindings = [
+  { name = "value", ty = "Result<ProtoChunk, GeneratorError>", value = "$value" },
+  { name = "worker", ty = "&GeneratorWorker", value = "&*self" },
+]
+
+# ...and over the far terrain's columns the client samples directly (terrain::far_water): the column made again with
+# the water added (the call made from the hook finds it there and goes on).
+[[injection]]
+id = "far_column"
+target = "horizon_client_lib::vanillagen::lod::VanillaLodSampler::preview_column"
+kind = "HEAD"
+cancellable = true
+helper = "far_column.rs"
+bindings = [
+  { name = "sampler", ty = "&mut VanillaLodSampler", value = "&mut *self" },
+  { name = "x", ty = "i32", value = "x" },
+  { name = "z", ty = "i32", value = "z" },
+  { name = "width", ty = "i32", value = "width" },
+  { name = "surface", ty = "&Option<SurfaceSample>", value = "&surface" },
+  { name = "spans", ty = "&Vec<(i32, i32, BlockStateId)>", value = "&spans" },
+]
+
 # A `ranges:continents` node: the map's sampler, bound into the graph.
 [[injection]]
 id = "decode"

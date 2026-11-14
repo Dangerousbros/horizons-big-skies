@@ -1,12 +1,16 @@
 // Ranges' host in the game (horizon-client): what a Continents world needs besides its terrain.
 //
-// - Water. The map's lakes and river pools stand above the sea, where vanilla's generator puts no water, and a
-//   native mod can't reach into the generator's fill (it is generic code). So the server fills them as chunks are
-//   first generated (`chunk_load` with `new`), in the overworld's own tick (`level_tick_post`), a few chunks a tick:
-//   each column's air from the water's bottom up to its level. The water is placed with neighbour updates, so at a
-//   fall's lip it pours over.
+// - Water. The map's lakes and river pools stand above the sea, where vanilla's aquifers put no water. They are
+//   filled as the terrain is generated (terrain.rs `fill_proto`, `far_water`). Here is the fall-back for chunks made
+//   before that (worlds made with an older Ranges): the server fills each overworld chunk once, the first time it
+//   loads (`chunk_load`), in the overworld's own tick (`level_tick_post`), a few chunks a tick: each column's air, and
+//   the plants decorated into a dry bed, from the water's bottom up to its level, with neighbour updates (at a fall's
+//   lip it pours over). The chunks done are kept in the world's folder (ranges/water-filled.txt), so a chunk that
+//   unloads, or a game that quits, before its turn is filled the next time it loads; a chunk generated with its water
+//   is noted there as done (so water a player drains isn't filled again).
 // - The rivers' current. The map knows which way each river runs and how fast: the window carries the player (or
-//   the boat they ride) downstream while they are at a river's surface, and the rivers are drawn running (flow.rs).
+//   the boat they ride) downstream while they (or it) are in a river's water, at its surface, reading the map at the
+//   player's own column; and the rivers are drawn running (flow.rs).
 //   The window asks the server once for the world's seed and reads the map itself, on a thread of its own.
 // - `/ranges`: whether this is a Continents world, and what kind Ranges makes new worlds of the Default type
 //   (`/ranges new continents|vanilla`), kept in the game home's ranges.txt, which `save::write_world_gen_settings_with`
@@ -14,7 +18,8 @@
 use super::Game;
 use horizon_client::text::{self, Text};
 use std::cell::RefCell;
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
+use std::io::Write;
 use std::sync::{Mutex, mpsc};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -26,11 +31,49 @@ const VERSION: &str = "@VERSION@";
 const OVERWORLD: &str = "minecraft:overworld";
 /// Chunks filled a tick, at most.
 const CHUNKS_A_TICK: usize = 4;
-/// How deep a lake fills at most, from its level down.
-const DEEPEST: i32 = 64;
+/// Ticks between writing the chunks done to the world's folder.
+const SAVE_EVERY: u64 = 100;
+/// What the fill replaces besides air: the plants vanilla's decoration puts on dry ground (a bed that had no water
+/// when it was decorated).
+const REPLACEABLE: &[&str] = &[
+    "minecraft:air",
+    "minecraft:cave_air",
+    "minecraft:short_grass",
+    "minecraft:tall_grass",
+    "minecraft:fern",
+    "minecraft:large_fern",
+    "minecraft:short_dry_grass",
+    "minecraft:tall_dry_grass",
+    "minecraft:dead_bush",
+    "minecraft:bush",
+    "minecraft:firefly_bush",
+    "minecraft:leaf_litter",
+    "minecraft:wildflowers",
+    "minecraft:pink_petals",
+    "minecraft:snow",
+    "minecraft:dandelion",
+    "minecraft:poppy",
+    "minecraft:blue_orchid",
+    "minecraft:allium",
+    "minecraft:azure_bluet",
+    "minecraft:red_tulip",
+    "minecraft:orange_tulip",
+    "minecraft:white_tulip",
+    "minecraft:pink_tulip",
+    "minecraft:oxeye_daisy",
+    "minecraft:cornflower",
+    "minecraft:lily_of_the_valley",
+    "minecraft:sunflower",
+    "minecraft:lilac",
+    "minecraft:rose_bush",
+    "minecraft:peony",
+    "minecraft:brown_mushroom",
+    "minecraft:red_mushroom",
+    "minecraft:sweet_berry_bush",
+];
 
-/// New chunks of a Continents overworld whose water is still to fill.
-static PENDING: Mutex<VecDeque<[i32; 2]>> = Mutex::new(VecDeque::new());
+/// The fall-back fill's state, for the world open on this server.
+static FILL: Mutex<Option<Fill>> = Mutex::new(None);
 /// The server's answers to `/ranges`, for the window's chat: (line, an error).
 static ANSWERS: Mutex<Vec<(String, bool)>> = Mutex::new(Vec::new());
 /// Blocks of water filled since the game started.
@@ -53,14 +96,89 @@ pub(super) fn mods(_game: &mut Game<'_>, mods: &mut Vec<super::native_hooks::Nat
     });
 }
 
-/// The `chunk_load` hook (server): a new overworld chunk's water waits for the overworld's tick.
+/// The fall-back fill of one world: the chunks whose water is in place (generated with it, or filled here), and the
+/// chunks waiting their turn.
+struct Fill {
+    /// The world's folder for Ranges (None where the server has no world folder: kept in memory only).
+    dir: Option<std::path::PathBuf>,
+    done: HashSet<[i32; 2]>,
+    /// Done since the last write to the folder.
+    unsaved: Vec<[i32; 2]>,
+    pending: VecDeque<[i32; 2]>,
+    queued: HashSet<[i32; 2]>,
+}
+
+impl Fill {
+    const FILE: &'static str = "water-filled.txt";
+
+    fn open(dir: Option<std::path::PathBuf>) -> Self {
+        let done = dir
+            .as_ref()
+            .and_then(|d| std::fs::read_to_string(d.join(Self::FILE)).ok())
+            .map(|text| {
+                text.lines()
+                    .filter_map(|l| {
+                        let mut it = l.split_whitespace().map(str::parse::<i32>);
+                        Some([it.next()?.ok()?, it.next()?.ok()?])
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        Fill { dir, done, unsaved: Vec::new(), pending: VecDeque::new(), queued: HashSet::new() }
+    }
+
+    fn mark(&mut self, chunk: [i32; 2]) {
+        if self.done.insert(chunk) {
+            self.unsaved.push(chunk);
+        }
+    }
+
+    /// The chunks done since the last write, added to the world's file.
+    fn save(&mut self) {
+        let Some(dir) = &self.dir else {
+            self.unsaved.clear();
+            return;
+        };
+        if self.unsaved.is_empty() {
+            return;
+        }
+        let text: String = self.unsaved.iter().map(|[x, z]| format!("{x} {z}\n")).collect();
+        let written = std::fs::create_dir_all(dir).and_then(|()| {
+            std::fs::OpenOptions::new().create(true).append(true).open(dir.join(Self::FILE))?.write_all(text.as_bytes())
+        });
+        match written {
+            Ok(()) => self.unsaved.clear(),
+            Err(e) => log::warn!("[mod {ID}] couldn't note the chunks whose water is in place: {e}"),
+        }
+    }
+}
+
+/// The fall-back fill of the world open on this server, opened (from its folder) when the world changes.
+fn with_fill<T>(game: &Game<'_>, f: impl FnOnce(&mut Fill) -> T) -> Option<T> {
+    let dir = game.native_world_dir().map(|d| d.join(ID));
+    let mut fill = FILL.lock().ok()?;
+    if fill.as_ref().is_none_or(|f| f.dir != dir) {
+        if let Some(old) = fill.as_mut() {
+            old.save();
+        }
+        *fill = Some(Fill::open(dir));
+    }
+    fill.as_mut().map(f)
+}
+
+/// The `chunk_load` hook (server): an overworld chunk loading. One generated now has its water (terrain.rs
+/// `fill_proto`); one made before, not filled yet, waits for the overworld's tick.
 pub(super) fn chunk_load(game: &mut Game<'_>, dimension: &str, chunk: [i32; 2], new: bool) {
-    if !new || dimension != OVERWORLD || !game.native_on(ID) || map(game).is_none() {
+    if dimension != OVERWORLD || game.native_window() || !game.native_on(ID) || map(game).is_none() {
         return;
     }
-    if let Ok(mut p) = PENDING.lock() {
-        p.push_back(chunk);
-    }
+    with_fill(game, |f| {
+        if new {
+            f.mark(chunk);
+        } else if !f.done.contains(&chunk) && f.queued.insert(chunk) {
+            f.pending.push_back(chunk);
+        }
+    });
 }
 
 /// The `level_tick_post` hook (server): fills the water of a few waiting chunks, with the overworld in place.
@@ -68,36 +186,51 @@ pub(super) fn level_tick(game: &mut Game<'_>, dimension: &str) {
     if dimension != OVERWORLD || game.native_window() {
         return;
     }
-    let batch: Vec<[i32; 2]> = match PENDING.lock() {
-        Ok(mut p) if !p.is_empty() => {
-            let n = p.len().min(CHUNKS_A_TICK);
-            p.drain(..n).collect()
+    let save = game.ticks % SAVE_EVERY == 0;
+    let batch: Vec<[i32; 2]> = with_fill(game, |f| {
+        if save {
+            f.save();
         }
-        _ => return,
-    };
+        let n = f.pending.len().min(CHUNKS_A_TICK);
+        let batch: Vec<[i32; 2]> = f.pending.drain(..n).collect();
+        for c in &batch {
+            f.queued.remove(c);
+        }
+        batch
+    })
+    .unwrap_or_default();
+    if batch.is_empty() {
+        return;
+    }
     let Some(world) = map(game) else { return };
     let Some(water) = game.pack.assets.registry.default_state("minecraft:water") else { return };
     let mut filled = 0usize;
+    let mut done = Vec::new();
     for [cx, cz] in batch {
+        // unloaded before its turn: not done, so it waits for its next load
+        if !game.world.loaded(cx * 16, cz * 16) {
+            continue;
+        }
         for dx in 0..16 {
             for dz in 0..16 {
                 let (x, z) = (cx * 16 + dx, cz * 16 + dz);
-                let c = world.cached_column(x, z);
-                if c.water <= horizon_core::ranges_continents::DRY || c.water <= c.bottom {
+                let Some((top, bottom)) =
+                    horizon_world::worldgen::ranges_terrain::water_span(&world.cached_column(x, z))
+                else {
                     continue;
-                }
-                // blocks y < level are water, down to the bottom; only air is filled
-                let top = c.water.ceil() as i32 - 1;
-                let bottom = (c.bottom.floor() as i32).max(top - DEEPEST);
+                };
+                // blocks y < level are water, down to the bottom: air, and the plants of a dry bed, are filled
                 for y in bottom..=top {
-                    if game.native_block([x, y, z]) == "minecraft:air" && game.native_set_block(OVERWORLD, [x, y, z], water, 3)
-                    {
+                    let here = game.native_block([x, y, z]);
+                    if REPLACEABLE.contains(&here.as_str()) && game.native_set_block(OVERWORLD, [x, y, z], water, 3) {
                         filled += 1;
                     }
                 }
             }
         }
+        done.push([cx, cz]);
     }
+    with_fill(game, |f| done.into_iter().for_each(|c| f.mark(c)));
     // a running count in the log, now and then
     let total = FILLED.fetch_add(filled, Ordering::Relaxed) + filled;
     if filled > 0 && total / 50_000 != (total - filled) / 50_000 {
@@ -196,7 +329,7 @@ const HELLO: &str = "ranges:hello";
 const SEED: &str = "ranges:map";
 /// Ticks between asking the server for the world's seed, until it answers.
 const ASK_EVERY: u64 = 40;
-/// Ticks between reads of the column under the player.
+/// Ticks between reads of the columns round the player while they stay in one column (a new column is read at once).
 const READ_EVERY: u64 = 4;
 /// The push a tick for a current of one block a second. A boat on water keeps about nine tenths of its speed a tick,
 /// so a steady push p carries it at about 9p blocks a tick (Horizon Rivers measured it).
@@ -221,8 +354,10 @@ struct Rivers {
     seed: Option<Option<i64>>,
     ticks: u64,
     worker: Option<Worker>,
-    /// The column under the player when last read: where, the water's level and the current.
-    here: Option<([i32; 2], f32, [f32; 2])>,
+    /// The columns round the player when last read: the middle one, and each one's water level and current.
+    here: Option<([i32; 2], Around)>,
+    /// The column last asked for.
+    asked: Option<[i32; 2]>,
     /// The current drawn (flow.rs has it too).
     flow: Option<horizon_client_render::ranges_flow::Map>,
 }
@@ -233,9 +368,19 @@ struct Worker {
     found: mpsc::Receiver<Found>,
 }
 
+/// The water level and current of the 3 x 3 columns round one (x fastest), so the player's own column is known though
+/// they move on a column before the answer comes back.
+type Around = [(f32, [f32; 2]); 9];
+
 enum Found {
-    Here([i32; 2], f32, [f32; 2]),
+    Here([i32; 2], Around),
     Flow(horizon_client_render::ranges_flow::Map),
+}
+
+/// The water level and current at column `p`, from what was read round `middle`: None outside it.
+fn at(middle: [i32; 2], around: &Around, p: [i32; 2]) -> Option<(f32, [f32; 2])> {
+    let (dx, dz) = (p[0] - middle[0], p[1] - middle[1]);
+    ((-1..=1).contains(&dx) && (-1..=1).contains(&dz)).then(|| around[((dz + 1) * 3 + dx + 1) as usize])
 }
 
 impl Worker {
@@ -250,8 +395,12 @@ impl Worker {
                 while let Ok(q) = asked.try_recv() {
                     p = q;
                 }
-                let c = world.cached_column(p[0], p[1]);
-                if tell.send(Found::Here(p, c.water, c.current)).is_err() {
+                let mut around = [(horizon_core::ranges_continents::DRY, [0.0; 2]); 9];
+                for (i, a) in around.iter_mut().enumerate() {
+                    let c = world.cached_column(p[0] + i as i32 % 3 - 1, p[1] + i as i32 / 3 - 1);
+                    *a = (c.water, c.current);
+                }
+                if tell.send(Found::Here(p, around)).is_err() {
                     return;
                 }
                 let half = FLOW_CELLS * FLOW_STEP / 2;
@@ -299,6 +448,12 @@ fn rivers(game: &mut Game<'_>) {
         return;
     };
     let (bx, bz) = (x.floor() as i32, z.floor() as i32);
+    // carried only in water: the boat they ride on or in it, else the player touching it (standing on a bank or a
+    // bar beside the river, or over it on a bridge, isn't)
+    let wet = match game.riding {
+        Some(id) => game.boats.iter().find(|b| b.id == id).is_some_and(|b| b.in_liquid()),
+        None => game.player.as_ref().is_some_and(|p| p.fluids.was_touching_water),
+    };
     let mut drawn = None;
     let mut hello = false;
     let push = RIVERS.with(|r| {
@@ -313,26 +468,35 @@ fn rivers(game: &mut Game<'_>) {
                 drawn = Some(None);
             }
             r.here = None;
+            r.asked = None;
             return None;
         }
         let ticks = r.ticks;
+        let ask = ticks % READ_EVERY == 0 || r.asked != Some([bx, bz]);
         let worker = r.worker.as_ref()?;
-        if ticks % READ_EVERY == 0 {
+        if ask {
             let _ = worker.ask.send([bx, bz]);
         }
         let found: Vec<Found> = worker.found.try_iter().collect();
+        if ask {
+            r.asked = Some([bx, bz]);
+        }
         for f in found {
             match f {
-                Found::Here(p, level, current) => r.here = Some((p, level, current)),
+                Found::Here(p, around) => r.here = Some((p, around)),
                 Found::Flow(map) => {
                     r.flow = Some(map.clone());
                     drawn = Some(Some(map));
                 }
             }
         }
-        // only where the read is for (or next to) the player's column: a teleport waits for its own
-        let (p, level, current) = r.here?;
-        if (p[0] - bx).abs() > 2 || (p[1] - bz).abs() > 2 || level <= horizon_core::ranges_continents::DRY {
+        if !wet {
+            return None;
+        }
+        // the player's own column, from the last read round them (a teleport waits for its own)
+        let (middle, around) = r.here.as_ref()?;
+        let (level, current) = at(*middle, around, [bx, bz])?;
+        if level <= horizon_core::ranges_continents::DRY {
             return None;
         }
         let level = f64::from(level);
