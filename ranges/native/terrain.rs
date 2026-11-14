@@ -344,14 +344,16 @@ fn surface_rule() -> Value {
         .map(|(k, rock)| when(noise("strata", k as f64 - 0.5, k as f64 + 0.5, true), block(rock)))
         .chain([block("minecraft:stone")])
         .collect();
+    // the strata rock in its beds, for a river's stone bed as well as a steep face
+    let strata = json!({"type": "minecraft:sequence", "sequence": beds.clone()});
     // the rock of a steep face, in its beds, through the outer blocks of the ground (so a face shows them
     // whichever way it is cut), and over the top of the face as well
     let outer = json!({"type": "minecraft:stone_depth", "offset": 24, "add_surface_depth": false,
         "secondary_depth_range": 0, "surface_type": "floor"});
     let rock = when(outer, when(noise("slope", surface::STEEP, f64::MAX, false),
         json!({"type": "minecraft:sequence", "sequence": beds})));
-    // moss and turf on top of a sea arch (and its headland about it), above the sea; gravel, sand, clay or mud on the
-    // bed of map water and in a dry wash (surface.rs chooses)
+    // moss and turf on top of a sea arch (and its headland about it), above the sea; gravel, sand, clay, mud or stone
+    // on the bed of map water and in a dry wash (surface.rs chooses)
     let bed = |b: &str| {
         when(json!({"type": "minecraft:stone_depth", "offset": 1, "add_surface_depth": false,
             "secondary_depth_range": 0, "surface_type": "floor"}), block(b))
@@ -368,6 +370,9 @@ fn surface_rule() -> Value {
         when(noise("cover", 3.5, 4.5, false), bed("minecraft:sand")),
         when(noise("cover", 4.5, 5.5, false), bed("minecraft:clay")),
         when(noise("cover", 5.5, 6.5, false), bed("minecraft:mud")),
+        // a river's stone bed (valley.rs: steep reaches, a fall's curtain and plunge pool): the strata's rock
+        when(noise("cover", 6.5, 7.5, false), when(json!({"type": "minecraft:stone_depth", "offset": 1,
+            "add_surface_depth": false, "secondary_depth_range": 0, "surface_type": "floor"}), strata)),
     ]});
     // snow on the ground (not under water) above the snow line
     let snow = when("minecraft:under_floor".into(), when(noise("snow", 0.0, f64::MAX, true),

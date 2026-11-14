@@ -36,12 +36,14 @@ def read(p: Path) -> str:
 
 
 def continents() -> str:
-    """continents/mod.rs with its `pub mod ops;` and `pub mod tile;` written inline."""
+    """continents/mod.rs with each of its `pub mod NAME;` (continents/NAME.rs) written inline."""
     text = read(NATIVE / "continents" / "mod.rs")
-    for name in ("arch", "cirque", "landform", "ops", "surface", "tile"):
+    names = re.findall(r"(?m)^pub mod (\w+);", text)
+    on_disk = sorted(p.stem for p in (NATIVE / "continents").glob("*.rs") if p.stem != "mod")
+    if sorted(names) != on_disk:
+        sys.exit(f"continents/mod.rs declares {sorted(names)} but continents/ holds {on_disk}")
+    for name in names:
         decl = f"pub mod {name};"
-        if text.count(decl) != 1:
-            sys.exit(f"continents/mod.rs no longer declares `{decl}`: update build_native.py")
         body = read(NATIVE / "continents" / f"{name}.rs")
         inner = "".join(f"    {line}" if line.strip() else "\n" for line in body.splitlines(keepends=True))
         text = text.replace(decl, f"pub mod {name} {{\n{inner}}}")
