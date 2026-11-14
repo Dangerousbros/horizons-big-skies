@@ -498,9 +498,13 @@ impl World {
         if let Some(f) = fan {
             ground = f.level(ground);
             if f.mask > 0.3 && lakeness <= 0.0 {
-                if c.water == DRY && ground < 63.0 {
-                    c.water = 63.0;
-                    c.bottom = (ground - 1.0).floor() as f32;
+                if ground < 63.0 {
+                    // no river banks standing as ridges out in the delta's open water
+                    c.bank = DRY;
+                    if c.water == DRY {
+                        c.water = 63.0;
+                        c.bottom = (ground - 1.0).floor() as f32;
+                    }
                 }
                 if c.water != DRY {
                     c.bed = delta::bed(f64::from(c.temperature), ops::fbm(s ^ 0xBED7, px, pz, 24.0, 2));

@@ -360,31 +360,26 @@ impl Ground<'_> {
             let u = self.seaward.at(p);
             // always seaward, and steadily so once clear of the channel it left
             if u - u0 < if i >= free { SEAWARD * STEP } else { 0.0 } {
-                eprintln!("DBG grow: not seaward at {i} u {u:.0} du {:.1} h {:.1}", u - u0, self.height.at(p));
                 return None;
             }
             u0 = u;
             if u < 0.0 && (self.height.at(p) > LOW || self.map.lake[self.map.cell(p)]) {
-                eprintln!("DBG grow: high at {i} u {u:.0} h {:.1}", self.height.at(p));
                 return None;
             }
             if u > self.out + self.reach {
-                eprintln!("DBG grow: too far at {i} u {u:.0} h {:.1}", self.height.at(p));
                 return None;
             }
             if i >= free {
                 for other in avoid {
                     if to_line64(p, &other.points) < half + other.half + 10.0 {
-                        eprintln!("DBG grow: near at {i} u {u:.0}");
                         return None;
                     }
                 }
             }
-            if u >= self.out && self.height.at(p) < -0.3 {
+            if u >= self.out && self.map.wet(self.map.cell(p)) && self.height.at(p) < 0.3 {
                 return Some(points);
             }
         }
-        eprintln!("DBG grow: no open water, u {u0:.0} h {:.1}", self.height.at(p));
         None
     }
 }
@@ -430,11 +425,9 @@ pub(super) fn lay_out(map: &Map, sites: &mut [Site], segments: &mut Vec<Segment>
     };
     sites.sort_by(|a, b| b.q.total_cmp(&a.q).then(a.c.cmp(&b.c)));
     let mut deltas: Vec<Delta> = Vec::new();
-    let mut why = [0usize; 8];
     for site in sites.iter() {
         let main = links[site.main];
         if segments[main[0] as usize].level != 63.0 {
-            why[0] += 1;
             continue;
         }
         // the river: up a little way and down to its end, its pieces (each a segment index)
@@ -459,24 +452,6 @@ pub(super) fn lay_out(map: &Map, sites: &mut [Site], segments: &mut Vec<Segment>
         let r = map.rec[site.c] as usize;
         let (pc, pr) = ([(site.c % map.n) as f64, (site.c / map.n) as f64], [(r % map.n) as f64, (r / map.n) as f64]);
         let seaward = map.coast(site.c, 0.5 * CELL * (pc[0] - pr[0]).hypot(pc[1] - pr[1]));
-        {
-            let n = map.n as i64;
-            let (ci, cj) = ((site.c / map.n) as i64, (site.c % map.n) as i64);
-            eprintln!("DBG site cell {ci} {cj} q {:.0}", site.q);
-            for i in ci - 10..=ci + 10 {
-                let row: String = (cj - 10..=cj + 10).map(|j| {
-                    let c = (i * n + j) as usize;
-                    let ch = if !map.land[c] { '~' } else if map.h[c] < 0.0 { '-' } else if map.h[c] < 0.5 { '_' } else if map.h[c] < 3.0 { '.' } else if map.h[c] < 8.0 { 'o' } else { '#' };
-                    if i == ci && j == cj { '@' } else { ch }
-                }).collect();
-                let urow: String = (cj - 10..=cj + 10).map(|j| {
-                    let p = [((j - n / 2) as f64) * CELL, ((i - n / 2) as f64) * CELL];
-                    let v = seaward.at(p);
-                    if v > 300.0 { 'S' } else if v > 0.0 { 's' } else if v > -300.0 { 'l' } else { 'L' }
-                }).collect();
-                eprintln!("DBG {row}   {urow}");
-            }
-        }
         let height = map.grid(site.c, |c| if map.land[c] { map.h[c] } else { map.h[c] * OCEAN_SCALE });
         // where it crosses the coast
         let u: Vec<f64> = points.iter().map(|&p| seaward.at(p)).collect();
@@ -487,12 +462,9 @@ pub(super) fn lay_out(map: &Map, sites: &mut [Site], segments: &mut Vec<Segment>
         // (or where it ends, on the low shore land short of the open sea)
         let Some(mouth) = u.iter().position(|&v| v >= 0.0).or_else(|| (u[u.len() - 1] > -1.5 * CELL).then(|| u.len() - 1))
         else {
-            eprintln!("DBG no mouth: last u {:.0}", u[u.len() - 1]);
-            why[1] += 1;
             continue;
         };
         if mouth == 0 {
-            why[2] += 1;
             continue;
         }
         // the apex: back up the river until it is the fan's reach inland (or has run half as far again along a river
@@ -507,27 +479,26 @@ pub(super) fn lay_out(map: &Map, sites: &mut [Site], segments: &mut Vec<Segment>
         }
         let reach = want;
         if along[mouth] - along[apex] < 0.5 * REACH_MIN || mouth - apex < 4 {
-            why[3] += 1;
-            eprintln!("DBG short: reach {reach:.0} mouth {mouth} apex {apex} u {:?}", &u[..u.len().min(40)].iter().map(|v| *v as i32).collect::<Vec<_>>());
             continue;
         }
         // the way out to sea at the mouth, across the coast
         let g = seaward.gradient(points[mouth]);
-        eprintln!("DBG mouth u {:.0} grad {:.2} {:.2}", u[mouth], g[0], g[1]);
         let normal = if g[0].hypot(g[1]) > 0.2 {
             angle_of(g)
         } else {
             angle_of([points[mouth][0] - points[mouth - 1][0], points[mouth][1] - points[mouth - 1][1]])
         };
         let ground = Ground { map, seaward: &seaward, height: &height, reach, out: 30.0 + 0.15 * reach };
+        // the fan's part of the river: from the apex out to open water, as far as its distributaries run
+        let end = (mouth..points.len()).find(|&k| u[k] >= ground.out).unwrap_or(points.len() - 1);
         // the river from the apex, then its distributaries: leaving it one after another, each with a share of
         // its flow, wider spread the further up they leave it
         let half = f64::from(segments[pieces[apex.min(pieces.len() - 1)]].half);
         let depth = f64::from(segments[pieces[apex.min(pieces.len() - 1)]].depth);
         let mut channels = vec![Channel {
-            points: points[apex..].to_vec(),
+            points: points[apex..=end].to_vec(),
             half,
-            share: vec![1.0; points.len() - apex],
+            share: vec![1.0; end + 1 - apex],
         }];
         // each channel's parent, where it leaves it, and the side it went
         let mut tree: Vec<(usize, usize, f64, f64)> = vec![(0, 0, 0.0, 0.0)];
@@ -541,17 +512,17 @@ pub(super) fn lay_out(map: &Map, sites: &mut [Site], segments: &mut Vec<Segment>
             })
             .collect();
         planned.dedup_by_key(|s| s.0);
-        let try_branch = |channels: &[Channel], parent: usize, at: usize, side: f64, offset: f64, salt: u64| {
+        let try_branch = |channels: &[Channel], parent: usize, at: usize, offset: f64, salt: u64| {
             let line = &channels[parent].points;
             let at = at.clamp(1, line.len() - 2);
             let tangent = angle_of([line[at + 1][0] - line[at - 1][0], line[at + 1][1] - line[at - 1][1]]);
             let share = 0.3 + 0.15 * (map.chance)(site.c, salt);
             let flow = channels[parent].share[at] * share;
             let half = (half * flow.sqrt()).max(2.5);
-            let free = 5 + (2.0 * channels[parent].half / STEP).ceil() as usize;
+            let free = 8 + (3.0 * channels[parent].half / STEP).ceil() as usize;
             let phase = std::f64::consts::TAU * (map.chance)(site.c, salt + 1);
             // aimed as planned, else straighter out to sea
-            for aim in [1.0, 0.6, 0.3] {
+            for aim in [1.0, 0.6, 0.3, 0.0] {
                 let target = normal + offset * aim;
                 let heading = tangent + wrap(target - tangent).clamp(-0.8, 0.8);
                 if let Some(points) = ground.grow(line[at], heading, target, half, free, phase, channels) {
@@ -562,7 +533,7 @@ pub(super) fn lay_out(map: &Map, sites: &mut [Site], segments: &mut Vec<Segment>
         };
         for (i, &(at, f)) in planned.iter().enumerate() {
             let spread = (0.3 + 0.55 * (1.0 - f)) * (0.85 + 0.3 * (map.chance)(site.c, 0xDE30 + i as u64));
-            let made = try_branch(&channels, 0, at, side, side * spread, 0xDE40 + 2 * i as u64);
+            let made = try_branch(&channels, 0, at, side * spread, 0xDE40 + 2 * i as u64);
             if let Some((at, share, flow, h, pts, target)) = made {
                 for s in &mut channels[0].share[at..] {
                     *s *= 1.0 - share;
@@ -587,7 +558,7 @@ pub(super) fn lay_out(map: &Map, sites: &mut [Site], segments: &mut Vec<Segment>
                 let outer = (map.chance)(site.c, 0xDE50 + k as u64) < 0.5;
                 let side = if outer { pside } else { -pside };
                 let offset = target - normal + side * 0.35;
-                let made = try_branch(&channels, k, at, side, offset, 0xDE60 + 2 * k as u64);
+                let made = try_branch(&channels, k, at, offset, 0xDE60 + 2 * k as u64);
                 if let Some((at, share, flow, h, pts, target)) = made {
                     for s in &mut channels[k].share[at..] {
                         *s *= 1.0 - share;
@@ -599,7 +570,6 @@ pub(super) fn lay_out(map: &Map, sites: &mut [Site], segments: &mut Vec<Segment>
             }
         }
         if channels.len() < 2 {
-            why[4] += 1;
             continue;
         }
         // its box: the channels', and the fan's widest reach beyond them
@@ -613,7 +583,6 @@ pub(super) fn lay_out(map: &Map, sites: &mut [Site], segments: &mut Vec<Segment>
             }
         }
         if deltas.iter().any(|d| lo[0] < d.hi[0] && hi[0] > d.lo[0] && lo[1] < d.hi[1] && hi[1] > d.lo[1]) {
-            why[5] += 1;
             continue;
         }
         let mut delta = Delta {
@@ -647,12 +616,12 @@ pub(super) fn lay_out(map: &Map, sites: &mut [Site], segments: &mut Vec<Segment>
             z += 40.0;
         }
         if !ok {
-            why[6] += 1;
             continue;
         }
         // the river narrows below each distributary leaving it
         for (j, &i) in pieces.iter().enumerate().skip(apex) {
-            let share = channels[0].share[j - apex];
+            // (on down the river past the fan at its share below the last)
+            let share = channels[0].share[(j - apex).min(channels[0].share.len() - 1)];
             if share < 1.0 {
                 segments[i].half = (half * share.sqrt()).max(3.0) as f32;
                 segments[i].depth = (depth * share.powf(0.3)).max(2.0) as f32;
@@ -689,6 +658,5 @@ pub(super) fn lay_out(map: &Map, sites: &mut [Site], segments: &mut Vec<Segment>
         delta.links = [first, links.len() as u32];
         deltas.push(delta);
     }
-    eprintln!("DBG sites {} why {why:?}", sites.len());
     deltas
 }
