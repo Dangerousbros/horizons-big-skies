@@ -472,12 +472,15 @@ fn rivers(game: &mut Game<'_>) {
             return None;
         }
         let ticks = r.ticks;
+        let ask = ticks % READ_EVERY == 0 || r.asked != Some([bx, bz]);
         let worker = r.worker.as_ref()?;
-        if ticks % READ_EVERY == 0 || r.asked != Some([bx, bz]) {
+        if ask {
             let _ = worker.ask.send([bx, bz]);
-            r.asked = Some([bx, bz]);
         }
         let found: Vec<Found> = worker.found.try_iter().collect();
+        if ask {
+            r.asked = Some([bx, bz]);
+        }
         for f in found {
             match f {
                 Found::Here(p, around) => r.here = Some((p, around)),
