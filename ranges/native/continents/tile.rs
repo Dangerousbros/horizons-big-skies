@@ -49,8 +49,10 @@ const MEANDER_WAVE: f64 = 12.0;
 const MEANDER_MAX: f64 = 90.0;
 /// The chance a strongly meandering stretch has a cut-off bend (an oxbow lake) beside it.
 const OXBOW: f64 = 0.5;
-/// An oxbow lake's banks rise this gently (rise over run).
+/// An oxbow lake's banks (run over rise, as `Segment::wall`: about three blocks up for each block out).
 const OXBOW_WALL: f64 = 0.35;
+/// Walls this steep or steeper (`Segment::wall` under it) make a canyon.
+pub const CANYON_WALL: f32 = 0.6;
 /// Rivers from this much rain-km2 build a delta where they reach a low coast; its distributaries run this far out
 /// to sea past the river's mouth (blocks).
 const DELTA_FLOW: f64 = 100.0;
@@ -80,7 +82,8 @@ pub struct Segment {
     pub drop: f32,
     /// The radius of the plunge pool scoured at its start, under a fall (0 for none).
     pub pool: f32,
-    /// How steep its walls are (rise over run; canyons in hard rock and dry country, gentle in soft).
+    /// How gentle its walls are (run over rise: the bank climbs one block for each `wall` blocks out): small in hard
+    /// rock and dry country (canyons, under CANYON_WALL), large in soft.
     pub wall: f32,
     /// How far from its edge the landforms about it are quieted (blocks).
     pub open: f32,

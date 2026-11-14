@@ -136,7 +136,7 @@ pub fn summary(t: &Tile, place: &dyn Fn([f32; 2]) -> String) {
     };
     println!("  washes at: {}", some(&|s| s.dry));
     println!("  braided at: {}", some(&|s| s.braid > 0.5 && s.flow >= 40.0));
-    println!("  canyons (hard walls, order 3+) at: {}", some(&|s| s.wall > 1.0 && s.order >= 3 && !s.still));
+    println!("  canyons (hard walls, order 3+) at: {}", some(&|s| s.wall < tile::CANYON_WALL && s.order >= 3 && !s.still));
     let falls: Vec<String> = t.falls.iter().take(8).map(|f| format!("{} ({:.0} high)", place([f[0], f[1]]), f[3])).collect();
     println!("  tallest falls at: {}", falls.join(", "));
 }

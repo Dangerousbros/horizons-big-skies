@@ -597,7 +597,7 @@ impl World {
             } else {
                 let size = if f64::from(sg.flow) >= tile::RIVER { "river" } else { "stream" };
                 let braid = if sg.braid > 0.3 { ", braided" } else { "" };
-                let walls = if sg.wall > 1.0 { ", in a canyon" } else { "" };
+                let walls = if sg.wall < tile::CANYON_WALL { ", in a canyon" } else { "" };
                 format!("a {size} of order {}{braid}{walls}, {:.1} blocks a second", sg.order, sg.speed)
             };
             line += &format!("; {} {:.0} blocks away", kind, d.max(0.0));
