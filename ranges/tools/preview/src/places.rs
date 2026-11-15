@@ -34,6 +34,9 @@ pub fn measure(seed: i64) {
         secs * 1e6 / samples as f64,
         secs * 1e6 * threads as f64 / samples as f64
     );
+    // the climate over a square three tiles across (latitude runs over tiles), every 32 blocks
+    let c = measure::climate(&world, cx, cz, 3.0 * SIZE, 32.0);
+    measure::print_climate(&c);
     let misses = measure::misses(&s);
     if misses.is_empty() {
         println!("  meets every target");
@@ -129,6 +132,44 @@ pub fn places(seed: i64) {
     }
     let (ex, ey, ez) = at(f64::from(end[0]), f64::from(end[1]));
     println!("stream source: {x} {y} {z}  ({len:.0} blocks to the sea at {ex} {ey} {ez})");
+    // a cold coast (the strandflat) and a desert's edge, nearest the origin: searched every 32 blocks
+    let near = |want: &dyn Fn(i32, i32, &continents::Column) -> bool| {
+        let mut best: Option<(i64, i32, i32)> = None;
+        for z in (-8000..=8000).step_by(32) {
+            for x in (-8000..=8000).step_by(32) {
+                let d = i64::from(x).pow(2) + i64::from(z).pow(2);
+                if best.is_some_and(|b| b.0 <= d) {
+                    continue;
+                }
+                let c = world.column(x, z);
+                if want(x, z, &c) {
+                    best = Some((d, x, z));
+                }
+            }
+        }
+        best.map(|(_, x, z)| (x, world.column(x, z).ground.ceil() as i32 + 2, z))
+    };
+    let cold_coast = near(&|x, z, c| {
+        c.temperature < -0.3
+            && c.water == continents::DRY
+            && (64.0..80.0).contains(&c.ground)
+            && c.slope < 0.3
+            && [(-48, 0), (48, 0), (0, -48), (0, 48)].iter().any(|&(dx, dz)| world.column(x + dx, z + dz).ground < 62.0)
+    });
+    if let Some((x, y, z)) = cold_coast {
+        println!("cold coast: {x} {y} {z}  (low gentle ground by the sea in cold country: the strandflat)");
+    }
+    let desert = |c: &continents::Column| c.temperature >= 0.55 && c.ground >= 64.0 && c.water == continents::DRY;
+    let desert_edge = near(&|x, z, c| {
+        desert(c)
+            && [(-250, 0), (250, 0), (0, -250), (0, 250), (-180, -180), (180, 180), (-180, 180), (180, -180)].iter().any(|&(dx, dz)| {
+                let o = world.column(x + dx, z + dz);
+                o.ground >= 64.0 && o.temperature < 0.2
+            })
+    });
+    if let Some((x, y, z)) = desert_edge {
+        println!("desert edge: {x} {y} {z}  (hot land, desert in vanilla's table, within 250 blocks of temperate or colder land)");
+    }
     // the tallest falls
     let mut falls: Vec<&[f32; 4]> = t.falls.iter().collect();
     falls.sort_by(|a, b| b[3].total_cmp(&a[3]));

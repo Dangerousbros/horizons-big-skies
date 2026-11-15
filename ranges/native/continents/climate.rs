@@ -1,12 +1,15 @@
 //! The climate at a column: the map's climate zones, broken into biomes.
 //!
-//! The map (tile.rs) sets the climate zones: warmth by latitude (cold to warm across each 16 km tile) and height,
-//! and rain from a westerly wind with rain shadows behind the massifs. Its cells are 32 blocks; here, at each column:
+//! The map (tile.rs) sets the climate zones: temperature by latitude (cold to warm over 12 km, evenly), milder by the
+//! sea, in districts a few km across and colder with height (a band each 60 blocks or so, so a warm coast has
+//! temperate uplands and a cold one frozen tops within a km or so), and rain from a westerly wind with rain shadows
+//! behind the massifs. Its cells are 32 blocks; here, at each column:
 //!
 //! - the map's temperature and humidity are read through a domain warp (to about 180 blocks), so no zone's edge runs
 //!   straight for long;
-//! - noise about one of vanilla's bands wide (peak to peak), at 300 to 700 blocks, moves temperature, humidity and
-//!   weirdness, so vanilla's biome list picks biomes a few hundred blocks across within each zone;
+//! - noise at 300 to 700 blocks moves temperature (by under one of vanilla's bands: its zones come from the map's
+//!   fields), humidity and weirdness, so vanilla's biome list picks biomes a few hundred blocks across within each
+//!   zone;
 //! - the lie of the land moves humidity: drier on slopes falling away downwind (east, the map's wind is westerly),
 //!   wetter in hollows and valley floors.
 
@@ -21,7 +24,7 @@ const WARP_PERIOD: f64 = 900.0;
 /// The mosaic: how far noise moves each value (times noise of about -0.7..0.7), and its largest features (blocks;
 /// two more octaves halve them). Vanilla's temperature bands are about 0.3 to 0.35 wide, humidity's 0.2 to 0.25,
 /// weirdness's 0.15 to 0.2 (its sign picks a biome's variant: plains or sunflower plains, forest or flower forest).
-const TEMPERATURE: f64 = 0.45;
+const TEMPERATURE: f64 = 0.15;
 const TEMPERATURE_PERIOD: f64 = 700.0;
 const HUMIDITY: f64 = 0.2;
 const HUMIDITY_PERIOD: f64 = 600.0;

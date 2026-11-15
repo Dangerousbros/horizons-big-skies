@@ -401,3 +401,104 @@ pub fn longest(t: &Tile) -> (f64, [f32; 2]) {
     best
 }
 
+
+/// Vanilla's temperature classes (its five bands: frozen, cold, temperate, warm, hot).
+pub fn temperature_class(t: f32) -> usize {
+    [-0.45, -0.15, 0.2, 0.55].iter().filter(|&&b| t >= b).count()
+}
+
+/// The climate's reach: over land sampled every `step` blocks in a square `size` across about (cx, cz), each land
+/// point's distance (blocks) to the nearest land column of another temperature class (median, p90, and the share
+/// farther than 1500), over all land and over the hot class alone; and the cold country's usable lowland, the share of
+/// land colder than -0.15 that is under 25 blocks over the sea with a slope under 0.3 (and that land's share of all).
+pub struct Climate {
+    pub reach: [f64; 3],
+    pub hot_reach: [f64; 3],
+    /// The same to land of another family (cold: frozen or cold; temperate; warm: warm or hot), over all land and
+    /// over the warm family.
+    pub family_reach: [f64; 3],
+    pub warm_family_reach: [f64; 3],
+    pub classes: [f64; 5],
+    pub cold_low: f64,
+    pub cold_share: f64,
+}
+
+pub fn climate(world: &World, cx: f64, cz: f64, size: f64, step: f64) -> Climate {
+    let n = (size / step) as usize;
+    let cols = sample(world, cx - size / 2.0, cz - size / 2.0, n, step);
+    let land: Vec<bool> = cols.iter().map(|c| {
+        let (g, w) = heights(c);
+        w <= g
+    }).collect();
+    let class: Vec<usize> = cols.iter().map(|c| temperature_class(c.temperature)).collect();
+    let mut classes = [0.0; 5];
+    for i in 0..n * n {
+        if land[i] {
+            classes[class[i]] += 1.0;
+        }
+    }
+    let reach_of = |group: &dyn Fn(usize) -> usize| {
+        let mut reach = vec![f64::INFINITY; n * n];
+        for k in 0..5 {
+            let mine: Vec<usize> = (0..n * n).filter(|&i| land[i] && group(class[i]) == k).collect();
+            if mine.is_empty() {
+                continue;
+            }
+            let other: Vec<bool> = (0..n * n).map(|i| !(land[i] && group(class[i]) != k)).collect();
+            if other.iter().all(|&o| o) {
+                continue;
+            }
+            let d = ops::distance(&other, n);
+            for i in mine {
+                reach[i] = d[i] * step;
+            }
+        }
+        reach
+    };
+    let reach = reach_of(&|k| k);
+    let family = |k: usize| [0, 0, 1, 2, 2][k];
+    let freach = reach_of(&family);
+    let total: f64 = classes.iter().sum();
+    let stats = |v: Vec<f64>| -> [f64; 3] {
+        if v.is_empty() {
+            return [f64::NAN; 3];
+        }
+        let far = v.iter().filter(|&&d| d > 1500.0).count() as f64 / v.len() as f64;
+        let mut v: Vec<f64> = v.into_iter().map(|d| d.min(1e6)).collect();
+        [pct(&mut v, 0.5), pct(&mut v, 0.9), far]
+    };
+    let all: Vec<f64> = (0..n * n).filter(|&i| land[i]).map(|i| reach[i]).collect();
+    let hot: Vec<f64> = (0..n * n).filter(|&i| land[i] && class[i] == 4).map(|i| reach[i]).collect();
+    let fall: Vec<f64> = (0..n * n).filter(|&i| land[i]).map(|i| freach[i]).collect();
+    let fwarm: Vec<f64> = (0..n * n).filter(|&i| land[i] && family(class[i]) == 2).map(|i| freach[i]).collect();
+    let cold: Vec<usize> = (0..n * n).filter(|&i| land[i] && cols[i].temperature < -0.15).collect();
+    let low = cold.iter().filter(|&&i| heights(&cols[i]).0 - 63.0 < 25.0 && cols[i].slope < 0.3).count();
+    Climate {
+        reach: stats(all),
+        hot_reach: stats(hot),
+        family_reach: stats(fall),
+        warm_family_reach: stats(fwarm),
+        classes: classes.map(|c| c / total.max(1.0)),
+        cold_low: low as f64 / cold.len().max(1) as f64,
+        cold_share: cold.len() as f64 / total.max(1.0),
+    }
+}
+
+pub fn print_climate(c: &Climate) {
+    println!(
+        "  climate reach (to land of another temperature class): median {:.0}, p90 {:.0}, {:.1}% farther than 1500; hot land: median {:.0}, p90 {:.0}, {:.1}% farther than 1500",
+        c.reach[0], c.reach[1], 100.0 * c.reach[2], c.hot_reach[0], c.hot_reach[1], 100.0 * c.hot_reach[2]
+    );
+    println!(
+        "  family reach (cold / temperate / warm): median {:.0}, p90 {:.0}, {:.1}% farther than 1500; warm land: median {:.0}, p90 {:.0}, {:.1}% farther than 1500",
+        c.family_reach[0], c.family_reach[1], 100.0 * c.family_reach[2], c.warm_family_reach[0], c.warm_family_reach[1], 100.0 * c.warm_family_reach[2]
+    );
+    println!(
+        "  temperature classes (frozen..hot) of land: {}",
+        c.classes.iter().map(|s| format!("{:.0}%", 100.0 * s)).collect::<Vec<_>>().join(" ")
+    );
+    println!(
+        "  cold land (under -0.15, {:.0}% of land): {:.1}% under 25 over the sea with slope under 0.3",
+        100.0 * c.cold_share, 100.0 * c.cold_low
+    );
+}
