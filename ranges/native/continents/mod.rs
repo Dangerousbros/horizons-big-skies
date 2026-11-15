@@ -100,6 +100,11 @@ pub struct Column {
     pub to_water: f32,
     pub slope: f32,
     pub aspect: f32,
+    /// How far the sea is (blocks; 0 at sea), and the ground's *tier*: its height over the sea snapped to the strata
+    /// bed it lies in (constant over a bench, stepping halfway up a wall; the height itself where the land isn't
+    /// layered), for biomes chosen by height (continents::ecology).
+    pub to_sea: f32,
+    pub tier: f32,
 }
 
 impl Default for Column {
@@ -120,6 +125,8 @@ impl Default for Column {
             to_water: 0.0,
             slope: 0.0,
             aspect: 0.0,
+            to_sea: 0.0,
+            tier: 0.0,
         }
     }
 }
@@ -387,7 +394,8 @@ impl World {
         ground += detail * (DETAIL_DOWN * room / reach).min(1.0);
         // layered rock: benches and walls (tile::strata), never cut more than most of the way down to the channel
         // (and a stream's own ground never raised over its water)
-        let stepped = 63.0 + tile::strata(s, px, pz, ground - 63.0);
+        let (stepped, tier) = tile::strata_tier(s, px, pz, ground - 63.0);
+        let stepped = 63.0 + stepped;
         if stepped < ground {
             ground -= (ground - stepped).min(STRATA_DOWN * room);
         } else if wet.is_none() {
@@ -427,6 +435,8 @@ impl World {
         // for the surface and biomes: water near, slope and aspect
         let sea = if hs < 0.0 { 0.0 } else { ops::bilinear(&tile.to_sea, N, mi, mj) };
         c.to_water = if c.water != DRY { 0.0 } else { to_stream.max(0.0).min(sea) as f32 };
+        c.to_sea = sea as f32;
+        c.tier = tier as f32;
         let (gx, gz) = ((map(2.0, 0.0) - map(-2.0, 0.0)) / 4.0, (map(0.0, 2.0) - map(0.0, -2.0)) / 4.0);
         c.slope = gx.hypot(gz) as f32;
         c.aspect = (-gz).atan2(-gx) as f32;

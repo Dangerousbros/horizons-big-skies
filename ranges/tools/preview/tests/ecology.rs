@@ -2,48 +2,77 @@
 #[allow(dead_code)]
 mod continents;
 
-use continents::ecology::{self, BIOMES, CODE_FLOOR, Rule, SEA, STREAMSIDE, SURFACE_DEPTH};
+#[path = "../src/biomes.rs"]
+#[allow(dead_code)]
+mod biomes;
+
+use continents::ecology::{self, CODE_FLOOR, Rule, SEA, STREAMSIDE, SURFACE_DEPTH};
 use continents::DRY;
 
 const SEED: i64 = 20261112;
 
-/// Ranges' own biome (the riverwood): where its rule holds, the temperature field reads its code from the surface
-/// down to SURFACE_DEPTH under the ground and the column's temperature below (the caves' biomes stay vanilla's); the
-/// codes are out of reach of any real temperature; and it covers some of the temperate lowland, not all of the land.
+/// The palette: every land column gets a palette biome; the temperature field reads its code from the surface down to
+/// SURFACE_DEPTH under the ground and the column's temperature below (the caves' biomes stay vanilla's); the codes are
+/// distinct and out of reach of any real temperature; the sea is left to vanilla.
 #[test]
-fn riverwood_is_chosen_from_the_map() {
+fn palette_is_chosen_from_the_map() {
     let world = continents::world(SEED);
-    for (_, code) in BIOMES {
-        assert!(*code >= CODE_FLOOR);
+    let codes: Vec<f32> = ecology::biomes().map(|(_, c)| c).collect();
+    assert_eq!(codes.len(), ecology::NAMES.len());
+    for (k, code) in codes.iter().enumerate() {
+        assert!(*code >= CODE_FLOOR && *code < 8.0);
+        assert!(codes[..k].iter().all(|c| (c - code).abs() * 10_000.0 >= 100.0), "codes too close");
     }
-    let (mut land, mut ours) = (0usize, 0usize);
+    let (mut land, mut riverwood) = (0usize, 0usize);
     for z in (-12_000..=12_000).step_by(97) {
         for x in (-12_000..=12_000).step_by(97) {
             let c = world.column(x, z);
             assert!(c.temperature < CODE_FLOOR - 0.5, "a real temperature near the codes at {x} {z}");
-            if c.ground <= SEA {
+            let chosen = ecology::surface(&world, x, z, &c);
+            if c.ground > SEA + 1.0 {
+                assert!(chosen.is_some(), "no palette biome on land at {x} {z}");
+            }
+            let Some(b) = chosen else {
+                assert_eq!(ecology::temperature_field(&world, x, z, &c, c.ground as i32), c.temperature);
                 continue;
-            }
+            };
             land += 1;
+            riverwood += usize::from(ecology::NAMES[b] == "ranges:riverwood");
             let g = c.ground as i32;
-            let on = ecology::riverwood(&c);
-            ours += usize::from(on);
-            assert_eq!(ecology::biome(&c, g + 40).is_some(), on);
-            assert_eq!(ecology::biome(&c, g - SURFACE_DEPTH as i32 + 1).is_some(), on);
-            assert_eq!(ecology::biome(&c, g - SURFACE_DEPTH as i32 - 4), None);
-            let t = ecology::temperature_field(&c, g);
-            if on {
-                assert_eq!(t, BIOMES[0].1);
-                assert!(c.to_water <= 40.0 && c.ground - SEA >= 3.0 && c.ground - SEA < 60.0);
-            } else {
-                assert_eq!(t, c.temperature);
-            }
-            assert_eq!(ecology::temperature_field(&c, g - 40), c.temperature);
+            assert_eq!(ecology::biome(&world, x, z, &c, g + 40), Some(b));
+            assert_eq!(ecology::biome(&world, x, z, &c, g - SURFACE_DEPTH as i32 + 1), Some(b));
+            assert_eq!(ecology::biome(&world, x, z, &c, g - SURFACE_DEPTH as i32 - 4), None);
+            assert_eq!(ecology::temperature_field(&world, x, z, &c, g), ecology::code(b));
+            assert_eq!(ecology::field_value(&c, chosen, g), ecology::code(b));
+            assert_eq!(ecology::temperature_field(&world, x, z, &c, g - 40), c.temperature);
         }
     }
-    let share = ours as f64 / land as f64;
-    println!("riverwood: {ours} of {land} land samples ({:.1}%)", 100.0 * share);
-    assert!(share > 0.02 && share < 0.6, "riverwood share {share}");
+    let share = riverwood as f64 / land as f64;
+    println!("palette on {land} land samples; riverwood {:.1}%", 100.0 * share);
+    assert!(share > 0.01 && share < 0.2, "riverwood share {share}");
+}
+
+/// The brief's biome targets on one 8 km square: smoothed run median 60..150 and p90 under 450 blocks (Eulyxian 80 /
+/// 336), at least 30 land biomes, every temperature family with a patch of 1 km^2 or more, and desert, badlands and
+/// jungle all present. Needs the launcher's prepared biome parameters (for the sea's biomes).
+#[test]
+#[ignore]
+fn palette_meets_the_brief() {
+    let params = biomes::Params::load(None).expect("prepared biome parameters");
+    let t = biomes::tile(SEED, &params, 0, 0, 8192);
+    biomes::print_tile(&t);
+    assert!((60.0..=150.0).contains(&t.smoothed.median), "run median {}", t.smoothed.median);
+    assert!(t.smoothed.p90 < 450.0, "run p90 {}", t.smoothed.p90);
+    let land = t.land.iter().filter(|(n, _)| !n.contains("ocean")).count();
+    assert!(land >= 30, "{land} land biomes");
+    for (label, share, big, _) in &t.patches {
+        match *label {
+            l if l.starts_with("cold") || l.starts_with("temperate") || l.starts_with("warm") => {
+                assert!(*big >= 1, "{l}: no patch of 1 km^2")
+            }
+            l => assert!(*share > 0.005, "{l}: {share}"),
+        }
+    }
 }
 
 /// The streamside rule: dry ground within STREAMSIDE blocks of a stream's water (never the sea's alone).

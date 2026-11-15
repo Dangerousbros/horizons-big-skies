@@ -1,13 +1,15 @@
-//! Vanilla's own biome choice on the Continents map, and how big its biomes come out.
+//! The biomes of a Continents world on the map, and how big they come out.
 //!
-//! The biome at a column is vanilla's: the entry of the overworld's biome parameter list nearest the column's five
+//! On land the biome is Ranges' palette's (continents::ecology::surface); in the sea, and where `find` is asked
+//! directly, vanilla's: the entry of the overworld's biome parameter list nearest the column's five
 //! climate values at depth 0 (the surface), by vanilla's own fitness (`Climate.ParameterList.findValue`: values
 //! quantized to 1/10000, the squared distance outside each entry's interval summed, plus its offset squared). The
 //! list is the one the Horizon launcher prepared from the player's own Minecraft
 //! (`worldgen/biome_parameters/overworld.json`), found as `biomes.py` finds it, or given with `--params`.
 
-use crate::continents::{self, Column, World};
+use crate::continents::{self, Column, World, ecology};
 use std::{
+    sync::Arc,
     error::Error,
     fs::File,
     io::BufWriter,
@@ -23,8 +25,8 @@ pub struct Params {
     offset: Vec<i64>,
     biome: Vec<u16>,
     pub names: Vec<String>,
-    /// Where Ranges' own biomes start in `names`.
-    ranges: usize,
+    /// Each palette biome's (ecology::NAMES) id in `names`.
+    palette: Vec<u16>,
     pub path: PathBuf,
 }
 
@@ -54,7 +56,7 @@ impl Params {
         let json: serde_json::Value = serde_json::from_reader(std::io::BufReader::new(File::open(&path)?))?;
         let entries = json["biomes"].as_array().ok_or("no biomes in the parameter list")?;
         let keys = ["temperature", "humidity", "continentalness", "erosion", "weirdness", "depth"];
-        let mut p = Params { lo: vec![], hi: vec![], offset: vec![], biome: vec![], names: vec![], ranges: 0, path };
+        let mut p = Params { lo: vec![], hi: vec![], offset: vec![], biome: vec![], names: vec![], palette: vec![], path };
         // surface entries (depth 0) first, so the search finds a close one early and cuts the rest short
         let mut order: Vec<&serde_json::Value> = entries.iter().collect();
         order.sort_by_key(|e| e["parameters"]["depth"].as_f64().map_or(1, |d| i32::from(d != 0.0)));
@@ -85,9 +87,18 @@ impl Params {
             p.offset.push(quantize(par["offset"].as_f64().unwrap_or(0.0)));
             p.biome.push(id as u16);
         }
-        // Ranges' own biomes (continents::ecology), by name, after vanilla's: `choose` picks them
-        p.ranges = p.names.len();
-        p.names.extend(continents::ecology::BIOMES.iter().map(|(n, _)| n.to_string()));
+        // the palette's biomes (continents::ecology), by name: vanilla's own ids, Ranges' after them
+        for name in ecology::NAMES {
+            let name = name.trim_start_matches("minecraft:");
+            let id = match p.names.iter().position(|n| n == name) {
+                Some(i) => i,
+                None => {
+                    p.names.push(name.to_string());
+                    p.names.len() - 1
+                }
+            };
+            p.palette.push(id as u16);
+        }
         Ok(p)
     }
 
@@ -117,13 +128,18 @@ impl Params {
         self.biome[at]
     }
 
-    /// The biome a Continents world has at this column's surface: Ranges' own where continents::ecology chooses it,
-    /// else vanilla's (`find`).
-    pub fn choose(&self, c: &Column) -> u16 {
-        match continents::ecology::biome(c, c.ground as i32) {
-            Some(i) => (self.ranges + i) as u16,
+    /// The biome a Continents world has at this column's surface (block x z): the palette's on land
+    /// (continents::ecology), vanilla's (`find`) in the sea.
+    pub fn choose(&self, world: &Arc<World>, x: i32, z: i32, c: &Column) -> u16 {
+        match ecology::surface(world, x, z, c) {
+            Some(i) => self.palette[i],
             None => self.find(c),
         }
+    }
+
+    #[allow(dead_code)]
+    pub fn id(&self, name: &str) -> Option<u16> {
+        self.names.iter().position(|n| n == name).map(|i| i as u16)
     }
 
     pub fn name(&self, id: u16) -> &str {
@@ -142,7 +158,7 @@ impl Params {
 }
 
 /// Columns at many points, on all the CPU's threads, in order.
-fn sample(world: &World, points: &[(i32, i32)]) -> Vec<Column> {
+fn sample(world: &Arc<World>, points: &[(i32, i32)]) -> Vec<Column> {
     let threads = thread::available_parallelism().map_or(4, |n| n.get());
     let chunk = points.len().div_ceil(threads).max(1);
     thread::scope(|s| {
@@ -152,12 +168,20 @@ fn sample(world: &World, points: &[(i32, i32)]) -> Vec<Column> {
     })
 }
 
-fn biomes(params: &Params, cols: &[Column]) -> Vec<u16> {
+/// The biomes (`choose`) at many points, their columns given, on all the CPU's threads, in order.
+fn biomes(params: &Params, world: &Arc<World>, points: &[(i32, i32)], cols: &[Column]) -> Vec<u16> {
     let threads = thread::available_parallelism().map_or(4, |n| n.get());
     let chunk = cols.len().div_ceil(threads).max(1);
     thread::scope(|s| {
-        let parts: Vec<_> =
-            cols.chunks(chunk).map(|part| s.spawn(move || part.iter().map(|c| params.find(c)).collect::<Vec<_>>())).collect();
+        let parts: Vec<_> = cols
+            .chunks(chunk)
+            .zip(points.chunks(chunk))
+            .map(|(part, at)| {
+                s.spawn(move || {
+                    part.iter().zip(at).map(|(c, &(x, z))| params.choose(world, x, z, c)).collect::<Vec<_>>()
+                })
+            })
+            .collect();
         parts.into_iter().flat_map(|h| h.join().unwrap()).collect()
     })
 }
@@ -247,7 +271,7 @@ pub fn measure(seed: i64, params: &Params, cx: i32, cz: i32, radius: i32, step: 
         points.extend((0..line).map(|k| (cx + o, cz - radius + k as i32 * step)));
     }
     let cols = sample(&world, &points);
-    let ids = biomes(params, &cols);
+    let ids = biomes(params, &world, &points, &cols);
     let (mut brun, mut zrun) = (Vec::new(), Vec::new());
     let window = 1500 / step as usize / 2;
     for (cs, bs) in cols.chunks(line).zip(ids.chunks(line)) {
@@ -361,7 +385,7 @@ fn colour(name: &str) -> [u8; 3] {
     }
 }
 
-/// A map of vanilla's biomes over a square `size` blocks across about (cx, cz), a pixel every `step` blocks.
+/// A map of the biomes over a square `size` blocks across about (cx, cz), a pixel every `step` blocks.
 pub fn map(seed: i64, params: &Params, cx: i32, cz: i32, size: i32, step: i32, out: &Path) -> Result<(), Box<dyn Error>> {
     let n = (size / step).max(1) as usize;
     let world = continents::world(seed);
@@ -369,7 +393,7 @@ pub fn map(seed: i64, params: &Params, cx: i32, cz: i32, size: i32, step: i32, o
     let points: Vec<(i32, i32)> =
         (0..n * n).map(|k| (x0 + (k % n) as i32 * step, z0 + (k / n) as i32 * step)).collect();
     let cols = sample(&world, &points);
-    let ids: Vec<u16> = cols.iter().map(|c| params.choose(c)).collect();
+    let ids = biomes(params, &world, &points, &cols);
     let mut img = Vec::with_capacity(n * n * 3);
     for &b in &ids {
         img.extend_from_slice(&colour(params.name(b)));
@@ -389,4 +413,178 @@ pub fn map(seed: i64, params: &Params, cx: i32, cz: i32, size: i32, step: i32, o
         println!("  {:<26} {:5.1}%", params.names[b], 100.0 * count[b] as f64 / ids.len() as f64);
     }
     Ok(())
+}
+
+/// The brief's biome measurements over a square `size` blocks across about (cx, cz), as Eulyxian's were taken
+/// (eulyxian-analysis/stats.py): rows and columns every 64 blocks, the biome every 4 (its resolution in game), runs
+/// of one biome counted where more than 70% of the run is land, strips included. `smoothed` first takes, at each
+/// sample, the most common biome of the 5 about it (20 blocks: one lattice point's flicker is not a patch).
+pub struct Tile {
+    pub raw: Stats,
+    pub smoothed: Stats,
+    /// Distinct biomes on land, and each one's share of the land (largest first).
+    pub land: Vec<(String, f64)>,
+    /// Patches (4-connected, on a 32-block grid): per group, its share of the land, the number of patches of 1 km^2
+    /// or more, and the largest few (km^2).
+    pub patches: Vec<(&'static str, f64, usize, Vec<f64>)>,
+    pub zones: Vec<String>,
+}
+
+fn run_stats(rows: &[Vec<(u16, bool)>]) -> Stats {
+    let mut r = Vec::new();
+    for row in rows {
+        let mut k = 0;
+        while k < row.len() {
+            let start = k;
+            while k < row.len() && row[k].0 == row[start].0 {
+                k += 1;
+            }
+            let land = row[start..k].iter().filter(|s| s.1).count() as f64 / (k - start) as f64;
+            if land > 0.7 {
+                r.push((k - start) as f64 * 4.0);
+            }
+        }
+    }
+    let t = typical(&r);
+    r.sort_by(f64::total_cmp);
+    Stats { median: quantile(&r, 0.5), p90: quantile(&r, 0.9), typical: t, count: r.len() }
+}
+
+fn smooth_row(row: &[(u16, bool)]) -> Vec<(u16, bool)> {
+    (0..row.len())
+        .map(|k| {
+            let w = &row[k.saturating_sub(2)..(k + 3).min(row.len())];
+            let votes = |b: u16| w.iter().filter(|s| s.0 == b).count();
+            let best = w.iter().map(|s| s.0).max_by_key(|&b| votes(b)).unwrap();
+            (if votes(best) > votes(row[k].0) { best } else { row[k].0 }, row[k].1)
+        })
+        .collect()
+}
+
+pub fn tile(seed: i64, params: &Params, cx: i32, cz: i32, size: i32) -> Tile {
+    let world = continents::world(seed);
+    let (x0, z0) = (cx - size / 2, cz - size / 2);
+    let n = (size / 4) as usize;
+    let lines: Vec<i32> = (0..size).step_by(64).collect();
+    let mut points = Vec::with_capacity(lines.len() * n * 2);
+    for &o in &lines {
+        points.extend((0..n).map(|k| (x0 + 4 * k as i32, z0 + o)));
+    }
+    for &o in &lines {
+        points.extend((0..n).map(|k| (x0 + o, z0 + 4 * k as i32)));
+    }
+    let cols = sample(&world, &points);
+    let ids = biomes(params, &world, &points, &cols);
+    let rows: Vec<Vec<(u16, bool)>> = ids
+        .chunks(n)
+        .zip(cols.chunks(n))
+        .map(|(b, c)| b.iter().zip(c).map(|(&b, c)| (b, c.ground >= ecology::SEA && c.water <= continents::DRY)).collect())
+        .collect();
+    let smoothed: Vec<Vec<(u16, bool)>> = rows.iter().map(|r| smooth_row(r)).collect();
+    // the land's biomes and patches, on a grid
+    let g = (size / 32) as usize;
+    let grid: Vec<(i32, i32)> = (0..g * g).map(|k| (x0 + 32 * (k % g) as i32, z0 + 32 * (k / g) as i32)).collect();
+    let gcols = sample(&world, &grid);
+    let gids = biomes(params, &world, &grid, &gcols);
+    let land: Vec<bool> = gcols.iter().map(|c| c.ground >= ecology::SEA && c.water <= continents::DRY).collect();
+    let total = land.iter().filter(|&&l| l).count().max(1) as f64;
+    let mut count = vec![0usize; params.names.len()];
+    for (k, &b) in gids.iter().enumerate() {
+        if land[k] {
+            count[b as usize] += 1;
+        }
+    }
+    let mut shares: Vec<(String, f64)> = (0..count.len())
+        .filter(|&b| count[b] > 0)
+        .map(|b| (params.names[b].clone(), count[b] as f64 / total))
+        .collect();
+    shares.sort_by(|a, b| b.1.total_cmp(&a.1));
+    let mut zones = [[0usize; 2]; 5];
+    for (k, c) in gcols.iter().enumerate() {
+        if land[k] {
+            zones[ecology::class(c)][usize::from(c.humidity >= 0.0)] += 1;
+        }
+    }
+    let zones: Vec<String> = zones
+        .iter()
+        .zip(["frozen", "cold", "temperate", "warm", "hot"])
+        .map(|(z, n)| format!("{n} dry {:.1}% wet {:.1}%", 100.0 * z[0] as f64 / total, 100.0 * z[1] as f64 / total))
+        .collect();
+    let named = |k: usize, set: &[&str]| set.contains(&params.name(gids[k]));
+    let class = |k: usize| ecology::class(&gcols[k]);
+    let groups: [(&'static str, Box<dyn Fn(usize) -> bool + '_>); 6] = [
+        ("cold (frozen, cold)", Box::new(move |k| class(k) <= 1)),
+        ("temperate", Box::new(move |k| class(k) == 2)),
+        ("warm (warm, hot)", Box::new(move |k| class(k) >= 3)),
+        ("desert", Box::new(move |k| named(k, &["desert"]))),
+        ("badlands (all 3)", Box::new(move |k| named(k, &["badlands", "wooded_badlands", "eroded_badlands"]))),
+        ("jungle (all 3)", Box::new(move |k| named(k, &["jungle", "sparse_jungle", "bamboo_jungle"]))),
+    ];
+    let km2 = 32.0 * 32.0 / 1e6;
+    let patches = groups
+        .iter()
+        .map(|(label, member)| {
+            let inside: Vec<bool> = (0..g * g).map(|k| land[k] && member(k)).collect();
+            let share = inside.iter().filter(|&&i| i).count() as f64 / total;
+            let mut seen = vec![false; g * g];
+            let mut sizes = Vec::new();
+            for start in 0..g * g {
+                if !inside[start] || seen[start] {
+                    continue;
+                }
+                let (mut stack, mut n) = (vec![start], 0usize);
+                seen[start] = true;
+                while let Some(k) = stack.pop() {
+                    n += 1;
+                    let (i, j) = (k % g, k / g);
+                    let mut next = Vec::with_capacity(4);
+                    if i > 0 {
+                        next.push(k - 1);
+                    }
+                    if i + 1 < g {
+                        next.push(k + 1);
+                    }
+                    if j > 0 {
+                        next.push(k - g);
+                    }
+                    if j + 1 < g {
+                        next.push(k + g);
+                    }
+                    for k2 in next {
+                        if inside[k2] && !seen[k2] {
+                            seen[k2] = true;
+                            stack.push(k2);
+                        }
+                    }
+                }
+                sizes.push(n as f64 * km2);
+            }
+            sizes.sort_by(|a, b| b.total_cmp(a));
+            let big = sizes.iter().filter(|&&s| s >= 1.0).count();
+            sizes.truncate(5);
+            (*label, share, big, sizes)
+        })
+        .collect();
+    Tile { raw: run_stats(&rows), smoothed: run_stats(&smoothed), land: shares, patches, zones }
+}
+
+pub fn print_tile(t: &Tile) {
+    let row = |name: &str, s: &Stats| {
+        println!(
+            "  {name:<10} runs {:>6}  median {:>5.0}  p90 {:>5.0}  length-weighted median {:>5.0}",
+            s.count, s.median, s.p90, s.typical
+        )
+    };
+    println!("biome runs (Eulyxian: median 80, p90 336):");
+    row("raw", &t.raw);
+    row("smoothed", &t.smoothed);
+    println!("land biomes: {} distinct", t.land.len());
+    let list: Vec<String> = t.land.iter().map(|(n, s)| format!("{n} {:.1}%", 100.0 * s)).collect();
+    println!("  {}", list.join(", "));
+    println!("climate zones (share of land): {}", t.zones.join(", "));
+    println!("patches (share of land; patches of 1 km^2 or more; largest, km^2):");
+    for (label, share, big, sizes) in &t.patches {
+        let s: Vec<String> = sizes.iter().map(|s| format!("{s:.1}")).collect();
+        println!("  {label:<20} {:>5.1}%  {big:>3}  {}", 100.0 * share, s.join(" "));
+    }
 }

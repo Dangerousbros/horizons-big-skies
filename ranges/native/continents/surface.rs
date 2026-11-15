@@ -9,11 +9,21 @@
 //!   calcite in temperate country, deepslate in the cold, sandstone in warm dry country, terracotta in the hottest;
 //! - snow: how far a block stands above the snow line, which is low in the cold and high in the heat;
 //! - cover: what grows on top of an arch: 1 moss, 2 turf (a sea arch's); what a bed under map water or a dry wash
-//!   is made of: 3 gravel, 4 sand, 5 clay, 6 mud, 7 bare rock (the beds' own), 8 dirt, 9 coarse dirt; else nothing.
+//!   is made of: 3 gravel, 4 sand, 5 clay, 6 mud, 7 bare rock (the beds' own), 8 dirt, 9 coarse dirt; and on dry
+//!   land (`land_cover`), from the lie of the land: scree (gravel, cobblestone, mossy cobblestone: 3, 12, 13) at a
+//!   wall's foot and on steep ground, bare rock (7) where it is exposed, and patches of moss (1), podzol (10), rooted
+//!   dirt (11), coarse dirt (9), mud (6), clay (5), sand (4) and gravel (3) by wetness, slope, shade and the water;
+//!   else nothing (the biome's own ground: grass, sand, snow...).
 //!
 //! The fields read the world whose generator was built last (`set_current`): a game has one world open at a time.
 use super::{DRY, World, ops};
-use std::sync::{Arc, RwLock};
+use std::{
+    cell::Cell,
+    sync::{
+        Arc, RwLock,
+        atomic::{AtomicU64, Ordering},
+    },
+};
 
 /// The fields, as the surface rule names them (`ranges:continents/<name>`), in the order of their ids.
 pub const FIELDS: [&str; 4] = ["slope", "strata", "snow", "cover"];
@@ -24,8 +34,9 @@ pub const MARK: f64 = 500_000.0;
 /// A first layer louder than this is one of Ranges' fields (MARK times the noise's normalisation, about 0.87).
 pub const MARK_FLOOR: f32 = 100_000.0;
 
-/// The rocks the strata are made of, by index (the surface rule's blocks; `strata` gives an index).
-pub const ROCKS: [&str; 16] = [
+/// The rocks the strata are made of, by index (the surface rule's blocks; `strata` gives an index). The last three
+/// are the ores of the small seams exposed in faces (`seam`).
+pub const ROCKS: [&str; 20] = [
     "minecraft:stone",
     "minecraft:andesite",
     "minecraft:tuff",
@@ -42,13 +53,26 @@ pub const ROCKS: [&str; 16] = [
     "minecraft:yellow_terracotta",
     "minecraft:red_terracotta",
     "minecraft:light_gray_terracotta",
+    "minecraft:basalt",
+    "minecraft:coal_ore",
+    "minecraft:iron_ore",
+    "minecraft:copper_ore",
 ];
+const BASALT: u8 = 16;
+const COAL: u8 = 17;
+const IRON: u8 = 18;
+const COPPER: u8 = 19;
 /// The beds' kinds: the common rock, its partner, a thin pale bed, a dark bed, a light bed, a second accent.
 const KINDS: usize = 6;
 /// Each climate's rock for each kind of bed (indices into ROCKS).
 const TEMPERATE: [u8; KINDS] = [0, 1, 3, 2, 4, 1];
 const COLD: [u8; KINDS] = [0, 1, 3, 6, 4, 2];
 const HUMID_WARM: [u8; KINDS] = [0, 5, 3, 2, 4, 1];
+/// Each of those has a second suite, by region (some km across), so one range's walls are not banded like the
+/// next's: a granite and diorite country, a dark volcanic one (deepslate, basalt, tuff), a red granite and andesite one.
+const TEMPERATE_B: [u8; KINDS] = [0, 4, 3, 5, 4, 1];
+const COLD_B: [u8; KINDS] = [6, 0, 3, BASALT, 2, BASALT];
+const HUMID_WARM_B: [u8; KINDS] = [1, 5, 3, 6, 5, 0];
 const DRY_WARM: [u8; KINDS] = [7, 8, 11, 10, 13, 9];
 const HOT: [u8; KINDS] = [9, 10, 11, 12, 13, 14];
 
@@ -81,6 +105,7 @@ pub fn set_current(seed: i64) {
     if let Ok(mut c) = CURRENT.write() {
         *c = Some(current);
     }
+    EPOCH.fetch_add(1, Ordering::Relaxed);
 }
 
 /// The field with this id at a block (2D fields ignore y); what each reads with no Continents world: nothing steep,
@@ -108,12 +133,45 @@ pub fn field(id: i32, x: f64, y: f64, z: f64) -> f32 {
             // the bed of a stream: the water fills after the trees are placed, so the bed is gravel, sand, clay, mud,
             // rock, dirt or coarse dirt, where no sapling survives
             _ if submerged(&c.world, bx, bz) || bar_or_wash(&c.world, bx, bz) => bed(&c.world, bx, bz),
-            _ => -1.0,
+            _ if !ground_on() => -1.0,
+            _ => memo(&LAND, (bx, 0, bz), || land_cover(&c.world, bx, bz)) as f32,
         },
-        1 => strata(&c, bx, y, bz) as f32,
+        1 => memo(&STRATA, (bx, y.floor() as i32, bz), || strata(&c, bx, y, bz)) as f32,
         2 => snow(&c.world, bx, y, bz) as f32,
         _ => -1.0,
     }
+}
+
+type Memo = Cell<((i32, i32, i32), u64, f32)>;
+
+thread_local! {
+    /// The last block each field was asked at, and its answer: the surface rule asks a field once for each of its
+    /// conditions (one per rock, one per cover), at the same block.
+    static LAND: Memo = const { Cell::new(((0, i32::MIN, 0), 0, 0.0)) };
+    static STRATA: Memo = const { Cell::new(((0, i32::MIN, 0), 0, 0.0)) };
+}
+
+/// Whether the dry land's cover and the seams are on: `RANGES_GROUND=off` turns them off for the whole game, to
+/// measure what they cost (docs/palette-ground.md).
+fn ground_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("RANGES_GROUND").map_or(true, |v| v.trim() != "off"))
+}
+
+/// Bumped with each `set_current`, so a memo of another world's is not read.
+static EPOCH: AtomicU64 = AtomicU64::new(1);
+
+fn memo(cell: &'static std::thread::LocalKey<Memo>, at: (i32, i32, i32), f: impl FnOnce() -> f64) -> f64 {
+    let epoch = EPOCH.load(Ordering::Relaxed);
+    cell.with(|m| {
+        let (k, e, v) = m.get();
+        if k == at && e == epoch {
+            return f64::from(v);
+        }
+        let v = f();
+        m.set((at, epoch, v as f32));
+        v
+    })
 }
 
 /// The field's id from its first layer's frequency (2^(FIELD_OCTAVE + id)).
@@ -196,6 +254,7 @@ fn strata(c: &Current, x: i32, y: f64, z: i32) -> f64 {
     let (fx, fz) = (x as f64, z as f64);
     // the beds bend gently across a range, and dip a little one way
     let warp = 9.0 * ops::fbm(s ^ 0x57A7, fx, fz, 700.0, 2) + 3.0 * ops::fbm(s ^ 0x57A8, fx, fz, 160.0, 1);
+    let block_y = y;
     let y = (y + warp).floor() as i32 - BED_LOW;
     let kind = c.beds[y.clamp(0, BED_SPAN as i32 - 1) as usize] as usize;
     let col = c.world.cached_column(x, z);
@@ -203,18 +262,161 @@ fn strata(c: &Current, x: i32, y: f64, z: i32) -> f64 {
     // whatever the lowland's climate below it)
     let t = col.temperature as f64 + 0.08 * ops::fbm(s ^ 0x57A9, fx, fz, 300.0, 2) - alpine_cooling(col.ground as f64);
     let h = col.humidity as f64;
-    let palette = if t > 0.5 && h < 0.1 {
-        &HOT
+    let region = ops::fbm(s ^ 0x57AA, fx, fz, 2500.0, 2) > 0.1;
+    let (palette, soft) = if t > 0.5 && h < 0.1 {
+        (&HOT, true)
     } else if t > 0.2 && h < -0.1 {
-        &DRY_WARM
+        (&DRY_WARM, true)
     } else if t < -0.35 {
-        &COLD
+        (if region { &COLD_B } else { &COLD }, false)
     } else if t > 0.2 {
-        &HUMID_WARM
+        (if region { &HUMID_WARM_B } else { &HUMID_WARM }, false)
     } else {
-        &TEMPERATE
+        (if region { &TEMPERATE_B } else { &TEMPERATE }, false)
     };
-    palette[kind] as f64
+    // a small seam of ore in a dark bed, where a face exposes it (not in the desert's and badlands' soft rock)
+    if kind == 3 && !soft && ground_on() {
+        if let Some(ore) = seam(c, x, block_y, z, t) {
+            return f64::from(ore);
+        }
+    }
+    f64::from(palette[kind])
+}
+
+/// Seams: lenses of ore a few blocks long in a dark bed, this share of it, only in a face (a steep column, the block
+/// open to the air beside it). Coal in the cold and temperate country, iron here and there, copper in the warm.
+pub const SEAM_SHARE: f64 = 0.3;
+
+fn seam(c: &Current, x: i32, y: f64, z: i32, t: f64) -> Option<u8> {
+    let s = c.world.seed;
+    // lenses: cells 3 blocks along, a block high
+    let h = ops::mix(&[s ^ 0x5EA3, x.div_euclid(3) as u64, y.floor() as i64 as u64, z.div_euclid(3) as u64]);
+    let u = (h >> 11) as f64 / (1u64 << 53) as f64;
+    if u >= SEAM_SHARE || slope(&c.world, x, z) < STEEP {
+        return None;
+    }
+    if ![(1, 0), (-1, 0), (0, 1), (0, -1)].iter().any(|(dx, dz)| ground(&c.world, x + dx, z + dz) < y) {
+        return None;
+    }
+    Some(match (t > 0.2, (h >> 3) % 8) {
+        (false, 0..=4) => COAL,
+        (false, _) => IRON,
+        (true, 0..=3) => COPPER,
+        (true, 4 | 5) => IRON,
+        (true, _) => COAL,
+    })
+}
+
+/// Podzol, rooted dirt, cobblestone and mossy cobblestone: cover codes past the beds'.
+pub const PODZOL: f64 = 10.0;
+pub const ROOTED_DIRT: f64 = 11.0;
+pub const COBBLESTONE: f64 = 12.0;
+pub const MOSSY_COBBLESTONE: f64 = 13.0;
+const MOSS: f64 = 1.0;
+const ROCK: f64 = 7.0;
+
+/// What covers dry land at a column (a cover code), or -1 for the biome's own ground. Steep ground is left to the
+/// rock rule, and frozen and arid country mostly to its biomes (snow; sand and terracotta).
+pub fn land_cover(world: &Arc<World>, x: i32, z: i32) -> f64 {
+    use super::ecology;
+    let c = world.cached_column(x, z);
+    if c.water > DRY || c.ground < ecology::SEA {
+        return -1.0;
+    }
+    let g = c.ground as f64;
+    let s = slope(world, x, z);
+    if s >= STEEP {
+        return -1.0;
+    }
+    let seed = world.seed;
+    let (fx, fz) = (x as f64, z as f64);
+    // patches: ragged blobs a dozen blocks across; and a slower field that tips each place one way or the other
+    let patch = ops::perlin(seed ^ 0xC0A1, fx / 14.0, fz / 14.0) + 0.45 * ops::perlin(seed ^ 0xC0A2, fx / 5.0, fz / 5.0);
+    let region = ops::perlin(seed ^ 0xC0A3, fx / 70.0, fz / 70.0);
+    let class = ecology::class(&c);
+    let wet = c.humidity as f64;
+    let (sin, cos) = (c.aspect.sin() as f64, c.aspect.cos() as f64);
+    // a wall above: the ground 5 blocks off stands well over this
+    let high = [(5, 0), (-5, 0), (0, 5), (0, -5)].iter().map(|(dx, dz)| ground(world, x + dx, z + dz)).fold(g, f64::max) - g;
+    // scree at a wall's foot and on ground nearly steep enough to be bare
+    if (high > 6.0 || s > 0.7) && patch > -0.45 {
+        return if class >= 2 && wet > 0.1 && patch > 0.45 {
+            MOSSY_COBBLESTONE
+        } else if patch > 0.2 {
+            COBBLESTONE
+        } else {
+            f64::from(super::GRAVEL)
+        };
+    }
+    // bare rock where the ground is exposed: high and steepish, or a slope facing the wind off the sea
+    let exposed = (c.tier > 95.0 && s > 0.4) || (c.to_sea < 220.0 && s > 0.45 && cos < -0.5);
+    if exposed && patch > -0.35 {
+        return ROCK;
+    }
+    if class == 0 || g > snow_line(c.temperature as f64) {
+        return -1.0;
+    }
+    if g - 63.0 < 5.0 && c.to_sea < 14.0 {
+        // the shore: shingle among the sand
+        return if patch + 0.4 * region > 0.35 { f64::from(super::GRAVEL) } else { -1.0 };
+    }
+    if ecology::arid(&c) {
+        return if s > 0.35 && patch > 0.15 { ROCK } else { -1.0 };
+    }
+    // a stream's banks: gravel bars, sand, mud in the warm wet country, clay, moss
+    if c.to_water < c.to_sea - 1.0 && c.to_water <= 3.0 {
+        let k = patch + 0.5 * region;
+        return if k > 0.5 {
+            f64::from(super::GRAVEL)
+        } else if k > 0.2 {
+            if class >= 3 && wet > 0.0 { f64::from(super::MUD) } else { f64::from(super::SAND) }
+        } else if k < -0.55 {
+            f64::from(super::CLAY)
+        } else if k < -0.3 && wet > 0.0 {
+            MOSS
+        } else {
+            -1.0
+        };
+    }
+    // wet flats near water: mud in the warm, moss and clay in the temperate and cold
+    if wet > 0.2 && c.slope < 0.08 && c.to_water < 40.0 {
+        if class >= 3 && patch > -0.1 {
+            return f64::from(super::MUD);
+        }
+        if patch > 0.25 {
+            return MOSS;
+        }
+        if patch < -0.6 {
+            return f64::from(super::CLAY);
+        }
+    }
+    // shaded slopes: moss, podzol, rooted dirt under the trees
+    if c.slope > 0.05 && sin < -0.4 && wet > -0.15 {
+        if patch > 0.25 {
+            return MOSS;
+        }
+        if patch < -0.35 {
+            return if class <= 1 { PODZOL } else { ROOTED_DIRT };
+        }
+    }
+    // dry, sunny or steepish ground: coarse dirt, gravel
+    if (wet < -0.1 || (sin > 0.4 && c.slope > 0.08)) && s > 0.15 {
+        if patch > 0.1 {
+            return f64::from(super::COARSE_DIRT);
+        }
+        if patch < -0.5 {
+            return f64::from(super::GRAVEL);
+        }
+    }
+    // and everywhere a little: the cold's podzol and coarse dirt, elsewhere coarse and rooted dirt
+    let k = patch + 0.35 * region;
+    match class {
+        1 if k > 0.45 => PODZOL,
+        1 if k < -0.5 => f64::from(super::COARSE_DIRT),
+        _ if k > 0.6 => f64::from(super::COARSE_DIRT),
+        _ if k < -0.65 => ROOTED_DIRT,
+        _ => -1.0,
+    }
 }
 
 /// How much colder the rock's climate is on ground this high (absolute y).

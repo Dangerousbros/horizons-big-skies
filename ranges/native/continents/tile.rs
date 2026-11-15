@@ -367,9 +367,16 @@ pub fn cone(p: &Piece, x: f64, z: f64) -> (f64, f64, f64) {
 /// keeps a third of it as a gentle slope); and some country is not layered at all (it keeps its
 /// slopes). Near the sea the land keeps its ground. A map point (blocks: the tile's local x, z plus its offset).
 pub fn strata(seed: u64, x: f64, z: f64, h: f64) -> f64 {
+    strata_tier(seed, x, z, h).0
+}
+
+/// `strata`, and the point's *tier*: the height over the sea of the bed its ground lies in, the same all over a bench
+/// and stepping halfway up each wall (so biomes chosen by height change at the walls); where the land isn't layered,
+/// its height itself.
+pub fn strata_tier(seed: u64, x: f64, z: f64, h: f64) -> (f64, f64) {
     let layered = super::smooth(-0.5, -0.1, ops::fbm(seed ^ 0x57A7, x, z, 2600.0, 2));
     if layered <= 0.0 || h <= STRATA_SHORE.0 {
-        return h;
+        return (h, h);
     }
     let dip = std::f64::consts::PI * ops::fbm(seed ^ 0x57A8, x, z, 9000.0, 1);
     let tilt = STRATA_DIP * (x * dip.cos() + z * dip.sin()) + 7.0 * ops::fbm(seed ^ 0x57A9, x, z, 500.0, 2);
@@ -383,7 +390,9 @@ pub fn strata(seed: u64, x: f64, z: f64, h: f64) -> f64 {
     let f = k * (t / (1.0 - r)).min(1.0) + (1.0 - k) * u * u * (3.0 - 2.0 * u);
     // (raised so the steps stand about the ground rather than all under it: f's mean is short of t's by this)
     let stepped = (v.floor() + f) * bed - tilt + 0.5 * (1.0 - r - k) * bed;
-    h + layered * super::smooth(STRATA_SHORE.0, STRATA_SHORE.1, h) * (stepped - h)
+    let weight = layered * super::smooth(STRATA_SHORE.0, STRATA_SHORE.1, h);
+    let tier = (v.floor() + if u >= 0.5 { 1.0 } else { 0.0 }) * bed - tilt;
+    (h + weight * (stepped - h), if weight >= 0.5 { tier } else { h })
 }
 
 /// The strata: their thickness (blocks, least and most), their dip (blocks a block), the share of each bed (in the

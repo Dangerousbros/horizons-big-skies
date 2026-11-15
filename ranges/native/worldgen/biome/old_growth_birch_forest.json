@@ -1,9 +1,0 @@
-{
-  "copy_of": "minecraft:old_growth_birch_forest",
-  "chosen": "swap",
-  "append": {
-    "vegetal_decoration": [
-      "ranges:spruce_stand"
-    ]
-  }
-}

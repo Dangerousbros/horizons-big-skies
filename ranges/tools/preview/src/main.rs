@@ -23,7 +23,8 @@ ranges-preview section SEED --arch-near X Z OUT.png
 ranges-preview bench SEED [WARM_COLUMNS [COLD_TILES]]
 ranges-preview patches SEED X Z RADIUS STEP SPACING [--params overworld.json]
 ranges-preview biomemap SEED X Z SIZE STEP OUT.png [--params overworld.json]
-ranges-preview biome SEED X Z [X Z ...] [--params overworld.json]";
+ranges-preview biome SEED X Z [X Z ...] [--params overworld.json]
+ranges-preview tile SEED X Z SIZE [--params overworld.json]";
 
 fn number<T: FromStr>(value: &str, name: &str) -> Result<T, Box<dyn Error>> {
     value.parse().map_err(|_| format!("invalid {name}: {value}").into())
@@ -52,7 +53,7 @@ fn run(args: &[String]) -> Result<(), Box<dyn Error>> {
                 mode,
             )?;
         }
-        ["patches" | "biomemap" | "biome", ..] => {
+        ["patches" | "biomemap" | "biome" | "tile", ..] => {
             let mut rest = args[1..].to_vec();
             let params = match rest.iter().position(|&a| a == "--params") {
                 Some(i) => {
@@ -77,6 +78,13 @@ fn run(args: &[String]) -> Result<(), Box<dyn Error>> {
                     );
                     biomes::print(&r);
                 }
+                ("tile", [seed, x, z, size]) => biomes::print_tile(&biomes::tile(
+                    number(seed, "seed")?,
+                    &params,
+                    number(x, "x")?,
+                    number(z, "z")?,
+                    number(size, "size")?,
+                )),
                 ("biomemap", [seed, x, z, size, step, out]) => biomes::map(
                     number(seed, "seed")?,
                     &params,
@@ -93,7 +101,7 @@ fn run(args: &[String]) -> Result<(), Box<dyn Error>> {
                         let c = world.column(x, z);
                         println!(
                             "{x} {z} {} t {:.3} h {:.3} c {:.3} e {:.3} w {:.3} ground {:.1} water {:.1} to_water {:.1} slope {:.2}",
-                            params.name(params.choose(&c)),
+                            params.name(params.choose(&world, x, z, &c)),
                             c.temperature,
                             c.humidity,
                             c.continentalness,

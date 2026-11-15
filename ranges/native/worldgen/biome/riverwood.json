@@ -7,15 +7,9 @@
     ]
   },
   "append": {
-    "underground_ores": [
-      "ranges:cliff_coal",
-      "ranges:cliff_iron",
-      "ranges:cliff_copper"
-    ],
     "vegetal_decoration": [
       "ranges:great_oak",
-      "ranges:streamside_azalea",
-      "ranges:trial_fossil"
+      "ranges:streamside_azalea"
     ]
   }
 }

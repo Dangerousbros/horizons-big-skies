@@ -63,7 +63,7 @@ def worldgen() -> str:
             entries.append((kind, name, text))
     rules = {n for k, n, t in entries if k == "biome" and json.loads(t).get("chosen") == "rule"}
     ecology = read(NATIVE / "continents" / "ecology.rs")
-    chosen = set(re.findall(r'\("(ranges:[\w/]+)", [\d.]+\)', ecology.split("pub const BIOMES", 1)[1].split(";", 1)[0]))
+    chosen = set(re.findall(r'= "(ranges:[\w/]+)"', ecology.split("biomes! {", 1)[1].split("}", 1)[0]))
     if chosen != rules:
         sys.exit(f"continents/ecology.rs BIOMES {sorted(chosen)} but native/worldgen/biome has rule biomes {sorted(rules)}")
     body = "".join(f'    ("{k}", "{n}", r#"{t}"#),\n' for k, n, t in entries)

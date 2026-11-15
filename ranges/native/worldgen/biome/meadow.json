@@ -1,9 +1,0 @@
-{
-  "copy_of": "minecraft:meadow",
-  "chosen": "swap",
-  "append": {
-    "vegetal_decoration": [
-      "ranges:cherry_meadow"
-    ]
-  }
-}

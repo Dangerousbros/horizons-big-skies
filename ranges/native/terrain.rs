@@ -326,13 +326,12 @@ pub fn clone_of(biome: &str) -> Option<&'static str> {
     biome_defs().iter().find(|d| d.swap && d.copy_of == biome).map(|d| d.name)
 }
 
-/// Ranges' own biomes (continents::ecology chooses them) and the temperature code that selects each, for the
-/// Continents biome source.
+/// The biomes Ranges chooses (continents::ecology's palette) and the temperature code that selects each, for the
+/// Continents biome source: vanilla's own biomes by name, and Ranges' copies that have a "rule" definition.
 pub fn own_biomes() -> impl Iterator<Item = (&'static str, f32)> {
-    continents::ecology::BIOMES
-        .iter()
-        .copied()
-        .filter(|(name, _)| proof_on() && biome_defs().iter().any(|d| !d.swap && d.name == *name))
+    continents::ecology::biomes().filter(|(name, _)| {
+        proof_on() && (name.starts_with("minecraft:") || biome_defs().iter().any(|d| !d.swap && d.name == *name))
+    })
 }
 
 /// Whether Ranges chooses its own biomes (continents::ecology). `RANGES_OWN_BIOMES=off` turns it off for the whole
@@ -464,6 +463,10 @@ fn surface_rule() -> Value {
             "add_surface_depth": false, "secondary_depth_range": 0, "surface_type": "floor"}), strata)),
         when(noise("cover", 7.5, 8.5, false), bed("minecraft:dirt")),
         when(noise("cover", 8.5, 9.5, false), bed("minecraft:coarse_dirt")),
+        when(noise("cover", 9.5, 10.5, false), open_top("minecraft:podzol")),
+        when(noise("cover", 10.5, 11.5, false), open_top("minecraft:rooted_dirt")),
+        when(noise("cover", 11.5, 12.5, false), bed("minecraft:cobblestone")),
+        when(noise("cover", 12.5, 13.5, false), bed("minecraft:mossy_cobblestone")),
     ]});
     // snow on the ground (not under water) above the snow line
     let snow = when("minecraft:under_floor".into(), when(noise("snow", 0.0, f64::MAX, true),
@@ -846,13 +849,12 @@ impl std::fmt::Debug for MapSampler {
 }
 
 impl Field {
-    fn column_value(self, c: continents::Column, y: i32) -> f32 {
+    fn column_value(self, c: continents::Column, _y: i32) -> f32 {
         match self {
             Field::Offset => ((c.ground - 128.0) / 128.0).clamp(-1.5, 1.5),
             Field::Continentalness => c.continentalness,
             Field::Erosion => c.erosion,
             Field::Weirdness => c.weirdness,
-            Field::Temperature if proof_on() => continents::ecology::temperature_field(&c, y),
             Field::Temperature => c.temperature,
             Field::Humidity => c.humidity,
             Field::WaterLevel => c.water,
@@ -878,6 +880,9 @@ impl DensitySampler for MapSampler {
         let Some(world) = &self.world else { return Ok(0.0) };
         Ok(match self.field {
             Field::Arch | Field::Opening => arch_value(self.field, continents::arch::near(world, x, z), x, y, z),
+            Field::Temperature if proof_on() => {
+                continents::ecology::temperature_field(world, x, z, &world.cached_column(x, z), y)
+            }
             field => field.column_value(world.cached_column(x, z), y),
         })
     }
@@ -909,6 +914,15 @@ impl DensitySampler for MapSampler {
                             let y = volume.block(Axis::Y, iy).unwrap();
                             *value = arch_value(self.field, arch, x, y, z);
                         }
+                    }
+                }
+                Field::Temperature if proof_on() => {
+                    // the palette's choice once a column, then the code near the surface, the temperature below
+                    let c = world.cached_column(x, z);
+                    let chosen = continents::ecology::surface(world, x, z, &c);
+                    for (iy, value) in out.iter_mut().enumerate() {
+                        let y = volume.block(Axis::Y, iy).unwrap();
+                        *value = continents::ecology::field_value(&c, chosen, y);
                     }
                 }
                 field => {

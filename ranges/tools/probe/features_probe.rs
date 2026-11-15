@@ -83,22 +83,30 @@ fn main() -> Result<(), Error> {
     }
     let ranges: Vec<_> = census.iter().filter(|(k, _)| k.starts_with("ranges:")).collect();
     println!("surface biomes at {} points: {} kinds; Ranges' {:?}", names.len(), census.len(), ranges);
-    // and the same biome by the map's rule (continents::ecology), to check the picker lands on it exactly there
-    let (mut agree, mut rule_n) = (0usize, 0usize);
+    // and the palette's choice by the map (continents::ecology): the picker should land on it exactly, on land
+    let (mut agree, mut land) = (0usize, 0usize);
+    let mut differ = Vec::new();
     for ([x, z], n) in spots.iter().zip(&names) {
         let c = map.column(*x, *z);
-        let rule = rc::ecology::biome(&c, c.ground as i32).is_some();
-        rule_n += usize::from(rule);
-        agree += usize::from(rule == (n.as_deref() == Some("ranges:riverwood")));
+        let Some(i) = rc::ecology::surface(&map, *x, *z, &c) else { continue };
+        land += 1;
+        if n.as_deref() == Some(rc::ecology::NAMES[i]) {
+            agree += 1;
+        } else if differ.len() < 8 {
+            differ.push(format!("{x} {z}: palette {} picker {n:?}", rc::ecology::NAMES[i]));
+        }
     }
-    println!("riverwood by the rule at {rule_n} points; the picker agrees with the rule at {agree} of {}", names.len());
+    println!("palette biomes at {land} land points; the picker agrees at {agree}");
+    for d in &differ {
+        println!("  {d}");
+    }
 
     let chunks: Vec<ChunkPos> = spots
         .iter()
         .filter(|[x, z]| {
             // by the map's rule, not the picker: the same chunks with Ranges' own biomes off (RANGES_OWN_BIOMES)
             let c = map.column(*x, *z);
-            rc::ecology::biome(&c, c.ground as i32).is_some()
+            rc::ecology::riverwood(&map, *x, *z, &c)
         })
         .map(|[x, z]| ChunkPos::new(x >> 4, z >> 4))
         .collect();
