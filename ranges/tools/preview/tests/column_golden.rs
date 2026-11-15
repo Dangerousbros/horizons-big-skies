@@ -4,7 +4,7 @@ mod continents;
 
 use continents::Column;
 
-// Compare all column fields, including the river channel data that the display form of `col` rounds or omits.
+// Compare the column's fields, including the stream data that the display form of `col` rounds or omits.
 fn fields(c: Column) -> [f32; 12] {
     [
         c.ground,
@@ -14,8 +14,8 @@ fn fields(c: Column) -> [f32; 12] {
         c.continentalness,
         c.erosion,
         c.weirdness,
-        c.floor,
-        c.bank,
+        c.to_water,
+        c.slope,
         c.bottom,
         c.current[0],
         c.current[1],
@@ -50,5 +50,5 @@ fn fixed_grid_column_hash() {
             }
         }
     }
-    assert_eq!(hash, 0x7665_d6f3_a036_28e7, "column grid hash changed: {hash:#018x}");
+    assert_eq!(hash, 0x1d59_bb06_b06d_078d, "column grid hash changed: {hash:#018x}");
 }

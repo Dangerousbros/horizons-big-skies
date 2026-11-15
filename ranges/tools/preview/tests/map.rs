@@ -20,8 +20,8 @@ fn fields(c: Column) -> [f32; 12] {
         continentalness,
         erosion,
         weirdness,
-        c.floor,
-        c.bank,
+        c.to_water,
+        c.slope,
         c.water,
         c.bottom,
         c.current[0],
@@ -132,12 +132,12 @@ fn ground_is_below_soft_cap_and_fields_are_finite() {
 }
 
 #[test]
-fn offshore_columns_away_from_rivers_have_no_banks() {
+fn offshore_columns_away_from_streams_hold_no_stream_water() {
     let world = continents::world(SEED);
     let mut checked = 0;
     for (x, z) in grid(14_050, 1_100, 10_000, 47) {
         let c = world.column(x, z);
-        // Check for a river independently of the bank output. A reach past the segment end counts too.
+        // Check for a stream independently of the column's water. A reach past the piece's end counts too.
         if c.ground >= 63.0 {
             continue;
         }
@@ -156,7 +156,7 @@ fn offshore_columns_away_from_rivers_have_no_banks() {
                 .clamp(0.0, (n - 1) as f64) as usize
         };
         let i = index(lz) * n + index(lx);
-        let near_river = tile.near(i, lx, lz).flatten().any(|segment| {
+        let near_river = tile.near(i, lx, lz).flat_map(|(_, pieces)| pieces.iter()).any(|segment| {
                 let [ax, az] = segment.a.map(f64::from);
                 let [bx, bz] = segment.b.map(f64::from);
                 let (dx, dz) = (bx - ax, bz - az);
@@ -167,11 +167,11 @@ fn offshore_columns_away_from_rivers_have_no_banks() {
                     0.0
                 }
                 .clamp(0.0, 1.0);
-                (lx - ax - along * dx).hypot(lz - az - along * dz) <= f64::from(segment.half) + continents::REACH
+                (lx - ax - along * dx).hypot(lz - az - along * dz) <= f64::from(segment.half) + 2.0
             });
         if !near_river {
             checked += 1;
-            assert_eq!(c.bank, DRY, "bank on the sea floor at ({x}, {z}): {c:?}");
+            assert!(!c.cut && c.water == DRY, "stream water on the sea floor at ({x}, {z}): {c:?}");
         }
     }
     assert!(checked > 1_000, "only {checked} qualifying sea columns");

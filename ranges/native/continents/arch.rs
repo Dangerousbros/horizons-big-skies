@@ -7,7 +7,7 @@
 //! terrain.rs reads them as two densities: `solid` (a sea arch's ring and the rock round its feet; a desert arch adds
 //! none) and `opening` (the hole under the ring, cut through whatever ground fills it). They are found from the map
 //! alone, so every chunk agrees on them whichever is generated first.
-use super::{DRY, World, landform, ops};
+use super::{DRY, World, ops, smooth};
 use std::{cell::RefCell, collections::HashMap, f64::consts::PI, sync::Arc};
 
 /// The cell each arch site belongs to, in blocks.
@@ -93,10 +93,10 @@ fn ground(world: &Arc<World>, p: [f64; 2]) -> f64 {
     column(world, p).ground as f64
 }
 
-/// A river or lake at a point (an arch's legs would cut its water off).
+/// A stream at a point (an arch's legs would cut its water off).
 fn wet(world: &Arc<World>, p: [f64; 2]) -> bool {
     let c = column(world, p);
-    c.floor < f32::MAX || c.bank != DRY || c.water != DRY
+    c.water != DRY
 }
 
 /// The direction the ground rises at a point, over `d` blocks either way (None where it's level).
@@ -118,11 +118,23 @@ fn sea(world: &Arc<World>, p: [f64; 2], seed: u64) -> Option<Arch> {
         return None;
     }
     let (mx, mz) = world.map_point(p[0].floor() as i32, p[1].floor() as i32);
-    if landform::cliffed(world.seed, mx, mz) < 0.6 {
+    if cliffed(world.seed, mx, mz) < 0.6 {
         return None;
     }
     let inland = uphill(world, p, 8.0)?;
-    let top = ground(world, at(p, inland, 18.0));
+    // up the shallows to the waterline itself
+    let mut p = p;
+    for _ in 0..24 {
+        if ground(world, at(p, inland, 2.0)) >= SEA {
+            break;
+        }
+        p = at(p, inland, 2.0);
+    }
+    if ground(world, at(p, inland, 2.0)) < SEA {
+        return None;
+    }
+    // the cliff's top within a few tens of blocks of the waterline
+    let top = ground(world, at(p, inland, 18.0)).max(ground(world, at(p, inland, 32.0)));
     // cliffs inland; sea off it (under sea level, and not a lake, which has a water level of its own), even over a
     // shallow shelf
     let sea_off = |d: f64| {
@@ -146,6 +158,10 @@ fn sea(world: &Arc<World>, p: [f64; 2], seed: u64) -> Option<Arch> {
     let centre = at(p, inland, -radius * r.uniform(0.3, 0.6));
     let breadth = r.uniform(5.0, 4.0 + radius * 0.5);
     let feet = [ground(world, at(centre, dir, radius)), ground(world, at(centre, dir, -radius))];
+    // (both feet under the ring's crown: not one up on the cliff's top)
+    if feet.iter().any(|&f| f > SEA_BASE + radius * rise - thick) {
+        return None;
+    }
     Some(Arch {
         kind: Kind::Sea,
         centre,
@@ -162,16 +178,16 @@ fn sea(world: &Arc<World>, p: [f64; 2], seed: u64) -> Option<Arch> {
     })
 }
 
-/// A desert arch: a window worn through a fin of the hot country's rock (landform.rs), the fin's crest left as its
+/// A desert arch: a window worn through a fin of the hot country's rock, the fin's crest left as its
 /// span. Nothing is added: the window is only cut, so the arch is the fin's own rock, and it stands only where the
 /// fin runs on solid either side of it.
 fn desert(world: &Arc<World>, p: [f64; 2], seed: u64) -> Option<Arch> {
     let c = column(world, p);
-    if landform::arid(c.temperature as f64) < 0.5 {
+    if arid(c.temperature as f64) < 0.5 {
         return None;
     }
     // onto the highest ground across the joints within half their spacing: a fin's crest, if one is there
-    let a = landform::joint_angle(world.seed);
+    let a = joint_angle(world.seed);
     let normal = [-a.sin(), a.cos()];
     let p = (-13..=13)
         .map(|s| at(p, normal, s as f64))
@@ -320,4 +336,19 @@ pub fn sites(world: &Arc<World>, x0: i32, z0: i32, x1: i32, z1: i32) -> Vec<Arch
         }
     }
     out
+}
+
+/// How cliffed the coast is at a map point (0 a beach, 1 cliffs): the same as mod.rs's sea cliffs.
+fn cliffed(seed: u64, x: f64, z: f64) -> f64 {
+    smooth(0.0, 0.35, ops::fbm(seed ^ 0xC058, x, z, 2000.0, 2))
+}
+
+/// How much a climate is hot country (the game's hot band, desert and badlands, from 0.55), 0..1.
+fn arid(temperature: f64) -> f64 {
+    smooth(0.48, 0.6, temperature)
+}
+
+/// The direction fins run in (radians from the map's x axis): one joint set for the world.
+fn joint_angle(seed: u64) -> f64 {
+    PI * (ops::mix(&[seed, 0xA29]) >> 11) as f64 / (1u64 << 53) as f64
 }

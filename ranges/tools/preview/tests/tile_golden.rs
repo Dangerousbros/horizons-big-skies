@@ -17,7 +17,7 @@ fn fingerprint(tile: Tile) -> [u64; 4] {
     [
         hash(tile.height.into_iter().map(f32::to_bits)),
         hash(tile.receivers),
-        hash(tile.lake.into_iter().map(|value| u32::from(value as u16))),
+        hash(tile.basin),
         hash(
             [
                 tile.temperature,
@@ -25,7 +25,7 @@ fn fingerprint(tile: Tile) -> [u64; 4] {
                 tile.continentalness,
                 tile.erosion,
                 tile.weirdness,
-                tile.rough,
+                tile.to_sea,
             ]
             .into_iter()
             .flatten()
@@ -42,8 +42,8 @@ fn tile_arrays_match_baseline() {
     let mut actual = Vec::new();
     for seed in [20261112_i64, 42, -7] {
         for (x, z) in [(0, 0), (1, -1), (-2, 3)] {
-            let [height, receivers, lakes, climate] = fingerprint(generate(seed as u64, x, z));
-            let line = format!("{seed} {x} {z} {height:016x} {receivers:016x} {lakes:016x} {climate:016x}");
+            let [height, receivers, basins, climate] = fingerprint(generate(seed as u64, x, z));
+            let line = format!("{seed} {x} {z} {height:016x} {receivers:016x} {basins:016x} {climate:016x}");
             println!("{line}");
             actual.push(line);
         }

@@ -37,10 +37,11 @@ fn dry_land_is_never_a_river_valley() {
 fn climate_has_a_mosaic_within_its_zones() {
     let world = continents::world(SEED);
     let (mut near, mut n) = (0.0f64, 0.0f64);
-    for z in (-20_000..=20_000).step_by(997) {
-        for x in (-20_000..=20_000).step_by(997) {
+    for z in (-20_000..=20_000).step_by(499) {
+        for x in (-20_000..=20_000).step_by(499) {
             let (a, b) = (world.column(x, z), world.column(x + 400, z));
-            if a.continentalness < 0.0 || b.continentalness < 0.0 {
+            // (inland: by the shore the sea's humidity spreads in)
+            if a.ground < 64.0 || b.ground < 64.0 || a.continentalness < -0.1 || b.continentalness < -0.1 {
                 continue;
             }
             near += f64::from((a.temperature - b.temperature).abs() + (a.humidity - b.humidity).abs());

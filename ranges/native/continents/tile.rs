@@ -1,219 +1,158 @@
-//! One tile of the continents map: 256 km square, 1024 x 1024 cells of 250 blocks, ringed by ocean so tiles join
-//! anywhere. Each holds a few large continents, made rivers first (Big Skies' Ranges Continents prototype, ported):
+//! One tile of the Continents map: 16 km square, 512 x 512 cells of 32 blocks, ringed by sea so tiles join anywhere.
+//! Each holds an archipelago of mountainous landmasses, made the way the land itself is made:
 //!
-//! - continents: stretched ellipses with lobes, warped coasts, a few islands; the first at the tile's centre;
-//! - uplift: a main mountain spine near each continent's west coast, a lesser range inland, hill country, basins;
-//! - uplift against river erosion (the stream-power law solved implicitly, Braun and Willett 2013), hollows filled by
-//!   priority flood (Barnes et al. 2014), so every river runs downhill to the sea or a lake and rivers join;
-//! - rain from a westerly wind (rain shadows), warmth cold north to hot south on each continent and falling with
-//!   height;
-//! - vanilla's six climate values from those (so vanilla's own biome list picks the biome);
-//! - the rivers designed for Minecraft water: level pools a whole block or more apart, the drops gathered into
-//!   rapids, cascades and waterfalls of 10 to 35 blocks where the land is steep.
+//! - the land: noise thresholded to a share of the tile, with islets offshore, and sounds cut from the furthest
+//!   inland point out to the sea until no land is more than WIDEST from it (fjords into the widest land);
+//! - the rock: uplift rising inland from the coast, highest in massifs and along ridges that run with a strike (the
+//!   country's grain), low along old troughs; hardness that varies (hard and soft regions, hard dykes, hard beds in
+//!   layered country). The landforms come from here, before erosion, not from shapes laid over the map afterwards;
+//! - uplift against river erosion (the stream-power law solved implicitly, Braun and Willett 2013) on the 32-block
+//!   cells, with hillslope creep, from a surface rough at the scale of a cell so flow gathers into branching nets;
+//!   hollows filled by priority flood (Barnes et al. 2014), so every cell drains to the sea;
+//! - the sea then rises over the land's foot, drowning the lower valleys into inlets that reach inland;
+//! - streams in every valley from small catchments: each channel's water level is the running minimum, downstream,
+//!   of the ground about its line less the valley it cuts (deeper as it gathers water and the higher the country,
+//!   none at the shore), in whole blocks; a tributary joins at the joined stream's level, and where one stream
+//!   passes close by a lower one it comes down to where that one's valley side stands, so no water spills between
+//!   them. So each descends in one-block steps and falls only where its own profile steps;
+//! - warmth by latitude (continuous from tile to tile) and height, rain from a westerly wind (rain shadows), and
+//!   vanilla's climate values from those.
+//!
+//! `World::column` (mod.rs) builds the ground at each block from this: the map's height, cut to each channel's level
+//! plus a rise with distance from it.
 
 use super::ops::{self, Rng};
 
-pub const N: usize = 1024;
-pub const CELL: f64 = 250.0;
+pub const N: usize = 512;
+pub const CELL: f64 = 32.0;
 const KM: f64 = CELL / 1000.0;
 const WORLD_KM: f64 = N as f64 * KM;
 /// Blocks across a tile.
 pub const SIZE: f64 = N as f64 * CELL;
-const CONTINENTS: usize = 6;
-const STEPS: usize = 60;
-/// The highest summit, blocks above sea level.
-const PEAK: f64 = 245.0;
-/// Land's humidity by its rank in rain: the ranks at vanilla's humidity band edges (-0.35, -0.1, 0.1, 0.3), a fifth of
-/// the land in each band.
-const HUMIDITY_SHARES: [f64; 6] = [0.0, 0.2, 0.4, 0.6, 0.8, 1.0];
-const HUMIDITY_BANDS: [f64; 6] = [-1.0, -0.35, -0.1, 0.1, 0.3, 1.0];
-/// Climate patches: their size (km), and how far they move temperature and land's humidity rank.
-const PATCH_KM: f64 = 6.0;
-const PATCH_TEMPERATURE: f64 = 0.6;
-const PATCH_HUMIDITY: f64 = 0.35;
-/// Ocean depths are this share of the map's (vanilla's oceans are shallower than real ones).
-pub const OCEAN_SCALE: f64 = 0.3;
-/// Streams from this much rain-km2, rivers (and vanilla's river biome) from RIVER.
-const STREAM: f64 = 2.5;
-pub const RIVER: f64 = 25.0;
-const BROOK: f64 = 1.0;
-/// Drops under RAPID blocks are rapids, under FALL cascades, else waterfalls.
-pub const FALL: i32 = 10;
-/// In a desert, streams under this much rain-km2 (with none that lasts flowing in) are washes: dry beds.
-const WASH_FLOW: f64 = 25.0;
-/// Rivers from this much rain-km2 may braid, in dry or cold country.
-const BRAID_FLOW: f64 = 10.0;
-/// A meander's wavelength, in channel widths (about 11 in nature; longer, as a block river is wide for its flow),
-/// and its greatest swing to either side, blocks.
-const MEANDER_WAVE: f64 = 12.0;
-const MEANDER_MAX: f64 = 90.0;
-/// The chance a strongly meandering stretch has a cut-off bend (an oxbow lake) beside it.
-const OXBOW: f64 = 0.5;
-/// An oxbow lake's banks (run over rise, as `Segment::wall`: about three blocks up for each block out).
-const OXBOW_WALL: f64 = 0.35;
-/// Walls this steep or steeper (`Segment::wall` under it) make a canyon.
-pub const CANYON_WALL: f32 = 0.6;
-/// Rivers from this much rain-km2 build a delta where they reach a low coast (delta.rs).
-const DELTA_FLOW: f64 = 100.0;
-/// The map's height (blocks) under which a river has reached the shore, for its delta.
-const DELTA_SHORE: f64 = 0.5;
-/// How far from a channel's edge the landforms are quieted (blocks), in soft rock: hard rock keeps more of them.
-const QUIET_OPEN: f64 = 150.0;
+/// No land nearer a tile's edge than this (blocks): the sea between tiles, at least twice it wide.
+const MARGIN: f64 = 900.0;
+/// The share of the tile's middle that is land (before the sea rises into the valleys).
+const LAND: f64 = 0.7;
+/// No land further than about this from the sea (blocks): wider land is cut by sounds.
+const WIDEST: f64 = 1250.0;
+/// The highest summit, blocks above sea level (each tile's a little more or less).
+const PEAK: f64 = 205.0;
+/// Erosion: steps, uplift a step at most (blocks), erodibility, the area exponent and hillslope creep (a step, in
+/// cells squared).
+const STEPS: usize = 80;
+const UMAX: f64 = 6.0;
+const K_ERODE: f64 = 0.115;
+const M_EXP: f64 = 0.5;
+const D_HILL: f64 = 0.12;
+/// The sea's rise after erosion, as the share of the eroded land it covers: the valleys it reaches are inlets.
+const DROWN: f64 = 0.2;
+/// A channel holds a stream where this many cells (32 x 32 blocks each) drain through it.
+pub const STREAM_CELLS: f32 = 9.0;
+/// The deepest a stream cuts below the map's ground (blocks).
+pub const INCISE: f64 = 34.0;
+/// Channel samples, blocks apart along it.
+const SAMPLE: f64 = 4.0;
+/// How far a channel's cone (its level plus the rise out from it) reaches, blocks.
+pub const REACH: f64 = 60.0;
+/// A tributary meets the stream it joins at that stream's level, over this many blocks past its edge.
+const JOIN: f64 = 5.0;
+/// Waterfalls: drops of this many blocks or more.
+pub const FALL: f32 = 4.0;
 
-/// A river's stretch from one cell to the next downstream: its centre line (blocks from the tile's centre, x and z),
-/// the water's surface (an absolute height: water fills the blocks under it), its half width and depth, its current
-/// (blocks a second) and the rain it carries (rain-km2).
+/// One piece of a channel: its centre line (blocks from the tile's centre, x and z), the water's surface (an absolute
+/// y: water fills the blocks under it), its half width and depth, how far its water steps down at its start, and
+/// how high the ground behind its start must stand over its water (the channel's own rise upstream within REACH).
 #[derive(Clone, Copy, Debug)]
-pub struct Segment {
+pub struct Piece {
     pub a: [f32; 2],
     pub b: [f32; 2],
     pub level: f32,
     pub half: f32,
     pub depth: f32,
-    pub speed: f32,
-    pub flow: f32,
-    /// How far the water falls at its start (a waterfall, cascade or rapid there; 0 for none): its gorge ends in a
-    /// headwall under the lip rather than cutting round it.
-    pub drop: f32,
-    /// The radius of the plunge pool scoured at its start, under a fall (0 for none).
-    pub pool: f32,
-    /// How gentle its walls are (run over rise: the bank climbs one block for each `wall` blocks out): small in hard
-    /// rock and dry country (canyons, under CANYON_WALL), large in soft.
+    pub step: f32,
     pub wall: f32,
-    /// How far from its edge the landforms about it are quieted (blocks).
-    pub open: f32,
-    /// How braided it is (0 .. 1): many threads among gravel bars.
-    pub braid: f32,
-    /// Its Strahler order (0 for an oxbow lake).
-    pub order: u8,
-    /// Still water: a lake's or an oxbow's.
-    pub still: bool,
-    /// A desert wash: a dry bed.
-    pub dry: bool,
 }
 
-/// A stretch from one cell to the next (or an oxbow lake, or a delta's distributary): its pieces
-/// segments[first..last], and the box (blocks from the tile's centre) out of which it touches nothing.
+/// A channel from one cell to the next downstream: its pieces[first..last], the box (blocks from the tile's centre)
+/// out of which its cones reach nothing, the cell it starts in, the link its water goes on into (u32::MAX for the
+/// sea), the area draining through it (km2), its current (blocks a second) and Strahler order.
 #[derive(Clone, Copy, Debug)]
 pub struct Link {
     pub first: u32,
     pub last: u32,
     pub lo: [f32; 2],
     pub hi: [f32; 2],
-}
-
-pub use super::delta::Delta;
-
-/// One stretch's character while the rivers are laid out.
-struct Plan {
-    c: u32,
-    width: f64,
-    depth: f64,
-    speed: f64,
-    wall: f64,
-    braid: f64,
-    meander: f64,
-    /// half-waves along it, its swing to either side and their wavelength
-    k: u32,
-    amp: f64,
-    wave: f64,
-    /// which side the first bend swings to
-    sign: f64,
-    dry: bool,
-}
-
-fn plans_at(plan_of: &[u32], c: usize) -> Option<usize> {
-    match plan_of[c] {
-        u32::MAX => None,
-        i => Some(i as usize),
-    }
-}
-
-/// A Catmull-Rom curve's point between p1 and p2 (t 0 .. 1), and its direction there.
-fn catmull(p0: [f64; 2], p1: [f64; 2], p2: [f64; 2], p3: [f64; 2], t: f64) -> ([f64; 2], [f64; 2]) {
-    let (t2, t3) = (t * t, t * t * t);
-    let mut p = [0.0; 2];
-    let mut d = [0.0; 2];
-    for i in 0..2 {
-        p[i] = 0.5
-            * (2.0 * p1[i]
-                + (p2[i] - p0[i]) * t
-                + (2.0 * p0[i] - 5.0 * p1[i] + 4.0 * p2[i] - p3[i]) * t2
-                + (3.0 * p1[i] - p0[i] - 3.0 * p2[i] + p3[i]) * t3);
-        d[i] = 0.5
-            * ((p2[i] - p0[i])
-                + 2.0 * (2.0 * p0[i] - 5.0 * p1[i] + 4.0 * p2[i] - p3[i]) * t
-                + 3.0 * (3.0 * p1[i] - p0[i] - 3.0 * p2[i] + p3[i]) * t2);
-    }
-    (p, d)
+    pub cell: u32,
+    pub down: u32,
+    pub area: f32,
+    pub speed: f32,
+    pub order: u8,
 }
 
 pub struct Tile {
-    /// Blocks above sea level (the ocean's scaled by OCEAN_SCALE), at each cell's centre.
+    /// Blocks above sea level at each cell's centre (the sea's floor below 0).
     pub height: Vec<f32>,
+    /// Blocks from the sea (0 in it), from cell centres.
+    pub to_sea: Vec<f32>,
     pub temperature: Vec<f32>,
     pub humidity: Vec<f32>,
     pub continentalness: Vec<f32>,
     pub erosion: Vec<f32>,
     pub weirdness: Vec<f32>,
-    /// How rugged the fine detail laid over the map is, blocks.
-    pub rough: Vec<f32>,
-    /// A lake's surface, blocks above sea level, or i16::MIN.
-    pub lake: Vec<i16>,
-    #[cfg(test)]
+    /// Each cell's receiver (the cell its water runs to; itself in the sea) and the cells draining through it.
     pub receivers: Vec<u32>,
-    pub segments: Vec<Segment>,
+    pub area: Vec<f32>,
+    /// The watershed: for each cell, the cell its water leaves the land from (itself in the sea).
+    pub basin: Vec<u32>,
+    pub pieces: Vec<Piece>,
     pub links: Vec<Link>,
-    /// Links near each cell: index[start[c]..start[c + 1]].
+    /// Each channel cell's link (u32::MAX where none).
+    pub link_of: Vec<u32>,
+    /// Links whose cones may reach each cell: index[start[c]..start[c + 1]].
     pub start: Vec<u32>,
     pub index: Vec<u32>,
-    /// The watershed: for each cell, the cell its water leaves the land from (itself for the sea).
-    pub basin: Vec<u32>,
-    /// Each water cell's Strahler order (0 for dry land).
-    pub stream_order: Vec<u8>,
-    pub deltas: Vec<Delta>,
-    pub oxbows: usize,
-    pub waterfalls: usize,
-    /// Each waterfall: its lip (x, z, blocks from the tile's centre), the pool above it (an absolute height: its
-    /// water's surface) and the drop, tallest first.
+    /// Each waterfall: its lip (x, z, blocks from the tile's centre), the pool above it (absolute y) and the drop,
+    /// tallest first.
     pub falls: Vec<[f32; 4]>,
 }
 
-/// The warmth (0 freezing .. 1 tropical) of the open ocean at a world z: the same from tile to tile, so the oceans
-/// join; within the tile at the origin, cold in the north and warm in the south.
-pub fn ocean_warmth(z: f64) -> f64 {
-    0.5 + 0.35 * (std::f64::consts::PI * z / SIZE).sin()
-}
-
-/// The flood only queues heights above the one it just popped. A radix queue exploits that monotonicity,
-/// retaining the old heap's total height order and the cell index tie break.
-struct FloodQueue {
-    last: u128,
-    occupied: u128,
-    buckets: [Vec<u128>; 97],
-}
-
 impl Tile {
-    /// The stretches that may touch a point (blocks from the tile's centre) in cell `c`: each one's pieces.
-    pub fn near(&self, c: usize, x: f64, z: f64) -> impl Iterator<Item = &[Segment]> + '_ {
+    /// The links that may reach a point (blocks from the tile's centre) in cell `c`, with their index.
+    pub fn near(&self, c: usize, x: f64, z: f64) -> impl Iterator<Item = (u32, &[Piece])> + '_ {
         let (x, z) = (x as f32, z as f32);
         self.index[self.start[c] as usize..self.start[c + 1] as usize].iter().filter_map(move |&k| {
             let l = &self.links[k as usize];
             if x < l.lo[0] || x > l.hi[0] || z < l.lo[1] || z > l.hi[1] {
                 return None;
             }
-            Some(&self.segments[l.first as usize..l.last as usize])
+            Some((k, &self.pieces[l.first as usize..l.last as usize]))
         })
     }
+
+    /// The cell holding a point (blocks from the tile's centre), clamped to the tile.
+    pub fn cell_at(x: f64, z: f64) -> usize {
+        let at = |v: f64| (v / CELL + (N / 2) as f64).round().clamp(0.0, (N - 1) as f64) as usize;
+        at(z) * N + at(x)
+    }
+}
+
+/// The warmth (0 freezing .. 1 tropical) at a world z: cold to the north and warm to the south across the tile at
+/// the origin, warm to cold across the next, and so on, so it runs on unbroken from tile to tile.
+pub fn warmth(z: f64) -> f64 {
+    0.5 + 0.42 * (std::f64::consts::PI * z / SIZE).sin()
+}
+
+/// The flood only queues heights above the one it just popped. A radix queue exploits that monotonicity,
+/// retaining a heap's total height order and the cell index tie break.
+struct FloodQueue {
+    last: u128,
+    occupied: u128,
+    buckets: [Vec<u128>; 97],
 }
 
 impl FloodQueue {
     fn new() -> Self {
-        Self {
-            last: 0,
-            occupied: 0,
-            buckets: std::array::from_fn(|_| Vec::new()),
-        }
+        Self { last: 0, occupied: 0, buckets: std::array::from_fn(|_| Vec::new()) }
     }
 
     fn bucket(&self, key: u128) -> usize {
@@ -257,8 +196,7 @@ impl FloodQueue {
 }
 
 const NB: [(i64, i64); 8] = [(-1, -1), (-1, 0), (-1, 1), (0, -1), (0, 1), (1, -1), (1, 0), (1, 1)];
-
-// Land is inset by three percent, so neither it nor the ocean border can touch a grid edge.
+// Land keeps MARGIN from the edge, so no neighbour of a land cell is off the grid.
 const NB_OFFSET: [isize; 8] = [
     -(N as isize) - 1,
     -(N as isize),
@@ -274,20 +212,20 @@ struct Drain {
     land: Vec<bool>,
     border: Vec<u32>,
 }
+
 impl Drain {
     /// Hollows filled to their spill point with a tiny slope, so every land cell drains; and the land cells in the
     /// order they were reached, lowest first (each after the cell it drains to).
     fn flood(&self, h: &[f64]) -> (Vec<f64>, Vec<u32>) {
-        const EPS: f64 = 1e-4;
+        const EPS: f64 = 1e-3;
         let mut filled = h.to_vec();
         let mut done: Vec<bool> = self.land.iter().map(|l| !l).collect();
         let mut heap = FloodQueue::new();
         for &c in &self.border {
             heap.push(h[c as usize], c);
         }
-        let mut order = Vec::with_capacity(N * N / 3);
+        let mut order = Vec::with_capacity(N * N / 2);
         while let Some((lvl, c)) = heap.pop() {
-            // in the order they leave the heap, lowest first: a cell's steepest way down is always lower, so earlier
             if self.land[c as usize] {
                 order.push(c);
             }
@@ -340,252 +278,221 @@ fn accumulate(rec: &[u32], order: &[u32], weight: &[f64]) -> Vec<f64> {
     q
 }
 
-struct Continent {
-    c: [f64; 2],
-    r: f64,
-    aspect: f64,
-    angle: f64,
-    lobes: Vec<[f64; 5]>,
+/// A Catmull-Rom curve's point between p1 and p2 (t 0 .. 1).
+fn catmull(p: [[f64; 2]; 4], t: f64) -> [f64; 2] {
+    let (t2, t3) = (t * t, t * t * t);
+    let [p0, p1, p2, p3] = p;
+    std::array::from_fn(|i| {
+        0.5 * (2.0 * p1[i]
+            + (p2[i] - p0[i]) * t
+            + (2.0 * p0[i] - 5.0 * p1[i] + 4.0 * p2[i] - p3[i]) * t2
+            + (3.0 * p1[i] - p0[i] - 3.0 * p2[i] + p3[i]) * t3)
+    })
 }
 
+/// The half width of a channel draining `cells` cells, blocks: a block-wide stream at its head, a few blocks where
+/// it nears the sea.
+pub fn half_width(cells: f32) -> f32 {
+    (0.5 + 0.045 * (cells - STREAM_CELLS).max(0.0).sqrt()).clamp(0.5, 2.5)
+}
+
+/// The rise of the ground over a channel's water `d` blocks from its centre line (`half` its half width): none in
+/// it, a block over a narrow floor beside it, then a valley side.
+pub fn rise(d: f64, half: f64) -> f64 {
+    let floor = 2.0 + 1.5 * half;
+    if d <= half {
+        0.0
+    } else if d < half + floor {
+        0.15 + 0.95 * (d - half) / floor
+    } else {
+        // steep low down, easing up the valley's side
+        let x = d - half - floor;
+        1.1 + 1.4 * x.min(8.0) + 0.8 * (x - 8.0).max(0.0)
+    }
+}
+
+/// A channel piece's cone at a point (blocks from the tile's centre): its level plus the rise out from it, the
+/// ground behind its start standing at least its `wall` over its water, and out past REACH nothing (+infinity).
+/// Also the distance from its centre line and how far along it the point lies (0..1 beside it).
+pub fn cone(p: &Piece, x: f64, z: f64) -> (f64, f64, f64) {
+    let (ax, az) = (f64::from(p.a[0]), f64::from(p.a[1]));
+    let (dx, dz) = (f64::from(p.b[0]) - ax, f64::from(p.b[1]) - az);
+    let len2 = (dx * dx + dz * dz).max(1e-9);
+    let along = ((x - ax) * dx + (z - az) * dz) / len2;
+    let t = along.clamp(0.0, 1.0);
+    let d = (x - ax - t * dx).hypot(z - az - t * dz);
+    if d >= REACH {
+        return (f64::INFINITY, d, along);
+    }
+    let half = f64::from(p.half);
+    let mut v = f64::from(p.level) + rise(d, half);
+    if along < 0.0 {
+        let behind = -along * len2.sqrt();
+        v += f64::from(p.wall) * (behind / 1.0).min(1.0);
+    }
+    // fading out to nothing at REACH, so the envelope has no seam there
+    let fade = ((d - (REACH - 10.0)) / 10.0).clamp(0.0, 1.0);
+    (v + 400.0 * fade * fade, d, along)
+}
+
+/// Layered rock: the height a point's ground steps to (blocks above sea, about its own), the rock lying in beds, a hard bed
+/// over soft ones wearing back into a wall over a broad bench below it. The beds dip gently one way and warp a little
+/// across a region; each region's are 20 to 46 blocks thick (a wall of about two thirds of that over a bench that
+/// keeps a third of it as a gentle slope); and some country is not layered at all (it keeps its
+/// slopes). Near the sea the land keeps its ground. A map point (blocks: the tile's local x, z plus its offset).
+pub fn strata(seed: u64, x: f64, z: f64, h: f64) -> f64 {
+    let layered = super::smooth(-0.5, -0.1, ops::fbm(seed ^ 0x57A7, x, z, 2600.0, 2));
+    if layered <= 0.0 || h <= STRATA_SHORE.0 {
+        return h;
+    }
+    let dip = std::f64::consts::PI * ops::fbm(seed ^ 0x57A8, x, z, 9000.0, 1);
+    let tilt = STRATA_DIP * (x * dip.cos() + z * dip.sin()) + 7.0 * ops::fbm(seed ^ 0x57A9, x, z, 500.0, 2);
+    let bed = STRATA_BED.0 + (STRATA_BED.1 - STRATA_BED.0) * (0.5 + 0.7 * ops::fbm(seed ^ 0x57AA, x, z, 3000.0, 1)).clamp(0.0, 1.0);
+    let v = (h + tilt) / bed;
+    let t = v - v.floor();
+    // the bench, then the wall: the bench keeps BENCH of the bed's rise as a gentle slope, and the last RISER of the
+    // bed's height (in the land as it was) rises the rest over a short run
+    let (r, k) = (STRATA_RISER, STRATA_BENCH);
+    let u = ((t - (1.0 - r)) / r).clamp(0.0, 1.0);
+    let f = k * (t / (1.0 - r)).min(1.0) + (1.0 - k) * u * u * (3.0 - 2.0 * u);
+    // (raised so the steps stand about the ground rather than all under it: f's mean is short of t's by this)
+    let stepped = (v.floor() + f) * bed - tilt + 0.5 * (1.0 - r - k) * bed;
+    h + layered * super::smooth(STRATA_SHORE.0, STRATA_SHORE.1, h) * (stepped - h)
+}
+
+/// The strata: their thickness (blocks, least and most), their dip (blocks a block), the share of each bed (in the
+/// land's height as it was) over which its wall rises, the share of its rise left to the bench below the wall, and the
+/// heights over the sea over which they come in.
+const STRATA_BED: (f64, f64) = (20.0, 46.0);
+const STRATA_DIP: f64 = 0.012;
+const STRATA_RISER: f64 = 0.12;
+const STRATA_BENCH: f64 = 0.3;
+const STRATA_SHORE: (f64, f64) = (3.0, 16.0);
+
 pub fn generate(world_seed: u64, tx: i32, tz: i32) -> Tile {
-    let mut rng = Rng::new(ops::mix(&[
-        world_seed,
-        tx as i64 as u64,
-        tz as i64 as u64,
-        0xC0_17_1E_17,
-    ]));
+    let mut rng = Rng::new(ops::mix(&[world_seed, tx as i64 as u64, tz as i64 as u64, 0x5EA_1A4D]));
     let n = N;
     let noise =
         |rng: &mut Rng, period: f64, oct: u32, gain: f64| ops::smooth_noise(rng, n, WORLD_KM, period, oct, gain);
-    let zc = |c: usize| (c / n) as f64 * KM;
-    let xc = |c: usize| (c % n) as f64 * KM;
-    let w = WORLD_KM;
+    // a cell's centre, blocks from the tile's corner
+    let xc = |c: usize| ((c % n) as f64 + 0.5) * CELL;
+    let zc = |c: usize| ((c / n) as f64 + 0.5) * CELL;
 
-    // ---- continents
-    let mut seeds: Vec<Continent> = Vec::new();
-    let margin = w * 0.1;
-    for _ in 0..20000 {
-        if seeds.len() == CONTINENTS {
-            break;
-        }
-        let (p, r, asp) = if seeds.is_empty() {
-            // the first at the tile's centre (at the world's origin, where the spawn is sought)
-            ([w / 2.0, w / 2.0], rng.uniform(0.15, 0.16) * w, rng.uniform(1.4, 1.9))
-        } else {
-            (
-                [rng.uniform(margin, w - margin), rng.uniform(margin, w - margin)],
-                rng.uniform(0.085, 0.16) * w,
-                rng.uniform(1.4, 2.4),
-            )
-        };
-        let ok = seeds
-            .iter()
-            .all(|s| ((p[0] - s.c[0]).powi(2) + (p[1] - s.c[1]).powi(2)).sqrt() > 1.25 * (r + s.r));
-        let angle = rng.uniform(-35.0, 35.0).to_radians();
-        let k = rng.int(2, 5);
-        let lobes = (0..k)
-            .map(|_| {
-                [
-                    rng.uniform(-0.75, 0.75),
-                    rng.uniform(-0.9, 0.9),
-                    rng.uniform(0.3, 0.6),
-                    rng.uniform(1.0, 2.5),
-                    rng.uniform(0.0, std::f64::consts::PI),
-                ]
-            })
-            .collect();
-        if ok {
-            seeds.push(Continent {
-                c: p,
-                r,
-                aspect: asp,
-                angle,
-                lobes,
-            });
-        }
-    }
-    let wx0 = noise(&mut rng, w / 5.0, 4, 0.5);
-    let wz0 = noise(&mut rng, w / 5.0, 4, 0.5);
-    let fx = noise(&mut rng, w / 30.0, 3, 0.5);
-    let fz = noise(&mut rng, w / 30.0, 3, 0.5);
-    let warp_x: Vec<f64> = (0..n * n).map(|c| wx0[c] * w * 0.07 + fx[c] * w * 0.012).collect();
-    let warp_z: Vec<f64> = (0..n * n).map(|c| wz0[c] * w * 0.07 + fz[c] * w * 0.012).collect();
-    let mid = n / 2 * n + n / 2;
-    seeds[0].c[0] += warp_z[mid];
-    seeds[0].c[1] += warp_x[mid];
-    let c1 = noise(&mut rng, w / 12.0, 7, 0.62);
-    let c2 = noise(&mut rng, w / 45.0, 5, 0.6);
-    let mut best = vec![-9.0f64; n * n];
-    let mut owner = vec![0u8; n * n];
-    let mut along = vec![vec![0f32; n * n]; seeds.len()];
-    for (i, s) in seeds.iter().enumerate() {
-        let (ca, sa) = (s.angle.cos(), s.angle.sin());
-        let (hl, hw) = (s.r * s.aspect.sqrt(), s.r / s.aspect.sqrt());
-        let lobes: Vec<_> = s
-            .lobes
-            .iter()
-            .map(|l| (l, l[4].cos(), l[4].sin(), l[3].sqrt()))
-            .collect();
-        let mut shape = vec![0.0; n * n];
-        ops::rows(&mut shape, n, |start, strip| {
-            for (c, value) in (start..).zip(strip) {
-                let dz = zc(c) + warp_z[c] - s.c[0];
-                let dx = xc(c) + warp_x[c] - s.c[1];
-                let an = (dz * ca + dx * sa) / hl;
-                let bn = (-dz * sa + dx * ca) / hw;
-                let mut sh = 1.0 - (an * an + bn * bn).sqrt();
-                for &(l, cl, sl, aspect) in &lobes {
-                    let (pa, pb) = ((an - l[0]) / l[2], (bn - l[1]) / l[2]);
-                    let (u, v) = (pa * cl + pb * sl, -pa * sl + pb * cl);
-                    sh = sh.max((1.0 - ((u / aspect).powi(2) + (v * aspect).powi(2)).sqrt()) * l[2]);
-                }
-                *value = sh + 0.3 * (c1[c] + 0.6 * c2[c]);
-            }
-        });
-        ops::rows(&mut along[i], n, |start, strip| {
-            for (c, value) in (start..).zip(strip) {
-                let dz = zc(c) + warp_z[c] - s.c[0];
-                let dx = xc(c) + warp_x[c] - s.c[1];
-                *value = ((dz * ca + dx * sa) / hl) as f32;
-            }
-        });
-        for (c, sh) in shape.into_iter().enumerate() {
-            if sh > best[c] {
-                best[c] = sh;
-                owner[c] = i as u8;
-            }
-        }
-    }
-    let isles = noise(&mut rng, w / 40.0, 4, 0.5);
+    // ---- the land: an archipelago shaped by noise, a share LAND of the tile's middle, fading out toward its edge,
+    // with islets offshore
+    let big = noise(&mut rng, 2.5, 4, 0.55);
+    let mid = noise(&mut rng, 1.2, 3, 0.5);
+    let fine = noise(&mut rng, 0.4, 2, 0.5);
+    let isles = noise(&mut rng, 0.22, 2, 0.5);
+    let edge_in = |c: usize| xc(c).min(zc(c)).min(SIZE - xc(c)).min(SIZE - zc(c));
+    let fade = |c: usize| ((edge_in(c) - MARGIN) / 1600.0).clamp(0.0, 1.0);
+    let raw: Vec<f64> = (0..n * n).map(|c| 0.62 * big[c] + 0.28 * mid[c] + 0.1 * fine[c]).collect();
+    let mut inner: Vec<f64> = (0..n * n).filter(|&c| fade(c) >= 1.0).map(|c| raw[c]).collect();
+    let threshold = ops::percentile(&mut inner, 1.0 - LAND);
+    let potential: Vec<f64> = (0..n * n).map(|c| raw[c] - threshold - 0.6 * (1.0 - fade(c))).collect();
     let mut land: Vec<bool> = (0..n * n)
-        .map(|c| {
-            let edge = zc(c).min(xc(c)).min(w - zc(c)).min(w - xc(c)) < w * 0.03;
-            (best[c] > 0.0 || (isles[c] > 0.62 && best[c] > -0.35)) && !edge
-        })
+        .map(|c| edge_in(c) > MARGIN && (potential[c] > 0.0 || (isles[c] > 0.5 && potential[c] > -0.18)))
         .collect();
     land = ops::dilate(&ops::erode(&land, n), n);
-    let ocean: Vec<bool> = land.iter().map(|l| !l).collect();
-    let coast_km: Vec<f64> = ops::distance(&land, n).iter().map(|d| d * KM).collect();
-    let sea_km: Vec<f64> = ops::distance(&ocean, n).iter().map(|d| d * KM).collect();
-    // across-axis values, again per continent, for the mountain belts
-    let across_of = |s: &Continent, c: usize| {
-        let (ca, sa) = (s.angle.cos(), s.angle.sin());
-        let hw = s.r / s.aspect.sqrt();
-        let dz = zc(c) + warp_z[c] - s.c[0];
-        let dx = xc(c) + warp_x[c] - s.c[1];
-        (-dz * sa + dx * ca) / hw
-    };
-
-    // ---- uplift
-    let mut u = vec![0.0f64; n * n];
-    let ridges: Vec<f64> = noise(&mut rng, w / 30.0, 4, 0.5)
-        .iter()
-        .map(|v| 1.0 - v.abs())
-        .collect();
-    let hills = noise(&mut rng, w / 25.0, 5, 0.55);
-    for (i, s) in seeds.iter().enumerate() {
-        let bend = noise(&mut rng, w / 8.0, 2, 0.5);
-        let width = rng.uniform(0.13, 0.2);
-        let ang = rng.uniform(-0.9, 0.9);
-        let off = rng.uniform(0.15, 0.55);
-        let second_k = rng.uniform(0.35, 0.6);
-        let basins: Vec<[f64; 3]> = (0..rng.int(2, 6))
-            .map(|_| {
-                [
-                    rng.uniform(-0.75, 0.75),
-                    rng.uniform(-0.6, 0.7),
-                    rng.uniform(0.07, 0.15),
-                ]
-            })
-            .collect();
-        ops::rows(&mut u, n, |start, strip| {
-            for (c, value) in (start..).zip(strip) {
-                if owner[c] as usize != i || !land[c] {
+    for c in 0..n * n {
+        land[c] &= edge_in(c) > MARGIN;
+    }
+    // no land further than WIDEST from the sea: from the furthest point a sound runs out to the open sea along the
+    // shortest way, wandering a little, until none is left so far
+    for _ in 0..24 {
+        let inland = ops::distance(&land, n);
+        let far = (0..n * n).max_by(|&a, &b| inland[a].total_cmp(&inland[b])).unwrap();
+        if inland[far] * CELL <= WIDEST {
+            break;
+        }
+        let width = rng.uniform(1.6, 2.6);
+        let mut c = far;
+        for _ in 0..4 * n {
+            let (i, j) = ((c / n) as i64, (c % n) as i64);
+            let r = width.ceil() as i64;
+            for di in -r..=r {
+                for dj in -r..=r {
+                    let (a, b) = (i + di, j + dj);
+                    if a >= 0 && b >= 0 && a < n as i64 && b < n as i64 && ((di * di + dj * dj) as f64) <= width * width {
+                        land[a as usize * n + b as usize] = false;
+                    }
+                }
+            }
+            if inland[c] <= 0.0 {
+                break;
+            }
+            // downhill in the distance to the sea, with a little sideways wander
+            let wander = rng.uniform(0.0, 0.9);
+            let mut best = (f64::INFINITY, c);
+            for (di, dj) in [(-1i64, -1i64), (-1, 0), (-1, 1), (0, -1), (0, 1), (1, -1), (1, 0), (1, 1)] {
+                let (a, b) = (i + di, j + dj);
+                if a < 0 || b < 0 || a >= n as i64 || b >= n as i64 {
                     continue;
                 }
-                let a = along[i][c] as f64;
-                let b = across_of(s, c);
-                let spine_at = -0.42 + 0.2 * bend[c];
-                let spine = (-((b - spine_at) / width).powi(2)).exp() * (1.2 - a.abs()).clamp(0.0, 1.0).sqrt();
-                let second =
-                    (-(((b - off) - ang * a) / (width * 1.4)).powi(2)).exp() * (0.95 - a.abs()).clamp(0.0, 1.0).sqrt();
-                let belt = (spine * (0.7 + 0.3 * ridges[c])).max(second_k * second * (0.55 + 0.45 * ridges[c]));
-                let base = (0.03 + 0.06 * (coast_km[c] / 15.0).clamp(0.0, 1.0)) * (0.4 + 0.9 * (hills[c] + 1.0) / 2.0);
-                let mut v = base + belt;
-                for bs in &basins {
-                    v -= 0.45 * (-(((a - bs[0]) / (bs[2] * 1.6)).powi(2) + ((b - bs[1]) / bs[2]).powi(2))).exp();
+                let o = a as usize * n + b as usize;
+                let v = inland[o] + wander * rng.uniform(0.0, 1.0);
+                if v < best.0 {
+                    best = (v, o);
                 }
-                *value = v * (coast_km[c] / 2.0).clamp(0.0, 1.0).powf(0.7);
             }
-        });
+            c = best.1;
+        }
     }
+    // (ops::distance gives each true cell its distance to the nearest false one: in cells, inland on land and
+    // offshore at sea)
+    let ocean: Vec<bool> = land.iter().map(|l| !l).collect();
+    let inland_cells = ops::distance(&land, n);
+    let offshore_cells = ops::distance(&ocean, n);
 
-    // ---- climate
-    let warm_noise = noise(&mut rng, w / 10.0, 4, 0.5);
-    let rain_noise = noise(&mut rng, w / 9.0, 4, 0.5);
-    let z0 = tz as f64 * SIZE - SIZE / 2.0;
-    let warmth_of = |h: &[f64]| -> Vec<f64> {
-        let mut wv = vec![0.5; n * n];
-        for c in 0..n * n {
-            wv[c] = if ocean[c] {
-                ocean_warmth(z0 + (c / n) as f64 * CELL)
-            } else {
-                let s = &seeds[owner[c] as usize];
-                let lat = if s.angle.cos() > 0.0 {
-                    along[owner[c] as usize][c] as f64
-                } else {
-                    -(along[owner[c] as usize][c] as f64)
-                };
-                0.5 + 0.46 * lat.clamp(-1.1, 1.1)
-            };
-        }
-        let mut g = ops::gaussian(&wv, n, 2.0 / KM);
-        for c in 0..n * n {
-            g[c] += 0.07 * warm_noise[c];
-            g[c] += (0.5 - g[c]) * 0.2 * (-coast_km[c] / 8.0).exp();
-            g[c] -= h[c].max(0.0) / 600.0;
-        }
-        g
-    };
-    let rainfall = |h: &[f64], warm: &[f64]| -> Vec<f64> {
-        let hp: Vec<f64> = h.iter().map(|v| v.max(0.0)).collect();
-        let hs = ops::gaussian(&hp, n, 1.0 / KM);
-        let mut m = vec![1.0; n];
-        let mut rain = vec![0.0; n * n];
-        let mut prev: Vec<f64> = (0..n).map(|z| hs[z * n]).collect();
-        let refill = 1.0 - (-KM / 5.0).exp();
-        for x in 0..n {
-            for z in 0..n {
-                let c = z * n + x;
-                let cap = 0.5 + 0.8 * warm[c].clamp(0.0, 1.2);
-                let rise = (hs[c] - prev[z]).max(0.0);
-                let rate = if ocean[c] {
-                    0.02 * KM
-                } else {
-                    (0.05 * KM + 0.01 * rise).min(0.35)
-                };
-                let p = m[z] * cap * rate;
-                rain[c] = p / KM;
-                m[z] -= 0.6 * p / cap;
-                if ocean[c] {
-                    m[z] += refill * (1.0 - m[z]);
-                }
-                m[z] = m[z].clamp(0.0, 1.0);
-                prev[z] = hs[c];
+    // ---- the rock. Uplift rises inland from the coast, highest in the massifs and along ridges, and stays low along
+    // old troughs (which erode into valleys that the sea later drowns) and in the middle of the widest land (an arm
+    // of the sea). Hardness: soft and hard regions, hard dykes standing out as ridges, and in layered country hard
+    // beds every so many blocks that erode into benches and cliffs.
+    let massifs = noise(&mut rng, 2.2, 3, 0.5);
+    // the grain of the country: ridges and valleys running along a strike, stretched that way
+    let strike = rng.uniform(0.0, std::f64::consts::PI);
+    let (ks, kc) = (strike.sin(), strike.cos());
+    let grain_seed = rng.next_u64();
+    let ridges: Vec<f64> = (0..n * n)
+        .map(|c| {
+            let (x, z) = (xc(c), zc(c));
+            let (a, b) = (x * kc + z * ks, -x * ks + z * kc);
+            ops::fbm(grain_seed, a / 2.6, b, 520.0, 3)
+        })
+        .collect();
+    let troughs = noise(&mut rng, 2.6, 2, 0.5);
+    let regions = noise(&mut rng, 2.2, 3, 0.5);
+    let dykes = noise(&mut rng, 1.8, 2, 0.5);
+    let layered = noise(&mut rng, 3.5, 2, 0.5);
+    let bedding = noise(&mut rng, 1.5, 2, 0.5);
+    let u: Vec<f64> = (0..n * n)
+        .map(|c| {
+            if !land[c] {
+                return 0.0;
             }
-            m = ops::gaussian_line(&m, 3.0 / KM);
+            let inland = inland_cells[c] * CELL;
+            let rise = super::smooth(20.0, 380.0, inland);
+            let mass = (0.5 + 0.5 * massifs[c]).clamp(0.0, 1.0).powi(2);
+            let ridge = (1.0 - 1.6 * ridges[c].abs()).max(0.0);
+            let trough = (-(troughs[c] / 0.08).powi(2)).exp();
+            (0.03 + 0.97 * rise) * (0.12 + 0.88 * mass) * (0.4 + 0.6 * ridge) * (1.0 - 0.8 * trough)
+        })
+        .collect();
+    let soft: Vec<f64> = (0..n * n)
+        .map(|c| {
+            let region = (0.65 * regions[c]).exp2();
+            let dyke = if dykes[c].abs() < 0.035 { 0.3 } else { 1.0 };
+            region * dyke
+        })
+        .collect();
+    // in layered country, hard beds of rock some blocks thick every so many
+    let bed_soft = |c: usize, h: f64| -> f64 {
+        let lay = ops::interp(layered[c], &[0.35, 0.55], &[0.0, 1.0]);
+        if lay <= 0.0 || h < 6.0 {
+            return 1.0;
         }
-        let mut rain = ops::gaussian(&rain, n, 1.5 / KM);
-        for c in 0..n * n {
-            rain[c] *= 1.0 + 0.35 * rain_noise[c];
-        }
-        let mut on_land: Vec<f64> = (0..n * n).filter(|&c| land[c]).map(|c| rain[c]).collect();
-        let p95 = ops::percentile(&mut on_land, 0.95).max(1e-9);
-        for v in &mut rain {
-            *v /= p95;
-        }
-        rain
+        let phase = (h / 34.0 + 0.6 * bedding[c]).rem_euclid(1.0);
+        if phase < 0.28 { 1.0 - 0.8 * lay } else { 1.0 }
     };
 
     // ---- uplift against river erosion
@@ -593,296 +500,187 @@ pub fn generate(world_seed: u64, tx: i32, tz: i32) -> Tile {
         let d = ops::dilate(&land, n);
         (0..n * n).filter(|&c| d[c] && ocean[c]).map(|c| c as u32).collect()
     };
-    let drain = Drain {
-        land: land.clone(),
-        border,
-    };
-    let hn = noise(&mut rng, w / 20.0, 5, 0.5);
+    let drain = Drain { land: land.clone(), border };
+    let start = noise(&mut rng, 1.0, 3, 0.5);
+    // roughness at the scale of a cell, so flow on an even slope gathers into a branching net, not a comb
+    let jitter: Vec<f64> = (0..n * n).map(|_| rng.uniform(-6.0, 6.0)).collect();
     let mut h: Vec<f64> = (0..n * n)
-        .map(|c| {
-            if land[c] {
-                2.0 + 3.0 * (hn[c] + 1.0)
-            } else {
-                -40.0 - 0.6 * sea_km[c].min(120.0) * 1.5
-            }
-        })
+        .map(|c| if land[c] { 0.04 * inland_cells[c] * CELL + 1.5 * (start[c] + 1.0) + jitter[c] } else { -6.0 - 0.06 * offshore_cells[c].min(40.0) * CELL })
         .collect();
-    const K: f64 = 0.08;
-    const M_EXP: f64 = 0.5;
-    const D_HILL: f64 = 0.18;
-    const UMAX: f64 = 10.0;
-    let area = CELL * CELL / 1e6;
-    let mut warm = warmth_of(&h);
-    let mut rain = rainfall(&h, &warm);
-    for step in 0..STEPS {
+    let area = CELL * CELL;
+    for _ in 0..STEPS {
         let (filled, order) = drain.flood(&h);
         let (rec, dist) = drain.receivers(&filled);
-        if step % 10 == 0 && step > 0 {
-            warm = warmth_of(&h);
-            rain = rainfall(&h, &warm);
-        }
-        let weight: Vec<f64> = rain.iter().map(|r| area * (0.25 + r)).collect();
-        let q = accumulate(&rec, &order, &weight);
+        let q = accumulate(&rec, &order, &vec![area; n * n]);
         let mut hf = h.clone();
         for &c in &order {
             let c = c as usize;
             let up = u[c] * UMAX;
-            if filled[c] > h[c] + 0.5 {
-                // under a lake: it only rises or sinks with the crust
-                hf[c] = h[c] + up;
-                continue;
-            }
             let r = rec[c] as usize;
-            let base = if filled[r] > h[r] + 0.5 { filled[r] } else { hf[r] };
-            let f = K * (q[c] * 1e6).powf(M_EXP) / dist[c];
+            // a hollow's floor rises with the crust and fills; its outlet carries on from its fill
+            let base = if filled[r] > hf[r] { filled[r] } else { hf[r] };
+            let k = K_ERODE * soft[c] * bed_soft(c, h[c]);
+            let f = k * q[c].powf(M_EXP) / dist[c];
             hf[c] = (h[c] + up + f * base) / (1.0 + f);
         }
-        // hillslope creep rounds the ridges
         let mut next = h.clone();
         ops::rows(&mut next, n, |start, strip| {
             for (c, value) in (start..).zip(strip) {
                 if !land[c] {
                     continue;
                 }
-                let (i, j) = ((c / n) as i64, (c % n) as i64);
-                let at = |i: i64, j: i64| hf[i.clamp(0, n as i64 - 1) as usize * n + j.clamp(0, n as i64 - 1) as usize];
-                let lap = at(i - 1, j) + at(i + 1, j) + at(i, j - 1) + at(i, j + 1) - 4.0 * hf[c];
-                *value = hf[c] + D_HILL * lap;
+                let at = |i: usize| if land[i] { hf[i] } else { hf[c].min(0.0) };
+                let lap = at(c - n) + at(c + n) + at(c - 1) + at(c + 1) - 4.0 * hf[c];
+                *value = hf[c] + D_HILL * soft[c].sqrt() * lap;
             }
         });
         h = next;
     }
 
-    // ---- the final world
-    let top = (0..n * n)
-        .filter(|&c| land[c])
-        .map(|c| h[c].max(0.0))
-        .fold(1e-9, f64::max);
-    let h: Vec<f64> = (0..n * n)
-        .map(|c| {
-            if !land[c] {
-                h[c]
-            } else if h[c] > 0.0 {
-                PEAK * (h[c] / top).powf(1.15) + 1.0
-            } else {
-                1.0 + h[c] * PEAK / top
-            }
-        })
+    // ---- the final heights: scaled to the tile's summit, the sea risen over the land's foot
+    let mut heights: Vec<f64> = (0..n * n).filter(|&c| land[c]).map(|c| h[c]).collect();
+    let drown = ops::percentile(&mut heights, DROWN);
+    let top = ops::percentile(&mut heights, 0.999).max(drown + 1e-6);
+    let peak = PEAK * rng.uniform(0.95, 1.03);
+    let mut hh: Vec<f64> = (0..n * n)
+        .map(|c| if land[c] { (h[c] - drown) / (top - drown) * peak } else { h[c] })
         .collect();
-    let (filled, order) = drain.flood(&h);
-    let (rec, dist) = drain.receivers(&filled);
-    let warm = warmth_of(&h);
-    let rain = rainfall(&h, &warm);
-    let weight: Vec<f64> = rain.iter().map(|r| area * r).collect();
-    let flow = accumulate(&rec, &order, &weight);
-    let lake: Vec<bool> = (0..n * n).map(|c| land[c] && filled[c] - h[c] > 0.5).collect();
+    let land: Vec<bool> = (0..n * n).map(|c| land[c] && hh[c] > 0.0).collect();
+    // the sea floor: drowned valleys keep their shape, the open sea shelves down
+    let ocean: Vec<bool> = land.iter().map(|l| !l).collect();
+    let sea_cells = ops::distance(&land, n);
+    let shore_cells = ops::distance(&ocean, n);
+    for c in 0..n * n {
+        if !land[c] {
+            let shelf = -2.0 - 22.0 * (1.0 - (-shore_cells[c] * CELL / 260.0).exp());
+            hh[c] = (0.5 * hh[c] + 0.5 * shelf).min(-1.0);
+        }
+    }
+    // every land cell drains: hollows filled to their spill with a slight fall
+    let border: Vec<u32> = {
+        let d = ops::dilate(&land, n);
+        (0..n * n).filter(|&c| d[c] && ocean[c]).map(|c| c as u32).collect()
+    };
+    let drain = Drain { land: land.clone(), border };
+    let (filled, order) = drain.flood(&hh);
+    for &c in &order {
+        hh[c as usize] = filled[c as usize];
+    }
+    let (rec, _) = drain.receivers(&hh);
+    let cells = accumulate(&rec, &order, &vec![1.0; n * n]);
+    let height: Vec<f32> = hh.iter().map(|&v| v as f32).collect();
+    let to_sea: Vec<f32> = sea_cells.iter().map(|d| (d * CELL) as f32).collect();
 
-    // ---- vanilla's climate values
-    let dry: Vec<bool> = (0..n * n).map(|c| land[c] && !lake[c]).collect();
-    let wet: Vec<bool> = dry.iter().map(|d| !d).collect();
-    let coast2: Vec<f64> = ops::distance(&dry, n).iter().map(|d| d * KM).collect();
-    let sea2: Vec<f64> = ops::distance(&wet, n).iter().map(|d| d * KM).collect();
-    // climate patches a few km across within the zones, from their own random stream so the terrain (whose rain
-    // and uplift read the warmth) stays as it was
-    let mut crng = Rng::new(ops::mix(&[world_seed, tx as i64 as u64, tz as i64 as u64, 0xC11_7A7C]));
-    let tpatch = noise(&mut crng, PATCH_KM, 3, 0.5);
-    let hpatch = noise(&mut crng, PATCH_KM * 0.8, 3, 0.5);
+    // ---- climate: warmth by latitude and height, rain from the west
+    let z0 = tz as f64 * SIZE - SIZE / 2.0;
+    let warm_noise = noise(&mut rng, 3.0, 3, 0.5);
+    let rain_noise = noise(&mut rng, 2.5, 3, 0.5);
     let mut temperature = vec![0f32; n * n];
     for c in 0..n * n {
-        let t = (warm[c] + h[c].max(0.0) / 600.0 - 0.5) * 2.3 + PATCH_TEMPERATURE * tpatch[c];
+        let w = warmth(z0 + zc(c)) + 0.06 * warm_noise[c];
+        // colder with height: about one of vanilla's bands each 110 blocks
+        let t = (w - 0.5) * 2.4 - hh[c].max(0.0) / 330.0;
         temperature[c] = t.clamp(-1.0, 1.0) as f32;
     }
-    let mut land_idx: Vec<usize> = (0..n * n).filter(|&c| land[c]).collect();
-    land_idx.sort_by(|&a, &b| rain[a].total_cmp(&rain[b]).then(a.cmp(&b)));
-    let rmax = rain.iter().cloned().fold(1e-9, f64::max);
-    let mut humid = vec![0.0f64; n * n];
-    for c in 0..n * n {
-        humid[c] = (rain[c] / rmax * 2.0 - 1.0).clamp(-1.0, 1.0);
-    }
-    // land by its rank in rain (0 driest .. 1 wettest), shared out so each of vanilla's five humidity bands gets a
-    // fifth of the land: its bands are uneven (the driest a third of the range), so an even spread of ranks would put
-    // most land in the driest and wettest bands, and a whole region in one of them
+    let rain = {
+        // (the rise of the ranges, not of each ridge and gorge: the land smoothed over a couple of hundred blocks)
+        let hs = ops::gaussian(&hh.iter().map(|v| v.max(0.0)).collect::<Vec<_>>(), n, 7.0);
+        let mut m = vec![1.0; n];
+        let mut rain = vec![0.0; n * n];
+        let mut prev: Vec<f64> = (0..n).map(|z| hs[z * n]).collect();
+        let refill = 1.0 - (-KM / 0.8).exp();
+        for x in 0..n {
+            for z in 0..n {
+                let c = z * n + x;
+                let rise = (hs[c] - prev[z]).max(0.0);
+                let rate = if land[c] { (0.012 + 0.012 * rise).min(0.3) } else { 0.004 };
+                let p = m[z] * rate;
+                rain[c] = p;
+                m[z] -= 0.7 * p;
+                // (the air takes up its water over open sea: not over each sound and fjord it crosses)
+                if !land[c] {
+                    m[z] += refill * super::smooth(2.0, 10.0, shore_cells[c]) * (1.0 - m[z]);
+                }
+                m[z] = m[z].clamp(0.0, 1.0);
+                prev[z] = hs[c];
+            }
+            m = ops::gaussian_line(&m, 4.0);
+        }
+        let mut rain = ops::gaussian(&rain, n, 4.0);
+        for c in 0..n * n {
+            rain[c] *= 1.0 + 0.4 * rain_noise[c];
+        }
+        rain
+    };
+    // land by its rank in rain (rain smoothed over a couple of hundred blocks: the shadows are the ranges', not
+    // each ridge's), shared out so each of vanilla's five humidity bands has a fifth of the land
+    let rain = ops::gaussian(&rain, n, 10.0);
+    let mut by_rain: Vec<usize> = (0..n * n).filter(|&c| land[c]).collect();
+    by_rain.sort_by(|&a, &b| rain[a].total_cmp(&rain[b]).then(a.cmp(&b)));
     let mut rank = vec![-1.0f64; n * n];
-    let cnt = land_idx.len().max(2);
-    for (k, &c) in land_idx.iter().enumerate() {
+    let cnt = by_rain.len().max(2);
+    for (k, &c) in by_rain.iter().enumerate() {
         rank[c] = k as f64 / (cnt - 1) as f64;
     }
-    let hnoise = noise(&mut rng, 20.0, 3, 0.5);
     let mut humidity: Vec<f32> = (0..n * n)
         .map(|c| {
             if rank[c] >= 0.0 {
-                let q = (rank[c] + 0.08 * hnoise[c] + PATCH_HUMIDITY * hpatch[c]).clamp(0.0, 1.0);
-                ops::interp(q, &HUMIDITY_SHARES, &HUMIDITY_BANDS) as f32
+                ops::interp(rank[c], &[0.0, 0.2, 0.4, 0.6, 0.8, 1.0], &[-1.0, -0.35, -0.1, 0.1, 0.3, 1.0]) as f32
             } else {
-                (humid[c] + 0.12 * hnoise[c]).clamp(-1.0, 1.0) as f32
+                0.0
             }
         })
         .collect();
-    // the land's humidity out over the sea near it, for the warped lookup at the coast (see climate::spread_to_sea)
-    super::climate::spread_to_sea(&mut humidity, &land, n, 8);
-    let mush = noise(&mut rng, 25.0, 3, 0.5);
-    let inner = |c: usize| zc(c).min(xc(c)).min(w - zc(c)).min(w - xc(c)) > 12.0;
-    let remotest = (0..n * n)
-        .filter(|&c| inner(c) && wet[c] && !land[c])
-        .map(|c| sea2[c])
-        .fold(0.0, f64::max);
+    super::climate::spread_to_sea(&mut humidity, &land, n, 12);
+    // how far inland, in vanilla's bands: coast, near, middle and far inland within a km and a half of the sea
     let continentalness: Vec<f32> = (0..n * n)
         .map(|c| {
-            let inland = |d: f64| {
-                ops::interp(
-                    d,
-                    &[0.0, 0.4, 1.2, 4.0, 12.0, 30.0],
-                    &[-0.18, -0.16, -0.11, 0.03, 0.3, 0.9],
-                )
-            };
-            if dry[c] {
-                inland(coast2[c]) as f32
-            } else if land[c] {
-                // a lake: inland, as far as it is from the sea (its weirdness is a valley's, so vanilla gives it its
-                // river biome, or a swamp, not an ocean's coral, wrecks and monuments)
-                inland(coast_km[c]).max(-0.1) as f32
+            if land[c] {
+                ops::interp(sea_cells[c] * CELL, &[0.0, 60.0, 260.0, 650.0, 1300.0], &[-0.17, -0.1, 0.04, 0.32, 0.6])
+                    as f32
             } else {
-                let mut v = ops::interp(sea2[c], &[0.0, 3.0, 12.0, 40.0], &[-0.2, -0.4, -0.6, -1.0]);
-                // mushroom islands: rare patches of the remotest ocean, and always the remotest place itself
-                if !land[c] && inner(c) && ((sea2[c] > 35.0 && mush[c] > 0.55) || sea2[c] >= (0.9 * remotest).max(15.0))
-                {
-                    v = -1.1;
-                }
-                v as f32
+                ops::interp(shore_cells[c] * CELL, &[0.0, 200.0, 800.0, 2000.0], &[-0.2, -0.3, -0.5, -0.8]) as f32
             }
         })
         .collect();
-    let hp: Vec<f64> = h.iter().map(|v| v.max(0.0)).collect();
-    let (gz, gx) = ops::gradient(&hp, n, CELL);
-    let steep: Vec<f64> = (0..n * n).map(|c| gz[c].hypot(gx[c])).collect();
-    let enoise = noise(&mut rng, 15.0, 4, 0.5);
-    let mut ero: Vec<f64> = (0..n * n)
-        .map(|c| (0.4 - 1.5 * (h[c] / 200.0).clamp(0.0, 1.0) - 8.0 * steep[c] + 0.5 * enoise[c]).clamp(-1.0, 1.0))
-        .collect();
-    let masked: Vec<f64> = (0..n * n).map(|c| if dry[c] { ero[c] } else { 1.0 }).collect();
-    let behind = ops::box_min(&masked, n, ((4.0 / KM).round() as usize | 1).max(3));
-    for c in 0..n * n {
-        if dry[c] && coast2[c] < 1.5 {
-            ero[c] = ero[c].min(behind[c] + 0.15);
-        }
-    }
-    let erosion: Vec<f32> = ero.iter().map(|&v| v as f32).collect();
-    let w1 = noise(&mut rng, 12.0, 4, 0.5);
-    let w2 = noise(&mut rng, 4.0, 3, 0.5);
-    let weirdness: Vec<f32> = (0..n * n)
+    let hp: Vec<f64> = hh.iter().map(|v| v.max(0.0)).collect();
+    let (gz, gx) = ops::gradient(&ops::box_mean(&hp, n, 5), n, CELL);
+    let enoise = noise(&mut rng, 1.5, 3, 0.5);
+    let erosion: Vec<f32> = (0..n * n)
         .map(|c| {
-            if lake[c] {
-                return 0.0;
-            }
-            let v = (w1[c] + 0.7 * w2[c] * (h[c] / 150.0).clamp(0.0, 1.0)).clamp(-1.0, 1.0);
+            let steep = gz[c].hypot(gx[c]);
+            (0.45 - 1.4 * (hh[c] / 190.0).clamp(0.0, 1.0) - 1.2 * steep + 0.4 * enoise[c]).clamp(-1.0, 1.0) as f32
+        })
+        .collect();
+    let w1 = noise(&mut rng, 1.6, 3, 0.5);
+    let weirdness: Vec<f32> = w1
+        .iter()
+        .map(|&v| {
+            let v = v.clamp(-1.0, 1.0);
             (v.signum() * v.abs().max(0.06)) as f32
         })
         .collect();
-    let rough: Vec<f32> = (0..n * n)
-        .map(|c| {
-            if land[c] {
-                (2.0 + 0.05 * h[c].max(0.0) + 40.0 * steep[c]).clamp(2.0, 16.0) as f32
-            } else {
-                1.0
-            }
-        })
-        .collect();
 
-    // ---- the rivers, designed for Minecraft water
-    let sm = ops::box_mean(&hp, n, ((1000.0 / CELL).round() as usize | 1).max(3));
-    let (sz, sx) = ops::gradient(&sm, n, CELL);
-    let mut water: Vec<bool> = (0..n * n)
-        .map(|c| land[c] && (flow[c] >= STREAM || lake[c] || (flow[c] >= BROOK && sz[c].hypot(sx[c]) > 1.0 / 50.0)))
-        .collect();
-    // everything downstream of water is water (upstream cells first)
-    for &c in order.iter().rev() {
-        let c = c as usize;
-        let r = rec[c] as usize;
-        if water[c] && land[r] {
-            water[r] = true;
-        }
-    }
-    let wf: Vec<f64> = water.iter().map(|&v| if v { 1.0 } else { 0.0 }).collect();
-    let grad: Vec<f64> = (0..n * n)
-        .map(|c| {
-            if !water[c] {
-                return 0.0;
-            }
-            let r = rec[c] as usize;
-            let below = if land[r] { h[r] } else { 0.0 };
-            (h[c] - below).max(0.0) / dist[c].max(1.0)
-        })
-        .collect();
-    let k = ((2000.0 / CELL).round() as usize | 1).max(3);
-    let gw: Vec<f64> = (0..n * n).map(|c| grad[c] * wf[c]).collect();
-    let (num, den) = (ops::box_mean(&gw, n, k), ops::box_mean(&wf, n, k));
-    let slope: Vec<f64> = (0..n * n).map(|c| (num[c] / den[c].max(1e-6)).max(0.0)).collect();
-    let rock = {
-        let cells = ((n as f64 * CELL / 3000.0) as usize).max(2) + 3;
-        let lattice: Vec<f32> = (0..cells * cells).map(|_| rng.f64() as f32).collect();
-        let at = |i: usize| 1.0 + i as f64 * (cells as f64 - 3.0) / (n as f64 - 1.0);
-        let v: Vec<f64> = (0..n * n)
-            .map(|c| ops::bicubic(&lattice, cells, at(c / n), at(c % n)))
-            .collect();
-        let (lo, hi) = v.iter().fold((f64::MAX, f64::MIN), |(a, b), &x| (a.min(x), b.max(x)));
-        v.iter()
-            .map(|x| ((x - lo) / (hi - lo + 1e-9)).clamp(0.0, 1.0))
-            .collect::<Vec<f64>>()
-    };
-    // which water cells have water flowing in (the others are springs, where a stream starts)
-    let mut fed = vec![false; n * n];
+    // ---- the watershed
+    let mut basin = vec![0u32; n * n];
     for c in 0..n * n {
-        let r = rec[c] as usize;
-        if water[c] && r != c {
-            fed[r] = true;
-        }
+        basin[c] = c as u32;
     }
-    let mut surface = vec![0i32; n * n];
-    let mut lake_level = vec![i16::MIN; n * n];
-    for &c in &order {
-        let c = c as usize;
-        if !water[c] {
-            continue;
-        }
-        let r = rec[c] as usize;
-        let below = if !land[r] || r == c { 0 } else { surface[r] };
-        if lake[c] {
-            surface[c] = below.max((filled[c] - 0.3).floor() as i32).max(0);
-            lake_level[c] = surface[c].clamp(-32000, 32000) as i16;
-            continue;
-        }
-        if !fed[c] {
-            // a spring: its stream starts on the level of the water below
-            surface[c] = below;
-            continue;
-        }
-        // a fall no taller than the land falls over a cell or few (more in hard rock), so the gorge it leaves
-        // below as it holds the water down is short
-        let step = if slope[c] > 1.0 / 50.0 {
-            ((1.0 + 1.5 * rock[c]) * slope[c] * CELL).clamp(6.0, 10.0 + 25.0 * rock[c]).round() as i32
-        } else if slope[c] > 1.0 / 170.0 {
-            (3.0 + 5.0 * rock[c]).round() as i32
-        } else {
-            1
-        };
-        let ground = h[c].max(0.0).floor() as i32;
-        surface[c] = if ground - below >= step { ground } else { below };
-    }
-    // ---- the watershed: the cell each cell's water leaves the land from (its basin), and each stream's order
-    // (Strahler: 1 for a stream with none flowing in, one more where two of the same order meet)
-    let mut basin = vec![u32::MAX; n * n];
     for &c in &order {
         let c = c as usize;
         let r = rec[c] as usize;
         basin[c] = if r == c || !land[r] { c as u32 } else { basin[r] };
     }
-    let mut strahler = vec![0u8; n * n];
-    let mut inflow = vec![(0u8, 0u8); n * n];
-    // the main stream into each water cell: the largest flowing in
+
+    // ---- the channels
+    let chan: Vec<bool> = (0..n * n).map(|c| land[c] && cells[c] as f32 >= STREAM_CELLS).collect();
+    // the main stream into each channel cell: the largest flowing in
     let mut up = vec![u32::MAX; n * n];
+    let mut order_s = vec![0u8; n * n];
+    let mut inflow = vec![(0u8, 0u8); n * n];
     for &c in order.iter().rev() {
         let c = c as usize;
-        if !water[c] {
+        if !chan[c] {
             continue;
         }
         let (m, k) = inflow[c];
@@ -893,330 +691,275 @@ pub fn generate(world_seed: u64, tx: i32, tz: i32) -> Tile {
         } else {
             m
         };
-        strahler[c] = o;
+        order_s[c] = o;
         let r = rec[c] as usize;
-        if r != c && water[r] {
+        if r != c && chan[r] {
             let t = &mut inflow[r];
             if o > t.0 {
                 *t = (o, 1);
             } else if o == t.0 {
                 t.1 = t.1.saturating_add(1);
             }
-            if up[r] == u32::MAX || flow[c] > flow[up[r] as usize] {
+            if up[r] == u32::MAX || cells[c] > cells[up[r] as usize] {
                 up[r] = c as u32;
             }
         }
     }
-    // how dry (warm deserts; cool dry country much less) and how cold each cell is (0 .. 1)
-    let arid = |c: usize| super::arid(temperature[c] as f64, humidity[c] as f64);
-    let cold = |c: usize| super::smooth(-0.3, -0.6, temperature[c] as f64);
-    // desert streams too small to last the dry season are washes, dry beds, unless one that lasts runs into them
-    let mut lasting = vec![false; n * n];
+    // each cell's point: its centre, moved a little at random on land
+    let point = |c: usize| -> [f64; 2] {
+        let p = [((c % n) as f64 - (n / 2) as f64) * CELL, ((c / n) as f64 - (n / 2) as f64) * CELL];
+        if !land[c] {
+            return p;
+        }
+        let hsh = ops::mix(&[world_seed, tx as i64 as u64, tz as i64 as u64, c as u64, 0x7017]);
+        let j = |s: u32| (((hsh >> s) & 0xffff) as f64 / 65535.0 - 0.5) * CELL * 0.56;
+        [p[0] + j(0), p[1] + j(16)]
+    };
+    let half_at = |c: usize| f64::from(half_width(cells[c] as f32));
+    let hs = |x: f64, z: f64| ops::bicubic(&height, n, z / CELL + (n / 2) as f64, x / CELL + (n / 2) as f64);
+    // each channel's samples along its curve: points, and the lowest ground about each (on its line and to either
+    // side), the level its water may reach
+    struct Run {
+        pts: Vec<[f64; 2]>,
+        lev: Vec<f64>,
+    }
+    let mut runs: Vec<Option<Run>> = (0..n * n).map(|_| None).collect();
+    let mut arrive = vec![f64::INFINITY; n * n];
+    let mut channel_cells: Vec<usize> = Vec::new();
     for &c in order.iter().rev() {
         let c = c as usize;
-        if !water[c] {
+        if !chan[c] {
             continue;
         }
-        lasting[c] |= lake[c] || flow[c] >= WASH_FLOW || arid(c) < 0.5;
+        channel_cells.push(c);
         let r = rec[c] as usize;
-        if r != c && water[r] {
-            lasting[r] |= lasting[c];
-        }
-    }
-
-    let centre = |c: usize| {
-        [
-            ((c % n) as f64 - (n / 2) as f64) * CELL,
-            ((c / n) as f64 - (n / 2) as f64) * CELL,
-        ]
-    };
-    let jitter = |c: usize| {
-        let hsh = ops::mix(&[world_seed, tx as i64 as u64, tz as i64 as u64, c as u64]);
-        let a = ((hsh & 0xffff) as f64 / 65535.0 - 0.5) * CELL * 0.5;
-        let b = (((hsh >> 16) & 0xffff) as f64 / 65535.0 - 0.5) * CELL * 0.5;
-        [a, b]
-    };
-    let point = |c: usize| {
-        let p = centre(c);
-        let j = if land[c] { jitter(c) } else { [0.0, 0.0] };
-        [p[0] + j[0], p[1] + j[1]]
-    };
-    // a cell's own random numbers (0 .. 1), apart from the terrain's
-    let chance = |c: usize, salt: u64| {
-        (ops::mix(&[world_seed, tx as i64 as u64, tz as i64 as u64, c as u64, salt]) >> 11) as f64 / (1u64 << 53) as f64
-    };
-    let cell_of = |p: [f64; 2]| {
-        let i = (p[1] / CELL + (n / 2) as f64).round().clamp(0.0, (n - 1) as f64) as usize;
-        let j = (p[0] / CELL + (n / 2) as f64).round().clamp(0.0, (n - 1) as f64) as usize;
-        i * n + j
-    };
-
-    // ---- each stretch's character, from its climate, its rock and its gradient
-    let mut plan_of = vec![u32::MAX; n * n];
-    let mut plans: Vec<Plan> = Vec::new();
-    for c in 0..n * n {
-        if !water[c] {
-            continue;
-        }
-        let r = rec[c] as usize;
-        if r == c || (lake[c] && lake[r]) {
-            continue;
-        }
-        let q = flow[c].max(1e-3);
-        let (dry, cold, hard) = (arid(c), cold(c), rock[c]);
-        let s = slope[c];
-        // lowland: meanders where the gradient is gentle
-        let low = 1.0 - super::smooth(1.0 / 900.0, 1.0 / 150.0, s);
-        // braided: many threads between gravel bars, in dry or cold country on a middling gradient
-        let braid = if q >= BRAID_FLOW && !lake[c] {
-            super::smooth(0.35, 0.75, dry.max(cold)) * super::smooth(1.0 / 2500.0, 1.0 / 900.0, s)
-                * (1.0 - super::smooth(1.0 / 120.0, 1.0 / 60.0, s))
-        } else {
-            0.0
-        };
-        let wet = 1.0 - dry;
-        // (a wash's floods run straight down its fan: barely winding)
-        let meander = if lake[c] {
-            0.0
-        } else {
-            low * (1.0 - 0.75 * hard) * (1.0 - braid) * (0.45 + 0.55 * wet) * if lasting[c] { 1.0 } else { 0.25 }
-        };
-        let mut width = (2.5 * q.powf(0.45)).clamp(3.0, 80.0);
-        let mut depth = (1.0 + 0.8 * q.powf(0.3)).clamp(2.0, 12.0);
-        width *= 1.0 + 0.9 * braid;
-        depth *= 1.0 - 0.5 * braid;
-        // a wash: broad and flat-floored, cut by flash floods
-        if !lasting[c] {
-            width *= 1.8;
-            depth *= 0.7;
-        }
-        let speed = if lake[c] { 0.3 } else { (0.6 + 0.35 * q.log10() + 30.0 * s.sqrt()).clamp(0.5, 4.0) };
-        // the walls: steep in hard rock and dry country (canyons), gentle in soft rock
-        let wall = (1.35 - 1.0 * hard) * (1.0 - 0.3 * dry);
-        let (pa, pb) = (point(c), point(r));
-        let len = (pb[0] - pa[0]).hypot(pb[1] - pa[1]).max(1.0);
-        let wave = (MEANDER_WAVE * width).clamp(120.0, 1400.0);
-        let k = ((2.0 * len / wave).round() as u32).max(1);
-        let wave = 2.0 * len / k as f64;
-        let mut amp = (meander * 0.3 * wave).min(0.3 * len).min(MEANDER_MAX);
-        if q < STREAM * 2.0 {
-            amp *= 0.5;
-        }
-        plan_of[c] = plans.len() as u32;
-        plans.push(Plan {
-            c: c as u32,
-            width,
-            depth,
-            speed,
-            wall: wall.max(0.25),
-            braid,
-            meander,
-            k,
-            amp,
-            wave,
-            sign: 1.0,
-            dry: !lasting[c],
-        });
-    }
-    // the meanders' sides: down the main stream each bend carries on from the one below (so it curves on smoothly
-    // through each cell's point), elsewhere at random
-    for &c in &order {
-        let c = c as usize;
-        let Some(i) = plans_at(&plan_of, c) else { continue };
-        let r = rec[c] as usize;
-        let sign = match plans_at(&plan_of, r) {
-            Some(j) if up[r] == c as u32 => plans[j].sign * if plans[i].k % 2 == 1 { -1.0 } else { 1.0 },
-            _ => {
-                if chance(c, 0x5161) < 0.5 {
-                    -1.0
-                } else {
-                    1.0
-                }
-            }
-        };
-        plans[i].sign = sign;
-    }
-
-    let mut segments: Vec<Segment> = Vec::new();
-    let mut links: Vec<[u32; 2]> = Vec::new();
-    let mut delta_sites: Vec<super::delta::Site> = Vec::new();
-    let mut waterfalls = 0;
-    let mut oxbows = 0;
-    let mut falls: Vec<[f32; 4]> = Vec::new();
-    for plan in &plans {
-        let c = plan.c as usize;
-        let r = rec[c] as usize;
-        let down = if land[r] { surface[r] } else { 0 };
-        let level = (63 + down) as f32;
-        let drop = if fed[c] && !lake[c] { (surface[c] - down).max(0) } else { 0 };
-        if surface[c] - down >= FALL {
-            waterfalls += 1;
-            let p = point(c);
-            falls.push([p[0] as f32, p[1] as f32, (63 + surface[c]) as f32, (surface[c] - down) as f32]);
-        }
-        // the centre line: a smooth curve through the cells' points (the main stream in above, the water below),
-        // swung from side to side in its bends
-        let p1 = point(c);
-        let p2 = point(r);
+        let (p1, p2) = (point(c), point(r));
         let p0 = if up[c] != u32::MAX { point(up[c] as usize) } else { [2.0 * p1[0] - p2[0], 2.0 * p1[1] - p2[1]] };
-        let p3 = if land[r] && water[r] && rec[r] as usize != r {
+        let p3 = if chan[r] && rec[r] as usize != r {
             point(rec[r] as usize)
         } else {
             [2.0 * p2[0] - p1[0], 2.0 * p2[1] - p1[1]]
         };
-        let base = |t: f64| catmull(p0, p1, p2, p3, t);
-        let (k, amp, sign) = (plan.k as f64, plan.amp, plan.sign);
-        let (phase, skew) = (chance(c, 0x5EA), 0.3 * (chance(c, 0x5EB) - 0.5));
-        let at = |t: f64| {
-            let (p, d) = base(t);
-            let l = d[0].hypot(d[1]).max(1e-9);
-            // each bend its own size, and leaning downstream
-            let th = std::f64::consts::PI * k * t;
-            let size = 1.0 + 0.35 * (std::f64::consts::TAU * (0.7 * t + phase)).sin();
-            let o = amp * sign * size * (th.sin() + skew * (2.0 * th).sin()) / (1.0 + skew.abs() * 0.5);
-            [p[0] - d[1] / l * o, p[1] + d[0] / l * o]
+        let len = (p2[0] - p1[0]).hypot(p2[1] - p1[1]);
+        let k = ((len / SAMPLE).ceil() as usize).max(2);
+        let pts: Vec<[f64; 2]> = (0..=k).map(|i| catmull([p0, p1, p2, p3], i as f64 / k as f64)).collect();
+        let half = half_at(c);
+        // the stream cuts its own valley below the map's ground (which at cells of 32 blocks is too smooth to
+        // hold one): deeper as it gathers water and the higher the country, nothing at the shore
+        let cut = |low: f64| {
+            let a = f64::from(cells[c]) / f64::from(STREAM_CELLS);
+            let grows = 2.0 + 2.5 * (1.0 + a).ln() + 0.16 * low;
+            grows.min(INCISE) * super::smooth(0.0, 24.0, low) * (0.25 + 0.75 * super::smooth(1.0, 4.0, a))
         };
-        // a spring's stream starts where the ground, falling toward the water below, is a few blocks above it
-        let rise = h[c] - down as f64;
-        let t0 = if fed[c] || lake[c] || rise <= 4.0 { 0.0 } else { (1.0 - 4.0 / rise).min(0.85) };
-        let len = (p2[0] - p1[0]).hypot(p2[1] - p1[1]) * (1.0 - t0);
-        let piece = if amp < 2.0 { 64.0 } else { (plan.wave / 10.0).clamp(14.0, 60.0) };
-        let pieces = ((len / piece).ceil() as usize).clamp(1, 32);
-        let half = (plan.width / 2.0) as f32;
-        let q = flow[c].max(1e-3);
-        let first = segments.len() as u32;
-        let mut last = at(t0);
-        for i in 1..=pieces {
-            let t = t0 + (1.0 - t0) * i as f64 / pieces as f64;
-            let next = at(t);
-            segments.push(Segment {
-                a: [last[0] as f32, last[1] as f32],
-                b: [next[0] as f32, next[1] as f32],
-                level,
-                half,
-                depth: plan.depth as f32,
-                speed: plan.speed as f32,
-                flow: q as f32,
-                drop: if i == 1 { drop as f32 } else { 0.0 },
-                // a plunge pool at the foot of a fall or a cascade
-                pool: if i == 1 && drop >= 3 {
-                    (1.4 * plan.width / 2.0 + 0.25 * drop as f64).clamp(3.0, 14.0) as f32
-                } else {
-                    0.0
-                },
-                wall: plan.wall as f32,
-                open: (QUIET_OPEN * (plan.wall / 1.35).clamp(0.25, 1.0)) as f32,
-                braid: plan.braid as f32,
-                order: strahler[c],
-                still: lake[c],
-                dry: plan.dry,
-            });
-            last = next;
+        let mut level = arrive[c];
+        let mut lev = Vec::with_capacity(k + 1);
+        for i in 0..=k {
+            let p = pts[i];
+            let (a, b) = (pts[i.saturating_sub(1)], pts[(i + 1).min(k)]);
+            let (dx, dz) = (b[0] - a[0], b[1] - a[1]);
+            let l = dx.hypot(dz).max(1e-9);
+            let (nx, nz) = (-dz / l, dx / l);
+            let mut low = hs(p[0], p[1]);
+            for off in [half + 2.0, half + 7.0] {
+                low = low.min(hs(p[0] + nx * off, p[1] + nz * off)).min(hs(p[0] - nx * off, p[1] - nz * off));
+            }
+            // (the stream wears down through the strata as the ground beside it does: it crosses a wall as a fall)
+            let (mx, mz) = (p[0] + f64::from(tx) * SIZE, p[1] + f64::from(tz) * SIZE);
+            let floor = low - cut(low);
+            level = level.min(strata(world_seed, mx, mz, floor).min(floor));
+            lev.push(level);
         }
-        links.push([first, segments.len() as u32]);
-
-        // an oxbow lake: a bend of the river cut off on its floodplain, beyond a strong bend's crest
-        if plan.meander > 0.4 && plan.width >= 6.0 && amp >= 0.12 * plan.wave && !plan.dry && chance(c, 0x0B0) < OXBOW {
-            let j = (chance(c, 0x0B1) * k).floor().min(k - 1.0);
-            let tc = (j + 0.5) / k;
-            if tc > t0 {
-                let crest = at(tc);
-                let (_, d) = base(tc);
-                let l = d[0].hypot(d[1]).max(1e-9);
-                let side = sign * (std::f64::consts::PI * k * tc).sin().signum();
-                let out = [-d[1] / l * side, d[0] / l * side];
-                let radius = (0.22 * plan.wave).clamp(20.0, 70.0);
-                let ox_half = (0.2 * plan.width).clamp(2.5, 7.0);
-                let gap = plan.width / 2.0 + ox_half + 8.0 + 0.15 * radius;
-                let o = [crest[0] + out[0] * (radius + gap), crest[1] + out[1] * (radius + gap)];
-                let oc = cell_of(o);
-                // on the river's own floodplain, a little above its water, with no other water near
-                let inside = (1..n - 1).contains(&(oc % n)) && (1..n - 1).contains(&(oc / n));
-                let above = h[oc] - f64::from(down);
-                let plain = inside && land[oc] && !water[oc] && (-1.0..5.0).contains(&above) && h[oc] > 1.5;
-                let clear = plain && NB.iter().all(|&(dz, dx)| {
-                    let i = (oc as i64 + dz * n as i64 + dx) as usize;
-                    !water[i] || i == c || i == r || i as u32 == up[c]
-                });
-                if clear {
-                    let first = segments.len() as u32;
-                    let axis = (out[1]).atan2(out[0]);
-                    let sweep = 2.0;
-                    let arc = |u: f64| {
-                        let a = axis - sweep + 2.0 * sweep * u;
-                        [o[0] + radius * a.cos(), o[1] + radius * a.sin()]
-                    };
-                    const PIECES: usize = 14;
-                    for i in 0..PIECES {
-                        let (u0, u1) = (i as f64 / PIECES as f64, (i + 1) as f64 / PIECES as f64);
-                        let (a, b) = (arc(u0), arc(u1));
-                        let taper = 0.45 + 0.55 * (std::f64::consts::PI * (u0 + u1) / 2.0).sin();
-                        segments.push(Segment {
-                            a: [a[0] as f32, a[1] as f32],
-                            b: [b[0] as f32, b[1] as f32],
-                            level,
-                            half: (ox_half * taper) as f32,
-                            depth: (0.6 * plan.depth).max(2.0) as f32,
-                            speed: 0.0,
-                            flow: q as f32,
-                            drop: 0.0,
-                            pool: 0.0,
-                            // a floodplain's shallow hollow, not a trench
-                            wall: OXBOW_WALL as f32,
-                            open: QUIET_OPEN as f32,
-                            braid: 0.0,
-                            order: 0,
-                            still: true,
-                            dry: false,
-                        });
+        if chan[r] {
+            arrive[r] = arrive[r].min(level);
+        }
+        runs[c] = Some(Run { pts, lev });
+    }
+    // a tributary meets the stream it joins at that stream's level, over the last stretch before it; and where one
+    // stream passes close by a lower one (not one it runs into), it comes down to where the lower one's valley side
+    // stands, so neither's water ever spills over into the other's valley (then each again falls only downstream)
+    for pass in 0..10 {
+    if pass > 0 {
+        let g = 16.0;
+        let key = |p: [f64; 2]| ((p[0] / g).floor() as i32, (p[1] / g).floor() as i32);
+        let mut grid: std::collections::HashMap<(i32, i32), Vec<(u32, u32)>> = std::collections::HashMap::new();
+        for &c in &channel_cells {
+            for (i, &p) in runs[c].as_ref().unwrap().pts.iter().enumerate() {
+                grid.entry(key(p)).or_default().push((c as u32, i as u32));
+            }
+        }
+        let mut lower: Vec<(usize, usize, f64)> = Vec::new();
+        for &c in &channel_cells {
+            let run = runs[c].as_ref().unwrap();
+            let hc = half_at(c);
+            for (i, &p) in run.pts.iter().enumerate() {
+                let (kx, kz) = key(p);
+                let mut best = run.lev[i];
+                for dz in -2..=2 {
+                    for dx in -2..=2 {
+                        let Some(near) = grid.get(&(kx + dx, kz + dz)) else { continue };
+                        for &(c2, j) in near {
+                            if c2 as usize == c {
+                                continue;
+                            }
+                            let other = runs[c2 as usize].as_ref().unwrap();
+                            let lq = other.lev[j as usize];
+                            if lq >= best {
+                                continue;
+                            }
+                            let q = other.pts[j as usize];
+                            let d = (p[0] - q[0]).hypot(p[1] - q[1]);
+                            if d > 32.0 {
+                                continue;
+                            }
+                            // (within a block of its water: at its level)
+                            let up = rise((d - hc - 3.0).max(0.0), half_at(c2 as usize));
+                            best = best.min(lq + if up < 1.0 { 0.0 } else { up });
+                        }
                     }
-                    links.push([first, segments.len() as u32]);
-                    oxbows += 1;
+                }
+                if best < run.lev[i] {
+                    lower.push((c, i, best));
                 }
             }
         }
-
-        // a delta: a big river reaching a low coast (where it crosses the shore: the map's land runs on under the
-        // sea in drowned valleys), laid out by delta.rs once every stretch is
-        let shore = |c: usize| !land[c] || h[c] < DELTA_SHORE;
-        if !shore(c) && shore(r) && q >= DELTA_FLOW && h[c] < 6.0 && !plan.dry && !lake[c] {
-            let main = links.iter().rposition(|l| l[0] == first).expect("the stretch's link");
-            delta_sites.push(super::delta::Site { c, q, main });
+        if lower.is_empty() {
+            break;
+        }
+        for (c, i, v) in lower {
+            let l = &mut runs[c].as_mut().unwrap().lev[i];
+            *l = l.min(v);
+        }
+        // downstream again: nothing below rises above what is above it
+        let mut arrive = vec![f64::INFINITY; n * n];
+        for &c in &channel_cells {
+            let run = runs[c].as_mut().unwrap();
+            let mut level = arrive[c];
+            for v in run.lev.iter_mut() {
+                level = level.min(*v);
+                *v = level;
+            }
+            let r = rec[c] as usize;
+            if chan[r] {
+                arrive[r] = arrive[r].min(level);
+            }
         }
     }
-    let shore = |c: usize| !land[c] || h[c] < DELTA_SHORE;
-    let delta_map = super::delta::Map { n, h: &h, land: &land, lake: &lake, rec: &rec, shore: &shore, chance: &chance };
-    let deltas = super::delta::lay_out(&delta_map, &mut delta_sites, &mut segments, &mut links);
-    // which stretches reach each cell (out to the channel's walls and banks)
+    for &c in &channel_cells {
+        let r = rec[c] as usize;
+        let joined = if chan[r] { runs[r].as_ref().map(|j| j.lev[0]) } else { Some(0.0) };
+        let reach = if chan[r] { half_at(r) + JOIN } else { 0.0 };
+        let Some(j) = joined else { continue };
+        let run = runs[c].as_mut().unwrap();
+        let end = *run.pts.last().unwrap();
+        for i in 0..run.pts.len() {
+            let p = run.pts[i];
+            if (p[0] - end[0]).hypot(p[1] - end[1]) <= reach || i + 1 == run.pts.len() {
+                run.lev[i] = run.lev[i].min(j);
+            }
+        }
+    }
+    }
+    // the pieces: one between each two samples, its level the whole blocks under the lower (the second's); and the
+    // wall behind each, the channel's own rise upstream within REACH (along the main stream in)
+    let level_at = |run: &Run, i: usize| -> f64 { run.lev[i + 1].max(0.0).floor() };
+    let mut pieces: Vec<Piece> = Vec::new();
+    let mut raw_links: Vec<(u32, u32, usize)> = Vec::new();
+    let mut link_of = vec![u32::MAX; n * n];
+    let mut falls: Vec<[f32; 4]> = Vec::new();
+    for &c in &channel_cells {
+        let run = runs[c].as_ref().unwrap();
+        let half = half_at(c) as f32;
+        let depth = if half > 1.2 { 2.0 } else { 1.0 };
+        let first = pieces.len() as u32;
+        let k = run.pts.len() - 1;
+        for i in 0..k {
+            let level = level_at(run, i);
+            let before = if i > 0 {
+                level_at(run, i - 1)
+            } else if up[c] != u32::MAX {
+                let u = runs[up[c] as usize].as_ref().unwrap();
+                level_at(u, u.pts.len() - 2)
+            } else {
+                level
+            };
+            // the level REACH upstream: back along this run, then the main stream in
+            let mut wall_top = level;
+            let mut back = 0.0;
+            let (mut rr, mut j, mut cc) = (run, i, c);
+            loop {
+                if j == 0 {
+                    if up[cc] == u32::MAX {
+                        break;
+                    }
+                    cc = up[cc] as usize;
+                    rr = runs[cc].as_ref().unwrap();
+                    j = rr.pts.len() - 1;
+                }
+                let (a, b) = (rr.pts[j - 1], rr.pts[j]);
+                back += (b[0] - a[0]).hypot(b[1] - a[1]);
+                j -= 1;
+                wall_top = wall_top.max(level_at(rr, j));
+                if back > REACH {
+                    break;
+                }
+            }
+            let (a, b) = (run.pts[i], run.pts[i + 1]);
+            let step = (before - level).max(0.0) as f32;
+            if step >= FALL {
+                falls.push([a[0] as f32, a[1] as f32, (63.0 + before) as f32, step]);
+            }
+            pieces.push(Piece {
+                a: [a[0] as f32, a[1] as f32],
+                b: [b[0] as f32, b[1] as f32],
+                level: (63.0 + level) as f32,
+                half,
+                depth,
+                step,
+                wall: (wall_top - level) as f32,
+            });
+        }
+        link_of[c] = raw_links.len() as u32;
+        raw_links.push((first, pieces.len() as u32, c));
+    }
     let mut lists: Vec<Vec<u32>> = vec![Vec::new(); n * n];
-    let links: Vec<Link> = links
+    let links: Vec<Link> = raw_links
         .iter()
-        .map(|l| {
-            let pieces = &segments[l[0] as usize..l[1] as usize];
-            let reach = pieces.iter().map(|s| s.half.max(s.pool)).fold(0.0f32, f32::max)
-                + pieces.iter().map(|s| super::valley::reach(s) as f32).fold(0.0f32, f32::max);
+        .enumerate()
+        .map(|(k, &(first, last, c))| {
+            let ps = &pieces[first as usize..last as usize];
+            let reach = REACH as f32;
+            let lo = [
+                ps.iter().map(|s| s.a[0].min(s.b[0])).fold(f32::MAX, f32::min) - reach,
+                ps.iter().map(|s| s.a[1].min(s.b[1])).fold(f32::MAX, f32::min) - reach,
+            ];
+            let hi = [
+                ps.iter().map(|s| s.a[0].max(s.b[0])).fold(f32::MIN, f32::max) + reach,
+                ps.iter().map(|s| s.a[1].max(s.b[1])).fold(f32::MIN, f32::max) + reach,
+            ];
+            let cell = |v: f32| (f64::from(v) / CELL + (n / 2) as f64).round() as i64;
+            for i in cell(lo[1]).max(0)..=cell(hi[1]).min(n as i64 - 1) {
+                for j in cell(lo[0]).max(0)..=cell(hi[0]).min(n as i64 - 1) {
+                    lists[i as usize * n + j as usize].push(k as u32);
+                }
+            }
+            let r = rec[c] as usize;
+            let drop = f64::from(ps[0].level - ps[ps.len() - 1].level);
+            let run = ps.iter().map(|s| (s.b[0] - s.a[0]).hypot(s.b[1] - s.a[1])).sum::<f32>().max(1.0);
+            let a_km = cells[c] * CELL * CELL / 1e6;
             Link {
-                first: l[0],
-                last: l[1],
-                lo: [
-                    pieces.iter().map(|s| s.a[0].min(s.b[0])).fold(f32::MAX, f32::min) - reach,
-                    pieces.iter().map(|s| s.a[1].min(s.b[1])).fold(f32::MAX, f32::min) - reach,
-                ],
-                hi: [
-                    pieces.iter().map(|s| s.a[0].max(s.b[0])).fold(f32::MIN, f32::max) + reach,
-                    pieces.iter().map(|s| s.a[1].max(s.b[1])).fold(f32::MIN, f32::max) + reach,
-                ],
+                first,
+                last,
+                lo,
+                hi,
+                cell: c as u32,
+                down: if chan[r] { link_of[r] } else { u32::MAX },
+                area: a_km as f32,
+                speed: (0.4 + 0.25 * (a_km * 100.0).max(1.0).log10() + 3.0 * (drop / f64::from(run)).sqrt()).min(3.0)
+                    as f32,
+                order: order_s[c],
             }
         })
         .collect();
-    for (k, l) in links.iter().enumerate() {
-        let cell = |v: f32| (v as f64 / CELL + (n / 2) as f64).round() as i64;
-        for i in cell(l.lo[1]).max(0)..=cell(l.hi[1]).min(n as i64 - 1) {
-            for j in cell(l.lo[0]).max(0)..=cell(l.hi[0]).min(n as i64 - 1) {
-                lists[i as usize * n + j as usize].push(k as u32);
-            }
-        }
-    }
     let mut start = Vec::with_capacity(n * n + 1);
     let mut index = Vec::new();
     for l in &lists {
@@ -1224,39 +967,24 @@ pub fn generate(world_seed: u64, tx: i32, tz: i32) -> Tile {
         index.extend_from_slice(l);
     }
     start.push(index.len() as u32);
+    falls.sort_by(|a, b| b[3].total_cmp(&a[3]));
 
-    let height: Vec<f32> = (0..n * n)
-        .map(|c| {
-            if land[c] {
-                h[c] as f32
-            } else {
-                (h[c] * OCEAN_SCALE) as f32
-            }
-        })
-        .collect();
     Tile {
         height,
+        to_sea,
         temperature,
         humidity,
         continentalness,
         erosion,
         weirdness,
-        rough,
-        lake: lake_level,
-        #[cfg(test)]
         receivers: rec,
-        segments,
+        area: cells.iter().map(|&v| v as f32).collect(),
+        basin,
+        pieces,
         links,
+        link_of,
         start,
         index,
-        basin: basin.iter().enumerate().map(|(c, &b)| if b == u32::MAX { c as u32 } else { b }).collect(),
-        stream_order: strahler,
-        deltas,
-        oxbows,
-        waterfalls,
-        falls: {
-            falls.sort_by(|a, b| b[3].total_cmp(&a[3]));
-            falls
-        },
+        falls,
     }
 }

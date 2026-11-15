@@ -370,9 +370,11 @@ fn surface_rule() -> Value {
         when(noise("cover", 3.5, 4.5, false), bed("minecraft:sand")),
         when(noise("cover", 4.5, 5.5, false), bed("minecraft:clay")),
         when(noise("cover", 5.5, 6.5, false), bed("minecraft:mud")),
-        // a river's stone bed (valley.rs: steep reaches, a fall's curtain and plunge pool): the strata's rock
+        // a stream's stone bed (steep reaches, below a fall): the strata's rock
         when(noise("cover", 6.5, 7.5, false), when(json!({"type": "minecraft:stone_depth", "offset": 1,
             "add_surface_depth": false, "secondary_depth_range": 0, "surface_type": "floor"}), strata)),
+        when(noise("cover", 7.5, 8.5, false), bed("minecraft:dirt")),
+        when(noise("cover", 8.5, 9.5, false), bed("minecraft:coarse_dirt")),
     ]});
     // snow on the ground (not under water) above the snow line
     let snow = when("minecraft:under_floor".into(), when(noise("snow", 0.0, f64::MAX, true),
@@ -416,7 +418,7 @@ pub fn begin(seed: i64, dimension: &str, stem: Option<&Value>) {
 
 // ---- the map's water, placed as the terrain is generated -------------------------------------------------------
 //
-// The map's lakes and river pools stand above the sea, where vanilla's aquifers put no water. Horizon's aquifers
+// The map's streams stand above the sea, where vanilla's aquifers put no water. Horizon's aquifers
 // (`NoiseBasedAquifer`, `DisabledAquifer`) and the generator (`Pipeline<R>`) are generic, which horizon-mixins can't
 // target, and the fluid picker they ask (`<GlobalFluidPicker as FluidPicker>::compute`) is handed only y (its
 // parameter is `[_, y, _]`), and only at the aquifer's cell centres. So the water is added where it can be reached:
@@ -427,7 +429,7 @@ pub fn begin(seed: i64, dimension: &str, stem: Option<&Value>) {
 //   where the sample and its runs are made, can't be hooked (no HEAD reaches its `spans`, and an OVERWRITE refuses
 //   its closures). The far tiles the far decoration fills from whole chunks come from `generate_proto`.
 
-/// How deep a lake fills at most, from its level down.
+/// How deep the map's water fills at most, from its level down.
 pub const DEEPEST: i32 = 64;
 
 /// The water a map column holds: the highest and lowest y of its blocks of water, or None where it is dry.
@@ -441,9 +443,16 @@ pub fn water_span(c: &continents::Column) -> Option<(i32, i32)> {
     (bottom <= top).then_some((top, bottom))
 }
 
-/// The RETURN on `GeneratorWorker::generate_proto`: a Continents overworld chunk's lakes and rivers filled, air from
-/// the water's bottom up to its level, as its terrain is generated. Where the water's surface stands over a lower
-/// neighbour (a fall's lip), the top block is marked for a fluid update, so it pours over once the chunk is in place.
+/// How many blocks over a stream's water are cleared (the density's ground can stand a little over it, being
+/// interpolated on a lattice coarser than a stream is wide).
+const CLEAR_OVER: i32 = 2;
+
+/// The RETURN on `GeneratorWorker::generate_proto`: a Continents overworld chunk's streams cut and filled, as its
+/// terrain is generated. A stream is narrower than the density's lattice, so its channel is cut here block by block:
+/// water from its bottom up to its level (whatever stood there), air a couple of blocks over it; and the ground
+/// beside it, where the lattice left it under the water, made up to the water's level with its own top block so the
+/// water stays in its channel. Where the water's surface stands over a lower neighbour (a fall's lip), the top block
+/// is marked for a fluid update, so it pours over once the chunk is in place.
 pub fn fill_proto(
     (dimension, seed, flat): (&str, i64, bool),
     data: &crate::worldgen::generator::GeneratorData,
@@ -455,15 +464,16 @@ pub fn fill_proto(
     }
     let Some(world) = continents_world(seed) else { return };
     let Some(water) = data.registry().default_state("minecraft:water") else { return };
+    let Some(air) = data.registry().default_state("minecraft:air") else { return };
     let pos = chunk.position();
     let (x0, z0) = (pos.x * 16, pos.z * 16);
-    // the map's water round the chunk (a ring wider, for the lips)
+    // the map's water round the chunk (a ring wider, for the lips and the banks)
     let mut spans = [[None; 18]; 18];
     let mut any = false;
     for (j, row) in spans.iter_mut().enumerate() {
         for (i, s) in row.iter_mut().enumerate() {
             *s = water_span(&world.cached_column(x0 + i as i32 - 1, z0 + j as i32 - 1));
-            any |= s.is_some() && (1..17).contains(&i) && (1..17).contains(&j);
+            any |= s.is_some();
         }
     }
     if !any {
@@ -472,29 +482,68 @@ pub fn fill_proto(
     let (min_y, max_y) = (chunk.terrain.min_y(), chunk.terrain.min_y() + chunk.terrain.height() - 1);
     for dz in 0..16 {
         for dx in 0..16 {
-            let Some((top, bottom)) = spans[dz + 1][dx + 1] else { continue };
             let (x, z) = (x0 + dx as i32, z0 + dz as i32);
+            let near = [spans[dz][dx + 1], spans[dz + 2][dx + 1], spans[dz + 1][dx], spans[dz + 1][dx + 2]];
+            let Some((top, bottom)) = spans[dz + 1][dx + 1] else {
+                // dry ground beside a stream: up to the highest water beside it
+                let Some(level) = near.iter().flatten().map(|&(t, _)| t).max() else { continue };
+                let mut y = level.min(max_y);
+                while y >= (level - 8).max(min_y) {
+                    let block = chunk.terrain.block(x, y, z);
+                    let state = chunk.terrain.block_properties(block);
+                    if state.has_fluid() {
+                        break;
+                    }
+                    if state.blocks_motion_in_heightmap() {
+                        for up in y + 1..=level.min(max_y) {
+                            let _ = chunk.terrain.set_block_worldgen(x, up, z, block);
+                        }
+                        break;
+                    }
+                    y -= 1;
+                }
+                continue;
+            };
+            // its bed, under the water: what the map chose (the strata's rock where it says bare rock)
+            let under = bottom - 1;
+            if (min_y..=max_y).contains(&under)
+                && chunk.terrain.block_properties(chunk.terrain.block(x, under, z)).blocks_motion_in_heightmap()
+                && let Some(name) = bed_block(world.cached_column(x, z).bed)
+                && let Some(state) = data.registry().default_state(name)
+            {
+                let _ = chunk.terrain.set_block_worldgen(x, under, z, state);
+            }
             let mut top_placed = false;
             for y in (bottom.max(min_y)..=top.min(max_y)).rev() {
-                let old = chunk.terrain.block(x, y, z);
-                if !chunk.terrain.block_properties(old).is_air() {
-                    continue;
-                }
                 if chunk.terrain.set_block_worldgen(x, y, z, water).is_ok() {
                     top_placed |= y == top;
                 }
             }
+            for y in top + 1..=(top + CLEAR_OVER).min(max_y) {
+                let state = chunk.terrain.block_properties(chunk.terrain.block(x, y, z));
+                if !state.is_air() && !state.has_fluid() {
+                    let _ = chunk.terrain.set_block_worldgen(x, y, z, air);
+                }
+            }
             let lower = |s: Option<(i32, i32)>| s.is_none_or(|(t, _)| t < top);
-            if top_placed
-                && (lower(spans[dz][dx + 1])
-                    || lower(spans[dz + 2][dx + 1])
-                    || lower(spans[dz + 1][dx])
-                    || lower(spans[dz + 1][dx + 2]))
-            {
+            if top_placed && near.into_iter().any(lower) {
                 chunk.terrain.mark_postprocessing(x, top, z);
             }
         }
     }
+}
+
+/// The block of a stream's bed (`Column::bed`), None for the ground's own (bare rock, or none given).
+fn bed_block(bed: u8) -> Option<&'static str> {
+    Some(match bed {
+        continents::GRAVEL => "minecraft:gravel",
+        continents::SAND => "minecraft:sand",
+        continents::CLAY => "minecraft:clay",
+        continents::MUD => "minecraft:mud",
+        continents::DIRT => "minecraft:dirt",
+        continents::COARSE_DIRT => "minecraft:coarse_dirt",
+        _ => return None,
+    })
 }
 
 /// Whether the far column at x z of this world (dimension, seed, flat) has the map's water: a cheap test before
@@ -521,40 +570,29 @@ pub fn far_water(
     let Some(world) = continents_world(seed) else { return false };
     let Some((top, bottom)) = water_span(&world.cached_column(x, z)) else { return false };
     let Some(water) = data.registry().default_state("minecraft:water") else { return false };
-    let mut changed = false;
-    // the sample: water over the ground, unless the column already has some there
-    if let Some(s) = sample.as_mut()
-        && s.water.is_none()
-        && s.height <= top
-    {
-        s.water = Some((top + 1, water));
-        changed = true;
+    // the channel, as `fill_proto` cuts it: water in [bottom, top + 1), nothing else up to CLEAR_OVER over it
+    let (lo, hi, clear) = (bottom, top + 1, top + 1 + CLEAR_OVER);
+    if let Some(s) = sample.as_mut() {
+        s.height = s.height.min(lo);
+        s.water = Some((hi, water));
     }
-    // the runs: the gaps in [bottom, top + 1)
-    let (lo, hi) = (bottom, top + 1);
-    let mut runs: Vec<(i32, i32)> = spans.iter().map(|&(a, b, _)| (a, b)).filter(|&(a, b)| a < hi && b > lo).collect();
-    runs.sort_by_key(|&(a, _)| std::cmp::Reverse(a));
-    let mut gaps = Vec::new();
-    let mut at = hi;
-    for (a, b) in runs {
-        if b < at {
-            gaps.push((b.max(lo), at));
+    let mut runs = Vec::with_capacity(spans.len() + 1);
+    for &(a, b, state) in spans.iter() {
+        if b <= lo || a >= clear {
+            runs.push((a, b, state));
+            continue;
         }
-        at = at.min(a);
-        if at <= lo {
-            break;
+        if a < lo {
+            runs.push((a, lo, state));
+        }
+        if b > clear {
+            runs.push((clear, b, state));
         }
     }
-    if at > lo {
-        gaps.push((lo, at));
-    }
-    gaps.retain(|(a, b)| a < b);
-    if !gaps.is_empty() {
-        spans.extend(gaps.into_iter().map(|(a, b)| (a, b, water)));
-        spans.sort_by_key(|&(a, _, _)| std::cmp::Reverse(a));
-        changed = true;
-    }
-    changed
+    runs.push((lo, hi, water));
+    runs.sort_by_key(|&(a, _, _)| std::cmp::Reverse(a));
+    *spans = runs;
+    true
 }
 
 /// Vanilla's overworld functions' names in a JSON text, as Ranges' own.
@@ -579,13 +617,9 @@ pub fn definition(name: &str, vanilla: impl Fn(&str) -> Option<String>) -> Optio
         "jaggedness" => json!({"type": "minecraft:cache", "input": {
             "type": "minecraft:mul", "left": JAGGED, "right": format!("{PREFIX}jaggedness_base")}}),
         "jaggedness_base" => serde_json::from_str(&rename(&vanilla(&format!("{VANILLA}jaggedness"))?)).ok()?,
-        // the channels cut (air above a river's bed and walls), then the banks built (ground up to them)
-        // the channels cut (air above a river's bed and walls), then the banks built (ground up to them), then the
-        // arches: the holes under them cut, their rock built
+        // the arches: the holes under them cut, their rock built (the streams are cut in `fill_proto`)
         "final_density" => json!({"type": "minecraft:max", "right": field("arch"), "left": {
-            "type": "minecraft:min", "right": field("opening"), "left": {
-            "type": "minecraft:max", "right": field("bank"), "left": {
-            "type": "minecraft:min", "left": format!("{PREFIX}terrain"), "right": field("carve")}}}}),
+            "type": "minecraft:min", "right": field("opening"), "left": format!("{PREFIX}terrain")}}),
         "terrain" => {
             let mut d: Value = serde_json::from_str(&rename(&vanilla(&format!("{VANILLA}final_density"))?)).ok()?;
             let mut moved = 0;
@@ -655,10 +689,7 @@ enum Field {
     Weirdness,
     Temperature,
     Humidity,
-    /// Densities: the channel cut down to a river's bed and walls, and the ground kept up to its banks.
-    Carve,
-    Bank,
-    /// Where a river or lake's water fills: air under the level, down to the bottom.
+    /// Where a stream's water fills: from its bottom up to under its level.
     WaterLevel,
     WaterBottom,
     /// The river's current, blocks a second east and south.
@@ -678,8 +709,6 @@ impl Field {
             "weirdness" => Self::Weirdness,
             "temperature" => Self::Temperature,
             "humidity" => Self::Humidity,
-            "carve" => Self::Carve,
-            "bank" => Self::Bank,
             "water_level" => Self::WaterLevel,
             "water_bottom" => Self::WaterBottom,
             "current_x" => Self::CurrentX,
@@ -692,7 +721,7 @@ impl Field {
     /// The coordinates it depends on (x 1, y 2, z 4).
     fn axes(self) -> u8 {
         match self {
-            Self::Carve | Self::Bank | Self::Arch | Self::Opening => 0b111,
+            Self::Arch | Self::Opening => 0b111,
             _ => 0b101,
         }
     }
@@ -700,7 +729,7 @@ impl Field {
         let (a, b) = match self {
             Self::Offset => (-1.5, 1.5),
             Self::Continentalness => (-1.2, 1.0),
-            Self::Carve | Self::Bank | Self::Arch | Self::Opening => (-64.0, 64.0),
+            Self::Arch | Self::Opening => (-64.0, 64.0),
             Self::WaterLevel | Self::WaterBottom => (continents::DRY, 400.0),
             Self::CurrentX | Self::CurrentZ => (-16.0, 16.0),
             _ => (-1.0, 1.0),
@@ -708,9 +737,6 @@ impl Field {
         Interval::new(a, b).unwrap_or(Interval::INFINITE)
     }
 }
-
-/// How deep under a river's bank the bank's ground reaches.
-const BANK_BAND: f32 = 12.0;
 
 struct MapSampler {
     world: Option<Arc<World>>,
@@ -724,8 +750,7 @@ impl std::fmt::Debug for MapSampler {
 }
 
 impl Field {
-    fn column_value(self, c: continents::Column, y: i32) -> f32 {
-        let y = y as f32;
+    fn column_value(self, c: continents::Column, _y: i32) -> f32 {
         match self {
             Field::Offset => ((c.ground - 128.0) / 128.0).clamp(-1.5, 1.5),
             Field::Continentalness => c.continentalness,
@@ -733,9 +758,6 @@ impl Field {
             Field::Weirdness => c.weirdness,
             Field::Temperature => c.temperature,
             Field::Humidity => c.humidity,
-            Field::Carve => ((c.floor.min(1000.0) - y) / 16.0).clamp(-64.0, 64.0),
-            // ground only in a band under the bank's top, so caves under it stay open
-            Field::Bank => ((c.bank - y).min(y - (c.bank - BANK_BAND)) / 16.0).clamp(-64.0, 64.0),
             Field::WaterLevel => c.water,
             Field::WaterBottom => c.bottom,
             Field::CurrentX => c.current[0].clamp(-16.0, 16.0),
