@@ -15,8 +15,9 @@
 //!   none at the shore), in whole blocks; a tributary joins at the joined stream's level, and where one stream
 //!   passes close by a lower one it comes down to where that one's valley side stands, so no water spills between
 //!   them. So each descends in one-block steps and falls only where its own profile steps;
-//! - warmth by latitude (continuous from tile to tile) and height, rain from a westerly wind (rain shadows), and
-//!   vanilla's climate values from those.
+//! - in cold country, a strandflat: the low ground by the sea reshaped broader and gentler (before the drainage);
+//! - temperature by latitude (continuous from tile to tile), the sea's moderation, districts and height, rain from a
+//!   westerly wind (rain shadows), and vanilla's climate values from those.
 //!
 //! `World::column` (mod.rs) builds the ground at each block from this: the map's height, cut to each channel's level
 //! plus a rise with distance from it.
@@ -136,11 +137,36 @@ impl Tile {
     }
 }
 
-/// The warmth (0 freezing .. 1 tropical) at a world z: cold to the north and warm to the south across the tile at
-/// the origin, warm to cold across the next, and so on, so it runs on unbroken from tile to tile.
-pub fn warmth(z: f64) -> f64 {
-    0.5 + 0.42 * (std::f64::consts::PI * z / SIZE).sin()
+/// The temperature by latitude at a map z (before the sea's moderation, the regional field and height): cold to
+/// warm over LATITUDE.0 blocks and back over the next, evenly (a triangle, not a sine: a sine lingers at its extremes,
+/// and left zones of one climate family many km across), running on unbroken from tile to tile. Warm to the south of
+/// the origin, as before.
+pub fn latitude(z: f64) -> f64 {
+    let v = (z / (2.0 * LATITUDE.0) + 0.25).rem_euclid(1.0);
+    LATITUDE.1 * (1.0 - 4.0 * (v - 0.5).abs())
 }
+
+/// The climate's fields (vanilla's temperature, about -1..1; its five bands are 0.3 to 0.55 wide):
+/// - LATITUDE: the blocks from coldest to warmest (Eulyxian's cold to warm is about 12 km), and the swing either side
+///   of temperate;
+/// - COAST_MILD: how much nearer temperate the land by the sea is than inland (the sea's moderation), fading over
+///   COAST_REACH blocks inland;
+/// - REGION: a regional field (times noise of about -0.7..0.7) at REGION_PERIOD blocks, so each latitude's country
+///   has its warmer and colder districts;
+/// - LAPSE: blocks of height per unit of temperature (one of vanilla's bands each 60 blocks or so), and WARM_FOOT,
+///   the warmth added to make up for the cooling of the land's typical height (so the classes stay about as common).
+const LATITUDE: (f64, f64) = (12_000.0, 0.7);
+const COAST_MILD: f64 = 0.35;
+const COAST_REACH: f64 = 600.0;
+const REGION: f64 = 0.38;
+const REGION_PERIOD: f64 = 1800.0;
+pub const LAPSE: f64 = 230.0;
+const WARM_FOOT: f64 = 0.16;
+/// The strandflat: in country whose sea-level temperature is under COLD (fading in from the first to the second), the
+/// ground under STRANDFLAT.1 blocks over the sea is reshaped, its slope at the shore made STRANDFLAT.0 gentler and the
+/// difference taken up before STRANDFLAT.1 (ground an h over the sea goes to h r + (1 - r) h^3 / k^2).
+const COLD: (f64, f64) = (-0.05, -0.35);
+const STRANDFLAT: (f64, f64) = (0.5, 75.0);
 
 /// The flood only queues heights above the one it just popped. A radix queue exploits that monotonicity,
 /// retaining a heap's total height order and the cell index tie break.
@@ -556,6 +582,24 @@ pub fn generate(world_seed: u64, tx: i32, tz: i32) -> Tile {
             hh[c] = (0.5 * hh[c] + 0.5 * shelf).min(-1.0);
         }
     }
+    // the temperature at sea level (by latitude, the sea's moderation and the districts; before height)
+    let (x0, z0) = (tx as f64 * SIZE - SIZE / 2.0, tz as f64 * SIZE - SIZE / 2.0);
+    let sea_temperature = |c: usize| {
+        let (x, z) = (x0 + xc(c), z0 + zc(c));
+        let mild = 1.0 - COAST_MILD * (1.0 - super::smooth(0.0, COAST_REACH, sea_cells[c] * CELL));
+        latitude(z) * mild + WARM_FOOT + REGION * ops::fbm(world_seed ^ 0xC11A, x, z, REGION_PERIOD, 2)
+    };
+    // the strandflat: in cold country the low ground by the sea is worn broader and gentler (a monotonic reshaping
+    // of the heights under STRANDFLAT.1, so the summits, and the order of every slope, are kept)
+    for c in 0..n * n {
+        if land[c] && hh[c] < STRANDFLAT.1 {
+            let cold = super::smooth(COLD.0, COLD.1, sea_temperature(c));
+            if cold > 0.0 {
+                let (h, k, r) = (hh[c], STRANDFLAT.1, 1.0 - STRANDFLAT.0 * cold);
+                hh[c] = h * r + (1.0 - r) * h * h * h / (k * k);
+            }
+        }
+    }
     // every land cell drains: hollows filled to their spill with a slight fall
     let border: Vec<u32> = {
         let d = ops::dilate(&land, n);
@@ -572,14 +616,12 @@ pub fn generate(world_seed: u64, tx: i32, tz: i32) -> Tile {
     let to_sea: Vec<f32> = sea_cells.iter().map(|d| (d * CELL) as f32).collect();
 
     // ---- climate: warmth by latitude and height, rain from the west
-    let z0 = tz as f64 * SIZE - SIZE / 2.0;
     let warm_noise = noise(&mut rng, 3.0, 3, 0.5);
     let rain_noise = noise(&mut rng, 2.5, 3, 0.5);
     let mut temperature = vec![0f32; n * n];
     for c in 0..n * n {
-        let w = warmth(z0 + zc(c)) + 0.06 * warm_noise[c];
-        // colder with height: about one of vanilla's bands each 110 blocks
-        let t = (w - 0.5) * 2.4 - hh[c].max(0.0) / 330.0;
+        // by latitude, milder by the sea, in districts, colder with height
+        let t = sea_temperature(c) + 0.06 * warm_noise[c] - hh[c].max(0.0) / LAPSE;
         temperature[c] = t.clamp(-1.0, 1.0) as f32;
     }
     let rain = {

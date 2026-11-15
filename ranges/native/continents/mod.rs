@@ -229,7 +229,7 @@ impl World {
     fn edge_column(&self, z: f64) -> Column {
         Column {
             ground: (63.0 - EDGE_DEPTH) as f32,
-            temperature: ((tile::warmth(z) - 0.5) * 2.4).clamp(-1.0, 1.0) as f32,
+            temperature: (tile::latitude(z) * (1.0 - 0.35)).clamp(-1.0, 1.0) as f32,
             humidity: 0.0,
             continentalness: -0.8,
             erosion: 0.0,

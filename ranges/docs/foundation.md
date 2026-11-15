@@ -36,6 +36,11 @@ tiles agree. Tiles are built in this order:
    height has ±6 per cell of jitter, so streams don't comb into parallel gullies.
 3. **Erosion.** 80 steps of implicit stream power (Braun–Willett, K = 0.115, m = 0.5) plus hillslope diffusion
    (0.12), on 32-block cells, with a priority flood and D8 receivers. Peaks are scaled to about 205 above sea.
+   - **The strandflat (cold country).** Where the sea-level temperature is under −0.05, fading in fully by −0.35,
+     ground under 75 above the sea is reshaped: `h → h·r + (1 − r)·h³/75²`, with `r = 1 − 0.5·cold`. The slope at
+     the shore is up to half as steep, and the difference is taken up before 75. The reshaping is monotonic and done
+     before the flood fill and the streams, so summits are untouched and every channel is worked out on the
+     reshaped land. It widens the cold country's usable lowland by about a quarter (see *Measurements*).
 4. **Streams.** A channel starts wherever 9 cells (about 9,000 m²) drain together. Each channel is a chain of
    *pieces* resampled every 4 blocks. Its level is the running minimum downstream of three things: the lowest ground
    along and beside the line, that ground less its *incision* (2 + 2.5·ln(1 + area) + 0.16·height, up to 34 blocks),
@@ -45,7 +50,16 @@ tiles agree. Tiles are built in this order:
    - **The conflict pass:** up to 10 passes lower any stretch that comes within reach of a lower channel, until no
      water can stand over a lower neighbour's bank. Then the running minimum is propagated again.
 5. **Climate.**
-   - **Temperature:** warmth by latitude, a 12–16 km gradient, cooled one band per 110 blocks of height.
+   - **Temperature** is built from four fields. It is no longer the old 32 km sine, which held each family for
+     5–10 km at its extremes.
+     - **Latitude:** cold to warm over 12 km (Eulyxian's figure), evenly: a triangle wave of ±0.7, plus 0.16 to make
+       up for the cooling of the land's typical height.
+     - **The sea's moderation:** land by the sea is up to 35% nearer temperate, fading over 600 blocks inland.
+     - **Districts:** a regional field of ±0.38·fbm at 1800 blocks.
+     - **Lapse:** one unit per 230 blocks of height, about one of vanilla's bands per 70–80 blocks.
+
+     The per-column mosaic noise on temperature dropped from 0.45 to 0.15, so the zones come from these fields
+     rather than from scattered single biomes.
    - **Rain:** carried from the west and wrung out by rising ground, measured on the land smoothed over about 220
      blocks. It refills only over open sea (more than 64 blocks from land), not over each sound it crosses, and is
      smoothed again over about 320 blocks before being ranked into vanilla's five humidity bands. Without these two
@@ -57,8 +71,8 @@ tiles agree. Tiles are built in this order:
 Wherever a regional noise puts it (about half the land), the ground steps into beds 20–46 blocks thick. The beds dip
 about 1.2% in a direction set per region and warp ±7 blocks over 500 blocks. Within each bed:
 
-- **The bench** keeps 35% of the bed's rise as a gentle slope.
-- **The wall** rises the other 65% (13–30 blocks) over the last 12% of the bed's span in the land as it was. That
+- **The bench** keeps 30% of the bed's rise as a gentle slope.
+- **The wall** rises the other 70% (14–32 blocks) over the last 12% of the bed's span in the land as it was. That
   is a true wall, not a ramp.
 
 The beds fade out within 16 blocks of sea level. The same function steps the stream's floor (step 4 above), so a
@@ -122,22 +136,22 @@ map's region files, and neither they nor `full.npz` are on this machine.
 
 | Measure | Target | Eulyxian | 20261112 | 1 | 777 | 42 |
 | --- | --- | --- | --- | --- | --- | --- |
-| Distance to water, median | 30–70 | 45 | 54 | 54 | 53 | 54 |
+| Distance to water, median | 30–70 | 45 | 53 | 54 | 52 | 54 |
 | Distance to water, p90 | | 160 | 125 | 122 | 123 | 125 |
-| Distance to sea, median / max | max < 1500 | 204 / 1200 | 247 / 1027 | 254 / 1009 | 251 / 1011 | 235 / 1072 |
+| Distance to sea, median / max | max < 1500 | 204 / 1200 | 246 / 1026 | 253 / 1009 | 248 / 1011 | 234 / 1065 |
 | Slope, median | 0.35–0.7 | 0.50 | **0.00** | **0.00** | **0.00** | **0.00** |
 | Slope p75 / p90 | | | 0.71 / 1.00 | 0.50 / 0.71 | 0.71 / 1.12 | 0.71 / 1.12 |
 | Steeper than 1 | 12–30% | 20% | **8.5%** | **7.1%** | **10.3%** | **10.1%** |
 | Flatter than 0.15 | compare | unknown | 55% | 68% | 54% | 58% |
 | Steeper than 2 | compare | unknown | 3.2% | 3.3% | 5.6% | 4.9% |
-| Relief within 256, median | 70–130 | 95 | 73 | 74 | **67** | 74 |
+| Relief within 256, median | 70–130 | 95 | 73 | 74 | **66** | 73 |
 | Relief within 256, p90 | | 188 | 145 | 139 | 134 | 153 |
-| Land height above sea, p50 / p90 / max | summits y 250–320 | 23 / 110 / 255 | 38 / 109 / 239 | 39 / 105 / 235 | 35 / 100 / 241 | 37 / 116 / 232 |
+| Land height above sea, p50 / p90 / max | summits y 250–320 | 23 / 110 / 255 | 36 / 109 / 239 | 38 / 105 / 235 | 33 / 100 / 241 | 35 / 116 / 232 |
 | Land share of tile | | 0.56 | 0.32 | 0.32 | 0.31 | 0.31 |
 
 A land height of 239 above sea is ground at y 302. The highest column near spawn on 20261112 is y 297.
 
-Height above sea by distance to water (median; Eulyxian / 20261112 / 777):
+Height above sea by distance to water (median; Eulyxian / 20261112 / 777). This table was measured before the cold strandflat, which lowers the cold coasts' ground and so the near-water bins slightly:
 
 | Distance to water | Eulyxian | 20261112 | 777 | Share of our land |
 | --- | --- | --- | --- | --- |
@@ -148,20 +162,81 @@ Height above sea by distance to water (median; Eulyxian / 20261112 / 777):
 | 64–128 | 41 | 55 | 50 | 34% |
 | 128–256 | 73 | 79 | 71 | 9% |
 
+### Climate zones and cold lowland
+
+After the first playtest, two things changed: climate zones were made smaller, and cold coasts were given broader
+low ground. These figures come from `measure`.
+
+- Temperature classes are vanilla's five bands: frozen, cold, temperate, warm, hot.
+- Families group them: cold (frozen or cold), temperate, and warm (warm or hot).
+- Reach is a land point's distance to the nearest land column of another class or family. It is measured every 32
+  blocks over a square three tiles (49 km) across.
+- "Before" is commit 5bb92e4, measured with the same code.
+
+**Reach to another temperature class**, median / p90 in blocks:
+
+| Seed | Before | After |
+| --- | --- | --- |
+| 20261112 | 192 / 1754 | 128 / 358 |
+| 1 | 224 / 2228 | 128 / 345 |
+| 777 | 192 / 1984 | 128 / 340 |
+| 42 | 192 / 1847 | 128 / 358 |
+
+**Reach to another family**, median / p90, and the share of land farther than 1.5 km:
+
+| Seed | Before | After |
+| --- | --- | --- |
+| 20261112 | 769 / 3368, 36% | 231 / 1028, 4.7% |
+| 1 | 1105 / 3890, 44% | 205 / 921, 2.5% |
+| 777 | 870 / 3735, 39% | 215 / 862, 2.1% |
+| 42 | 911 / 3648, 39% | 215 / 866, 2.7% |
+
+**Reach from warm-family land to another family**, median / p90:
+
+| Seed | Before | After |
+| --- | --- | --- |
+| 20261112 | 608 / 2204 | 401 / 1645 |
+| 1 | 1033 / 3132 | 295 / 1206 |
+| 777 | 802 / 2474 | 302 / 1163 |
+| 42 | 847 / 2787 | 288 / 1175 |
+
+**Land by class** (frozen / cold / temperate / warm / hot, %):
+
+| Seed | Before | After |
+| --- | --- | --- |
+| 20261112 | 36 / 13 / 16 / 20 / 16 | 14 / 24 / 29 / 28 / 5 |
+| 1 | 39 / 13 / 16 / 16 / 17 | 15 / 23 / 33 / 26 / 4 |
+| 777 | 36 / 14 / 17 / 16 / 17 | 13 / 25 / 32 / 26 / 4 |
+| 42 | 36 / 14 / 14 / 18 / 18 | 14 / 24 / 33 / 26 / 4 |
+
+**Cold land's usable lowland:** the share of land colder than −0.15 that is under 25 above the sea with a slope under
+0.3. To isolate the landform, "before" here is the new climate with the strandflat switched off. (With the old climate
+the cold set was different, about half of all land, and the share was 33–36%.)
+
+| Seed | Without strandflat | With strandflat | Change |
+| --- | --- | --- | --- |
+| 20261112 | 24.6% | 30.9% | +26% |
+| 1 | 21.1% | 26.6% | +26% |
+| 777 | 23.5% | 29.6% | +26% |
+| 42 | 23.8% | 31.0% | +30% |
+
+Summits are unchanged (max 239 / 235 / 241 / 232 above sea, with or without it), and the drainage invariants below
+still hold.
+
 ### Invariants
 
 These were checked by `check` on all four seeds and by `tests/foundation.rs`:
 
 | Invariant | 20261112 | 1 | 777 | 42 |
 | --- | --- | --- | --- | --- |
-| Channels | 11,198 | 11,134 | 11,004 | 10,943 |
+| Channels | 11,209 | 11,120 | 10,993 | 10,920 |
 | Channels that rise downstream | 0 | 0 | 0 | 0 |
-| Channel points on a crest or over a summit | 0 of 100,866 | 0 of 100,901 | 0 of 98,653 | 0 of 97,544 |
-| Water over the ground beside it | 0 of 21,768 | 0 of 18,372 | 0 of 16,842 | 0 of 17,644 |
+| Channel points on a crest or over a summit | 0 of 100,684 | 0 of 100,578 | 0 of 98,181 | 0 of 97,107 |
+| Water over the ground beside it | 0 of 20,972 | 0 of 21,044 | 0 of 18,691 | 0 of 16,906 |
 | Spills into other channels | 0 | 0 | 0 | 0 |
-| Falls (each where the profile steps, walls stepping with it) | 4,551 | 4,554 | 3,912 | 4,606 |
-| Longest source to sea | 1,461 | 1,699 | 1,673 | 1,883 |
-| Channel more than 42 below the map's ground (reported, not a violation) | 29 | 0 | 35 | 3 |
+| Falls (each where the profile steps, walls stepping with it) | 4,536 | 4,509 | 3,870 | 4,503 |
+| Longest source to sea | 1,456 | 1,699 | 1,669 | 1,883 |
+| Channel more than 42 below the map's ground (reported, not a violation) | 30 | 0 | 35 | 3 |
 
 The last row counts places where a stream runs down into a neighbour's gorge, or where a strata step leaves the stream
 deep below the map's coarse ground. They are real gorges, not water over a bank.
@@ -170,8 +245,8 @@ deep below the map's coarse ground. They are real gorges, not water over a bank.
 
 | Measure | Value |
 | --- | --- |
-| Tile build | 2.7–3.2 s per tile (seven measurements over four seeds, 16-thread machine, otherwise idle). Earlier runs on a busy machine took 4.7–5.7 s. |
-| Column cost | about 1.0 µs per column on 16 threads, about 16 µs of one thread's time |
+| Tile build | 2.7–3.2 s per tile (seven measurements over four seeds, 16-thread machine, otherwise idle). The last run, with a Horizon game open on the same machine, took 5.1–6.2 s. |
+| Column cost | about 1.0 µs per column on 16 threads, about 16 µs of one thread's time (about 27 µs with the game open) |
 
 ## Unmet targets, and why
 
@@ -197,6 +272,13 @@ deep below the map's coarse ground. They are real gorges, not water over a bank.
   - deltas;
   - desert arches. The joint fins went with `landform.rs`, so `arch.rs` finds sea arches only.
 - **Eulyxian's flat and cliff shares are unknown** (see *Measurements*).
+- **Warm land on seed 20261112 still reaches another family at p90 1.6 km** (1.2 km on the other seeds). The warm
+  family spans vanilla's 0.2–1 against temperate's 0.35-wide band, so it is the widest. Stronger districts or lapse
+  shrink it further, but the mosaic test (`climate_has_a_mosaic_within_its_zones`, under 0.4 change over 400 blocks)
+  then fails at 0.40–0.43.
+- **Hot land (desert in vanilla's table) is now 4–5% of land, against 16–18% before.** Lapse and the sea's
+  moderation hold most warm country under 0.55. Raising the warm offset to 0.21 brings it back to 6–8%, but pushes
+  warm land's family reach to p90 1.85 km, so I left it at 0.16. Frozen land fell from 36–39% to 13–15%.
 
 ## Building
 
