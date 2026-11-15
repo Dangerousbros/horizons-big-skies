@@ -572,7 +572,11 @@ pub fn far_water(
     let Some(water) = data.registry().default_state("minecraft:water") else { return false };
     // the channel, as `fill_proto` cuts it: water in [bottom, top + 1), nothing else up to CLEAR_OVER over it
     let (lo, hi, clear) = (bottom, top + 1, top + 1 + CLEAR_OVER);
+    // (whether anything changes matters: the hook makes the column again with the water, and that call's own hook
+    // must find it already there and go on, or the two recurse until the stack runs out)
+    let mut changed = false;
     if let Some(s) = sample.as_mut() {
+        changed |= s.height > lo || s.water != Some((hi, water));
         s.height = s.height.min(lo);
         s.water = Some((hi, water));
     }
@@ -591,8 +595,9 @@ pub fn far_water(
     }
     runs.push((lo, hi, water));
     runs.sort_by_key(|&(a, _, _)| std::cmp::Reverse(a));
+    changed |= runs != *spans;
     *spans = runs;
-    true
+    changed
 }
 
 /// Vanilla's overworld functions' names in a JSON text, as Ranges' own.
