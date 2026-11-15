@@ -92,15 +92,17 @@ fn run(args: &[String]) -> Result<(), Box<dyn Error>> {
                         let (x, z) = (number(point[0], "x")?, number(point[1], "z")?);
                         let c = world.column(x, z);
                         println!(
-                            "{x} {z} {} t {:.3} h {:.3} c {:.3} e {:.3} w {:.3} ground {:.1} water {:.1}",
-                            params.name(params.find(&c)),
+                            "{x} {z} {} t {:.3} h {:.3} c {:.3} e {:.3} w {:.3} ground {:.1} water {:.1} to_water {:.1} slope {:.2}",
+                            params.name(params.choose(&c)),
                             c.temperature,
                             c.humidity,
                             c.continentalness,
                             c.erosion,
                             c.weirdness,
                             c.ground,
-                            c.water
+                            c.water,
+                            c.to_water,
+                            c.slope
                         );
                     }
                 }

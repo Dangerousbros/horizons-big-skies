@@ -23,6 +23,8 @@ pub struct Params {
     offset: Vec<i64>,
     biome: Vec<u16>,
     pub names: Vec<String>,
+    /// Where Ranges' own biomes start in `names`.
+    ranges: usize,
     pub path: PathBuf,
 }
 
@@ -52,7 +54,7 @@ impl Params {
         let json: serde_json::Value = serde_json::from_reader(std::io::BufReader::new(File::open(&path)?))?;
         let entries = json["biomes"].as_array().ok_or("no biomes in the parameter list")?;
         let keys = ["temperature", "humidity", "continentalness", "erosion", "weirdness", "depth"];
-        let mut p = Params { lo: vec![], hi: vec![], offset: vec![], biome: vec![], names: vec![], path };
+        let mut p = Params { lo: vec![], hi: vec![], offset: vec![], biome: vec![], names: vec![], ranges: 0, path };
         // surface entries (depth 0) first, so the search finds a close one early and cuts the rest short
         let mut order: Vec<&serde_json::Value> = entries.iter().collect();
         order.sort_by_key(|e| e["parameters"]["depth"].as_f64().map_or(1, |d| i32::from(d != 0.0)));
@@ -83,6 +85,9 @@ impl Params {
             p.offset.push(quantize(par["offset"].as_f64().unwrap_or(0.0)));
             p.biome.push(id as u16);
         }
+        // Ranges' own biomes (continents::ecology), by name, after vanilla's: `choose` picks them
+        p.ranges = p.names.len();
+        p.names.extend(continents::ecology::BIOMES.iter().map(|(n, _)| n.to_string()));
         Ok(p)
     }
 
@@ -110,6 +115,15 @@ impl Params {
             (best, at) = (d, e);
         }
         self.biome[at]
+    }
+
+    /// The biome a Continents world has at this column's surface: Ranges' own where continents::ecology chooses it,
+    /// else vanilla's (`find`).
+    pub fn choose(&self, c: &Column) -> u16 {
+        match continents::ecology::biome(c, c.ground as i32) {
+            Some(i) => (self.ranges + i) as u16,
+            None => self.find(c),
+        }
     }
 
     pub fn name(&self, id: u16) -> &str {
@@ -337,6 +351,7 @@ fn colour(name: &str) -> [u8; 3] {
         "stony_shore" => [162, 162, 132],
         "mushroom_fields" => [255, 0, 255],
         "pale_garden" => [200, 200, 190],
+        "ranges:riverwood" => [255, 40, 200],
         n if n.contains("deep") => [20, 20, 90],
         n if n.contains("ocean") => [40, 40, 140],
         n => {
@@ -354,7 +369,7 @@ pub fn map(seed: i64, params: &Params, cx: i32, cz: i32, size: i32, step: i32, o
     let points: Vec<(i32, i32)> =
         (0..n * n).map(|k| (x0 + (k % n) as i32 * step, z0 + (k / n) as i32 * step)).collect();
     let cols = sample(&world, &points);
-    let ids = biomes(params, &cols);
+    let ids: Vec<u16> = cols.iter().map(|c| params.choose(c)).collect();
     let mut img = Vec::with_capacity(n * n * 3);
     for &b in &ids {
         img.extend_from_slice(&colour(params.name(b)));

@@ -157,32 +157,38 @@ pub fn bundle(bundle: &str, mut base: BTreeMap<String, String>) -> BTreeMap<Stri
             }
         }
         "biomes" => {
-            for (vanilla, ours) in CLONES {
-                if base.contains_key(*ours) {
+            for def in biome_defs() {
+                if base.contains_key(def.name) {
                     continue;
                 }
-                match base.get(*vanilla).and_then(|v| clone_biome(ours, v)) {
+                match base.get(&def.copy_of).and_then(|v| def.make(v)) {
                     Some(json) => {
-                        base.insert((*ours).to_owned(), json);
+                        base.insert(def.name.to_owned(), json);
                     }
-                    None => log::warn!("Ranges: couldn't make {ours} from {vanilla}"),
+                    None => log::warn!("Ranges: couldn't make {} from {}", def.name, def.copy_of),
                 }
             }
         }
-        "placed_features" => {
-            for (name, json) in placed_features() {
-                base.entry(name.to_owned()).or_insert_with(|| json.to_string());
+        // Ranges' configured and placed features (native/worldgen/feature, placed_feature): only Ranges' biomes name
+        // them, so in a vanilla world they are there unused
+        "features" | "placed_features" => {
+            let kind = if bundle == "features" { "feature" } else { "placed_feature" };
+            for (k, name, json) in WORLDGEN {
+                if *k == kind {
+                    base.entry((*name).to_owned()).or_insert_with(|| (*json).to_owned());
+                }
             }
         }
-        // a clone is a member of every tag its vanilla biome is
+        // a copy is a member of every tag its vanilla biome is
         "biome_tags" => {
             for text in base.values_mut() {
                 let Ok(mut v) = serde_json::from_str::<Value>(text) else { continue };
                 let Some(values) = v.get_mut("values").and_then(Value::as_array_mut) else { continue };
                 let mut added = Vec::new();
-                for (vanilla, ours) in CLONES {
-                    if values.iter().any(|m| m.as_str() == Some(*vanilla)) && !values.iter().any(|m| m.as_str() == Some(*ours)) {
-                        added.push(Value::from(*ours));
+                for def in biome_defs() {
+                    let (vanilla, ours) = (def.copy_of.as_str(), def.name);
+                    if values.iter().any(|m| m.as_str() == Some(vanilla)) && !values.iter().any(|m| m.as_str() == Some(ours)) {
+                        added.push(Value::from(ours));
                     }
                 }
                 if !added.is_empty() {
@@ -211,88 +217,171 @@ pub fn bundle(bundle: &str, mut base: BTreeMap<String, String>) -> BTreeMap<Stri
     base
 }
 
-/// The biomes a Continents world has in place of vanilla's: copies under Ranges' names (the same climate, colours,
-/// sounds, mobs, carvers and tags) whose decoration Ranges adds to. A vanilla world never names them, so it stays
-/// vanilla; in a Continents world's biome source (`biome_source`) every vanilla one here is swapped for its copy.
-pub const CLONES: &[(&str, &str)] = &[
-    ("minecraft:forest", "ranges:forest"),
-    ("minecraft:flower_forest", "ranges:flower_forest"),
-    ("minecraft:old_growth_birch_forest", "ranges:old_growth_birch_forest"),
-    ("minecraft:meadow", "ranges:meadow"),
+// ---- Ranges' biomes and features ----------------------------------------------------------------------------------
+//
+// Data in native/worldgen (build_native.py joins it in below as `WORLDGEN`):
+// - feature/NAME.json, placed_feature/NAME.json: configured and placed features, as ranges:NAME (vanilla's formats);
+// - biome/NAME.json: a biome ranges:NAME, a copy of a vanilla biome (`copy_of`: the same climate, colours, sounds,
+//   mobs, carvers and tags) with placed features added to its decoration steps (`prepend`, `append`, by step name);
+//   `chosen` says where a Continents world has it: "swap", wherever vanilla's picker chooses `copy_of` (the biome
+//   source's entries are renamed, `biome_source`), or "rule", where continents::ecology chooses it from the map.
+// A vanilla world never names any of them, so it stays vanilla.
+
+/// Vanilla's decoration steps (`GenerationStep.Decoration`), by the names biome files use.
+const STEPS: [&str; 11] = [
+    "raw_generation",
+    "lakes",
+    "local_modifications",
+    "underground_structures",
+    "surface_structures",
+    "strongholds",
+    "underground_ores",
+    "underground_decoration",
+    "fluid_springs",
+    "vegetal_decoration",
+    "top_layer_modification",
 ];
-/// The decoration step vegetation is placed in (vanilla's `VEGETAL_DECORATION`).
-const VEGETAL: usize = 9;
 
-/// Ranges' placed features, added to its biomes' vegetation. Each comes in clumps where the biome-info noise is
-/// high (`noise_threshold_count`), so a forest has groves of them rather than single trees everywhere.
-fn placed_features() -> Vec<(&'static str, Value)> {
-    let grove = |feature: &str, sapling: &str, level: f64, count: u32| {
-        json!({"feature": feature, "placement": [
-            {"type": "minecraft:noise_threshold_count", "noise_level": level, "below_noise": 0, "above_noise": count},
-            {"type": "minecraft:in_square"},
-            {"type": "minecraft:surface_water_depth_filter", "max_water_depth": 0},
-            {"type": "minecraft:heightmap", "heightmap": "OCEAN_FLOOR"},
-            {"type": "minecraft:biome"},
-            {"type": "minecraft:block_predicate_filter",
-                "predicate": {"type": "minecraft:would_survive", "state": sapling}},
-        ]})
-    };
-    vec![
-        // cherry trees (with bees now and then) in groves among the forest
-        ("ranges:cherry_grove", grove("minecraft:cherry_bees_005", "minecraft:cherry_sapling", 0.5, 2)),
-        // a few lone cherries over a meadow
-        ("ranges:cherry_meadow", grove("minecraft:cherry_bees_005", "minecraft:cherry_sapling", 0.6, 1)),
-        // stands of spruce among broadleaf trees
-        ("ranges:spruce_stand", grove("minecraft:spruce", "minecraft:spruce_sapling", 0.3, 3)),
-    ]
+/// One of Ranges' biomes (native/worldgen/biome).
+struct BiomeDef {
+    name: &'static str,
+    copy_of: String,
+    /// Wherever vanilla chooses `copy_of` (else only where continents::ecology chooses it).
+    swap: bool,
+    /// Placed features added before and after each step's own.
+    prepend: Vec<(usize, Vec<String>)>,
+    append: Vec<(usize, Vec<String>)>,
 }
 
-/// The features each of Ranges' biomes adds to its vegetation.
-fn added_features(biome: &str) -> &'static [&'static str] {
-    match biome {
-        "ranges:forest" => &["ranges:cherry_grove", "ranges:spruce_stand"],
-        "ranges:flower_forest" => &["ranges:cherry_grove", "ranges:spruce_stand"],
-        "ranges:old_growth_birch_forest" => &["ranges:spruce_stand"],
-        "ranges:meadow" => &["ranges:cherry_meadow"],
-        _ => &[],
+impl BiomeDef {
+    fn parse(name: &'static str, json: &str) -> Option<Self> {
+        let v: Value = serde_json::from_str(json).ok()?;
+        let steps = |key: &str| -> Option<Vec<(usize, Vec<String>)>> {
+            let Some(map) = v.get(key) else { return Some(Vec::new()) };
+            map.as_object()?
+                .iter()
+                .map(|(step, list)| {
+                    let i = STEPS.iter().position(|s| s == step)?;
+                    let names = list.as_array()?.iter().map(|n| n.as_str().map(str::to_owned)).collect::<Option<_>>()?;
+                    Some((i, names))
+                })
+                .collect()
+        };
+        Some(BiomeDef {
+            name,
+            copy_of: v.get("copy_of")?.as_str()?.to_owned(),
+            swap: match v.get("chosen")?.as_str()? {
+                "swap" => true,
+                "rule" => false,
+                _ => return None,
+            },
+            prepend: steps("prepend")?,
+            append: steps("append")?,
+        })
+    }
+
+    /// The copy of `vanilla` (its JSON), with the features added.
+    fn make(&self, vanilla: &str) -> Option<String> {
+        let mut v: Value = serde_json::from_str(vanilla).ok()?;
+        let steps = v.get_mut("features")?.as_array_mut()?;
+        for (i, _) in self.prepend.iter().chain(&self.append) {
+            while steps.len() <= *i {
+                steps.push(json!([]));
+            }
+            // a step is a list of IDs (or one ID or tag, made a list)
+            if !steps[*i].is_array() {
+                steps[*i] = json!([steps[*i].take()]);
+            }
+        }
+        for (i, names) in &self.prepend {
+            let step = steps[*i].as_array_mut()?;
+            step.splice(0..0, names.iter().map(|n| Value::from(n.as_str())));
+        }
+        for (i, names) in &self.append {
+            steps[*i].as_array_mut()?.extend(names.iter().map(|n| Value::from(n.as_str())));
+        }
+        Some(v.to_string())
     }
 }
 
-/// A copy of a vanilla biome as Ranges' `ours`, with Ranges' features added to its vegetation.
-fn clone_biome(ours: &str, vanilla: &str) -> Option<String> {
-    let mut v: Value = serde_json::from_str(vanilla).ok()?;
-    let steps = v.get_mut("features")?.as_array_mut()?;
-    while steps.len() <= VEGETAL {
-        steps.push(json!([]));
-    }
-    let step = steps[VEGETAL].as_array_mut()?;
-    step.extend(added_features(ours).iter().map(|f| Value::from(*f)));
-    Some(v.to_string())
+fn biome_defs() -> &'static [BiomeDef] {
+    static DEFS: std::sync::OnceLock<Vec<BiomeDef>> = std::sync::OnceLock::new();
+    DEFS.get_or_init(|| {
+        WORLDGEN
+            .iter()
+            .filter(|(k, _, _)| *k == "biome")
+            .filter_map(|(_, name, json)| {
+                let def = BiomeDef::parse(name, json);
+                if def.is_none() {
+                    log::warn!("Ranges: couldn't read the biome {name}");
+                }
+                def
+            })
+            .collect()
+    })
 }
 
-/// The vanilla biome's copy, if Ranges has one.
+/// The vanilla biome's copy that a Continents world has in its place ("swap"), if Ranges has one.
 pub fn clone_of(biome: &str) -> Option<&'static str> {
-    CLONES.iter().find(|(v, _)| *v == biome).map(|(_, ours)| *ours)
+    biome_defs().iter().find(|d| d.swap && d.copy_of == biome).map(|d| d.name)
+}
+
+/// Ranges' own biomes (continents::ecology chooses them) and the temperature code that selects each, for the
+/// Continents biome source.
+pub fn own_biomes() -> impl Iterator<Item = (&'static str, f32)> {
+    continents::ecology::BIOMES
+        .iter()
+        .copied()
+        .filter(|(name, _)| proof_on() && biome_defs().iter().any(|d| !d.swap && d.name == *name))
+}
+
+/// Whether Ranges chooses its own biomes (continents::ecology). `RANGES_OWN_BIOMES=off` turns it off for the whole
+/// game, to measure what it costs (docs/features-proof.md): the map's temperature is then the plain temperature and
+/// no Ranges biome is chosen by rule.
+fn proof_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("RANGES_OWN_BIOMES").map_or(true, |v| v.trim() != "off"))
+}
+
+/// The HEAD on the decoration's biome filter (`minecraft:biome`): whether Ranges' placed feature `name` may be placed
+/// at `position` in the world with this seed, by its rule on the map (continents::ecology); None where it has no rule
+/// or the world isn't a Continents world (the biome check alone decides).
+pub fn feature_allowed(name: &str, seed: i64, [x, _, z]: [i32; 3]) -> Option<bool> {
+    let rule = continents::ecology::placement(name)?;
+    let world = continents_world(seed)?;
+    Some(continents::ecology::allows(rule, &world, x, z))
 }
 
 /// Wherever a material rule or condition names a vanilla biome Ranges copies (`biome_is`), it names the copy too, so
 /// the copy's ground is the same.
 fn clones_in_biome_lists(base: &mut BTreeMap<String, String>) {
+    let copies_of = |vanilla: &str| -> Vec<&'static str> {
+        biome_defs().iter().filter(|d| d.copy_of == vanilla).map(|d| d.name).collect()
+    };
     for text in base.values_mut() {
-        if !CLONES.iter().any(|(v, _)| text.contains(v)) {
+        if !biome_defs().iter().any(|d| text.contains(d.copy_of.as_str())) {
             continue;
         }
         let Ok(mut v) = serde_json::from_str::<Value>(text) else { continue };
         let mut changed = false;
         walk(&mut v, &mut |o| {
             let Some(list) = o.get_mut("biome_is") else { return };
-            if let Some(one) = list.as_str().map(str::to_owned)
-                && let Some(name) = clone_of(&one)
-            {
-                *list = json!([one, name]);
-                changed = true;
+            if let Some(one) = list.as_str().map(str::to_owned) {
+                let add = copies_of(&one);
+                if !add.is_empty() {
+                    let mut all = vec![Value::from(one)];
+                    all.extend(add.into_iter().map(Value::from));
+                    *list = Value::Array(all);
+                    changed = true;
+                }
             } else if let Some(names) = list.as_array_mut() {
-                let add: Vec<Value> = names.iter().filter_map(|n| n.as_str().and_then(clone_of)).map(Value::from).collect();
+                let add: Vec<Value> = names
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .flat_map(|n| copies_of(n))
+                    .filter(|n| !names.iter().any(|m| m.as_str() == Some(*n)))
+                    .map(Value::from)
+                    .collect();
                 changed |= !add.is_empty();
                 names.extend(add);
             }
@@ -726,7 +815,8 @@ impl Field {
     /// The coordinates it depends on (x 1, y 2, z 4).
     fn axes(self) -> u8 {
         match self {
-            Self::Arch | Self::Opening => 0b111,
+            // the temperature carries Ranges' own biome's code near the surface (continents::ecology)
+            Self::Arch | Self::Opening | Self::Temperature => 0b111,
             _ => 0b101,
         }
     }
@@ -737,6 +827,7 @@ impl Field {
             Self::Arch | Self::Opening => (-64.0, 64.0),
             Self::WaterLevel | Self::WaterBottom => (continents::DRY, 400.0),
             Self::CurrentX | Self::CurrentZ => (-16.0, 16.0),
+            Self::Temperature => (-1.0, 8.0),
             _ => (-1.0, 1.0),
         };
         Interval::new(a, b).unwrap_or(Interval::INFINITE)
@@ -755,12 +846,13 @@ impl std::fmt::Debug for MapSampler {
 }
 
 impl Field {
-    fn column_value(self, c: continents::Column, _y: i32) -> f32 {
+    fn column_value(self, c: continents::Column, y: i32) -> f32 {
         match self {
             Field::Offset => ((c.ground - 128.0) / 128.0).clamp(-1.5, 1.5),
             Field::Continentalness => c.continentalness,
             Field::Erosion => c.erosion,
             Field::Weirdness => c.weirdness,
+            Field::Temperature if proof_on() => continents::ecology::temperature_field(&c, y),
             Field::Temperature => c.temperature,
             Field::Humidity => c.humidity,
             Field::WaterLevel => c.water,

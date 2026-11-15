@@ -1,0 +1,37 @@
+{
+  "type": "minecraft:disk",
+  "half_height": 2,
+  "radius": {
+    "type": "minecraft:uniform",
+    "min_inclusive": 3,
+    "max_inclusive": 5
+  },
+  "state_provider": {
+    "type": "minecraft:rule_based",
+    "fallback": {
+      "type": "minecraft:weighted",
+      "entries": [
+        {
+          "data": "minecraft:podzol",
+          "weight": 3
+        },
+        {
+          "data": "minecraft:coarse_dirt",
+          "weight": 2
+        },
+        {
+          "data": "minecraft:moss_block",
+          "weight": 2
+        }
+      ]
+    },
+    "rules": []
+  },
+  "target": {
+    "type": "minecraft:matching_blocks",
+    "blocks": [
+      "minecraft:grass_block",
+      "minecraft:dirt"
+    ]
+  }
+}

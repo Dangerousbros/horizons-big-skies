@@ -17,6 +17,7 @@
 
 pub mod arch;
 pub mod climate;
+pub mod ecology;
 pub mod ops;
 pub mod surface;
 pub mod tile;

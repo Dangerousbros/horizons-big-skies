@@ -1,0 +1,10 @@
+{
+  "copy_of": "minecraft:forest",
+  "chosen": "swap",
+  "append": {
+    "vegetal_decoration": [
+      "ranges:cherry_grove",
+      "ranges:spruce_stand"
+    ]
+  }
+}

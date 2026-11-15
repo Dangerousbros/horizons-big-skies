@@ -50,10 +50,31 @@ def continents() -> str:
     return text
 
 
+def worldgen() -> str:
+    """native/worldgen (feature/, placed_feature/, biome/: KIND/PATH.json is ranges:PATH) as terrain.rs's WORLDGEN."""
+    root = NATIVE / "worldgen"
+    entries = []
+    for kind in ("feature", "placed_feature", "biome"):
+        for p in sorted((root / kind).rglob("*.json")):
+            name = f"{ID}:" + p.relative_to(root / kind).with_suffix("").as_posix()
+            text = json.dumps(json.loads(read(p)), separators=(",", ":"))
+            if '"#' in text:
+                sys.exit(f"{p}: a raw-string delimiter clash")
+            entries.append((kind, name, text))
+    rules = {n for k, n, t in entries if k == "biome" and json.loads(t).get("chosen") == "rule"}
+    ecology = read(NATIVE / "continents" / "ecology.rs")
+    chosen = set(re.findall(r'\("(ranges:[\w/]+)", [\d.]+\)', ecology.split("pub const BIOMES", 1)[1].split(";", 1)[0]))
+    if chosen != rules:
+        sys.exit(f"continents/ecology.rs BIOMES {sorted(chosen)} but native/worldgen/biome has rule biomes {sorted(rules)}")
+    body = "".join(f'    ("{k}", "{n}", r#"{t}"#),\n' for k, n, t in entries)
+    return ("\n// Ranges' worldgen data, joined in by build_native.py from native/worldgen: (kind, name, JSON).\n"
+            f"pub const WORLDGEN: &[(&str, &str, &str)] = &[\n{body}];\n")
+
+
 files = {
     "horizon-mixin.toml": read(NATIVE / "horizon-mixin.toml").replace("@VERSION@", VERSION).replace("@HORIZON@", HORIZON),
     "continents.rs": continents(),
-    "terrain.rs": read(NATIVE / "terrain.rs"),
+    "terrain.rs": read(NATIVE / "terrain.rs") + worldgen(),
     "glue.rs": read(NATIVE / "glue.rs").replace("@VERSION@", VERSION),
     "flow.rs": read(NATIVE / "flow.rs"),
 }

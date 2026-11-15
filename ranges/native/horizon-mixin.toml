@@ -141,8 +141,10 @@ bindings = [
   { name = "z", ty = "f64", value = "z" },
 ]
 
-# A Continents world's biomes: in its biome source, vanilla's biomes that Ranges copies (terrain::CLONES) are swapped
-# for the copies, whose decoration has Ranges' features. Only while a Continents generator is built.
+# A Continents world's biomes: in its biome source, vanilla's biomes that Ranges copies in their place (native/worldgen/
+# biome, "chosen": "swap") are swapped for the copies, whose decoration has Ranges' features, and Ranges' own biomes
+# ("rule") get an entry each at the temperature code the map reads where continents::ecology chooses them. Only while a
+# Continents generator is built.
 [[injection]]
 id = "biome_source"
 target = "horizon_world::worldgen::biome_source::runtime::BiomeSourceDefinition::resolve"
@@ -166,6 +168,20 @@ bindings = [
   { name = "data", ty = "&Arc<GeneratorData>", value = "self" },
   { name = "source_json", ty = "&str", value = "source_json" },
   { name = "source", ty = "&ResolvedBiomeSource", value = "source" },
+]
+
+# A Ranges placed feature with a rule on the map (continents::ecology::placement: near a stream, on steep ground...)
+# passes its `minecraft:biome` filter only where the rule holds as well, at the feature's own block.
+[[injection]]
+id = "feature_terrain"
+target = "horizon_world::worldgen::generator_decoration::<World<'_> as PlacementContext>::biome_allows_feature"
+kind = "HEAD"
+cancellable = true
+helper = "feature_terrain.rs"
+bindings = [
+  { name = "world", ty = "&mut World<'_>", value = "&mut *self" },
+  { name = "position", ty = "[i32; 3]", value = "position" },
+  { name = "feature", ty = "FeatureIdentity", value = "feature" },
 ]
 
 # A new world of the Default type, when Ranges makes new worlds Continents (`/ranges new continents`).

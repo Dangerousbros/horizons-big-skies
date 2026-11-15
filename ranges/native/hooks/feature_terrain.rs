@@ -1,0 +1,23 @@
+fn ranges_feature_terrain(
+    world: &mut World<'_>,
+    position: [i32; 3],
+    feature: FeatureIdentity,
+) -> core::ops::ControlFlow<Result<bool, PlacementQueryError>> {
+    use core::ops::ControlFlow;
+    // only Ranges' own placed features have rules (and only Ranges' biomes name them)
+    let Some(name) = world.decoration.names.get(feature.0 as usize) else {
+        return ControlFlow::Continue(());
+    };
+    if !name.starts_with("ranges:") {
+        return ControlFlow::Continue(());
+    }
+    let Ok(seed) = world.world_seed() else {
+        return ControlFlow::Continue(());
+    };
+    match crate::worldgen::ranges_terrain::feature_allowed(name, seed, position) {
+        // the rule fails: no biome check
+        Some(false) => ControlFlow::Break(Ok(false)),
+        // no rule, or it holds: the biome check decides
+        _ => ControlFlow::Continue(()),
+    }
+}
