@@ -174,8 +174,8 @@ def add(wood, form, kind, config, sapling=None):
 
 
 # oak: Eulyxian p10/50/90/99 = 2 / 7 / 11 / 15
-add("oak", "shrub", "shrub", bush("oak", 2, 2))
-add("oak", "young", "young", tree("oak", trunk("straight", 2, 2), blob(1, 2)))
+add("oak", "shrub", "shrub", bush("oak", 1, 2))
+add("oak", "young", "young", tree("oak", trunk("straight", 3, 2), blob(2, 2)))
 add("oak", "round", "mature", tree("oak", trunk("straight", 4, 2), blob(2, 3), [BEES(0.02)]))
 add("oak", "broad", "mature", tree("oak", trunk("straight", 5, 2, 1), blob(3, 3), [BEES(0.02)], size(1, 2, 1)))
 add("oak", "fancy", "mature", tree("oak", trunk("fancy", 4, 7), {"type": "minecraft:fancy_foliage_placer", "radius": 2,
@@ -208,7 +208,7 @@ add("birch", "windswept", "windswept", bending("birch", 3, 2, (1, 3), spread(2, 
 add("birch", "streamside", "streamside", tree("birch", trunk("straight", 3, 2), blob(2, 2)))
 
 # spruce: 1 / 3 / 16 / 31
-add("spruce", "shrub", "krummholz", bush("spruce", 1, 1))
+add("spruce", "shrub", "shrub", bush("spruce", 1, 1))
 add("spruce", "creeping", "krummholz", bush("spruce", 2, 1))
 add("spruce", "young", "young", tree("spruce", trunk("straight", 2, 1), {"type": "minecraft:spruce_foliage_placer",
     "radius": 1, "offset": 0, "trunk_height": 1}, minimum=size(1, 1, 1)))
@@ -229,7 +229,7 @@ add("spruce", "stunted", "krummholz", tree("spruce", trunk("straight", 2, 2), {"
     "radius": 1, "offset": 0, "height": uniform(2, 3)}, minimum=size(0, 1, 1)))
 
 # dark oak: 3 / 8 / 12 / 17
-add("dark_oak", "shrub", "shrub", bush("dark_oak", 2, 2))
+add("dark_oak", "shrub", "shrub", bush("dark_oak", 1, 2))
 add("dark_oak", "young", "young", tree("dark_oak", trunk("straight", 3, 1), blob(2, 2)))
 add("dark_oak", "low", "mature", tree("dark_oak", trunk("dark_oak", 5, 2, 1), DARK_CROWN, minimum=THREE))
 add("dark_oak", "high", "mature", tree("dark_oak", trunk("dark_oak", 7, 2, 2), DARK_CROWN, [BEES(0.01)], THREE))
@@ -270,11 +270,11 @@ add("acacia", "windswept", "windswept", bending("acacia", 3, 2, (2, 3), {"type":
     "radius": 2, "offset": 0}))
 
 # cherry: 7 / 14 / 19 / 22
-add("cherry", "shrub", "shrub", bush("cherry", 2, 2))
-add("cherry", "young", "young", tree("cherry", cherry_trunk(5, 1, [1, 2], (2, 3)), cherry_crown(3, 4)))
-add("cherry", "tree", "mature", tree("cherry", cherry_trunk(9, 2, [1, 2, 3], (2, 4)), cherry_crown(4, 5)))
-add("cherry", "tall", "mature", tree("cherry", cherry_trunk(12, 3, [2, 3], (2, 4)), cherry_crown(4, 5), [BEES(0.05)]))
-add("cherry", "giant", "giant", tree("cherry", cherry_trunk(15, 3, [3], (3, 5)), cherry_crown(5, 5), [BEES(0.3)],
+add("cherry", "shrub", "shrub", tree("cherry", cherry_trunk(4, 1, [1], (2, 3)), cherry_crown(2, 3)))
+add("cherry", "young", "young", tree("cherry", cherry_trunk(8, 2, [1, 2], (2, 3)), cherry_crown(3, 4)))
+add("cherry", "tree", "mature", tree("cherry", cherry_trunk(11, 3, [1, 2, 3], (2, 4)), cherry_crown(4, 5)))
+add("cherry", "tall", "mature", tree("cherry", cherry_trunk(14, 3, [2, 3], (2, 4)), cherry_crown(4, 5), [BEES(0.05)]))
+add("cherry", "giant", "giant", tree("cherry", cherry_trunk(16, 4, [3], (3, 5)), cherry_crown(5, 5), [BEES(0.3)],
                                      size(1, 2, 2)))
 add("cherry", "fallen", "fallen", fallen("cherry", 3, 6, [MOSS_ON_LOGS]))
 add("cherry", "stump", "stump", stump("cherry"))
@@ -284,7 +284,7 @@ add("mangrove", "shrub", "shrub", tree("mangrove", trunk("straight", 1), {"type"
     "radius": 2, "offset": 1, "height": 2}, minimum=size(0, 0, 0), roots=mangrove_roots()))
 add("mangrove", "young", "young", tree("mangrove", upwards(3, 2, 2, 2, 1, 0.3), spread(2, 2, 40),
     [{"type": "minecraft:leave_vine", "probability": 0.1}], size(1, 1, 1), roots=mangrove_roots()))
-add("mangrove", "tree", "mature", tree("mangrove", upwards(10, 4, 6, 4, 1, 0.5), spread(3, 2, 70),
+add("mangrove", "tree", "mature", tree("mangrove", upwards(14, 4, 6, 4, 1, 0.5), spread(3, 2, 70),
     [{"type": "minecraft:leave_vine", "probability": 0.125}, BEES(0.01)], size(2, 2, 2), roots=mangrove_roots()))
 add("mangrove", "giant", "giant", tree("mangrove", upwards(22, 8, 12, 5, 2, 0.5), spread(4, 3, 110),
     [{"type": "minecraft:leave_vine", "probability": 0.2}, HANGING_ROOTS], size(2, 2, 2), roots=mangrove_roots()))
@@ -319,7 +319,7 @@ COUNT = {"shrub": 6, "young": 4, "mature": 6, "giant": 2, "snag": 3, "fallen": 4
 # Each palette biome: the grove bias (how wooded its land is: continents::ecology `grove`), its woods and their
 # weights, and the extra kinds it has beside the common ones. Vanilla's own trees (`STOCK`) stay, inside the groves.
 
-COMMON = {"shrub", "young", "mature", "giant", "snag", "fallen", "stump", "broken"}
+COMMON = {"shrub", "young", "mature", "giant", "snag", "fallen", "stump", "broken", "windswept"}
 BIOMES = {
     "minecraft:plains": (-0.35, {"oak": 1.0, "birch": 0.2}, {"thicket"}),
     "minecraft:sunflower_plains": (-0.4, {"oak": 1.0}, {"thicket"}),
@@ -333,13 +333,13 @@ BIOMES = {
     "minecraft:meadow": (-0.45, {"oak": 0.6, "birch": 0.5, "spruce": 0.3}, set()),
     "minecraft:cherry_grove": (-0.05, {"cherry": 1.0, "birch": 0.1}, set()),
     "minecraft:swamp": (0.1, {"oak": 1.0}, {"swamp", "streamside"}),
-    "minecraft:mangrove_swamp": (0.12, {"mangrove": 1.0}, set()),
+    "minecraft:mangrove_swamp": (0.12, {"mangrove": 1.0}, {"palm"}),
     "minecraft:beach": (-0.6, {"jungle": 1.0, "oak": 0.4}, {"palm", "windswept"}),
     "minecraft:snowy_beach": (-0.6, {"spruce": 1.0}, {"windswept"}),
     "minecraft:stony_shore": (-0.6, {"spruce": 0.7, "oak": 0.5}, {"windswept"}),
-    "minecraft:taiga": (0.1, {"spruce": 1.0, "birch": 0.1}, {"tallpine", "krummholz"}),
-    "minecraft:old_growth_pine_taiga": (0.1, {"spruce": 1.0}, {"tallpine"}),
-    "minecraft:old_growth_spruce_taiga": (0.12, {"spruce": 1.0}, {"tallpine"}),
+    "minecraft:taiga": (0.05, {"spruce": 1.0, "birch": 0.1}, {"tallpine", "krummholz"}),
+    "minecraft:old_growth_pine_taiga": (0.05, {"spruce": 1.0}, {"tallpine"}),
+    "minecraft:old_growth_spruce_taiga": (0.07, {"spruce": 1.0}, {"tallpine"}),
     "minecraft:snowy_taiga": (0.0, {"spruce": 1.0}, {"krummholz"}),
     "minecraft:snowy_plains": (-0.45, {"spruce": 0.5}, {"krummholz"}),
     "minecraft:grove": (-0.05, {"spruce": 1.0}, {"krummholz", "windswept"}),
@@ -348,13 +348,13 @@ BIOMES = {
     "minecraft:windswept_hills": (-0.2, {"spruce": 1.0, "oak": 0.6}, {"windswept", "krummholz"}),
     "minecraft:windswept_gravelly_hills": (-0.35, {"spruce": 0.6, "oak": 0.3}, {"windswept", "krummholz"}),
     "minecraft:windswept_forest": (0.0, {"spruce": 1.0, "oak": 0.5}, {"windswept", "krummholz"}),
-    "minecraft:savanna": (-0.25, {"acacia": 1.0, "oak": 0.2}, set()),
+    "minecraft:savanna": (-0.25, {"acacia": 1.0, "oak": 0.2}, {"palm"}),
     "minecraft:savanna_plateau": (-0.2, {"acacia": 1.0}, set()),
     "minecraft:windswept_savanna": (-0.3, {"acacia": 1.0}, {"windswept"}),
     "minecraft:wooded_badlands": (-0.2, {"oak": 0.6, "acacia": 0.3}, set()),
-    "minecraft:jungle": (0.2, {"jungle": 1.0, "oak": 0.2}, set()),
-    "minecraft:sparse_jungle": (0.0, {"jungle": 1.0, "oak": 0.3}, set()),
-    "minecraft:bamboo_jungle": (0.08, {"jungle": 1.0}, set()),
+    "minecraft:jungle": (0.1, {"jungle": 1.0, "oak": 0.2}, {"palm"}),
+    "minecraft:sparse_jungle": (-0.08, {"jungle": 1.0, "oak": 0.3}, {"palm"}),
+    "minecraft:bamboo_jungle": (0.0, {"jungle": 1.0}, {"palm"}),
     "ranges:riverwood": (0.15, {"oak": 0.8, "birch": 0.6, "dark_oak": 0.2, "azalea": 0.5, "spruce": 0.1}, {"streamside"}),
 }
 # Biomes with no trees of Ranges' own (and none of vanilla's to thin): water, sand, ice, rock, mushroom islands.
@@ -384,11 +384,14 @@ def placed(feature, kind, sapling):
         mods.append({"type": "minecraft:block_predicate_filter", "predicate": {"type": "minecraft:matching_blocks",
                      "offset": [0, -1, 0], "blocks": ["minecraft:sand"]}})
     elif kind == "windswept":
-        # wind-cut trees hold on where the coast and ridges are sand, gravel or thin soil
+        # wind-cut trees hold on where the coast and ridges are sand, gravel, thin soil or bare rock
         mods.append({"type": "minecraft:block_predicate_filter", "predicate": {"type": "minecraft:any_of", "predicates": [
             {"type": "minecraft:would_survive", "state": f"minecraft:{sapling}"},
             {"type": "minecraft:matching_blocks", "offset": [0, -1, 0],
-             "blocks": ["minecraft:sand", "minecraft:gravel", "minecraft:coarse_dirt"]}]}})
+             "blocks": ["minecraft:sand", "minecraft:gravel", "minecraft:coarse_dirt", "minecraft:stone",
+                        "minecraft:sandstone", "minecraft:andesite", "minecraft:diorite", "minecraft:granite",
+                        "minecraft:tuff", "minecraft:calcite", "minecraft:cobblestone", "minecraft:mossy_cobblestone",
+                        "minecraft:red_sand", "minecraft:terracotta", "minecraft:snow_block"]}]}})
     elif kind != "swamp":
         mods.append({"type": "minecraft:block_predicate_filter", "predicate": {"type": "minecraft:would_survive",
                      "state": f"minecraft:{sapling}"}})
@@ -451,12 +454,39 @@ def main():
     for biome, bias, entries in rows:
         body = ", ".join(f"({i}, {w:.4})" for i, w in entries)
         out.append(f"    ({json.dumps(biome)}, {bias:.2}, &[{body}]),")
+    out += ["];", "",
+            "/// Each form as the far terrain draws it (as its own `lod::vegetation` reads vanilla's trees): log, leaves,",
+            "/// height, height variation, crown radius. A radius of 0 is not drawn (fallen logs, stumps, mushrooms).",
+            "pub const FAR: &[(&str, &str, u8, u8, u8)] = &["]
+    configs = {f"ranges:tree/{w}/{f}": c for w, f, _, c, _ in LIB}
+    for n, _, _ in forms:
+        out.append("    " + far_shape(configs.get(n)) + ",")
     out += ["];", "", "/// Vanilla's tree features (placed) that Ranges places only in the groves, as ranges:stock/NAME.",
             "pub const STOCK: &[&str] = &["]
     out += [f"    \"minecraft:{s}\"," for s in STOCK]
     out += ["];", ""]
     TABLES.write_text("\n".join(out))
     print(f"{len(LIB)} trees ({len(forms)} placed forms with the mushrooms), {len(rows)} biomes, {len(STOCK)} stock features")
+
+
+def far_shape(c):
+    """A form's far shape (log, leaves, height, variation, radius), as the far terrain reads a tree feature."""
+    def mean(v):
+        if isinstance(v, (int, float)):
+            return v
+        if isinstance(v, dict) and "min_inclusive" in v:
+            return (v["min_inclusive"] + v["max_inclusive"]) / 2
+        return 0
+    def state(p):
+        if "entries" in p:
+            p = p["entries"][0]["data"]
+        return p if isinstance(p, str) else p["id"]
+    if not c or c.get("type") != "minecraft:tree":
+        return '("", "", 0, 0, 0)'
+    t, f = c["trunk_placer"], c["foliage_placer"]
+    radius = max(1, min(6, round(mean(f.get("radius", 2)))))
+    return (f'({json.dumps(state(c["trunk_provider"]))}, {json.dumps(state(c["foliage_provider"]))}, {t["base_height"]}, '
+            f'{t.get("height_rand_a", 0) + t.get("height_rand_b", 0)}, {radius})')
 
 
 if __name__ == "__main__":

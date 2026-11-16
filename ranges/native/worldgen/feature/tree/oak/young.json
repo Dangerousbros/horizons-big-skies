@@ -4,7 +4,7 @@
   "decorators": [],
   "foliage_placer": {
     "type": "minecraft:blob_foliage_placer",
-    "radius": 1,
+    "radius": 2,
     "offset": 0,
     "height": 2
   },
@@ -25,7 +25,7 @@
   },
   "trunk_placer": {
     "type": "minecraft:straight_trunk_placer",
-    "base_height": 2,
+    "base_height": 3,
     "height_rand_a": 2,
     "height_rand_b": 0
   },

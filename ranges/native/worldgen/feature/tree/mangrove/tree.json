@@ -35,7 +35,7 @@
   },
   "trunk_placer": {
     "type": "minecraft:upwards_branching_trunk_placer",
-    "base_height": 10,
+    "base_height": 14,
     "height_rand_a": 4,
     "height_rand_b": 6,
     "can_grow_through": "#minecraft:mangrove_logs_can_grow_through",

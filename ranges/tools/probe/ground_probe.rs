@@ -36,6 +36,20 @@ fn see_through(name: &str) -> bool {
         && name != "minecraft:snow_block" && name != "minecraft:mushroom_stem" && !name.ends_with("mushroom_block"))
 }
 
+/// A plant: what tops a column that is not ground, leaves, wood, snow or air (Eulyxian's "topped by a plant").
+fn plant(name: &str) -> bool {
+    see_through(name)
+        && name != "minecraft:air"
+        && name != "minecraft:snow"
+        && name != "minecraft:powder_snow"
+        && !name.contains("leaves")
+        && !name.ends_with("_log")
+        && !name.ends_with("_wood")
+        && !name.contains("bee_nest")
+        && !name.contains("creaking")
+        && !name.contains("mangrove_roots")
+}
+
 fn main() -> Result<(), Error> {
     let args: Vec<String> = std::env::args().collect();
     let resources = Path::new(&args[1]);
@@ -89,9 +103,14 @@ fn main() -> Result<(), Error> {
     let mut seam_at: Vec<[i32; 3]> = Vec::new();
     let (mut scree_at, mut banded_at): (Vec<[i32; 3]>, Vec<[i32; 3]>) = (Vec::new(), Vec::new());
     let mut biomes_seen: BTreeMap<String, usize> = BTreeMap::new();
+    let mut plants: BTreeMap<String, usize> = BTreeMap::new();
+    let (mut topped, mut plants_per): (usize, Vec<usize>) = (0, Vec::new());
+    let mut plant_at: BTreeMap<String, [i32; 3]> = BTreeMap::new();
     for [sx, sz] in &squares {
         let mut here: BTreeMap<String, usize> = BTreeMap::new();
+        let mut kinds_here: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
         let mut square_land = 0usize;
+        let mut topped_here = 0usize;
         for cz in 0..4 {
             for cx in 0..4 {
                 let centre = ChunkPos::new((sx >> 4) + cx, (sz >> 4) + cz);
@@ -116,8 +135,12 @@ fn main() -> Result<(), Error> {
                         // the ground block: down from well over the ground, through plants and snow layers
                         let mut snow = false;
                         let mut found = None;
+                        let mut top: Option<(&str, i32)> = None;
                         for y in ((g - 30).max(-63)..(g + 48).min(319)).rev() {
                             let n = name_of(c.terrain.block(lx, y, lz));
+                            if top.is_none() && n != "minecraft:air" {
+                                top = Some((n, y));
+                            }
                             if n == "minecraft:snow" {
                                 snow = true;
                             }
@@ -149,6 +172,14 @@ fn main() -> Result<(), Error> {
                         }
                         *here.entry(key).or_default() += 1;
                         square_land += 1;
+                        if let Some((t, ty)) = top.filter(|(t, _)| plant(t)) {
+                            let k = t.trim_start_matches("minecraft:").to_string();
+                            topped += 1;
+                            topped_here += 1;
+                            kinds_here.insert(k.clone());
+                            plant_at.entry(k.clone()).or_insert([x, ty, z]);
+                            *plants.entry(k).or_default() += 1;
+                        }
                     }
                 }
                 // ore in the chunk: all of it, and Ranges' seams (where the strata field gives an ore, in a face)
@@ -175,7 +206,27 @@ fn main() -> Result<(), Error> {
         if let Some(b) = rc::ecology::surface(&map, sx + 32, sz + 32, &c) {
             *biomes_seen.entry(rc::ecology::NAMES[b].to_string()).or_default() += 1;
         }
+        // each square: its biome, plant-topped share, its commonest ground, and the rule's mean grass chance and
+        // lushness over it (on stderr)
+        {
+            let (sx, sz) = (*sx, *sz);
+            let (mut chance, mut lush, mut n) = (0.0f32, 0.0f32, 0.0f32);
+            for z in (sz..sz + 64).step_by(4) {
+                for x in (sx..sx + 64).step_by(4) {
+                    chance += rc::ecology::plant_chance(&map, 0, x, z);
+                    lush += rc::ecology::plant_site(&map, x, z).lush;
+                    n += 1.0;
+                }
+            }
+            let top = here.iter().max_by_key(|(_, v)| **v).map(|(k, v)| format!("{k} {:.0}%", 100.0 * *v as f64 / square_land.max(1) as f64));
+            let b = rc::ecology::surface(&map, sx + 32, sz + 32, &map.column(sx + 32, sz + 32)).map(|b| rc::ecology::NAMES[b]);
+            eprintln!(
+                "square {sx} {sz} {:?}: plants {:.1}%, {} kinds; ground {:?}; grass chance {:.2}, lush {:.2}",
+                b, 100.0 * topped_here as f64 / square_land.max(1) as f64, kinds_here.len(), top, chance / n, lush / n
+            );
+        }
         if square_land >= 64 * 64 / 2 {
+            plants_per.push(kinds_here.len());
             per_square.push(here.values().filter(|&&v| v as f64 > 0.03 * square_land as f64).count());
         }
         land += square_land;
@@ -196,6 +247,18 @@ fn main() -> Result<(), Error> {
         per_square.get(per_square.len() / 2).copied().unwrap_or(0),
         per_square.len(),
         per_square
+    );
+    println!("plant-topped land columns: {:.1}%   (Eulyxian 23%)", 100.0 * topped as f64 / land.max(1) as f64);
+    let mut order: Vec<(&String, &usize)> = plants.iter().collect();
+    order.sort_by(|a, b| b.1.cmp(a.1));
+    for (n, v) in order.iter().take(40) {
+        println!("  {n:<28} {:6.2}%   first at {:?}", 100.0 * **v as f64 / land.max(1) as f64, plant_at[*n]);
+    }
+    plants_per.sort();
+    let q = |f: f64| plants_per.get(((plants_per.len() as f64 - 1.0) * f).round() as usize).copied().unwrap_or(0);
+    println!(
+        "distinct plant blocks per 64-block square: p10 {} median {} p90 {}   (Eulyxian 3 / 10 / 19); {} kinds in all",
+        q(0.1), q(0.5), q(0.9), plants.len()
     );
     let n = chunks.max(1) as f64;
     for (k, o) in ores.iter().enumerate() {

@@ -178,8 +178,33 @@ fn main() -> Result<(), Error> {
         }
         return Ok(());
     }
+    // TREE_FIND=biome,biome: list squares (on a 350-block grid) whose centre is in one of those palette biomes
+    if let Ok(find) = std::env::var("TREE_FIND") {
+        let want: Vec<&str> = find.split(',').collect();
+        for z in (-8000..8000).step_by(350) {
+            for x in (-8000..8000).step_by(350) {
+                let (x, z) = (x & !15, z & !15);
+                if let Some(b) = rc::ecology::stand(&map, x + 128, z + 128).biome {
+                    if want.contains(&rc::ecology::NAMES[b]) {
+                        println!("{} {x} {z}", rc::ecology::NAMES[b]);
+                    }
+                }
+            }
+        }
+        return Ok(());
+    }
     let stride = squares.len().div_ceil(wanted).max(1);
-    let squares: Vec<[i32; 2]> = squares.into_iter().step_by(stride).take(wanted).collect();
+    let mut squares: Vec<[i32; 2]> = squares.into_iter().step_by(stride).take(wanted).collect();
+    // TREE_SQUARES="x,z;x,z": measure these squares instead of the grid's
+    if let Ok(list) = std::env::var("TREE_SQUARES") {
+        squares = list
+            .split(';')
+            .filter_map(|p| {
+                let (x, z) = p.split_once(',')?;
+                Some([x.trim().parse::<i32>().ok()? & !15, z.trim().parse::<i32>().ok()? & !15])
+            })
+            .collect();
+    }
     for p in vanilla_hash::spots().into_iter().take(2) {
         vanilla_hash::chunk_hash(&mut worker, &data, p)?;
     }

@@ -362,6 +362,8 @@ pub enum Rule {
     Tree(u16),
     /// Vanilla's own trees (`trees::STOCK`, copied as ranges:stock/NAME): only in the groves.
     Stock,
+    /// One of the plant library's patches (an index into `plants::PLANTS`): kept where `plant_chance` says.
+    Plant(u16),
 }
 pub const STREAMSIDE: f32 = 5.0;
 pub const STEEP: f32 = 1.0;
@@ -373,6 +375,9 @@ pub fn placement(name: &str) -> Option<Rule> {
     }
     if name.starts_with("ranges:tree/") {
         return form_index(name).map(Rule::Tree);
+    }
+    if name.starts_with("ranges:plant/") {
+        return plants::PLANTS.iter().position(|p| p.0 == name).map(|i| Rule::Plant(i as u16));
     }
     None
 }
@@ -393,6 +398,10 @@ pub fn allows(rule: Rule, world: &Arc<World>, x: i32, z: i32) -> bool {
         Rule::Stock => {
             let s = stand(world, x, z);
             unit(world.seed, x, z, 0) < stock_chance(&s)
+        }
+        Rule::Plant(i) => {
+            let p = plant_chance(world, i as usize, x, z);
+            p > 0.0 && unit(world.seed, x, z, 0x9A00 + u64::from(i)) < p
         }
     }
 }
@@ -434,6 +443,8 @@ pub struct Stand {
     pub stony: bool,
     /// In a burnt patch.
     pub burnt: bool,
+    /// 0..1: which of the biome's secondary woods grow here (a 90-block field; `secondary`).
+    pub patch: f32,
 }
 
 /// The grove field's threshold (fbm about -0.6..0.6) and the width of a grove's edge band below it.
@@ -471,6 +482,35 @@ fn biome_tables() -> &'static (Vec<Option<f32>>, Vec<Vec<f32>>) {
         }
         (bias, weights)
     })
+}
+
+/// Each palette biome's main wood (an index into trees::WOODS): the wood with the most weight among its forms.
+fn main_wood(b: usize) -> Option<u8> {
+    static T: std::sync::OnceLock<Vec<Option<u8>>> = std::sync::OnceLock::new();
+    T.get_or_init(|| {
+        biome_tables()
+            .1
+            .iter()
+            .map(|w| {
+                let mut by = [0.0f32; trees::WOODS.len()];
+                for (i, f) in trees::FORMS.iter().enumerate() {
+                    by[f.2 as usize] += w[i];
+                }
+                let best = (0..by.len()).max_by(|&a, &b| by[a].total_cmp(&by[b]))?;
+                (by[best] > 0.0).then_some(best as u8)
+            })
+            .collect()
+    })[b]
+}
+
+/// How much of a biome's secondary wood grows at a stand: each secondary wood has its own band of the patch field
+/// (about a third of it), so a wood's secondary trees come in patches of their own rather than mixed through every
+/// grove, and most squares hold one wood or two.
+fn secondary(wood: u8, patch: f32) -> f32 {
+    let centre = (f32::from(wood) * 0.618_034).fract();
+    let d = (patch - centre).abs();
+    let d = d.min(1.0 - d);
+    1.0 - smooth(0.12, 0.2, d)
 }
 
 /// A form's index in trees::FORMS, by its placed feature's name.
@@ -526,7 +566,8 @@ pub fn stand(world: &Arc<World>, x: i32, z: i32) -> Stand {
     let old = grove * smooth(0.2, 0.7, hollow.max(wet * 0.8)) * (1.0 - smooth(0.4, 0.8, slope)) * (1.0 - high);
     let alpine = smooth(50.0, 90.0, c.tier) * (1.0 - smooth(150.0, 230.0, c.tier));
     let burnt = ops::fbm(seed ^ 0x6A10, f64::from(x), f64::from(z), 260.0, 2) > 0.5;
-    Stand { biome: Some(biome), grove, edge, old, wet, exposed, ridge, alpine, warm: class(&c) >= 3, stony, burnt }
+    let patch = (0.5 + ops::fbm(seed ^ 0x6A11, f64::from(x), f64::from(z), 90.0, 2) as f32).clamp(0.0, 1.0);
+    Stand { biome: Some(biome), grove, edge, old, wet, exposed, ridge, alpine, warm: class(&c) >= 3, stony, burnt, patch }
 }
 
 /// The share of vanilla's own tree candidates kept at a stand: all of them in a grove, none outside.
@@ -550,11 +591,11 @@ pub fn tree_chance(i: usize, s: &Stand) -> f32 {
     let live = 1.0 - dead;
     let p = match kind {
         Kind::Mature => live * (0.3 * g + open * (0.012 + 0.05 * s.ridge)),
-        Kind::Young => live * (0.12 * g + 0.4 * s.edge),
-        Kind::Shrub => live * (0.5 * s.edge + 0.08 * open),
+        Kind::Young => live * (0.12 * g + 0.4 * s.edge + 0.03 * open),
+        Kind::Shrub => live * (0.4 * s.edge + 0.1 * open),
         Kind::Thicket => live * 0.3 * s.edge,
         Kind::Broken => live * (0.04 * g + 0.06 * s.exposed * open),
-        Kind::Giant => live * 0.35 * s.old,
+        Kind::Giant => live * (0.35 * s.old + 0.015 * open * s.ridge),
         Kind::Tallpine => live * 0.2 * g,
         Kind::Snag => 0.05 * g + 0.3 * s.old + 0.1 * s.wet + 0.35 * dead,
         Kind::Fallen => 0.12 * g + 0.4 * s.old + 0.15 * s.wet + 0.02 * open + 0.3 * dead,
@@ -566,7 +607,9 @@ pub fn tree_chance(i: usize, s: &Stand) -> f32 {
         Kind::Palm => if s.warm { live * 0.3 } else { 0.0 },
         Kind::Mushroom => live * (0.12 * s.old + 0.015 * g),
     };
-    (p * w).min(1.0)
+    let wood = trees::FORMS[i].2;
+    let mix = if kind == Kind::Mushroom || main_wood(b) == Some(wood) { 1.0 } else { secondary(wood, s.patch) };
+    (p * w * mix).min(1.0)
 }
 
 /// Whether Ranges plants its trees (stage 3). `RANGES_TREES=off` turns it off for the whole game, to measure what
@@ -574,12 +617,6 @@ pub fn tree_chance(i: usize, s: &Stand) -> f32 {
 pub fn trees_on() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| std::env::var("RANGES_TREES").map_or(true, |v| v.trim() != "off"))
-}
-
-/// Whether the far terrain draws vanilla's trees at block x z (they stand in the groves alone, as `stock_chance`
-/// keeps them near).
-pub fn far_trees(world: &Arc<World>, x: i32, z: i32) -> bool {
-    stock_chance(&stand(world, x, z)) > 0.5
 }
 
 /// The final ground's slope at x z (rise over run across 4 blocks): unlike `Column::slope`, the slope of the map's
@@ -607,4 +644,140 @@ fn near_stream(world: &Arc<World>, x: i32, z: i32, to_water: f32) -> bool {
         let (px, pz) = (x + (r * a.cos()).round() as i32, z + (r * a.sin()).round() as i32);
         world.cached_column(px, pz).channel != u32::MAX
     })
+}
+
+// ---- plants (stage 4, docs/plants.md) ----------------------------------------------------------------------------
+//
+// Each plant is a patch (a centre, then many tries about it: tools/plants.py); the rule keeps or drops the centre, so
+// a kept patch is a drift of one species. Whether it is kept: the plant's community against the land there (open sunny
+// ground, a wood's edge, the shade under canopy, by water, a rock face, dry ground), a slow lushness field with the
+// wet and the humid (so bare, sparse and lush ground alternate), each plant's own drift field, and the biome's weight.
+
+use super::plants::{self, Community};
+
+/// Whether Ranges plants its plant library (stage 4). `RANGES_PLANTS=off` turns it off for the whole game.
+pub fn plants_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("RANGES_PLANTS").map_or(true, |v| v.trim() != "off"))
+}
+
+/// What the plants know of a 4-block cell.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct PlantSite {
+    pub biome: Option<usize>,
+    /// The stand's fields (0..1).
+    pub grove: f32,
+    pub edge: f32,
+    pub wet: f32,
+    /// Facing the sun (south) on a slope: -1 shaded .. 1 sunny.
+    pub sun: f32,
+    /// A rock face.
+    pub steep: bool,
+    pub stony: bool,
+    pub arid: bool,
+    /// A river (water across), not a rill.
+    pub river: bool,
+    /// 0..1.3: how lush the ground is.
+    pub lush: f32,
+}
+
+/// The plant site at the 4-block cell holding block x z, cached per thread.
+pub fn plant_site(world: &Arc<World>, x: i32, z: i32) -> PlantSite {
+    use std::{cell::RefCell, collections::HashMap};
+    thread_local! {
+        static SITES: RefCell<(u64, HashMap<(i32, i32), PlantSite>)> = RefCell::new((0, HashMap::new()));
+    }
+    let key = (x.div_euclid(4), z.div_euclid(4));
+    SITES.with_borrow_mut(|(seed, sites)| {
+        if *seed != world.seed || sites.len() > 100_000 {
+            *seed = world.seed;
+            sites.clear();
+        }
+        *sites.entry(key).or_insert_with(|| site_at(world, key.0 * 4 + 2, key.1 * 4 + 2))
+    })
+}
+
+fn site_at(world: &Arc<World>, x: i32, z: i32) -> PlantSite {
+    let c = world.cached_column(x, z);
+    let s = stand(world, x, z);
+    let seed = world.seed;
+    let (fx, fz) = (f64::from(x), f64::from(z));
+    let stream = c.water > DRY && c.to_sea > 2.0;
+    let river = stream && wide_water(world, x, z);
+    let steep = ground_slope(world, x, z) >= 0.9;
+    let sun = c.aspect.sin() * smooth(0.03, 0.25, c.slope);
+    let wet = if stream { 1.0 } else { s.wet };
+    let lush = (0.75 + ops::fbm(seed ^ 0x9A01, fx, fz, 150.0, 2) as f32 * 1.2 + 0.25 * wet + 0.15 * c.humidity)
+        .clamp(0.0, 1.3);
+    PlantSite { biome: s.biome, grove: s.grove, edge: s.edge, wet, sun, steep, stony: s.stony, arid: arid(&c), river, lush }
+}
+
+/// Each palette biome's weight for each plant.
+fn plant_tables() -> &'static Vec<Vec<f32>> {
+    static T: std::sync::OnceLock<Vec<Vec<f32>>> = std::sync::OnceLock::new();
+    T.get_or_init(|| {
+        let mut w = vec![vec![0.0; plants::PLANTS.len()]; NAMES.len()];
+        for (name, palette) in plants::BIOMES {
+            let Some(i) = NAMES.iter().position(|n| n == name) else { continue };
+            for (p, v) in palette.iter() {
+                w[i][*p as usize] = *v;
+            }
+        }
+        w
+    })
+}
+
+/// A plant's own drift field at x z (0..1): its patches of ground, some 30 blocks across.
+fn drift(seed: u64, i: usize, x: i32, z: i32) -> f32 {
+    smooth(-0.16, 0.04, ops::fbm(seed ^ (0x9B00 + i as u64), f64::from(x), f64::from(z), 30.0, 2) as f32)
+}
+
+/// Meadow flowers: one shared field whose bands each flower takes, so neighbouring drifts are of different flowers
+/// and each drift is of one; where a second, slower field is high, the drifts run together into mixed meadow.
+fn meadow_band(seed: u64, i: usize, x: i32, z: i32) -> f32 {
+    let (fx, fz) = (f64::from(x), f64::from(z));
+    let f = (0.5 + ops::fbm(seed ^ 0x9A02, fx, fz, 45.0, 2) as f32).clamp(0.0, 1.0);
+    let centre = (i as f32 * 0.618_034).fract();
+    let d = (f - centre).abs();
+    let d = d.min(1.0 - d);
+    let band = 1.0 - smooth(0.08, 0.14, d);
+    let mixed = smooth(0.25, 0.4, ops::fbm(seed ^ 0x9A03, fx, fz, 70.0, 2) as f32);
+    band.max(0.6 * mixed)
+}
+
+/// The share of plant `i`'s patch centres kept at block x z.
+pub fn plant_chance(world: &Arc<World>, i: usize, x: i32, z: i32) -> f32 {
+    let s = plant_site(world, x, z);
+    let Some(b) = s.biome else { return 0.0 };
+    let w = plant_tables()[b][i];
+    if w <= 0.0 {
+        return 0.0;
+    }
+    let seed = world.seed;
+    let open = 1.0 - s.grove;
+    let shady = (-s.sun).max(0.0);
+    let soil = if s.stony { 0.25 } else { 1.0 };
+    let dry = if s.arid { 1.0 } else { 0.0 };
+    let p = match plants::PLANTS[i].1 {
+        Community::Grass => s.lush * soil * (1.0 - 0.7 * dry) * (0.85 * open + 0.4 * s.edge + 0.55 * s.grove),
+        Community::Meadow => {
+            s.lush * soil * (1.0 - dry) * open * (1.0 - 0.7 * s.edge) * (0.5 + 0.5 * s.sun.max(0.0))
+                * meadow_band(seed, i, x, z)
+        }
+        Community::Edge => (0.4 + 0.6 * s.lush) * soil * (0.9 * s.edge + 0.12 * open) * drift(seed, i, x, z),
+        Community::Shade => {
+            (0.5 + 0.5 * s.lush) * soil * (0.9 * s.grove + 0.35 * s.edge + 0.3 * shady) * drift(seed, i, x, z)
+        }
+        Community::Water => 0.9 * s.wet * if s.river { 1.6 } else { 1.0 },
+        Community::Cliff => {
+            if s.steep {
+                0.8
+            } else {
+                0.0
+            }
+        }
+        Community::Arid => (0.9 * dry + 0.2 * s.sun.max(0.0) * (1.0 - s.wet)) * (0.5 + 0.5 * drift(seed, i, x, z)),
+        Community::Rare => 0.5 * open * s.lush * soil,
+    };
+    (p * w).clamp(0.0, 1.0)
 }

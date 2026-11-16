@@ -38,7 +38,19 @@
             "blocks": [
               "minecraft:sand",
               "minecraft:gravel",
-              "minecraft:coarse_dirt"
+              "minecraft:coarse_dirt",
+              "minecraft:stone",
+              "minecraft:sandstone",
+              "minecraft:andesite",
+              "minecraft:diorite",
+              "minecraft:granite",
+              "minecraft:tuff",
+              "minecraft:calcite",
+              "minecraft:cobblestone",
+              "minecraft:mossy_cobblestone",
+              "minecraft:red_sand",
+              "minecraft:terracotta",
+              "minecraft:snow_block"
             ]
           }
         ]

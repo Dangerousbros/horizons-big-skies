@@ -154,7 +154,7 @@ thread_local! {
 
 /// Whether the dry land's cover and the seams are on: `RANGES_GROUND=off` turns them off for the whole game, to
 /// measure what they cost (docs/palette-ground.md).
-fn ground_on() -> bool {
+pub fn ground_on() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| std::env::var("RANGES_GROUND").map_or(true, |v| v.trim() != "off"))
 }
@@ -313,13 +313,27 @@ pub const PODZOL: f64 = 10.0;
 pub const ROOTED_DIRT: f64 = 11.0;
 pub const COBBLESTONE: f64 = 12.0;
 pub const MOSSY_COBBLESTONE: f64 = 13.0;
+/// Stage 4's breaks in the snowfields and deserts: packed ice, red sand, sandstone, terracotta and plain stone (a
+/// snowfield's outcrop, as one rock, not the strata's beds).
+pub const PACKED_ICE: f64 = 14.0;
+pub const RED_SAND: f64 = 15.0;
+pub const SANDSTONE: f64 = 16.0;
+pub const TERRACOTTA: f64 = 17.0;
+pub const OUTCROP: f64 = 18.0;
 const MOSS: f64 = 1.0;
 const ROCK: f64 = 7.0;
 
 /// Whether a cover code is stony ground no tree roots in (gravel, bare rock, scree): stage 3's trees keep off it,
 /// but for shrubs and the treeline's krummholz (continents::ecology `tree_chance`).
 pub fn stony(code: f64) -> bool {
-    code == 3.0 || code == ROCK || code == COBBLESTONE || code == MOSSY_COBBLESTONE
+    code == 3.0
+        || code == ROCK
+        || code == COBBLESTONE
+        || code == MOSSY_COBBLESTONE
+        || code == PACKED_ICE
+        || code == SANDSTONE
+        || code == TERRACOTTA
+        || code == OUTCROP
 }
 
 /// What covers dry land at a column (a cover code), or -1 for the biome's own ground. Steep ground is left to the
@@ -361,14 +375,31 @@ pub fn land_cover(world: &Arc<World>, x: i32, z: i32) -> f64 {
         return ROCK;
     }
     if class == 0 || g > snow_line(c.temperature as f64) {
-        return -1.0;
+        return snowfield(world, x, z, &c, s, patch, region);
+    }
+    // mid slopes: bare rock and gravel among the turf
+    if s > 0.38 && patch > 0.42 {
+        return ROCK;
+    }
+    if s > 0.3 && patch < -0.62 {
+        return f64::from(super::GRAVEL);
     }
     if g - 63.0 < 5.0 && c.to_sea < 14.0 {
         // the shore: shingle among the sand
         return if patch + 0.4 * region > 0.35 { f64::from(super::GRAVEL) } else { -1.0 };
     }
     if ecology::arid(&c) {
-        return if s > 0.35 && patch > 0.15 { ROCK } else { -1.0 };
+        return desert(seed, x, z, &c, s, patch, region);
+    }
+    // a stream's mouth: mud and clay where it meets the sea
+    if c.to_sea < 45.0 && c.to_water < 10.0 && c.to_water < c.to_sea - 1.0 {
+        let k = patch + 0.4 * region;
+        if k > 0.15 {
+            return f64::from(super::MUD);
+        }
+        if k < -0.45 {
+            return f64::from(super::CLAY);
+        }
     }
     // a stream's banks: gravel bars, sand, mud in the warm wet country, clay, moss
     if c.to_water < c.to_sea - 1.0 && c.to_water <= 3.0 {
@@ -386,11 +417,14 @@ pub fn land_cover(world: &Arc<World>, x: i32, z: i32) -> f64 {
         };
     }
     // wet flats near water: mud in the warm, moss and clay in the temperate and cold
-    if wet > 0.2 && c.slope < 0.08 && c.to_water < 40.0 {
+    if wet > 0.05 && c.slope < 0.1 && c.to_water < 60.0 {
         if class >= 3 && patch > -0.1 {
             return f64::from(super::MUD);
         }
-        if patch > 0.25 {
+        if class == 2 && patch < -0.35 && c.to_water < 25.0 {
+            return f64::from(super::MUD);
+        }
+        if patch > 0.15 {
             return MOSS;
         }
         if patch < -0.6 {
@@ -424,6 +458,68 @@ pub fn land_cover(world: &Arc<World>, x: i32, z: i32) -> f64 {
         _ if k < -0.65 => ROOTED_DIRT,
         _ => -1.0,
     }
+}
+
+/// A snowfield's ground (frozen country, or above the snow line): mostly snow, broken by rock outcrops on the
+/// steepish and on knolls, wind-scoured patches of gravel and bare rock where the snow lies only in drift lines (long
+/// stripes across the wind), and packed ice in the flat hollows.
+fn snowfield(world: &Arc<World>, x: i32, z: i32, c: &super::Column, s: f64, patch: f64, region: f64) -> f64 {
+    let seed = world.seed;
+    let (fx, fz) = (x as f64, z as f64);
+    // (not `wooded`: the stand reads the cover, so it can't be asked here)
+    // outcrops: steepish ground and knolls
+    let knoll = ops::perlin(seed ^ 0xC0B1, fx / 9.0, fz / 9.0);
+    if (s > 0.3 && patch > 0.15) || knoll > 0.55 {
+        return OUTCROP;
+    }
+    // wind-scoured ground, the snow in drift lines across it
+    let scoured = region + 0.35 * ops::perlin(seed ^ 0xC0B2, fx / 30.0, fz / 30.0);
+    if scoured > 0.35 {
+        let line = (fx * 0.8 + fz * 0.6 + 6.0 * ops::perlin(seed ^ 0xC0B3, fx / 20.0, fz / 20.0)) / 5.0;
+        // (vanilla's freeze lays a snow layer over these; terrain.rs lifts it off again: `ranges:ground/thaw`)
+        if line.sin() > 0.1 {
+            return -1.0;
+        }
+        return if patch > 0.2 {
+            OUTCROP
+        } else if patch < -0.3 {
+            PACKED_ICE
+        } else {
+            f64::from(super::GRAVEL)
+        };
+    }
+    // ice in the flat hollows
+    if c.slope < 0.08 && patch < -0.4 {
+        return PACKED_ICE;
+    }
+    -1.0
+}
+
+/// A desert's ground: mostly sand, with rock on the slopes, gravel pans on the flats, sandstone pavement, streaks of
+/// red sand and terracotta along the wind, coarse scrub ground, and the dry washes' floors.
+fn desert(seed: u64, x: i32, z: i32, c: &super::Column, s: f64, patch: f64, region: f64) -> f64 {
+    let (fx, fz) = (x as f64, z as f64);
+    if s > 0.35 && patch > 0.15 {
+        return ROCK;
+    }
+    // streaks: long thin bands
+    let streak = ops::perlin(seed ^ 0xC0B4, fx / 70.0, fz / 9.0);
+    if streak.abs() < 0.05 {
+        return if s > 0.15 || region > 0.2 { TERRACOTTA } else { RED_SAND };
+    }
+    if c.slope < 0.05 && patch < -0.45 {
+        return f64::from(super::GRAVEL);
+    }
+    if region > 0.25 && patch > 0.35 {
+        return SANDSTONE;
+    }
+    if c.to_water < 6.0 && c.to_water < c.to_sea - 1.0 {
+        return f64::from(super::COARSE_DIRT);
+    }
+    if patch + 0.4 * region < -0.6 {
+        return f64::from(super::COARSE_DIRT);
+    }
+    -1.0
 }
 
 /// How much colder the rock's climate is on ground this high (absolute y).

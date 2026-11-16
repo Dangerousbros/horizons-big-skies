@@ -98,10 +98,22 @@ layer on top stays, so the woods still read as snowy. With `RANGES_TREES=off` th
 
 ### Far terrain
 
-The far terrain draws vanilla's trees from each biome's features. A new HEAD hook on its `Vegetation::apply`
-(`hooks/far_trees.rs`) declines to draw where `ecology::far_trees` finds no grove. The far canopy therefore stands in
-the same groves as the near trees, at the stock density. The library's own forms are not drawn far away: lone
-trees, giants, wind-cut forms, krummholz and dead wood.
+Close to the camera, the far terrain's tiles are really decorated, so they already pass through the same hooks as
+the near terrain. Beyond them, the LOD draws trees with `Vegetation::apply`. A HEAD hook on it (`hooks/far_trees.rs`)
+takes over in a Continents world. It does the same drawing as vanilla (a trunk span and a crown span per column),
+but takes its list of trees from `terrain::far_cell`, one 4-block cell at a time:
+
+- the biome's stock trees, scaled by the share `ecology::stock_chance` keeps there;
+- each library form at `FORMS` count × `ecology::tree_chance`, so lone trees, giants, wind-cut trees, palms,
+  krummholz and shrubs stand where the near rule puts them.
+
+Each form's far shape (log, leaves, height, spread, crown radius) is written by `tools/trees.py` into the `FAR` table.
+Dead wood and huge mushrooms have no far shape, so they are left out. The cells are cached per thread.
+
+![far](trees/far.jpg)
+
+The same view from -2352 175 -2450, looking north. Top: render distance 8, so almost all of it is far terrain.
+Bottom: render distance 32. The woods, their edges and the open ground match.
 
 ## Numbers
 
@@ -117,12 +129,22 @@ rule kept it.
 
 | Measure | Ranges | Eulyxian |
 |---|---|---|
-| Canopy share of land | **10.2%** | ~9% |
-| Canopy clump size (columns), median / p90 / p99 | 15 / 78 / 316 | 6 / 56 / ~500 |
-| Leaf species per 64-block square with trees: one / two / three or more | 35% / 52% / 14% | 50% / 25% / 25% |
+| Canopy share of land | **9.7%** (was 10.2) | ~9% |
+| Canopy clump size (columns), median / p90 / p99 | 7 / 60 / 402 (was 15 / 78 / 316) | 6 / 56 / ~500 |
+| Leaf species per 64-block square with trees: one / two / three or more | 43% / 38% / 19% (was 35 / 52 / 14) | 50% / 25% / 25% |
 | Distinct forms grown per 256-block square, wooded squares (canopy ≥ 5%) | 13–46 (median 27) | at least 12 |
-| Fallen logs per hectare | 1.8 | "common" |
-| Stumps per hectare | 8.3 | "common" |
+| Fallen logs per hectare | 1.6 | "common" |
+| Stumps per hectare | 9.8 | "common" |
+
+The second round brought these changes:
+
+- **Clumps.** Young trees and shrubs now gather at grove edges instead of being scattered across open ground.
+- **Species mix.** Each of a biome's secondary woods now grows in its own band of a 90-block patch field, so a
+  grove is mostly one wood with others beside it, not every wood mixed together.
+- **Taiga canopy.** Taiga biases were lowered a little.
+- **Exposed coasts.** Wind-cut forms may now root on stone, sandstone, the strata rocks, scree, red sand,
+  terracotta and snow blocks. Palms were added to the jungles, savanna and mangrove swamp. In the measured squares,
+  wind-cut trees grew 124 times (was 12) and palms 63 times (was 0).
 
 Across all squares, 77 distinct forms grew: 60 of the library's and 17 of vanilla's stock. Open squares grew
 fewer: frozen peaks 5, savanna 10 and 15, desert 0 and 4.
@@ -144,16 +166,27 @@ Canopy height over the ground, p10 / p50 / p90 / p99, per column:
 
 | Leaves | Ranges | Eulyxian |
 |---|---|---|
-| oak | 1 / 4 / 12 / 15 | 2 / 7 / 11 / 15 |
-| birch | 3 / 6 / 8 / 15 | 3 / 7 / 14 / 16 |
-| dark oak | 2 / 8 / 11 / 17 | 3 / 8 / 12 / 17 |
-| jungle | 2 / 11 / 27 / 32 | 3 / 8 / 25 / 40 |
-| spruce | 3 / 7 / 16 / 26 | 1 / 3 / 16 / 31 |
-| acacia | 4 / 8 / 10 / 12 | 1 / 4 / 12 / 23 |
-| azalea | 1 / 2 / 6 / 7 | 1 / 3 / 5 / 18 |
-| cherry, mangrove, pale oak | not in the measured squares | 7/14/19/22, 2/21/35/48, 6/8/10/16 |
+| oak | 1 / 4 / 12 / 16 | 2 / 7 / 11 / 15 |
+| birch | 3 / 6 / 8 / 14 | 3 / 7 / 14 / 16 |
+| dark oak | 4 / 8 / 10 / 13 | 3 / 8 / 12 / 17 |
+| jungle | 2 / 11 / 26 / 31 | 3 / 8 / 25 / 40 |
+| spruce | 3 / 7 / 15 / 25 | 1 / 3 / 16 / 31 |
+| acacia | 3 / 7 / 10 / 13 | 1 / 4 / 12 / 23 |
+| azalea | 1 / 6 / 15 / 17 | 1 / 3 / 5 / 18 |
+| cherry (own squares) | 8 / 9 / 18 / 32 | 7 / 14 / 19 / 22 |
+| mangrove (own squares) | 9 / 15 / 21 / 39 | 2 / 21 / 35 / 48 |
+| pale oak (own square) | 7 / 9 / 10 / 25 | 6 / 8 / 10 / 16 |
 
-**Cost.** Six squares, 1,536 decorated chunks, the same chunks each time. One warm-up run was dropped. Then four
+The rare woods were measured in their own squares, found by palette biome with `TREE_FIND`:
+
+- cherry grove at -3456 3536 and -5904 2848 (canopy 9.0% and 8.5%);
+- mangrove swamp at -4160 4592 and 1088 5648 (canopy 28.8% and 33.1%);
+- a pale garden inside the dark forest at -2432 -1472 (canopy 28.7%).
+
+The cherry library forms were lengthened (shrub 4 up to giant 16 blocks of trunk). The cherry median stays low
+because vanilla's own stock cherry trees, which the grove keeps, are short.
+
+**Cost** (measured before the far-tree hook and stage 4; see docs/plants.md for the cost now). Six squares, 1,536 decorated chunks, the same chunks each time. One warm-up run was dropped. Then four
 rounds were run, alternating the three builds:
 
 | Build | ms per decorated chunk (four rounds) | Mean |
@@ -193,21 +226,12 @@ Spectator, at noon, in a fresh Continents world on seed 20261112 (`docs/trees/`)
 
 ## Not met, or weak
 
-- **Clumps are a little coarse.** The median is 15 against 6, and p90 78 against 56. p99 (316) is under 500.
-- **Too few one-species squares.** One / two / three or more is 35 / 52 / 14 against 50 / 25 / 25. Groves mix the
-  biome's stock trees with the library's secondary woods.
-- **Small trees are short in some woods and too few in others.** Oak runs low (p50 4, because of many shrubs and
-  bushes). Spruce and acacia have too few small ones (spruce p50 7 against 3). Acacia lacks its tall tail (p99 12
-  against 23): branching giants grow only in old growth, which savanna rarely has.
-- **Canopy is a little high**: 10.2% against ~9%. Taiga rose from 12.4% to 15.8% once trees could root under the
-  snow line. Lowering the taiga biases a little would bring it back.
-- **Wind-cut trees are rare on coasts.** Most of the exposed coast is sand, stone or sandstone (stage 2). Trees do
-  not take root there, and placement only allows sand, gravel and coarse dirt for wind-cut forms. Wind-cut forms
-  grew 12 times and krummholz 15 times in the measured squares, mostly on inland ridges. Palms (warm sand) were kept
-  but did not grow in the measured squares.
-- **Some woods were not measured.** Cherry, mangrove and pale oak were not in the measured squares. Their forms
-  were sized to the targets but not measured.
+- **Species mix is still two-heavy.** One / two / three or more is 43 / 38 / 19 against 50 / 25 / 25. The biome's
+  stock trees still mix into most groves alongside a secondary wood.
+- **Oak and spruce sizes are still off.** Oak p50 is 4 against 7, held down by its many shrubs and bushes. Spruce
+  p50 is 7 against 3. Acacia lacks its tall tail (p99 13 against 23).
+- **Cherry is short and pale oak's tail is tall.** Cherry p50 is 9 against 14, because of vanilla's stock cherries.
+  Pale oak p99 is 25 against 16, from the old-growth giants.
+- **Mangrove runs small.** p50 is 15 against 21, and p99 39 against 48.
 - **Huge mushroom height is not set.** It comes from vanilla's own feature, which has no height setting.
-- **The far terrain shows only the groves.** It draws the stock trees at the stock density. The library's lone
-  trees, giants and wind-cut forms are not drawn far away. No far-view screenshot was taken: the high cameras
-  kept landing inside terrain or cloud.
+- **The far terrain has no dead wood or mushrooms**, which are too small to read at that range anyway.

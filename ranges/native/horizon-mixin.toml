@@ -183,7 +183,8 @@ bindings = [
   { name = "id", ty = "BiomeId", value = "id" },
 ]
 
-# The far terrain's trees in a Continents world: only in the groves, where they stand near (terrain::far_trees).
+# The far terrain's trees in a Continents world: the near terrain's, cell by cell (terrain::far_cell): the stock trees
+# only in the groves, and the library's forms at the density the rule keeps them, drawn as vanilla's `apply` draws.
 [[injection]]
 id = "far_trees"
 target = "horizon_client_lib::vanillagen::lod::vegetation::Vegetation::apply"
@@ -192,8 +193,11 @@ cancellable = true
 helper = "far_trees.rs"
 bindings = [
   { name = "vegetation", ty = "&Vegetation", value = "&*self" },
+  { name = "column", ty = "&mut Column", value = "column" },
   { name = "x", ty = "i32", value = "x" },
   { name = "z", ty = "i32", value = "z" },
+  { name = "width", ty = "i32", value = "width" },
+  { name = "light", ty = "u16", value = "light" },
 ]
 
 # A Ranges placed feature with a rule on the map (continents::ecology::placement: near a stream, on steep ground...)

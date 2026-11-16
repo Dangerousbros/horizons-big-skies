@@ -435,6 +435,11 @@ fn stock_name(vanilla: &str) -> String {
 fn with_trees(name: &str, vanilla: &str) -> Option<String> {
     const VEGETAL: usize = 9;
     let forms = continents::trees::BIOMES.iter().find(|(n, _, _)| *n == name).map(|(_, _, f)| *f);
+    let plants = continents::plants::BIOMES
+        .iter()
+        .find(|(n, _)| *n == name)
+        .map(|(_, p)| *p)
+        .filter(|_| continents::ecology::plants_on());
     let mut v: Value = serde_json::from_str(vanilla).ok()?;
     let steps = v.get_mut("features")?.as_array_mut()?;
     let mut changed = false;
@@ -462,18 +467,80 @@ fn with_trees(name: &str, vanilla: &str) -> Option<String> {
         step.extend(sorted.into_iter().map(|i| Value::from(continents::trees::FORMS[i as usize].0)));
         changed = true;
     }
+    // the plant library after the trees, in one global order
+    if let Some(palette) = plants.filter(|p| !p.is_empty()) {
+        while steps.len() <= VEGETAL {
+            steps.push(json!([]));
+        }
+        if !steps[VEGETAL].is_array() {
+            steps[VEGETAL] = json!([steps[VEGETAL].take()]);
+        }
+        let step = steps[VEGETAL].as_array_mut()?;
+        let mut sorted: Vec<u16> = palette.iter().map(|(i, _)| *i).collect();
+        sorted.sort_unstable();
+        step.extend(sorted.into_iter().map(|i| Value::from(continents::plants::PLANTS[i as usize].0)));
+        changed = true;
+    }
+    // wind-scoured ground in the cold: after vanilla's freeze has laid its snow layer over everything, the layer is
+    // lifted off bare rock and gravel (surface.rs `snowfield`), which no snow holds on in a gale
+    if continents::surface::ground_on() && COLD.iter().any(|c| name.contains(c)) {
+        while steps.len() <= TOP_LAYER {
+            steps.push(json!([]));
+        }
+        if !steps[TOP_LAYER].is_array() {
+            steps[TOP_LAYER] = json!([steps[TOP_LAYER].take()]);
+        }
+        steps[TOP_LAYER].as_array_mut()?.push(Value::from("ranges:ground/thaw"));
+        changed = true;
+    }
     changed.then(|| v.to_string())
 }
 
-/// The HEAD on the far terrain's vegetation (`Vegetation::apply`): whether it may draw a tree at block x z of the
-/// world with this seed: in a Continents world only in the groves, where the stock trees stand near; None where the
-/// world isn't a Continents world (vanilla's drawing as it is).
-pub fn far_trees(seed: i64, x: i32, z: i32) -> Option<bool> {
+/// The decoration step after the vegetation (vanilla's freeze), and the biomes that freeze (by name).
+const TOP_LAYER: usize = 10;
+const COLD: [&str; 7] = ["snowy", "frozen", "grove", "jagged", "ice_spikes", "windswept", "taiga"];
+
+/// What the far terrain draws in a 4-block cell of a Continents world: the share of the biome's stock trees kept
+/// there, and each library form's expected trees a chunk there (an index into `trees::FORMS`, the count), as the near
+/// terrain's rule keeps them (`ecology::stock_chance`, `ecology::tree_chance`). Forms the far terrain can't draw
+/// (`trees::FAR` radius 0: fallen logs, stumps, mushrooms) are left out.
+pub struct FarCell {
+    pub stock: f32,
+    pub forms: Vec<(u16, f32)>,
+}
+
+/// The far cell at cell cx cz (blocks cx*4.. cz*4..) of the world with this seed; None where the world isn't a
+/// Continents world or Ranges' trees are off. Cached a thread.
+pub fn far_cell(seed: i64, cx: i32, cz: i32) -> Option<std::rc::Rc<FarCell>> {
+    use continents::{ecology, trees};
+    use std::{cell::RefCell, collections::HashMap, rc::Rc};
+    thread_local! {
+        static CELLS: RefCell<(i64, HashMap<(i32, i32), Rc<FarCell>>)> = RefCell::new((0, HashMap::new()));
+    }
     if !trees_on() {
         return None;
     }
     let world = continents_world(seed)?;
-    Some(continents::ecology::far_trees(&world, x, z))
+    Some(CELLS.with_borrow_mut(|(s, cells)| {
+        if *s != seed || cells.len() > 200_000 {
+            *s = seed;
+            cells.clear();
+        }
+        cells
+            .entry((cx, cz))
+            .or_insert_with(|| {
+                let stand = ecology::stand(&world, cx * 4 + 2, cz * 4 + 2);
+                let forms = (0..trees::FORMS.len())
+                    .filter(|&i| trees::FAR[i].4 > 0)
+                    .filter_map(|i| {
+                        let n = trees::FORMS[i].3 as f32 * ecology::tree_chance(i, &stand);
+                        (n > 0.0).then_some((i as u16, n))
+                    })
+                    .collect();
+                Rc::new(FarCell { stock: ecology::stock_chance(&stand), forms })
+            })
+            .clone()
+    }))
 }
 
 /// Wherever a material rule or condition names a vanilla biome Ranges copies (`biome_is`), it names the copy too, so
@@ -592,6 +659,12 @@ fn surface_rule() -> Value {
         when(noise("cover", 10.5, 11.5, false), open_top("minecraft:rooted_dirt")),
         when(noise("cover", 11.5, 12.5, false), bed("minecraft:cobblestone")),
         when(noise("cover", 12.5, 13.5, false), bed("minecraft:mossy_cobblestone")),
+        // stage 4's breaks in the snowfields and the deserts
+        when(noise("cover", 13.5, 14.5, false), open_top("minecraft:packed_ice")),
+        when(noise("cover", 14.5, 15.5, false), bed("minecraft:red_sand")),
+        when(noise("cover", 15.5, 16.5, false), bed("minecraft:sandstone")),
+        when(noise("cover", 16.5, 17.5, false), bed("minecraft:terracotta")),
+        when(noise("cover", 17.5, 18.5, false), bed("minecraft:stone")),
     ]});
     // snow on the ground (not under water) above the snow line
     let snow = when("minecraft:under_floor".into(), when(noise("snow", 0.0, f64::MAX, true),

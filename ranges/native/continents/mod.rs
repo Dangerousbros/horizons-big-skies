@@ -22,6 +22,7 @@ pub mod ops;
 pub mod surface;
 pub mod tile;
 pub mod trees;
+pub mod plants;
 
 use std::{
     cell::RefCell,

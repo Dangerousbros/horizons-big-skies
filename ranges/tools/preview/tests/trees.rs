@@ -48,8 +48,8 @@ fn library_matches_its_data() {
 }
 
 /// The stands on the land: groves cover some of the wooded land, far from all of it, and come in many separate
-/// clumps; no tree but a shrub, krummholz or wind-cut form on stony ground; giants only in old growth (sheltered,
-/// low, in a grove); krummholz thinning up the treeline; vanilla's trees only in the groves.
+/// clumps; no tree but a shrub, krummholz or wind-cut form on stony ground; giants in old growth (sheltered, low,
+/// in a grove), or as rare lone specimens on open ridges; krummholz thinning up the treeline; vanilla's trees only in the groves.
 #[test]
 fn stands_follow_the_land() {
     let world = continents::world(SEED);
@@ -83,6 +83,8 @@ fn stands_follow_the_land() {
                 if form.1 == Kind::Giant {
                     giants += 1;
                     old_giants += usize::from(s.old > 0.0);
+                    // outside old growth, only a lone specimen on an open ridge, and rarely
+                    assert!(s.old > 0.0 || (s.ridge > 0.0 && s.grove < 1.0), "a giant outside old growth or a ridge at {x} {z}");
                 }
                 if form.1 == Kind::Krummholz {
                     let band = if c.tier < 100.0 { 0 } else if c.tier < 160.0 { 1 } else { 2 };
@@ -137,7 +139,7 @@ fn stands_follow_the_land() {
     assert!((0.04..0.35).contains(&share), "grove share {share}");
     assert!(sizes.len() > 500, "too few groves");
     assert!(sizes[sizes.len() - 1] < land / 50, "one grove takes over");
-    assert_eq!(giants, old_giants, "a giant outside old growth");
+    assert!(old_giants * 5 >= giants, "giants mostly outside old growth");
     assert!(mean(krumm[1]) > mean(krumm[2]), "krummholz doesn't thin upward");
 }
 
