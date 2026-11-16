@@ -72,6 +72,10 @@ pub struct Piece {
     pub depth: f32,
     pub step: f32,
     pub wall: f32,
+    /// Below a fall: how high the wall it fell over stands over this piece's water, and how far upstream of this
+    /// piece's start the fall is (blocks); 0 and infinity elsewhere.
+    pub notch: f32,
+    pub back: f32,
 }
 
 /// A channel from one cell to the next downstream: its pieces[first..last], the box (blocks from the tile's centre)
@@ -316,11 +320,41 @@ fn catmull(p: [[f64; 2]; 4], t: f64) -> [f64; 2] {
     })
 }
 
-/// The half width of a channel draining `cells` cells, blocks: a block-wide stream at its head, a few blocks where
-/// it nears the sea.
+/// The half width of a channel draining `cells` cells (of 32 blocks square), blocks: a hierarchy by catchment, its
+/// width growing with the log of the area drained: trickles a block wide (under about 25 cells, 0.03 km2), brooks 2
+/// to 3 (to about 0.1 km2), streams 4 to 6 (to about 0.4 km2) and the few largest catchments small rivers 7 to 12.
 pub fn half_width(cells: f32) -> f32 {
-    (0.5 + 0.045 * (cells - STREAM_CELLS).max(0.0).sqrt()).clamp(0.5, 2.5)
+    0.5 * (1.0 + WIDEN * (cells / TRICKLE).max(1.0).ln()).min(12.0)
 }
+
+/// The depth of a channel `half` wide (blocks): a block for trickles and brooks, 2 for streams, 2 to 4 for rivers.
+pub fn depth_of(half: f32) -> f32 {
+    let w = 2.0 * half;
+    if w < 3.5 {
+        1.0
+    } else if w < 6.5 {
+        2.0
+    } else {
+        (2.0 + 0.5 * (w - 6.5)).clamp(2.0, 4.0).round()
+    }
+}
+
+/// The hierarchy: the catchment (cells) under which a channel is a block wide, and how fast it widens with the log
+/// of its catchment over that.
+const TRICKLE: f32 = 25.0;
+const WIDEN: f32 = 2.2;
+/// Banks: where a channel passes near a lower one, the ground this far past its water's edge (blocks) must be the
+/// land's own, at its level: so it comes down to the lower one's level (they join) where their valleys meet, rather
+/// than running on above it on a fin of ground between the two.
+const SIDE: f64 = 6.0;
+/// Mouths: a channel reaching the sea runs on out into it (to where the sea floor is this far under sea level, or
+/// MOUTH_RUN blocks at most), widening over its last stretch (an estuary for the larger).
+const MOUTH_DEPTH: f64 = 4.0;
+const MOUTH_RUN: f64 = 96.0;
+
+/// A fall of at least NOTCH.0 blocks is set back in a notch: the wall beside its pool NOTCH.1 blocks (and the
+/// channel's half width) on downstream.
+const NOTCH: (f32, f64) = (2.0, 4.0);
 
 /// The rise of the ground over a channel's water `d` blocks from its centre line (`half` its half width): none in
 /// it, a block over a narrow floor beside it, then a valley side.
@@ -352,10 +386,16 @@ pub fn cone(p: &Piece, x: f64, z: f64) -> (f64, f64, f64) {
     }
     let half = f64::from(p.half);
     let mut v = f64::from(p.level) + rise(d, half);
-    if along < 0.0 {
-        let behind = -along * len2.sqrt();
-        v += f64::from(p.wall) * (behind / 1.0).min(1.0);
-    }
+    let ahead = along * len2.sqrt();
+    let behind = if along < 0.0 { f64::from(p.wall) * (-ahead / 1.0).min(1.0) } else { 0.0 };
+    // below a fall the wall it falls over runs on beside the pool at its foot: the fall set back in a notch, its lip
+    // in the wall (not standing out over the lower valley)
+    let notch = if p.notch >= NOTCH.0 && d > half {
+        f64::from(p.notch) * (NOTCH.1 + half - ahead - f64::from(p.back)).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    v += behind.max(notch);
     // fading out to nothing at REACH, so the envelope has no seam there
     let fade = ((d - (REACH - 10.0)) / 10.0).clamp(0.0, 1.0);
     (v + 400.0 * fade * fade, d, along)
@@ -793,7 +833,31 @@ pub fn generate(world_seed: u64, tx: i32, tz: i32) -> Tile {
         };
         let len = (p2[0] - p1[0]).hypot(p2[1] - p1[1]);
         let k = ((len / SAMPLE).ceil() as usize).max(2);
-        let pts: Vec<[f64; 2]> = (0..=k).map(|i| catmull([p0, p1, p2, p3], i as f64 / k as f64)).collect();
+        let mut pts: Vec<[f64; 2]> = (0..=k).map(|i| catmull([p0, p1, p2, p3], i as f64 / k as f64)).collect();
+        // a mouth runs on out into the sea, until the sea floor is a few blocks down
+        if !chan[r] {
+            let (ux, uz) = ((p2[0] - p1[0]) / len.max(1e-9), (p2[1] - p1[1]) / len.max(1e-9));
+            let mut run = 0.0;
+            while run < MOUTH_RUN && hs(pts[pts.len() - 1][0], pts[pts.len() - 1][1]) > -MOUTH_DEPTH {
+                let e = pts[pts.len() - 1];
+                pts.push([e[0] + ux * SAMPLE, e[1] + uz * SAMPLE]);
+                run += SAMPLE;
+            }
+            // and ends in the sea: where, once in it, the sea floor rises again (it would cross a bar or an inlet's
+            // far shore onto land), it stops
+            let mut deepest = f64::INFINITY;
+            for i in 1..pts.len() {
+                let h = hs(pts[i][0], pts[i][1]);
+                if deepest < 0.0 && h > deepest + 0.3 {
+                    pts.truncate(i.max(2));
+                    break;
+                }
+                if h < 0.0 || deepest < 0.0 {
+                    deepest = deepest.min(h);
+                }
+            }
+        }
+        let k = pts.len() - 1;
         let half = half_at(c);
         // the stream cuts its own valley below the map's ground (which at cells of 32 blocks is too smooth to
         // hold one): deeper as it gathers water and the higher the country, nothing at the shore
@@ -828,51 +892,86 @@ pub fn generate(world_seed: u64, tx: i32, tz: i32) -> Tile {
     // a tributary meets the stream it joins at that stream's level, over the last stretch before it; and where one
     // stream passes close by a lower one (not one it runs into), it comes down to where the lower one's valley side
     // stands, so neither's water ever spills over into the other's valley (then each again falls only downstream)
-    for pass in 0..10 {
-    if pass > 0 {
-        let g = 16.0;
-        let key = |p: [f64; 2]| ((p[0] / g).floor() as i32, (p[1] / g).floor() as i32);
-        let mut grid: std::collections::HashMap<(i32, i32), Vec<(u32, u32)>> = std::collections::HashMap::new();
-        for &c in &channel_cells {
-            for (i, &p) in runs[c].as_ref().unwrap().pts.iter().enumerate() {
-                grid.entry(key(p)).or_default().push((c as u32, i as u32));
-            }
+    // (the samples on a grid, once: they never move; after the first pass only those near a sample whose level
+    // changed in the last are looked at again)
+    let g = 16.0;
+    let reach_keys = (REACH / g).ceil() as i32;
+    // (keys over the tile and a margin for the mouths run out past it)
+    let span = ((SIZE + 2.0 * (MOUTH_RUN + REACH + g)) / g).ceil() as i32;
+    let key = |p: [f64; 2]| {
+        let k = |v: f64| (((v + SIZE / 2.0 + MOUTH_RUN + REACH + g) / g).floor() as i32).clamp(0, span - 1);
+        (k(p[0]), k(p[1]))
+    };
+    let slot = |(kx, kz): (i32, i32)| (kz * span + kx) as usize;
+    let mut start = vec![0u32; (span * span) as usize + 1];
+    for &c in &channel_cells {
+        for &p in &runs[c].as_ref().unwrap().pts {
+            start[slot(key(p)) + 1] += 1;
         }
-        let mut lower: Vec<(usize, usize, f64)> = Vec::new();
-        for &c in &channel_cells {
-            let run = runs[c].as_ref().unwrap();
-            let hc = half_at(c);
-            for (i, &p) in run.pts.iter().enumerate() {
-                let (kx, kz) = key(p);
-                let mut best = run.lev[i];
-                for dz in -2..=2 {
-                    for dx in -2..=2 {
-                        let Some(near) = grid.get(&(kx + dx, kz + dz)) else { continue };
-                        for &(c2, j) in near {
-                            if c2 as usize == c {
-                                continue;
+    }
+    for i in 0..(span * span) as usize {
+        start[i + 1] += start[i];
+    }
+    let mut fill = start.clone();
+    let mut entries = vec![(0u32, 0u32); start[(span * span) as usize] as usize];
+    for &c in &channel_cells {
+        for (i, &p) in runs[c].as_ref().unwrap().pts.iter().enumerate() {
+            let s = slot(key(p));
+            entries[fill[s] as usize] = (c as u32, i as u32);
+            fill[s] += 1;
+        }
+    }
+    let mut active: Option<std::collections::HashSet<(i32, i32)>> = None;
+    for pass in 0..200 {
+    let before: Vec<Vec<f64>> = channel_cells.iter().map(|&c| runs[c].as_ref().unwrap().lev.clone()).collect();
+    if pass > 0 {
+        let mut found: Vec<Vec<(usize, usize, f64)>> = vec![Vec::new(); channel_cells.len()];
+        {
+            let runs = &runs;
+            let active = &active;
+            let (start, entries, channel_cells) = (&start, &entries, &channel_cells);
+            ops::rows(&mut found, 1, |first, out| {
+                for (o, slot_out) in out.iter_mut().enumerate() {
+                    let c = channel_cells[first + o];
+                    let run = runs[c].as_ref().unwrap();
+                    let hc = half_at(c);
+                    for (i, &p) in run.pts.iter().enumerate() {
+                        let (kx, kz) = key(p);
+                        if active.as_ref().is_some_and(|a: &std::collections::HashSet<(i32, i32)>| !a.contains(&(kx, kz))) {
+                            continue;
+                        }
+                        let mut best = run.lev[i];
+                        for qz in (kz - reach_keys).max(0)..=(kz + reach_keys).min(span - 1) {
+                            for qx in (kx - reach_keys).max(0)..=(kx + reach_keys).min(span - 1) {
+                                let sl = slot((qx, qz));
+                                for &(c2, j) in &entries[start[sl] as usize..start[sl + 1] as usize] {
+                                    if c2 as usize == c {
+                                        continue;
+                                    }
+                                    let other = runs[c2 as usize].as_ref().unwrap();
+                                    let lq = other.lev[j as usize];
+                                    if lq >= best {
+                                        continue;
+                                    }
+                                    let q = other.pts[j as usize];
+                                    let d = (p[0] - q[0]).hypot(p[1] - q[1]);
+                                    if d > REACH {
+                                        continue;
+                                    }
+                                    // (within a block of its water: at its level)
+                                    let up = rise((d - hc - SIDE).max(0.0), half_at(c2 as usize));
+                                    best = best.min(lq + if up < 1.0 { 0.0 } else { up });
+                                }
                             }
-                            let other = runs[c2 as usize].as_ref().unwrap();
-                            let lq = other.lev[j as usize];
-                            if lq >= best {
-                                continue;
-                            }
-                            let q = other.pts[j as usize];
-                            let d = (p[0] - q[0]).hypot(p[1] - q[1]);
-                            if d > 32.0 {
-                                continue;
-                            }
-                            // (within a block of its water: at its level)
-                            let up = rise((d - hc - 3.0).max(0.0), half_at(c2 as usize));
-                            best = best.min(lq + if up < 1.0 { 0.0 } else { up });
+                        }
+                        if best < run.lev[i] {
+                            slot_out.push((c, i, best));
                         }
                     }
                 }
-                if best < run.lev[i] {
-                    lower.push((c, i, best));
-                }
-            }
+            });
         }
+        let lower: Vec<(usize, usize, f64)> = found.into_iter().flatten().collect();
         if lower.is_empty() {
             break;
         }
@@ -898,7 +997,7 @@ pub fn generate(world_seed: u64, tx: i32, tz: i32) -> Tile {
     for &c in &channel_cells {
         let r = rec[c] as usize;
         let joined = if chan[r] { runs[r].as_ref().map(|j| j.lev[0]) } else { Some(0.0) };
-        let reach = if chan[r] { half_at(r) + JOIN } else { 0.0 };
+        let reach = if chan[r] { half_at(r) + half_at(c) + JOIN } else { 0.0 };
         let Some(j) = joined else { continue };
         let run = runs[c].as_mut().unwrap();
         let end = *run.pts.last().unwrap();
@@ -909,6 +1008,25 @@ pub fn generate(world_seed: u64, tx: i32, tz: i32) -> Tile {
             }
         }
     }
+    // what changed this pass: the next looks again only within REACH of it
+    let mut next = std::collections::HashSet::new();
+    for (k, &c) in channel_cells.iter().enumerate() {
+        let run = runs[c].as_ref().unwrap();
+        for (i, &p) in run.pts.iter().enumerate() {
+            if run.lev[i] < before[k][i] {
+                let (kx, kz) = key(p);
+                for dz in -reach_keys..=reach_keys {
+                    for dx in -reach_keys..=reach_keys {
+                        next.insert((kx + dx, kz + dz));
+                    }
+                }
+            }
+        }
+    }
+    if pass > 0 && next.is_empty() {
+        break;
+    }
+    active = if pass == 0 { None } else { Some(next) };
     }
     // the pieces: one between each two samples, its level the whole blocks under the lower (the second's); and the
     // wall behind each, the channel's own rise upstream within REACH (along the main stream in)
@@ -920,9 +1038,23 @@ pub fn generate(world_seed: u64, tx: i32, tz: i32) -> Tile {
     for &c in &channel_cells {
         let run = runs[c].as_ref().unwrap();
         let half = half_at(c) as f32;
-        let depth = if half > 1.2 { 2.0 } else { 1.0 };
+        let depth = depth_of(half);
         let first = pieces.len() as u32;
         let k = run.pts.len() - 1;
+        // a mouth widens over its last stretch (blocks from the run's end at each sample)
+        let to_end: Vec<f64> = {
+            let mut v = vec![0.0; k + 1];
+            for i in (0..k).rev() {
+                let (a, b) = (run.pts[i], run.pts[i + 1]);
+                v[i] = v[i + 1] + (b[0] - a[0]).hypot(b[1] - a[1]);
+            }
+            v
+        };
+        let mouth = !chan[rec[c] as usize];
+        // pieces left in the plunge pool under a fall, and how much deeper it is
+        let (mut pool, mut pool_depth) = (0, 0.0f32);
+        // the last fall's top (blocks over the sea) and how far back it is
+        let (mut fall_top, mut since) = (f64::NEG_INFINITY, f64::INFINITY);
         for i in 0..k {
             let level = level_at(run, i);
             let before = if i > 0 {
@@ -958,16 +1090,42 @@ pub fn generate(world_seed: u64, tx: i32, tz: i32) -> Tile {
             let step = (before - level).max(0.0) as f32;
             if step >= FALL {
                 falls.push([a[0] as f32, a[1] as f32, (63.0 + before) as f32, step]);
+                // the water falls into a pool it has worn at the wall's foot, wider and deeper than its channel
+                pool = 3;
+                pool_depth = (0.3 * step).clamp(1.0, 3.0).round();
             }
+            let (mut h, mut dp) = (half, depth);
+            if pool > 0 {
+                pool -= 1;
+                h += 1.0;
+                dp += pool_depth;
+            } else if 2.0 * half >= 4.0
+                && ops::mix(&[world_seed, tx as i64 as u64, tz as i64 as u64, c as u64, i as u64, 0x9001]) % 11 == 0
+            {
+                // now and then a pool in a stream's run
+                dp += 1.0;
+            }
+            if mouth {
+                // the mouth: wider toward the sea, an estuary for the larger
+                let t = 1.0 - super::smooth(0.0, 24.0 + 6.0 * f64::from(half), to_end[i + 1]);
+                h += ((1.0 + 1.5 * half).min(8.0) * t as f32).max(0.0);
+            }
+            if f64::from(step) >= f64::from(NOTCH.0) {
+                (fall_top, since) = (before, 0.0);
+            }
+            let notched = since == 0.0;
             pieces.push(Piece {
                 a: [a[0] as f32, a[1] as f32],
                 b: [b[0] as f32, b[1] as f32],
                 level: (63.0 + level) as f32,
-                half,
-                depth,
+                half: h,
+                depth: dp,
                 step,
                 wall: (wall_top - level) as f32,
+                notch: if notched { (fall_top - level) as f32 } else { 0.0 },
+                back: if notched { since as f32 } else { f32::INFINITY },
             });
+            since += (b[0] - a[0]).hypot(b[1] - a[1]);
         }
         link_of[c] = raw_links.len() as u32;
         raw_links.push((first, pieces.len() as u32, c));

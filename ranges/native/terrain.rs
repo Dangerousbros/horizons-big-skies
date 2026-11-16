@@ -32,6 +32,10 @@ const VANILLA: &str = "minecraft:overworld/";
 const TYPE: &str = "ranges:continents";
 /// Vanilla's jagged peaks, times this: the map has its own mountains; these are their crags.
 const JAGGED: f64 = 0.4;
+/// The factor's floor (`calm`): its value by the water and on the low coast, the distance from water (blocks) over
+/// which it fades, and the ground's height over which it fades on the coast. Vanilla's factor runs from about 0.6
+/// by the sea to 6 or more inland; its 3D noise moves the ground by roughly its amplitude over the factor.
+const CALM: (f32, f64, f64, f64, f64) = (32.0, 6.0, 20.0, 66.0, 76.0);
 /// The terrain's top slide, from vanilla's 240..256 to this, so the highest summits round off under the build limit.
 const TOP_SLIDE: (i64, i64) = (264, 316);
 
@@ -521,13 +525,21 @@ pub fn begin(seed: i64, dimension: &str, stem: Option<&Value>) {
 //   where the sample and its runs are made, can't be hooked (no HEAD reaches its `spans`, and an OVERWRITE refuses
 //   its closures). The far tiles the far decoration fills from whole chunks come from `generate_proto`.
 
+/// The map's sea that the water fills itself, not vanilla's aquifers: map ground in [from, level).
+const SHALLOW_SEA: (f64, f64) = (50.0, 63.0);
+
 /// How deep the map's water fills at most, from its level down.
 pub const DEEPEST: i32 = 64;
 
 /// The water a map column holds: the highest and lowest y of its blocks of water, or None where it is dry.
 pub fn water_span(c: &continents::Column) -> Option<(i32, i32)> {
     if c.water <= continents::DRY || c.water <= c.bottom {
-        return None;
+        // shallow sea: vanilla's aquifers take the sea's level only where the surface lies 8 or more under it, and
+        // can leave ground just under the sea dry (a hollow behind the beach that cuts a stream off from the sea)
+        let ground = f64::from(c.ground);
+        return (ground < SHALLOW_SEA.1 && ground >= SHALLOW_SEA.0)
+            .then(|| (SHALLOW_SEA.1 as i32 - 1, ground.floor() as i32 + 1))
+            .filter(|&(top, bottom)| bottom <= top);
     }
     // blocks y < level are water, down to the bottom
     let top = c.water.ceil() as i32 - 1;
@@ -538,6 +550,8 @@ pub fn water_span(c: &continents::Column) -> Option<(i32, i32)> {
 /// How many blocks over a stream's water are cleared (the density's ground can stand a little over it, being
 /// interpolated on a lattice coarser than a stream is wide).
 const CLEAR_OVER: i32 = 2;
+/// How far under a stream's water the dry ground beside it may lie and still be made up to it (blocks).
+const BANK_FILL: i32 = 2;
 
 /// The RETURN on `GeneratorWorker::generate_proto`: a Continents overworld chunk's streams cut and filled, as its
 /// terrain is generated. A stream is narrower than the density's lattice, so its channel is cut here block by block:
@@ -577,10 +591,12 @@ pub fn fill_proto(
             let (x, z) = (x0 + dx as i32, z0 + dz as i32);
             let near = [spans[dz][dx + 1], spans[dz + 2][dx + 1], spans[dz + 1][dx], spans[dz + 1][dx + 2]];
             let Some((top, bottom)) = spans[dz + 1][dx + 1] else {
-                // dry ground beside a stream: up to the highest water beside it
+                // dry ground beside a stream: up to the highest water beside it, where the lattice left it a block
+                // or two under (the terrain itself holds every channel in ground at its level: this only evens out
+                // the lattice, it never builds a bank)
                 let Some(level) = near.iter().flatten().map(|&(t, _)| t).max() else { continue };
                 let mut y = level.min(max_y);
-                while y >= (level - 8).max(min_y) {
+                while y >= (level - BANK_FILL).max(min_y) {
                     let block = chunk.terrain.block(x, y, z);
                     let state = chunk.terrain.block_properties(block);
                     if state.has_fluid() {
@@ -713,6 +729,11 @@ pub fn definition(name: &str, vanilla: impl Fn(&str) -> Option<String>) -> Optio
         "water_level" | "water_bottom" | "current_x" | "current_z" => field(key),
         "jaggedness" => json!({"type": "minecraft:cache", "input": {
             "type": "minecraft:mul", "left": JAGGED, "right": format!("{PREFIX}jaggedness_base")}}),
+        // vanilla's factor, but at least the map's calm by the water and on the low coast: there vanilla's 3D noise
+        // (which moves the ground by about its amplitude over the factor) would otherwise lift or sink the ground by
+        // several blocks, closing mouths and dropping banks under the streams' water
+        "factor" => json!({"type": "minecraft:max", "right": field("calm"),
+            "left": serde_json::from_str::<Value>(&rename(&vanilla(&format!("{VANILLA}factor"))?)).ok()?}),
         "jaggedness_base" => serde_json::from_str(&rename(&vanilla(&format!("{VANILLA}jaggedness"))?)).ok()?,
         // the arches: the holes under them cut, their rock built (the streams are cut in `fill_proto`)
         "final_density" => json!({"type": "minecraft:max", "right": field("arch"), "left": {
@@ -795,6 +816,8 @@ enum Field {
     /// Densities: an arch's rock (solid in it), and the hole under it (air in it).
     Arch,
     Opening,
+    /// A floor for vanilla's factor: high by the water and on the low coast, 0 elsewhere.
+    Calm,
 }
 
 impl Field {
@@ -812,6 +835,7 @@ impl Field {
             "current_z" => Self::CurrentZ,
             "arch" => Self::Arch,
             "opening" => Self::Opening,
+            "calm" => Self::Calm,
             _ => return None,
         })
     }
@@ -831,6 +855,7 @@ impl Field {
             Self::WaterLevel | Self::WaterBottom => (continents::DRY, 400.0),
             Self::CurrentX | Self::CurrentZ => (-16.0, 16.0),
             Self::Temperature => (-1.0, 8.0),
+            Self::Calm => (0.0, CALM.0),
             _ => (-1.0, 1.0),
         };
         Interval::new(a, b).unwrap_or(Interval::INFINITE)
@@ -861,6 +886,11 @@ impl Field {
             Field::WaterBottom => c.bottom,
             Field::CurrentX => c.current[0].clamp(-16.0, 16.0),
             Field::CurrentZ => c.current[1].clamp(-16.0, 16.0),
+            Field::Calm => {
+                let near_water = 1.0 - continents::smooth(CALM.1, CALM.2, f64::from(c.to_water));
+                let low_coast = 1.0 - continents::smooth(CALM.3, CALM.4, f64::from(c.ground));
+                (CALM.0 as f64 * near_water.max(low_coast)) as f32
+            }
             Field::Arch | Field::Opening => unreachable!("arch fields use site geometry"),
         }
     }

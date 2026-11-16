@@ -47,8 +47,22 @@ tiles agree. Tiles are built in this order:
    and that floor stepped by the strata. Levels are whole blocks, so the water descends in one-block steps. A step of 4
    or more is a **fall** (`FALL`).
    - **The junction rule:** a tributary arrives at the level of the stream it joins.
-   - **The conflict pass:** up to 10 passes lower any stretch that comes within reach of a lower channel, until no
-     water can stand over a lower neighbour's bank. Then the running minimum is propagated again.
+   - **The conflict pass:** any stretch within 60 blocks (a cone's reach) of a lower channel comes down until it
+     has 6 blocks of the land's own bank (`SIDE`) past its edge before the lower one's valley side begins, and the
+     running minimum is propagated again. It repeats until nothing changes, which takes about 37 passes; after the
+     first, only samples within reach of one that changed are looked at again. So two channels never run close
+     alongside at different levels: the higher comes down to join the lower, or stays a valley side away.
+   - **The hierarchy:** width grows with the log of the catchment, `1 + 2.2·ln(cells/25)` blocks, to at most 12:
+     trickles 1 wide, brooks 2–3, streams 4–6 and 2 deep, and the few largest catchments small rivers 7–12 wide and
+     2–4 deep. Widths step up where a tributary joins.
+   - **Falls and pools:** below a fall the next 3 pieces (12 blocks) are a plunge pool, a block wider each side and
+     30% of the drop deeper (1–3 blocks). In the column, the wall the water falls over runs on beside the first piece
+     below the fall (`NOTCH`, falls of 2 or more), so the fall is set back in a notch and its lip stands in the wall,
+     not out over the lower valley. Streams 4 or more wide also get an occasional pool a block deeper (1 piece in 11).
+   - **Mouths:** a channel that reaches the sea runs on out into it at sea level until the sea floor is 4 blocks down
+     (at most 96 blocks), and stops where, once in the sea, the floor rises again (so it never crosses a bar or an
+     inlet's far shore onto land). Over its last 24 + 6·half blocks it widens by up to 1 + 1.5·half blocks each side
+     (an estuary for the larger).
 5. **Climate.**
    - **Temperature** is built from four fields. It is no longer the old 32 km sine, which held each family for
      5–10 km at its extremes.
@@ -77,14 +91,21 @@ about 1.2% in a direction set per region and warp ±7 blocks over 500 blocks. Wi
 
 The beds fade out within 16 blocks of sea level. The same function steps the stream's floor (step 4 above), so a
 stream crosses a wall as a fall, with the walls on each side stepping with it. In the column, a bench may cut the
-ground no more than 95% of the way down to the channel, and it raises dry ground only.
+ground no more than 95% of the way down to the channel, and it raises dry ground only, by at most a quarter of its
+height over the channel (so it never stands a wall at the water's edge). Within 4 blocks of a channel's edge, both
+limits are measured from that channel's own level, fading out over the next 10 blocks (`BANK_HOLD`). Any column within
+a block and a half of water, past a piece's end too, is never cut below that water's level less half a block. So no
+rock wall or hummock cuts a bank below the water it holds, and none steps the bank up as a wall.
 
 ### The column (`mod.rs::column`)
 
 The ground is built outward from the streams:
 
 1. **Natural ground:** `Hs`, the eroded tile height, plus a ragged coast, plus sea cliffs where a noise puts them.
-   Cliffs are 8–26 tall and drop straight into the water; beaches come only where the land is low.
+   Cliffs are 8–26 tall and drop straight into the water; beaches come only where the land is low. Both the ragged
+   coast and the cliffs fade out within 4–24 blocks of a channel at sea level (`MOUTH_CLEAR`), so they never close a
+   mouth. A stream meeting a cliffed coast cuts its notch down to the sea through it; cliffs are a column-only
+   feature, so there is no lip in the stream's profile to fall from.
 2. **Cones:** soft-min with the stream cones. Each piece gives `level + rise(d)`:
    - 0 in the channel;
    - 0.15–1.1 over a floor 2 + 1.5·half wide;
@@ -92,9 +113,13 @@ The ground is built outward from the streams:
    - fading out between 50 and 60 blocks.
 3. **Detail:** hummocks (2.5–5, period 14) and knolls (4–16, period 60), never more than 40% of the way down to the
    channel.
+   - In rivers (3 or more wide), gravel or sand **bars** stand at the water's surface along the edges here and there.
+   - A mouth's bed is sand, or gravel where a noise says.
 4. **Strata**, as above.
 5. **The lip clamp:** dry ground stands at least as high as `lip − 0.5`, where `lip` is the highest channel level
-   within half + 1.5. So no water stands over the ground beside it.
+   within half + 1.5 of a piece the column lies beside (not past either end, where the column belongs to the water
+   below a fall). With the rules above this is a backstop: on all four seeds it raises no bank column more than a
+   block. `Column::raised` records how far it raised a column.
 6. **A soft cap** from y 298 to 314.
 
 ### The engine (`terrain.rs`)
@@ -105,8 +130,21 @@ narrower than the 4×8×4 density lattice, so **`fill_proto`** cuts them block b
 - it sets the bed block (gravel, sand, clay, mud, dirt or coarse dirt) under the water;
 - it fills water from the bed up to the level, whatever stood there;
 - it clears 2 blocks of air over the water;
-- it raises dry ground beside a stream up to the water's level with that ground's own top block;
-- at a fall's lip, it marks the water for a fluid update so it pours.
+- it makes dry ground beside a stream up to the water's level with that ground's own top block, only where the
+  lattice left it 1–2 blocks under (`BANK_FILL`; it was 8). It only evens out the lattice. It never builds a bank:
+  the terrain holds every channel in ground at its level. The old 8-block reach is what built the one-block
+  "aqueduct" fins in playtest 4;
+- at a fall's lip, it marks the water for a fluid update so it pours;
+- it fills **shallow sea** (map ground 50–63, no stream water) up to y 62 itself (`water_span`, `SHALLOW_SEA`).
+  Vanilla's aquifers take the sea's level only where the surface lies about 8 or more under it, and left ground just
+  under the sea as dry hollows behind the beach, which cut streams off from the sea.
+
+The density is vanilla's `final_density` with `offset = (ground − 128)/128`, but vanilla's 3D noise, divided by its
+`factor`, moved the game's ground off `column()`: 4–8 blocks up along the coast (so mouths at ground 59 came out as
+grass at 63–69) and 0–5 inland. `factor` is now `max(vanilla's, calm)`. **`calm`** is 32 within 6–20 blocks of
+water and on low coast (ground under 66–76), and 0 elsewhere, so the drift falls under a block where the streams
+and the sea meet the land, and the uplands keep vanilla's roughness. At 8 the coast still stood 3 blocks high.
+`far_water` reads the same column and `water_span`, so far terrain shows the same water.
 
 The old Carve and Bank density fields are gone.
 
@@ -231,21 +269,94 @@ These were checked by `check` on all four seeds and by `tests/foundation.rs`:
 | --- | --- | --- | --- | --- |
 | Channels | 11,209 | 11,120 | 10,993 | 10,920 |
 | Channels that rise downstream | 0 | 0 | 0 | 0 |
-| Channel points on a crest or over a summit | 0 of 100,684 | 0 of 100,578 | 0 of 98,181 | 0 of 97,107 |
-| Water over the ground beside it | 0 of 20,972 | 0 of 21,044 | 0 of 18,691 | 0 of 16,906 |
+| Channel points on a crest or over a summit | 0 of 98,198 | 0 of 98,274 | 0 of 96,007 | 0 of 94,959 |
+| Water over the ground beside it | 0 of 29,994 | 0 of 33,042 | 0 of 33,372 | 0 of 24,427 |
 | Spills into other channels | 0 | 0 | 0 | 0 |
-| Falls (each where the profile steps, walls stepping with it) | 4,536 | 4,509 | 3,870 | 4,503 |
-| Longest source to sea | 1,456 | 1,699 | 1,669 | 1,883 |
-| Channel more than 42 below the map's ground (reported, not a violation) | 30 | 0 | 35 | 3 |
+| Falls (each where the profile steps, walls stepping with it) | 5,567 | 5,473 | 4,681 | 5,541 |
+| Longest source to sea | 1,488 | 1,711 | 1,747 | 1,947 |
+| Channel more than 42 below the map's ground (reported, not a violation) | 255 | 411 | 407 | 839 |
 
 The last row counts places where a stream runs down into a neighbour's gorge, or where a strata step leaves the stream
-deep below the map's coarse ground. They are real gorges, not water over a bank.
+deep below the map's coarse ground. They are real gorges, not water over a bank. It rose from 0–35 when the conflict
+pass began to reach 60 blocks (a whole valley side) instead of 32: a stream perched on the side of a deeper valley now
+comes down into it rather than running along above it.
+
+### The streams' form (`streams`, `tests/streams.rs`)
+
+Playtest 4 showed streams carried on one-block dirt fins above a lower channel, falls off free-standing lips, all
+streams about the same size, and mouths that stopped short of the sea. `ranges-preview streams SEED...` measures the
+tile at the origin:
+
+- **Banks:** at the middle of every piece, across it and out to 4 blocks past each edge, the land's own ground (less
+  anything the lip clamp raised) must not lie more than a block under the water, unless it is that channel's own
+  water, water it joins or that joins it, lower water, or the sea at a mouth. Under it on one side counts as a side;
+  on both is a **fin**.
+- **Raised:** bank columns the lip clamp raised more than a block.
+- **Ridges:** bank columns whose surface stands more than 1.5 over both neighbours across the bank.
+- **Close pairs:** pieces of different channels within 10 blocks whose levels differ by more than 2.
+- **Blocked mouths:** channels into the sea with no path of sea-level water (stream water up to 64.5, or ground under
+  63) from their last water to open sea (ground under 60, or sea-level water running on past 200 blocks).
+- **Widths** by share of channel length.
+
+| Seed | Sides | Fins | Raised > 1 | Ridges | Close pairs | Blocked mouths |
+| --- | --- | --- | --- | --- | --- | --- |
+| 20261112, before | 237 | 1 | 1,370 | — | 350 | 12 of 927 |
+| 20261112, after | 0 | 0 | 0 | 760 | 0 | 0 of 927 |
+| 1, before | 216 | 0 | 1,288 | — | 296 | 11 of 854 |
+| 1, after | 0 | 0 | 0 | 853 | 0 | 0 of 854 |
+| 777, before | 251 | 0 | 1,124 | — | 250 | 29 of 896 |
+| 777, after | 1 | 0 | 0 | 674 | 0 | 3 of 896 |
+| 42, before | 197 | 3 | 1,273 | — | 254 | 19 of 933 |
+| 42, after | 0 | 0 | 0 | 751 | 0 | 0 of 933 |
+
+Each tile checks about 110,000–119,000 pieces and 800,000–830,000 bank columns.
+
+- **Before** is the merged branch at the start of this round. The ridge detector came later. Partway through it
+  counted 1,363 ridges on 20261112, almost all lip-clamp pillars. The mouth test then counted any shallow bay over
+  200 blocks across as blocked; the "running on past 200 blocks" rule came later, so the before counts are a little
+  high.
+- **Fins in the game:** fins at block scale came mostly from `fill_proto`, which raised ground up to 8 blocks to the
+  water. That is now 2 blocks, and the terrain needs no raising (raised > 1 is 0).
+- **In the game** (seed 20261112, five 64-block boxes read block by block through `horizon-ctl`). "Over lower ground"
+  is a dry column beside stream water lying more than a block under it; "one-block walls" are a dry column at least
+  at the water's level standing more than 2 over the next column out:
+
+  | Build | Stream water columns | Over lower ground | One-block walls |
+  | --- | --- | --- | --- |
+  | Playtest 4 | 641 | 129 (20%) | 53 |
+  | This round | 2,305 | 170 (7%; mostly flowing water down cascades) | 8 |
+
+  One box (257 −103) loaded only 697 of its 4,096 columns in the second run.
+- **Mouths in the game:** the three checked mouths (−159 −4, −190 −35, 281 261) all meet sea-level water. Before
+  the `calm` factor and the shallow-sea fill, the first two ended in dry grass at 62–64.
+- **Screenshots** of a junction at grade (−144 81 −444), a fall into a plunge pool in a rock notch (289 89 −71), a
+  small river (−232 70 −365) and the three mouths were taken in the running game.
+- **The ridges left** (0.08–0.1% of bank columns) are single columns at a rock bench's edge a few blocks from the
+  water, or the wall beside a fall's lip where the valley below opens out on the outside of a bend. They stand 1.5–5
+  over their neighbours. The notch removes most of them but not where the lower valley is shaped by a different
+  piece's cone.
+- **Seed 777's 3 blocked mouths** are three streams that end in one sea-level lagoon of about 3,800 columns. The
+  coast's raggedness raised a barrier of ground at 63–64 between the lagoon and the open bay. The water meets
+  sea-level water, but the lagoon is closed.
+
+Width by share of channel length, before → after (seed 20261112; the others are within 2 points):
+
+| Width | Before | After | Mean depth after |
+| --- | --- | --- | --- |
+| 1 (trickles) | 64.0% | 46.1% | 1 |
+| 2 | 33.3% | 11.1% | 1 |
+| 3 | 2.6% | 18.1% | 1.7 |
+| 4–6 (streams) | 0% | 20.0% | 2 |
+| 7–12 (small rivers) | 0% | 4.1% | 2.2 (2–4) |
+| over 12 (estuaries) | 0% | 0.7% | 2.2 |
+
+The dense net of small streams is kept: there are still about 11,000 channels per tile.
 
 ### Cost
 
 | Measure | Value |
 | --- | --- |
-| Tile build | 2.7–3.2 s per tile (seven measurements over four seeds, 16-thread machine, otherwise idle). The last run, with a Horizon game open on the same machine, took 5.1–6.2 s. |
+| Tile build | 2.7–3.2 s per tile before the stream round (seven measurements over four seeds, 16-thread machine, otherwise idle). After it, the preview process that builds one tile takes 3.8–5.3 s over the four seeds. The conflict pass's 60-block reach and its ~37 passes add about 1.3 s even with the work split across threads and later passes looking only near what changed. |
 | Column cost | about 1.0 µs per column on 16 threads, about 16 µs of one thread's time (about 27 µs with the game open) |
 
 ## Unmet targets, and why
@@ -272,6 +383,11 @@ deep below the map's coarse ground. They are real gorges, not water over a bank.
   - deltas;
   - desert arches. The joint fins went with `landform.rs`, so `arch.rs` finds sea arches only.
 - **Eulyxian's flat and cliff shares are unknown** (see *Measurements*).
+- **Streams:** 674–853 ridges per tile and seed 777's lagoon mouths (see *The streams' form*). A stream meeting a sea
+  cliff runs to the sea through a gap in the cliff, cut to sea level, not over it as a fall. The cliffs exist only in
+  the column, not in the tile's profile, so there is no lip to fall from.
+- **Exposed faces** beside streams are now low (banks within a block of the water). The block choice on faces is the
+  surface rules' and the ecology's, which this round did not touch.
 - **Warm land on seed 20261112 still reaches another family at p90 1.6 km** (1.2 km on the other seeds). The warm
   family spans vanilla's 0.2–1 against temperate's 0.35-wide band, so it is the widest. Stronger districts or lapse
   shrink it further, but the mosaic test (`climate_has_a_mosaic_within_its_zones`, under 0.4 change over 400 blocks)
