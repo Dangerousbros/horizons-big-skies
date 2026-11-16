@@ -8,6 +8,7 @@ mod measure;
 mod places;
 mod render;
 mod section;
+mod streams;
 
 use std::{error::Error, path::Path, str::FromStr};
 
@@ -117,11 +118,43 @@ fn run(args: &[String]) -> Result<(), Box<dyn Error>> {
                 _ => return Err(USAGE.into()),
             }
         }
+        ["column", seed, x, z] => {
+            let world = continents::world(number(seed, "seed")?);
+            world.home();
+            let (x, z): (i32, i32) = (number(x, "x")?, number(z, "z")?);
+            for (dx, dz) in [(0, 0), (1, 0), (-1, 0), (0, 1), (0, -1)] {
+                let c = world.column(x + dx, z + dz);
+                println!("{} {}: ground {:.2} water {} bottom {} cut {} channel {} raised {}", x + dx, z + dz, c.ground, c.water, c.bottom, c.cut, c.channel, c.raised);
+            }
+            let (px, pz) = world.map_point(x, z);
+            let cell = world.tile(0, 0);
+            let t = cell.get().unwrap();
+            for (k, ps) in t.near(continents::tile::Tile::cell_at(px, pz), px, pz) {
+                for p in ps {
+                    let (v, d, al) = continents::tile::cone(p, px, pz);
+                    if d < 10.0 {
+                        println!("  link {k}: level {} half {} step {} notch {} back {} | cone {v:.2} d {d:.2} along {al:.2}", p.level, p.half, p.step, p.notch, p.back);
+                    }
+                }
+            }
+        }
+        ["streams-places", seed] => streams::places(&continents::world(number(seed, "seed")?)),
+        ["streams-map", seed, x, z, r, rest @ ..] => {
+            let world = continents::world(number(seed, "seed")?);
+            let step = rest.first().map_or(Ok(1), |s| number(s, "step"))?;
+            streams::map(&world, number(x, "x")?, number(z, "z")?, number(r, "r")?, step);
+        }
         ["measure", seeds @ ..] if !seeds.is_empty() => {
             for seed in seeds {
                 places::measure(number(seed, "seed")?);
             }
             measure::print("Eulyxian (the brief's measurements)", &measure::eulyxian());
+        }
+        ["streams", seeds @ ..] if !seeds.is_empty() => {
+            for seed in seeds {
+                let seed = number(seed, "seed")?;
+                streams::print(seed, &streams::report(&continents::world(seed), 1));
+            }
         }
         ["check", seeds @ ..] if !seeds.is_empty() => {
             for seed in seeds {

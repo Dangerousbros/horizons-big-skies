@@ -52,6 +52,16 @@ const COAST: (f64, f64, f64) = (11.0, 110.0, 26.0);
 /// Sea cliffs' height (blocks over the sea, least and most).
 const CLIFF: (f64, f64) = (8.0, 26.0);
 /// Ground over the first eases toward the second (y), never reaching it.
+/// Mouths: the coast's raggedness and sea cliffs fade in only past this far (blocks) from a channel at sea level, so
+/// every stream reaching the sea stays open to it.
+const MOUTH_CLEAR: (f64, f64) = (4.0, 24.0);
+/// Bars: in a channel at least BAR.0 half wide, within BAR.1 of its edge, where the noise passes BAR.2.
+const BAR: (f32, f64, f64) = (3.0, 2.5, 0.35);
+/// How far a bench raises the ground over the map, as a share of its height over the channel below.
+const STRATA_UP: f64 = 0.25;
+/// How far past a channel's edge (blocks) its own valley side holds the rock's walls and the detail back from it
+/// fully, how far at all, and how fast (blocks of height per block) the hold fades between.
+const BANK_HOLD: (f64, f64, f64) = (4.0, 14.0, 0.7);
 const CAP: (f64, f64) = (298.0, 314.0);
 /// How far the strata's benches may cut the ground down toward the channel below, as a share of the way.
 const STRATA_DOWN: f64 = 0.95;
@@ -106,6 +116,9 @@ pub struct Column {
     /// layered), for biomes chosen by height (continents::ecology).
     pub to_sea: f32,
     pub tier: f32,
+    /// How far the ground was raised to stand level with the water beside it (the lip clamp): 0 where the land
+    /// itself holds the stream; the preview's bank tests read the ground under it.
+    pub raised: f32,
 }
 
 impl Default for Column {
@@ -123,6 +136,7 @@ impl Default for Column {
             current: [0.0; 2],
             bed: 0,
             channel: u32::MAX,
+            raised: 0.0,
             to_water: 0.0,
             slope: 0.0,
             aspect: 0.0,
@@ -176,7 +190,7 @@ fn find_home(t: &Tile) -> [f64; 2] {
     [(j - n / 2) as f64 * tile::CELL, (i - n / 2) as f64 * tile::CELL]
 }
 
-fn smooth(a: f64, b: f64, x: f64) -> f64 {
+pub fn smooth(a: f64, b: f64, x: f64) -> f64 {
     let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
 }
@@ -340,8 +354,14 @@ impl World {
         let mut env = f64::INFINITY;
         let (mut env_level, mut env_d, mut env_half) = (63.0f64, f64::INFINITY, 0.0f64);
         let mut to_stream = f64::INFINITY;
+        // how far the nearest channel at sea level is (its mouth: the coast's raggedness and cliffs keep clear of it)
+        let mut to_mouth = f64::INFINITY;
         // the highest water a channel holds within a block and a half (dry ground there is never below it)
         let mut lip = f64::NEG_INFINITY;
+        // the highest water a channel holds beside this column within BANK_HOLD of its edge: the rock's walls and the
+        // fine detail never cut the ground below it (a channel lies in its own valley, a fall's lip in its wall)
+        let mut bank = f64::NEG_INFINITY;
+        let mut against = f64::NEG_INFINITY;
         // the water here: (prefer a piece the column lies beside rather than past an end, then the nearer)
         let mut wet: Option<(bool, f64, u32, &tile::Piece)> = None;
         for (k, pieces) in tile.near(Tile::cell_at(lx, lz), lx, lz) {
@@ -349,8 +369,20 @@ impl World {
                 let (v, d, along) = tile::cone(p, lx, lz);
                 let ph = f64::from(p.half);
                 to_stream = to_stream.min(d - ph);
+                if p.level <= 64.5 {
+                    to_mouth = to_mouth.min(d - ph);
+                }
+                // (beside it: past its ends, as beside a step's lip, the column belongs to the water below)
                 if d <= ph + 1.5 {
+                    // (any water against it, past a piece's ends too: no cutting below it, though no raising)
+                    against = against.max(f64::from(p.level) - 0.5);
+                }
+                if d <= ph + 1.5 && (-0.05..=1.05).contains(&along) {
                     lip = lip.max(f64::from(p.level));
+                }
+                if d <= ph + BANK_HOLD.1 && (-0.05..=1.05).contains(&along) {
+                    // (fading out past BANK_HOLD.0, so the walls come in gradually, not as a step at its edge)
+                    bank = bank.max(f64::from(p.level) - BANK_HOLD.2 * (d - ph - BANK_HOLD.0).max(0.0));
                 }
                 if v < env {
                     env = v;
@@ -361,7 +393,10 @@ impl World {
                 if d <= ph {
                     let inside = (0.0..=1.0).contains(&along);
                     let better = wet.is_none_or(|(i, wd, _, wp)| {
-                        (inside && !i) || (inside == i && (d < wd - 1e-6 || (d < wd + 1e-6 && p.level < wp.level)))
+                        // (past the ends of both, as at a joint or a step's lip: the lower, the water below)
+                        (inside && !i)
+                            || (inside && i && (d < wd - 1e-6 || (d < wd + 1e-6 && p.level < wp.level)))
+                            || (!inside && !i && (p.level < wp.level || (p.level == wp.level && d < wd)))
                     });
                     if better {
                         wet = Some((inside, d, k, p));
@@ -372,7 +407,9 @@ impl World {
         // the ground: the map cut down to the channels' cones, softly away from the water
         // the shore ragged at a finer scale than the map holds: coves, points and islets (away from the streams,
         // which keep their own mouths)
-        let shore = (1.0 - smooth(0.0, COAST.2, hs.abs())) * smooth(env_half + 3.0, env_half + 12.0, env_d);
+        let shore = (1.0 - smooth(0.0, COAST.2, hs.abs()))
+            * smooth(env_half + 3.0, env_half + 12.0, env_d)
+            * smooth(MOUTH_CLEAR.0, MOUTH_CLEAR.1, to_mouth);
         let mut natural = 63.0
             + hs
             + shore * (COAST.0 * ops::fbm(s ^ 0xC0A5, px, pz, COAST.1, 3) + 0.4 * COAST.0 * ops::fbm(s ^ 0xC0A6, px, pz, COAST.1 / 3.0, 2));
@@ -386,7 +423,7 @@ impl World {
         let k = SOFT * smooth(env_half + 2.0, env_half + 12.0, env_d);
         let mut ground = soft_min(natural, env, k);
         // fine detail, never more than part of the way down to the channel below (or to the sea)
-        let below = if env.is_finite() { env_level } else { 63.0 };
+        let below = (if env.is_finite() { env_level } else { 63.0 }).max(bank).max(against);
         let room = (ground - below).max(0.0);
         let high = smooth(10.0, 160.0, hs);
         let detail = (HUMMOCK.0 + (HUMMOCK.1 - HUMMOCK.0) * high) * ops::fbm(s ^ 0xF1E1, px, pz, HUMMOCK_PERIOD, 2)
@@ -400,10 +437,12 @@ impl World {
         if stepped < ground {
             ground -= (ground - stepped).min(STRATA_DOWN * room);
         } else if wet.is_none() {
-            ground = stepped;
+            // (and raised onto a bench only as far as the valley side's own rise here allows: no wall at the water)
+            ground += (stepped - ground).min(STRATA_UP * room);
         }
         if wet.is_none() {
             // its surface block level with the water beside it, at least
+            c.raised = (lip - 0.5 - ground).max(0.0) as f32;
             ground = ground.max(lip - 0.5);
         }
         // the summits eased under the soft cap
@@ -411,6 +450,20 @@ impl World {
             ground = CAP.0 + (CAP.1 - CAP.0) * ((ground - CAP.0) / (CAP.1 - CAP.0)).tanh();
         }
         c.ground = ground as f32;
+        // a bar: a river's gravel or sand standing at its water's surface along its edges, here and there (never in a
+        // fall's pool, nor against higher water)
+        if let Some((_, d, _, p)) = wet
+            && p.half >= BAR.0
+            && p.notch == 0.0
+            && against <= f64::from(p.level) - 0.5
+            && d > f64::from(p.half) - BAR.1
+            && ops::fbm(s ^ 0xBA25, px, pz, 22.0, 2) > BAR.2
+        {
+            wet = None;
+            c.ground = p.level;
+            c.bed = if ops::fbm(s ^ 0xBA26, px, pz, 40.0, 1) > 0.0 { GRAVEL } else { SAND };
+            c.to_water = 0.0;
+        }
         if let Some((_, d, k, p)) = wet {
             let link = &tile.links[k as usize];
             c.water = p.level;
@@ -424,6 +477,10 @@ impl World {
             let noise = ops::fbm(s ^ 0xBED5, px, pz, 14.0, 2);
             let steep = p.step >= 2.0 || p.wall >= 6.0;
             c.bed = stream_bed(noise, steep, p.level < 63.0 + 12.0, temperature, humidity);
+            if p.level <= 64.5 {
+                // a mouth's bed: sand, gravel where the noise says
+                c.bed = if noise > 0.25 { GRAVEL } else { SAND };
+            }
             // a stream reaching the sea is the sea's water
             if p.level <= 63.0 && ground < 63.0 {
                 c.cut = false;
