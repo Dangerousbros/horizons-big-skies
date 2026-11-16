@@ -170,6 +170,32 @@ bindings = [
   { name = "source", ty = "&ResolvedBiomeSource", value = "source" },
 ]
 
+# While a Continents world's decoration is planned (the hook above), each biome's JSON is Ranges' version: vanilla's
+# tree features renamed to their ranges:stock/ copies and the tree library's forms added (terrain::continents_biome).
+[[injection]]
+id = "biome_trees"
+target = "horizon_world::worldgen::generator::GeneratorData::biome_json"
+kind = "HEAD"
+cancellable = true
+helper = "biome_trees.rs"
+bindings = [
+  { name = "data", ty = "&GeneratorData", value = "self" },
+  { name = "id", ty = "BiomeId", value = "id" },
+]
+
+# The far terrain's trees in a Continents world: only in the groves, where they stand near (terrain::far_trees).
+[[injection]]
+id = "far_trees"
+target = "horizon_client_lib::vanillagen::lod::vegetation::Vegetation::apply"
+kind = "HEAD"
+cancellable = true
+helper = "far_trees.rs"
+bindings = [
+  { name = "vegetation", ty = "&Vegetation", value = "&*self" },
+  { name = "x", ty = "i32", value = "x" },
+  { name = "z", ty = "i32", value = "z" },
+]
+
 # A Ranges placed feature with a rule on the map (continents::ecology::placement: near a stream, on steep ground...)
 # passes its `minecraft:biome` filter only where the rule holds as well, at the feature's own block.
 [[injection]]

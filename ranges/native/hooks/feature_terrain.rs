@@ -17,6 +17,9 @@ fn ranges_feature_terrain(
     match crate::worldgen::ranges_terrain::feature_allowed(name, seed, position) {
         // the rule fails: no biome check
         Some(false) => ControlFlow::Break(Ok(false)),
+        // a tree library form's rule has read the palette's biome at the block itself (continents::ecology
+        // `tree_chance`): it decides, rather than the biome lattice's coarser cell
+        Some(true) if name.starts_with("ranges:tree/") => ControlFlow::Break(Ok(true)),
         // no rule, or it holds: the biome check decides
         _ => ControlFlow::Continue(()),
     }

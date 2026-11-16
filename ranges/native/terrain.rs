@@ -178,6 +178,14 @@ pub fn bundle(bundle: &str, mut base: BTreeMap<String, String>) -> BTreeMap<Stri
                     base.entry((*name).to_owned()).or_insert_with(|| (*json).to_owned());
                 }
             }
+            // vanilla's tree features, copied under Ranges' names for the stands' rule (ecology `Rule::Stock`)
+            if kind == "placed_feature" {
+                for vanilla in continents::trees::STOCK {
+                    if let Some(json) = base.get(*vanilla).cloned() {
+                        base.entry(stock_name(vanilla)).or_insert(json);
+                    }
+                }
+            }
         }
         // a copy is a member of every tag its vanilla biome is
         "biome_tags" => {
@@ -348,7 +356,120 @@ fn proof_on() -> bool {
 pub fn feature_allowed(name: &str, seed: i64, [x, _, z]: [i32; 3]) -> Option<bool> {
     let rule = continents::ecology::placement(name)?;
     let world = continents_world(seed)?;
-    Some(continents::ecology::allows(rule, &world, x, z))
+    let ok = continents::ecology::allows(rule, &world, x, z);
+    if ok && TALLY.load(Ordering::Relaxed) && matches!(rule, continents::ecology::Rule::Tree(_) | continents::ecology::Rule::Stock) {
+        if let Ok(mut t) = TALLIED.lock() {
+            t.push((name.to_owned(), x, z));
+        }
+    }
+    Some(ok)
+}
+
+/// For the measure (tools/probe/tree_probe.rs): the tree candidates the rule keeps (name, x, z), while on.
+static TALLY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static TALLIED: Mutex<Vec<(String, i32, i32)>> = Mutex::new(Vec::new());
+
+/// Starts or stops keeping the tally; returns (and clears) what it holds.
+pub fn tree_tally(on: bool) -> Vec<(String, i32, i32)> {
+    TALLY.store(on, Ordering::Relaxed);
+    TALLIED.lock().map(|mut t| std::mem::take(&mut *t)).unwrap_or_default()
+}
+
+/// Whether Ranges plants its trees (stage 3). `RANGES_TREES=off` turns it off for the whole game, to measure what
+/// it costs: the biomes' decoration is then vanilla's.
+fn trees_on() -> bool {
+    continents::ecology::trees_on()
+}
+
+// ---- trees (stage 3, docs/trees.md) -------------------------------------------------------------------------------
+//
+// A Continents world's decoration is planned apart from vanilla's (the HEAD on `decoration_for`); while it is
+// (`decorating`), each biome's JSON the planner reads (the HEAD on `GeneratorData::biome_json`) is Ranges' version:
+// vanilla's own tree features renamed ranges:stock/NAME (the same features, placed only in the groves) and the tree
+// library's forms for the biome added at the end of its vegetal step (continents::trees::BIOMES). The biomes keep
+// their names, tags, mobs and everything else, and a vanilla world never sees any of it.
+
+thread_local! {
+    static DECORATING: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Runs `plan` (planning a Continents world's decoration) with the biomes' JSON Ranges' (`continents_biome`).
+pub fn decorating<R>(plan: impl FnOnce() -> R) -> R {
+    let was = DECORATING.with(|d| d.replace(true));
+    let r = plan();
+    DECORATING.with(|d| d.set(was));
+    r
+}
+
+/// The HEAD on `GeneratorData::biome_json`: Ranges' version of biome `name` (vanilla's JSON `vanilla`) while a
+/// Continents world's decoration is planned; None otherwise, or for a biome Ranges leaves alone.
+pub fn continents_biome(name: &str, vanilla: &str) -> Option<&'static str> {
+    if !DECORATING.with(Cell::get) || !trees_on() {
+        return None;
+    }
+    static MADE: Mutex<BTreeMap<(String, u64), Option<&'static str>>> = Mutex::new(BTreeMap::new());
+    let key = (name.to_owned(), {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        vanilla.hash(&mut h);
+        h.finish()
+    });
+    let mut made = MADE.lock().ok()?;
+    *made.entry(key).or_insert_with(|| {
+        let ours = with_trees(name, vanilla);
+        ours.map(|s| &*Box::leak(s.into_boxed_str()))
+    })
+}
+
+/// ranges:stock/NAME for vanilla's minecraft:NAME.
+fn stock_name(vanilla: &str) -> String {
+    format!("ranges:stock/{}", vanilla.trim_start_matches("minecraft:"))
+}
+
+/// Biome `name`'s JSON with Ranges' trees: vanilla's tree features renamed to their stock copies, and the forms the
+/// biome has added to the vegetal step (in `trees::FORMS` order, the same in every biome, so the steps' order is one).
+fn with_trees(name: &str, vanilla: &str) -> Option<String> {
+    const VEGETAL: usize = 9;
+    let forms = continents::trees::BIOMES.iter().find(|(n, _, _)| *n == name).map(|(_, _, f)| *f);
+    let mut v: Value = serde_json::from_str(vanilla).ok()?;
+    let steps = v.get_mut("features")?.as_array_mut()?;
+    let mut changed = false;
+    for step in steps.iter_mut() {
+        let Some(list) = step.as_array_mut() else { continue };
+        for f in list.iter_mut() {
+            if let Some(s) = f.as_str()
+                && continents::trees::STOCK.contains(&s)
+            {
+                *f = Value::from(stock_name(s));
+                changed = true;
+            }
+        }
+    }
+    if let Some(forms) = forms.filter(|f| !f.is_empty()) {
+        while steps.len() <= VEGETAL {
+            steps.push(json!([]));
+        }
+        if !steps[VEGETAL].is_array() {
+            steps[VEGETAL] = json!([steps[VEGETAL].take()]);
+        }
+        let step = steps[VEGETAL].as_array_mut()?;
+        let mut sorted: Vec<u16> = forms.iter().map(|(i, _)| *i).collect();
+        sorted.sort_unstable();
+        step.extend(sorted.into_iter().map(|i| Value::from(continents::trees::FORMS[i as usize].0)));
+        changed = true;
+    }
+    changed.then(|| v.to_string())
+}
+
+/// The HEAD on the far terrain's vegetation (`Vegetation::apply`): whether it may draw a tree at block x z of the
+/// world with this seed: in a Continents world only in the groves, where the stock trees stand near; None where the
+/// world isn't a Continents world (vanilla's drawing as it is).
+pub fn far_trees(seed: i64, x: i32, z: i32) -> Option<bool> {
+    if !trees_on() {
+        return None;
+    }
+    let world = continents_world(seed)?;
+    Some(continents::ecology::far_trees(&world, x, z))
 }
 
 /// Wherever a material rule or condition names a vanilla biome Ranges copies (`biome_is`), it names the copy too, so

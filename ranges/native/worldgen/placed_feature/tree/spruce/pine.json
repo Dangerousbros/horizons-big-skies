@@ -1,9 +1,9 @@
 {
-  "feature": "ranges:streamside_azalea",
+  "feature": "ranges:tree/spruce/pine",
   "placement": [
     {
       "type": "minecraft:count",
-      "count": 24
+      "count": 6
     },
     {
       "type": "minecraft:in_square"
@@ -23,7 +23,7 @@
       "type": "minecraft:block_predicate_filter",
       "predicate": {
         "type": "minecraft:would_survive",
-        "state": "minecraft:oak_sapling"
+        "state": "minecraft:spruce_sapling"
       }
     }
   ]

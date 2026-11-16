@@ -58,7 +58,7 @@ def worldgen() -> str:
         for p in sorted((root / kind).rglob("*.json")):
             name = f"{ID}:" + p.relative_to(root / kind).with_suffix("").as_posix()
             text = json.dumps(json.loads(read(p)), separators=(",", ":"))
-            if '"#' in text:
+            if '"##' in text:
                 sys.exit(f"{p}: a raw-string delimiter clash")
             entries.append((kind, name, text))
     rules = {n for k, n, t in entries if k == "biome" and json.loads(t).get("chosen") == "rule"}
@@ -66,7 +66,7 @@ def worldgen() -> str:
     chosen = set(re.findall(r'= "(ranges:[\w/]+)"', ecology.split("biomes! {", 1)[1].split("}", 1)[0]))
     if chosen != rules:
         sys.exit(f"continents/ecology.rs BIOMES {sorted(chosen)} but native/worldgen/biome has rule biomes {sorted(rules)}")
-    body = "".join(f'    ("{k}", "{n}", r#"{t}"#),\n' for k, n, t in entries)
+    body = "".join(f'    ("{k}", "{n}", r##"{t}"##),\n' for k, n, t in entries)
     return ("\n// Ranges' worldgen data, joined in by build_native.py from native/worldgen: (kind, name, JSON).\n"
             f"pub const WORLDGEN: &[(&str, &str, &str)] = &[\n{body}];\n")
 

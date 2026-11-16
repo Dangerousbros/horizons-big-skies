@@ -1,9 +1,9 @@
 {
-  "feature": "ranges:great_oak",
+  "feature": "ranges:tree/oak/young",
   "placement": [
     {
-      "type": "minecraft:rarity_filter",
-      "chance": 2
+      "type": "minecraft:count",
+      "count": 4
     },
     {
       "type": "minecraft:in_square"

@@ -148,6 +148,7 @@ thread_local! {
     /// The last block each field was asked at, and its answer: the surface rule asks a field once for each of its
     /// conditions (one per rock, one per cover), at the same block.
     static LAND: Memo = const { Cell::new(((0, i32::MIN, 0), 0, 0.0)) };
+    static WOODED: Memo = const { Cell::new(((0, i32::MIN, 0), 0, 0.0)) };
     static STRATA: Memo = const { Cell::new(((0, i32::MIN, 0), 0, 0.0)) };
 }
 
@@ -315,6 +316,12 @@ pub const MOSSY_COBBLESTONE: f64 = 13.0;
 const MOSS: f64 = 1.0;
 const ROCK: f64 = 7.0;
 
+/// Whether a cover code is stony ground no tree roots in (gravel, bare rock, scree): stage 3's trees keep off it,
+/// but for shrubs and the treeline's krummholz (continents::ecology `tree_chance`).
+pub fn stony(code: f64) -> bool {
+    code == 3.0 || code == ROCK || code == COBBLESTONE || code == MOSSY_COBBLESTONE
+}
+
 /// What covers dry land at a column (a cover code), or -1 for the biome's own ground. Steep ground is left to the
 /// rock rule, and frozen and arid country mostly to its biomes (snow; sand and terracotta).
 pub fn land_cover(world: &Arc<World>, x: i32, z: i32) -> f64 {
@@ -434,5 +441,18 @@ fn snow(world: &Arc<World>, x: i32, y: f64, z: i32) -> f64 {
     let s = world.seed;
     let col = world.cached_column(x, z);
     let line = snow_line(col.temperature as f64) + 10.0 * ops::fbm(s ^ 0x5A0E, x as f64, z as f64, 400.0, 2);
-    y - line
+    let over = y - line;
+    // stage 3's trees root in soil, not in a snow block: under a grove, its edge and the treeline's patches of
+    // krummholz the ground is the biome's own (grass, with vanilla's snow layer over it in the cold)
+    if over > 0.0 && super::ecology::trees_on() && memo(&WOODED, (x, 0, z), || f64::from(wooded(world, x, z))) > 0.0 {
+        return -1.0;
+    }
+    over
+}
+
+/// Whether trees stand at x z (stage 3's stands): a grove or its edge, or a patch in the treeline's band.
+fn wooded(world: &Arc<World>, x: i32, z: i32) -> u8 {
+    let s = super::ecology::stand(world, x, z);
+    let patch = s.alpine > 0.2 && ops::fbm(world.seed ^ 0x5A0F, f64::from(x), f64::from(z), 12.0, 2) > 0.05;
+    u8::from(s.grove > 0.5 || s.edge > 0.3 || patch)
 }

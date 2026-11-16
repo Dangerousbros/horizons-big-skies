@@ -1,15 +1,1 @@
-{
-  "copy_of": "minecraft:forest",
-  "chosen": "rule",
-  "prepend": {
-    "vegetal_decoration": [
-      "ranges:mossy_clearing"
-    ]
-  },
-  "append": {
-    "vegetal_decoration": [
-      "ranges:great_oak",
-      "ranges:streamside_azalea"
-    ]
-  }
-}
+{"copy_of":"minecraft:forest","chosen":"rule","prepend":{"vegetal_decoration":["ranges:mossy_clearing"]}}

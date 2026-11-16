@@ -352,31 +352,234 @@ pub fn riverwood(world: &Arc<World>, x: i32, z: i32, c: &Column) -> bool {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Rule {
     /// Dry ground within `STREAMSIDE` blocks of a stream's edge (not the sea's).
+    #[allow(dead_code)]
     Streamside,
     /// Ground at least `STEEP` steep (`ground_slope`, rise over run). (No feature uses it now.)
     #[allow(dead_code)]
     Steep,
+    /// One of the tree library's forms (an index into `trees::FORMS`): kept where `tree_chance` says, by its kind,
+    /// the land and the biome's weight for it.
+    Tree(u16),
+    /// Vanilla's own trees (`trees::STOCK`, copied as ranges:stock/NAME): only in the groves.
+    Stock,
 }
 pub const STREAMSIDE: f32 = 5.0;
 pub const STEEP: f32 = 1.0;
 
 /// The rule of a Ranges placed feature, by its name; None for a feature with no rule of Ranges' own.
 pub fn placement(name: &str) -> Option<Rule> {
-    Some(match name {
-        "ranges:streamside_azalea" => Rule::Streamside,
-        _ => return None,
-    })
+    if name.starts_with("ranges:stock/") {
+        return Some(Rule::Stock);
+    }
+    if name.starts_with("ranges:tree/") {
+        return form_index(name).map(Rule::Tree);
+    }
+    None
 }
 
 /// Whether the rule holds at block x z.
 pub fn allows(rule: Rule, world: &Arc<World>, x: i32, z: i32) -> bool {
-    let c = world.cached_column(x, z);
     match rule {
         Rule::Streamside => {
+            let c = world.cached_column(x, z);
             c.water <= DRY && c.to_water > 0.0 && c.to_water <= STREAMSIDE && near_stream(world, x, z, c.to_water)
         }
         Rule::Steep => ground_slope(world, x, z) >= STEEP,
+        Rule::Tree(i) => {
+            let s = stand(world, x, z);
+            let p = tree_chance(i as usize, &s);
+            p > 0.0 && unit(world.seed, x, z, u64::from(i) + 1) < p
+        }
+        Rule::Stock => {
+            let s = stand(world, x, z);
+            unit(world.seed, x, z, 0) < stock_chance(&s)
+        }
     }
+}
+
+// ---- stands (stage 3, docs/trees.md) -----------------------------------------------------------------------------
+//
+// Every tree Ranges places is a candidate (a placed feature's count) kept or dropped here, by what the land is like
+// where it would stand: the *grove* field (low-frequency noise, raised by the biome's bias, wet ground and shelter,
+// lowered by exposure and steepness) makes woods in clumps with edges and glades; old growth (giants, snags, fallen
+// logs) is in sheltered low ground inside the groves; streamside forms follow the streams; wind-cut forms the exposed
+// coasts and ridges; krummholz thins up the treeline; lone specimens stand in the open, more on hilltops; now and
+// then a burnt patch holds only dead wood. No tree but a shrub or krummholz roots in stony ground (scree, gravel,
+// bare rock). Vanilla's own trees for the biome stay too, but only in the groves (`stock_chance`).
+
+use super::trees::{self, Kind};
+
+/// What the stands know of a place.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Stand {
+    /// The palette's biome (an index into NAMES), if land.
+    pub biome: Option<usize>,
+    /// 0..1: in a grove (a sharp edge: mostly 0 or 1).
+    pub grove: f32,
+    /// 0..1: on a grove's outer edge (just outside it).
+    pub edge: f32,
+    /// 0..1: old growth (sheltered low ground in a grove).
+    pub old: f32,
+    /// 0..1: by a stream.
+    pub wet: f32,
+    /// 0..1: exposed (a ridge, a headland, a high bare slope).
+    pub exposed: f32,
+    /// 0..1: on a hilltop (over the ground about it).
+    pub ridge: f32,
+    /// 0..1: the treeline's band (krummholz), thinning upward.
+    pub alpine: f32,
+    /// Warm (temperature class warm or hot).
+    pub warm: bool,
+    /// Stony ground (scree, gravel, bare rock) or steep.
+    pub stony: bool,
+    /// In a burnt patch.
+    pub burnt: bool,
+}
+
+/// The grove field's threshold (fbm about -0.6..0.6) and the width of a grove's edge band below it.
+const GROVE_AT: f32 = 0.2;
+const GROVE_SOFT: f32 = 0.03;
+const EDGE_BAND: f32 = 0.1;
+/// The grove noise's scale (blocks), and the glades' (holes inside groves).
+const GROVE_SCALE: f64 = 48.0;
+const GLADE_SCALE: f64 = 24.0;
+/// Shelter: the ground against the mean of a ring this far about.
+const RING: f32 = 28.0;
+
+/// A uniform 0..1 from a world seed, a block and a salt.
+fn unit(seed: u64, x: i32, z: i32, salt: u64) -> f32 {
+    (ops::mix(&[seed ^ 0x7EE5_7EE5, x as u64, z as u64, salt]) >> 40) as f32 / (1u64 << 24) as f32
+}
+
+fn smooth(a: f32, b: f32, v: f32) -> f32 {
+    let t = ((v - a) / (b - a)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// The grove bias of each palette biome (trees::BIOMES), and each biome's weight for each form, by palette index.
+fn biome_tables() -> &'static (Vec<Option<f32>>, Vec<Vec<f32>>) {
+    static T: std::sync::OnceLock<(Vec<Option<f32>>, Vec<Vec<f32>>)> = std::sync::OnceLock::new();
+    T.get_or_init(|| {
+        let mut bias = vec![None; NAMES.len()];
+        let mut weights = vec![vec![0.0; trees::FORMS.len()]; NAMES.len()];
+        for (name, b, forms) in trees::BIOMES {
+            let Some(i) = NAMES.iter().position(|n| n == name) else { continue };
+            bias[i] = Some(*b);
+            for (f, w) in forms.iter() {
+                weights[i][*f as usize] = *w;
+            }
+        }
+        (bias, weights)
+    })
+}
+
+/// A form's index in trees::FORMS, by its placed feature's name.
+fn form_index(name: &str) -> Option<u16> {
+    static BY_NAME: std::sync::OnceLock<std::collections::HashMap<&'static str, u16>> = std::sync::OnceLock::new();
+    BY_NAME
+        .get_or_init(|| trees::FORMS.iter().enumerate().map(|(i, f)| (f.0, i as u16)).collect())
+        .get(name)
+        .copied()
+}
+
+/// The grove field at x z before the biome's bias and the land's (about -0.6..0.6).
+fn grove_noise(seed: u64, x: i32, z: i32) -> f32 {
+    let (fx, fz) = (f64::from(x), f64::from(z));
+    let n = ops::fbm(seed ^ 0x6A0E, fx, fz, GROVE_SCALE, 3) as f32;
+    let glade = ops::fbm(seed ^ 0x6A0F, fx, fz, GLADE_SCALE, 2) as f32;
+    n + 0.12 * glade.min(0.0)
+}
+
+/// What the stands know of block x z.
+pub fn stand(world: &Arc<World>, x: i32, z: i32) -> Stand {
+    let c = world.cached_column(x, z);
+    let Some(biome) = surface(world, x, z, &c) else { return Stand::default() };
+    if c.water > DRY {
+        return Stand { biome: Some(biome), ..Stand::default() };
+    }
+    let (bias, _) = biome_tables();
+    let seed = world.seed;
+    let g = c.ground;
+    // shelter: the ground against a ring about it
+    let ring = (0..8)
+        .map(|k| {
+            let a = k as f32 * std::f32::consts::TAU / 8.0;
+            world.cached_column(x + (RING * a.cos()) as i32, z + (RING * a.sin()) as i32).ground
+        })
+        .sum::<f32>()
+        / 8.0;
+    let hollow = smooth(0.0, 8.0, ring - g);
+    let ridge = smooth(2.0, 12.0, g - ring);
+    let stream = c.to_water < c.to_sea - 1.0;
+    let wet = if stream { 1.0 - smooth(2.0, 14.0, c.to_water) } else { 0.0 };
+    let slope = ground_slope(world, x, z);
+    let coast = 1.0 - smooth(10.0, 50.0, c.to_sea);
+    let high = smooth(110.0, 170.0, c.tier);
+    let exposed = ridge.max(coast * smooth(0.0, 0.2, c.slope + 0.1)).max(high * smooth(0.2, 0.5, slope));
+    let cover = super::surface::land_cover(world, x, z);
+    let stony = super::surface::stony(cover) || f64::from(slope) >= super::surface::STEEP;
+    let raw = grove_noise(seed, x, z) + bias[biome].unwrap_or(-1.0) + 0.25 * wet + 0.12 * hollow
+        - 0.2 * exposed
+        - 0.25 * smooth(0.5, 1.0, slope);
+    let grove = if stony { 0.0 } else { smooth(GROVE_AT - GROVE_SOFT, GROVE_AT + GROVE_SOFT, raw) };
+    let edge = if grove > 0.5 { 0.0 } else { smooth(GROVE_AT - EDGE_BAND, GROVE_AT - GROVE_SOFT, raw) };
+    let old = grove * smooth(0.2, 0.7, hollow.max(wet * 0.8)) * (1.0 - smooth(0.4, 0.8, slope)) * (1.0 - high);
+    let alpine = smooth(50.0, 90.0, c.tier) * (1.0 - smooth(150.0, 230.0, c.tier));
+    let burnt = ops::fbm(seed ^ 0x6A10, f64::from(x), f64::from(z), 260.0, 2) > 0.5;
+    Stand { biome: Some(biome), grove, edge, old, wet, exposed, ridge, alpine, warm: class(&c) >= 3, stony, burnt }
+}
+
+/// The share of vanilla's own tree candidates kept at a stand: all of them in a grove, none outside.
+pub fn stock_chance(s: &Stand) -> f32 {
+    if s.burnt || s.stony { 0.0 } else { s.grove }
+}
+
+/// The share of form `i`'s candidates kept at a stand: its kind's chance there times the biome's weight for it.
+pub fn tree_chance(i: usize, s: &Stand) -> f32 {
+    let Some(b) = s.biome else { return 0.0 };
+    let w = biome_tables().1[b][i];
+    if w <= 0.0 {
+        return 0.0;
+    }
+    let (open, g) = (1.0 - s.grove, s.grove);
+    let kind = trees::FORMS[i].1;
+    if s.stony && !matches!(kind, Kind::Shrub | Kind::Krummholz | Kind::Windswept) {
+        return 0.0;
+    }
+    let dead = if s.burnt { 1.0 } else { 0.0 };
+    let live = 1.0 - dead;
+    let p = match kind {
+        Kind::Mature => live * (0.3 * g + open * (0.012 + 0.05 * s.ridge)),
+        Kind::Young => live * (0.12 * g + 0.4 * s.edge),
+        Kind::Shrub => live * (0.5 * s.edge + 0.08 * open),
+        Kind::Thicket => live * 0.3 * s.edge,
+        Kind::Broken => live * (0.04 * g + 0.06 * s.exposed * open),
+        Kind::Giant => live * 0.35 * s.old,
+        Kind::Tallpine => live * 0.2 * g,
+        Kind::Snag => 0.05 * g + 0.3 * s.old + 0.1 * s.wet + 0.35 * dead,
+        Kind::Fallen => 0.12 * g + 0.4 * s.old + 0.15 * s.wet + 0.02 * open + 0.3 * dead,
+        Kind::Stump => 0.08 * g + 0.1 * s.edge + 0.12 * s.old + 0.01 * open + 0.3 * dead,
+        Kind::Windswept => live * 0.35 * s.exposed * (1.0 - 0.5 * g),
+        Kind::Krummholz => live * 0.4 * s.alpine * (1.0 - 0.5 * g),
+        Kind::Streamside => live * 0.5 * s.wet,
+        Kind::Swamp => live * (0.25 * g + 0.3 * s.wet),
+        Kind::Palm => if s.warm { live * 0.3 } else { 0.0 },
+        Kind::Mushroom => live * (0.12 * s.old + 0.015 * g),
+    };
+    (p * w).min(1.0)
+}
+
+/// Whether Ranges plants its trees (stage 3). `RANGES_TREES=off` turns it off for the whole game, to measure what
+/// it costs: the biomes' decoration is then vanilla's, and the snow lies over the woods' ground too.
+pub fn trees_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("RANGES_TREES").map_or(true, |v| v.trim() != "off"))
+}
+
+/// Whether the far terrain draws vanilla's trees at block x z (they stand in the groves alone, as `stock_chance`
+/// keeps them near).
+pub fn far_trees(world: &Arc<World>, x: i32, z: i32) -> bool {
+    stock_chance(&stand(world, x, z)) > 0.5
 }
 
 /// The final ground's slope at x z (rise over run across 4 blocks): unlike `Column::slope`, the slope of the map's
