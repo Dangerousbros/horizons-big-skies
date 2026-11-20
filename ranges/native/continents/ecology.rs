@@ -550,8 +550,18 @@ fn secondary(wood: u8, patch: f32) -> f32 {
     let centre = (f32::from(wood) * 0.618_034).fract();
     let d = (patch - centre).abs();
     let d = d.min(1.0 - d);
-    1.0 - smooth(0.12, 0.2, d)
+    // (stage 6: narrower bands, so more squares hold their biome's one wood)
+    1.0 - smooth(SECONDARY.0, SECONDARY.1, d)
 }
+
+/// A secondary wood's band of the patch field (where it grows in full, and where it is gone), and the old growth's
+/// share over which every secondary wood grows in it (the mixed woods: three species and more).
+const SECONDARY: (f32, f32) = (0.05, 0.1);
+const MIXED_OLD: (f32, f32) = (0.6, 0.9);
+/// Spruce's mature and tall forms kept at this share (its sizes ran tall); acacia's giants this many times as often
+/// (its tall tail).
+const SPRUCE_TALL: f32 = 0.55;
+const ACACIA_GIANT: f32 = 3.0;
 
 /// A form's index in trees::FORMS, by its placed feature's name.
 fn form_index(name: &str) -> Option<u16> {
@@ -565,7 +575,12 @@ fn form_index(name: &str) -> Option<u16> {
 /// The grove field at x z before the biome's bias and the land's (about -0.6..0.6).
 fn grove_noise(seed: u64, x: i32, z: i32) -> f32 {
     let (fx, fz) = (f64::from(x), f64::from(z));
-    let n = ops::fbm(seed ^ 0x6A0E, fx, fz, GROVE_SCALE, 3) as f32;
+    // (stage 6's audit: one grove size everywhere read as an even leopard-spotting, so a slow field sets each region's
+    // grove size, from small copses to broad woods)
+    let w = smooth(-0.3, 0.3, ops::fbm(seed ^ 0x6A12, fx, fz, 700.0, 1) as f32);
+    let small = ops::fbm(seed ^ 0x6A0E, fx, fz, GROVE_SCALE * 0.6, 3) as f32;
+    let broad = ops::fbm(seed ^ 0x6A13, fx, fz, GROVE_SCALE * 1.8, 3) as f32;
+    let n = ((1.0 - w) * small + w * broad) / ((1.0 - w).powi(2) + w * w).sqrt();
     let glade = ops::fbm(seed ^ 0x6A0F, fx, fz, GLADE_SCALE, 2) as f32;
     n + 0.12 * glade.min(0.0)
 }
@@ -670,8 +685,17 @@ pub fn tree_chance(i: usize, s: &Stand) -> f32 {
         Kind::Mushroom => live * (0.12 * s.old + 0.015 * g),
     };
     let wood = trees::FORMS[i].2;
-    let mix = if kind == Kind::Mushroom || main_wood(b) == Some(wood) { 1.0 } else { secondary(wood, s.patch) };
-    (p * w * mix).min(1.0)
+    let mix = if kind == Kind::Mushroom || main_wood(b) == Some(wood) {
+        1.0
+    } else {
+        secondary(wood, s.patch).max(smooth(MIXED_OLD.0, MIXED_OLD.1, s.old))
+    };
+    let size = match (trees::WOODS[usize::from(wood)], kind) {
+        ("spruce", Kind::Mature | Kind::Tallpine | Kind::Giant) => SPRUCE_TALL,
+        ("acacia", Kind::Giant) => ACACIA_GIANT,
+        _ => 1.0,
+    };
+    (p * w * mix * size).min(1.0)
 }
 
 /// Whether Ranges plants its trees (stage 3). `RANGES_TREES=off` turns it off for the whole game, to measure what

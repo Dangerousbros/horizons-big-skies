@@ -1,4 +1,5 @@
 //! Render the Continents map and find places to visit without starting the game.
+mod audit;
 mod bench;
 mod biomes;
 mod landforms;
@@ -17,6 +18,7 @@ const USAGE: &str = "ranges-preview view SEED X Z SIZE STEP OUT.png [--mode shad
 ranges-preview measure SEED [SEED ...]
 ranges-preview landforms SEED [SEED ...]
 ranges-preview landforms SEED --views DIR
+ranges-preview audit SEED X Z SIZE STEP OUT.bin
 ranges-preview check SEED [SEED ...]
 ranges-preview places SEED
 ranges-preview col SEED X Z [X Z ...]
@@ -57,6 +59,14 @@ fn run(args: &[String]) -> Result<(), Box<dyn Error>> {
                 mode,
             )?;
         }
+        ["audit", seed, x, z, size, step, out] => audit::dump(
+            number(seed, "seed")?,
+            number(x, "x")?,
+            number(z, "z")?,
+            number(size, "size")?,
+            number(step, "step")?,
+            Path::new(out),
+        )?,
         ["patches" | "biomemap" | "biome" | "tile", ..] => {
             let mut rest = args[1..].to_vec();
             let params = match rest.iter().position(|&a| a == "--params") {

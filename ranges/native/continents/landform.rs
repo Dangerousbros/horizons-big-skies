@@ -31,7 +31,10 @@ pub const LANDMARK: f64 = 576.0;
 const LANDMARK_REACH: f64 = 96.0;
 /// The share of cells holding a site (where the land offers one).
 const COMMON_CHANCE: f64 = 0.45;
-const LANDMARK_CHANCE: f64 = 0.95;
+const LANDMARK_CHANCE: f64 = 0.97;
+/// Candidate points tried in a landmark's cell; and from which try on any knoll or open ground will do.
+const LANDMARK_TRIES: u64 = 18;
+const LANDMARK_ANY: u64 = 10;
 /// Sites keep this far (blocks, past their reach) from any stream, and the sea's sites from any mouth.
 const STREAM_CLEAR: f64 = 8.0;
 const MOUTH_CLEAR: f64 = 30.0;
@@ -42,18 +45,23 @@ pub enum Kind {
     Stack,
     Skerry,
     Marsh,
+    Spit,
+    Fan,
     // water
     Pond,
     Tarn,
     Spring,
     Lake,
     HotPool,
+    Oxbow,
     // rock
     Tor,
+    Outcrop,
     Erratic,
     Boulders,
     Hoodoos,
     Butte,
+    Mesa,
     Basalt,
     // cold
     IceTongue,
@@ -63,9 +71,16 @@ pub enum Kind {
 impl Kind {
     pub fn family(self) -> &'static str {
         match self {
-            Kind::Stack | Kind::Skerry | Kind::Marsh => "coast",
-            Kind::Pond | Kind::Tarn | Kind::Spring | Kind::Lake | Kind::HotPool => "water",
-            Kind::Tor | Kind::Erratic | Kind::Boulders | Kind::Hoodoos | Kind::Butte | Kind::Basalt => "rock",
+            Kind::Stack | Kind::Skerry | Kind::Marsh | Kind::Spit | Kind::Fan => "coast",
+            Kind::Pond | Kind::Tarn | Kind::Spring | Kind::Lake | Kind::HotPool | Kind::Oxbow => "water",
+            Kind::Tor
+            | Kind::Outcrop
+            | Kind::Erratic
+            | Kind::Boulders
+            | Kind::Hoodoos
+            | Kind::Butte
+            | Kind::Mesa
+            | Kind::Basalt => "rock",
             Kind::IceTongue | Kind::Scoured => "cold",
         }
     }
@@ -74,16 +89,21 @@ impl Kind {
             Kind::Stack => "sea stacks",
             Kind::Skerry => "skerry",
             Kind::Marsh => "salt marsh",
+            Kind::Spit => "sand spit",
+            Kind::Fan => "river fan",
+            Kind::Oxbow => "ox-bow",
             Kind::Pond => "pond",
             Kind::Tarn => "tarn",
             Kind::Spring => "spring pool",
             Kind::Lake => "bench lake",
             Kind::HotPool => "hot pool",
             Kind::Tor => "tor",
+            Kind::Outcrop => "outcrop",
             Kind::Erratic => "erratic",
             Kind::Boulders => "boulder field",
             Kind::Hoodoos => "hoodoos",
             Kind::Butte => "butte",
+            Kind::Mesa => "mesa",
             Kind::Basalt => "basalt crag",
             Kind::IceTongue => "ice tongue",
             Kind::Scoured => "scoured ridge",
@@ -253,7 +273,16 @@ fn common_at(world: &World, x: f64, z: f64, s: u64) -> Option<Site> {
         reach,
         seed: s,
     };
-    // the sea: a stack off a cliffed headland, a skerry off a low coast
+    // the sea: a stack off a cliffed headland, a skerry off a low coast; a fan of sand off a small river's mouth
+    if g < 63.0 && g > 57.0 && c.water == DRY && cliffed(seed, x, z) < 0.4 {
+        // (the mouth kept in `base` and `level` as x and z, the site where it was found: inside its cell)
+        if let Some((mx, mz, dir, half)) = world.mouth_near(x, z, 10.0)
+            && half <= 8.0
+            && r.f64() < 0.7
+        {
+            return Some(Site { base: mz, level: mx, ..mk(Kind::Fan, r.uniform(10.0, 16.0), r.uniform(0.6, 1.4), g, 0.0, dir, half) });
+        }
+    }
     if g < 61.0 && c.water == DRY {
         if f64::from(c.to_water) > 0.0 && g > 63.0 - 14.0 {
             // the shore: the nearest land within 40 blocks, and how high it stands
@@ -282,6 +311,32 @@ fn common_at(world: &World, x: f64, z: f64, s: u64) -> Option<Site> {
                 return None;
             }
             let cliff = cliffed(seed, x, z);
+            // across an inlet's mouth on a low coast: a spit of sand from one shore most of the way to the other
+            if cliff < 0.4 && r.f64() < 0.6 {
+                let back = [-dir[0], -dir[1]];
+                let far = [16.0, 24.0, 32.0, 44.0, 56.0, 70.0].into_iter().find(|&e| {
+                    let c = world.base_at_map(x + back[0] * e, z + back[1] * e);
+                    c.ground >= 63.0 && c.water == DRY
+                });
+                if let Some(e) = far {
+                    let gap = d + e;
+                    // (all of it inside the site's cell: from the shore at d to len back across)
+                    let len = (gap * r.uniform(0.55, 0.75)).min(d + COMMON_REACH - 5.0);
+                    // (no stream's water near its line: it never closes a mouth)
+                    let clear = (0..=(len / 8.0) as i32).all(|j| {
+                        let t = d - j as f64 * 8.0;
+                        let (sx, sz) = (x + dir[0] * t, z + dir[1] * t);
+                        (0..8).all(|k| {
+                            let a = k as f64 * std::f64::consts::TAU / 8.0;
+                            world.base_at_map(sx + 24.0 * a.cos(), sz + 24.0 * a.sin()).water == DRY
+                        })
+                    });
+                    if clear && gap > 30.0 && d < COMMON_REACH - 4.0 {
+                        let hook = r.uniform(-0.25, 0.25);
+                        return Some(Site { h: hook, ..mk(Kind::Spit, r.uniform(2.5, 4.0), 0.0, g, 0.0, dir, d) }).map(|s| Site { level: len, ..s });
+                    }
+                }
+            }
             if cliff > 0.35 && top > 68.0 {
                 let height = (top - 63.0) * r.uniform(0.55, 1.0);
                 return Some(mk(Kind::Stack, r.uniform(3.0, 6.5), height.clamp(6.0, 30.0), g, 0.0, dir, d));
@@ -333,7 +388,25 @@ fn common_at(world: &World, x: f64, z: f64, s: u64) -> Option<Site> {
         let len = f64::from(gx.hypot(gz)).max(1e-6);
         return Some(mk(Kind::IceTongue, r.uniform(4.0, 7.0), 0.0, g, 0.0, [-f64::from(gx) / len, -f64::from(gz) / len], r.uniform(14.0, 24.0)));
     }
-    if slope < 0.08 && dry < 0.45 && g < 150.0 && hollow > -2.5 {
+    // an ox-bow: a crescent of still water cut off on the flat floor beside a wide river
+    if slope < 0.12
+        && dry < 0.5
+        && g < 140.0
+        && let Some((dist_r, half)) = world.river_near(x, z, 48.0)
+        && half >= 2.5
+        && dist_r > 20.0
+    {
+        let width = r.uniform(2.5, 4.0);
+        let rad = r.uniform(8.0, (dist_r - width - STREAM_CLEAR - 1.0).min(16.0).max(8.5));
+        if clear(world, x, z, rad + width) && to_sea > rad + 30.0 {
+            let a = r.uniform(0.0, std::f64::consts::TAU);
+            let site = Site { dir: [a.cos(), a.sin()], reach: width, ..mk(Kind::Oxbow, rad + width, 1.5, g, 0.0, [1.0, 0.0], 0.0) };
+            if let Some(s) = still(world, site) {
+                return Some(s);
+            }
+        }
+    }
+    if slope < 0.1 && dry < 0.45 && g < 150.0 && hollow > -4.0 {
         let rad = r.uniform(5.0, 10.0);
         if pond_ok(rad) {
             let hot = volcanic(seed, x, z, t) && r.f64() < 0.25;
@@ -347,7 +420,7 @@ fn common_at(world: &World, x: f64, z: f64, s: u64) -> Option<Site> {
         return Some(mk(Kind::Hoodoos, r.uniform(7.0, 12.0), r.uniform(10.0, 18.0), l.ring_min.min(g), 0.0, [1.0, 0.0], 0.0));
     }
     // a ridge: a tor (a basalt crag in the volcanic country), or wind-scoured rock above the snow line
-    if ridge > 3.0 && clear(world, x, z, 8.0) {
+    if ridge > 2.0 && clear(world, x, z, 8.0) {
         if above_snow {
             return Some(mk(Kind::Scoured, r.uniform(10.0, 18.0), 0.0, g, 0.0, [1.0, 0.0], 0.0));
         }
@@ -357,12 +430,17 @@ fn common_at(world: &World, x: f64, z: f64, s: u64) -> Option<Site> {
     if !clear(world, x, z, 6.0) {
         return None;
     }
-    // open ground: a lone erratic, or a field of boulders, now and then
+    // open ground, now and then: a low outcrop of the rock, a lone erratic, or a field of boulders (stage 6: fewer
+    // of the last two, which were most of the finds)
     let u = r.f64();
-    if u < 0.3 && slope < 0.5 {
+    if u < 0.13 && slope < 0.6 {
+        let kind = if volcanic(seed, x, z, t) { Kind::Basalt } else { Kind::Outcrop };
+        return Some(mk(kind, r.uniform(4.0, 7.0), r.uniform(1.5, 3.5), g, 0.0, [1.0, 0.0], 0.0));
+    }
+    if u < 0.25 && slope < 0.5 {
         return Some(mk(Kind::Erratic, r.uniform(2.0, 3.5), r.uniform(2.5, 4.5), g, 0.0, [1.0, 0.0], 0.0));
     }
-    if u < 0.6 {
+    if u < 0.37 {
         return Some(mk(Kind::Boulders, r.uniform(10.0, 18.0), 0.0, g, 0.0, [1.0, 0.0], 0.0));
     }
     None
@@ -372,9 +450,10 @@ fn common_at(world: &World, x: f64, z: f64, s: u64) -> Option<Site> {
 /// its rim), and never over its centre's ground less a block; None where that leaves no water.
 fn still(world: &World, mut site: Site) -> Option<Site> {
     let mut rim = f64::INFINITY;
-    for ring in [0.0, 2.0, 4.0] {
-        for k in 0..20 {
-            let a = k as f64 * std::f64::consts::TAU / 20.0;
+    // (every 1.5 blocks or so round, so a hummock can't dip between the samples)
+    for ring in [0.0, 1.5, 3.0, 4.5] {
+        for k in 0..40 {
+            let a = k as f64 * std::f64::consts::TAU / 40.0;
             let r = site.r * wob(&site, a, still_wobble(site.kind)) + ring;
             let e = world.base_at_map(site.x + r * a.cos(), site.z + r * a.sin());
             // (no stream nor sea at its rim)
@@ -406,18 +485,18 @@ fn find_landmark(world: &World, cx: i64, cz: i64) -> Option<Site> {
         return None;
     }
     let span = LANDMARK - 2.0 * LANDMARK_REACH;
-    for t in 0..10u64 {
+    for t in 0..LANDMARK_TRIES {
         let x = cx as f64 * LANDMARK + LANDMARK_REACH + span * unit(seed, cx, cz, 0x2A1 + t);
         let z = cz as f64 * LANDMARK + LANDMARK_REACH + span * unit(seed, cx, cz, 0x2B1 + t);
         let s = ops::mix(&[seed, cx as u64, cz as u64, 0x2C1 + t]);
-        if let Some(site) = landmark_at(world, x, z, s) {
+        if let Some(site) = landmark_at(world, x, z, s, t >= LANDMARK_ANY) {
             return Some(Site { landmark: true, ..site });
         }
     }
     None
 }
 
-fn landmark_at(world: &World, x: f64, z: f64, s: u64) -> Option<Site> {
+fn landmark_at(world: &World, x: f64, z: f64, s: u64, late: bool) -> Option<Site> {
     let seed = world.seed();
     let mut r = ops::Rng::new(s);
     let c = world.base_at_map(x, z);
@@ -446,8 +525,14 @@ fn landmark_at(world: &World, x: f64, z: f64, s: u64) -> Option<Site> {
     };
     let dry = arid(t, h);
     let slope = f64::from(c.slope);
-    // a butte or mesa in the dry country, standing over flat ground
-    if dry > 0.5 && slope < 0.15 {
+    // a butte or mesa in the dry country, standing over flat ground (a mesa broad, its sides stepped, the streams
+    // through it in ravines)
+    if dry > 0.5 && slope < 0.25 {
+        if r.f64() < 0.5 && clear(world, x, z, 16.0) && f64::from(c.to_sea) > 90.0 {
+            let rad = r.uniform(42.0, 72.0);
+            let l = look(world, x, z, rad);
+            return Some(mk(Kind::Mesa, rad, r.uniform(18.0, 34.0), l.ring_min.min(g)));
+        }
         let rad = r.uniform(16.0, 34.0);
         if clear(world, x, z, rad + 6.0) {
             let l = look(world, x, z, rad + 4.0);
@@ -472,10 +557,69 @@ fn landmark_at(world: &World, x: f64, z: f64, s: u64) -> Option<Site> {
         let kind = if volcanic(seed, x, z, t) { Kind::Basalt } else { Kind::Tor };
         return Some(mk(kind, r.uniform(8.0, 14.0), r.uniform(9.0, 16.0), g));
     }
+    // (stage 6) in the snows: a great ice tongue down a high hollow
+    if g > snow_line(t) - 10.0 && slope > 0.12 && l.ring_mean - g > 1.0 {
+        let gx = world.base_at_map(x + 4.0, z).ground - world.base_at_map(x - 4.0, z).ground;
+        let gz = world.base_at_map(x, z + 4.0).ground - world.base_at_map(x, z - 4.0).ground;
+        let len = f64::from(gx.hypot(gz)).max(1e-6);
+        let dir = [-f64::from(gx) / len, -f64::from(gz) / len];
+        return Some(Site { dir, reach: r.uniform(45.0, 80.0), ..mk(Kind::IceTongue, r.uniform(8.0, 13.0), 0.0, g) });
+    }
+    if !late {
+        return None;
+    }
+    // and where nothing else stands in a landmark's cell: a great tor on a knoll
+    if g - l.ring_mean > 2.5 && clear(world, x, z, 12.0) {
+        let kind = if volcanic(seed, x, z, t) { Kind::Basalt } else { Kind::Tor };
+        return Some(mk(kind, r.uniform(7.0, 11.0), r.uniform(8.0, 13.0), g));
+    }
     None
 }
 
 impl World {
+    /// The nearest stream water within `reach` of map point x z: (its distance from the water's edge, its half
+    /// width).
+    pub fn river_near(&self, x: f64, z: f64, reach: f64) -> Option<(f64, f64)> {
+        let (tx, tz, lx, lz) = Self::locate(x, z);
+        let cell = self.tile(tx, tz);
+        let tile = cell.get()?;
+        let mut best: Option<(f64, f64)> = None;
+        for (_, pieces) in tile.near(super::tile::Tile::cell_at(lx, lz), lx, lz) {
+            for p in pieces {
+                let (_, d, _) = super::tile::cone(p, lx, lz);
+                let edge = d - f64::from(p.half);
+                if edge <= reach && best.is_none_or(|b| edge < b.0) {
+                    best = Some((edge, f64::from(p.half)));
+                }
+            }
+        }
+        best
+    }
+
+    /// A stream's mouth (the end of a channel into the sea) within `reach` of map point x z: (x, z, its direction
+    /// out to sea, its half width).
+    pub fn mouth_near(&self, x: f64, z: f64, reach: f64) -> Option<(f64, f64, [f64; 2], f64)> {
+        let (tx, tz, lx, lz) = Self::locate(x, z);
+        let cell = self.tile(tx, tz);
+        let tile = cell.get()?;
+        let (ox, oz) = (x - lx, z - lz);
+        let mut best: Option<(f64, f64, f64, [f64; 2], f64)> = None;
+        for (k, pieces) in tile.near(super::tile::Tile::cell_at(lx, lz), lx, lz) {
+            let Some(last) = pieces.last() else { continue };
+            if tile.links[k as usize].down != u32::MAX || last.level > 63.5 {
+                continue;
+            }
+            let (bx, bz) = (f64::from(last.b[0]), f64::from(last.b[1]));
+            let (dx, dz) = (bx - f64::from(last.a[0]), bz - f64::from(last.a[1]));
+            let len = dx.hypot(dz).max(1e-6);
+            let d = (bx - lx).hypot(bz - lz);
+            if d <= reach && best.is_none_or(|b| d < b.0) {
+                best = Some((d, bx + ox, bz + oz, [dx / len, dz / len], f64::from(last.half)));
+            }
+        }
+        best.map(|(_, x, z, dir, h)| (x, z, dir, h))
+    }
+
     /// The head of a stream (its first piece's start) within `reach` of map point x z: (x, z, its level).
     pub fn spring_near(&self, x: f64, z: f64, reach: f64) -> Option<(f64, f64, f64)> {
         let (tx, tz, lx, lz) = Self::locate(x, z);
@@ -552,14 +696,35 @@ fn shape_inner(world: &World, here: &Here) -> Shaped {
     let dry = arid(here.temperature, here.humidity);
     if dry > 0.6 && here.room > 1.5 && on("rock") {
         let seed = world.seed();
-        let a = 0.6 + 0.5 * ops::fbm(seed ^ 0xD0E1, here.px, here.pz, 900.0, 1);
-        let d = (here.px * a.cos() + here.pz * a.sin()) / 18.0 + 1.6 * ops::fbm(seed ^ 0xD0E2, here.px, here.pz, 70.0, 2);
+        // (stage 6's audit: straight stripes at one spacing across whole squares; now the wind's direction, the
+        // spacing and the crests wander more, and the dunes come in fields with bare ground between)
+        let a = 0.6 + 1.2 * ops::fbm(seed ^ 0xD0E1, here.px, here.pz, 900.0, 1);
+        let spacing = 18.0 + 9.0 * ops::fbm(seed ^ 0xD0E4, here.px, here.pz, 450.0, 1);
+        let d = (here.px * a.cos() + here.pz * a.sin()) / spacing
+            + 2.4 * ops::fbm(seed ^ 0xD0E2, here.px, here.pz, 70.0, 2)
+            + 0.8 * ops::fbm(seed ^ 0xD0E5, here.px, here.pz, 25.0, 1);
         let ridge = (1.0 - (std::f64::consts::PI * d).sin().abs()).powi(2);
-        let amp = 3.0 * smooth(0.6, 0.8, dry) * (0.6 + 0.4 * ops::fbm(seed ^ 0xD0E3, here.px, here.pz, 200.0, 1));
+        let field = smooth(-0.15, 0.25, ops::fbm(seed ^ 0xD0E6, here.px, here.pz, 300.0, 2));
+        let amp = 3.0 * smooth(0.6, 0.8, dry) * field * (0.6 + 0.4 * ops::fbm(seed ^ 0xD0E3, here.px, here.pz, 200.0, 1));
         out.ground += (amp * ridge).min(0.4 * here.room);
     }
-    for site in sites_at(world, here.px, here.pz).into_iter().flatten().filter(|s| on(s.kind.family())) {
-        build(&site, here, &mut out);
+    let sites: Vec<Site> = sites_at(world, here.px, here.pz).into_iter().flatten().filter(|s| on(s.kind.family())).collect();
+    for site in &sites {
+        build(site, here, &mut out);
+    }
+    // (stage 6: where two still waters' sites overlap, each one's rim still holds its level, whatever bowl was cut
+    // after it, and the higher water is the one that stands)
+    for site in sites.iter().filter(|s| matches!(s.kind, Kind::Pond | Kind::Tarn | Kind::Lake | Kind::HotPool | Kind::Spring)) {
+        let d = dist(site, here.px, here.pz, still_wobble(site.kind));
+        if d < 1.0 {
+            if out.water.is_none_or(|(level, _)| level < site.level) {
+                let mut alone = Shaped { ground: out.ground, water: None };
+                build(site, here, &mut alone);
+                out.water = alone.water.or(out.water);
+            }
+        } else if d < 1.0 + 4.0 / site.r {
+            out.ground = out.ground.max(site.level + 0.5);
+        }
     }
     out
 }
@@ -606,6 +771,56 @@ fn build(site: &Site, here: &Here, out: &mut Shaped) {
             }
         }
         Kind::Marsh => {}
+        Kind::Oxbow => {
+            // a crescent: a ring of the site's radius less its width, open on the side its direction points to
+            let (dx, dz) = (px - site.x, pz - site.z);
+            let d = dx.hypot(dz);
+            let mid = site.r - site.reach;
+            let wobble = 1.0 + 0.15 * ops::perlin(seed, dz.atan2(dx) * 1.5, 0.7);
+            let off = (d - mid * wobble).abs() / site.reach;
+            let facing = if d > 0.0 { (dx * site.dir[0] + dz * site.dir[1]) / d } else { 1.0 };
+            // (tapering to its two horns)
+            let horn = 1.0 - smooth(-0.1, 0.35, facing);
+            if off < horn {
+                let bottom = (site.level - 0.6 - site.h * (1.0 - (off / horn.max(1e-6)).powi(2))).max(63.5);
+                out.ground = out.ground.min(bottom);
+                let bed = if ops::fbm(seed, px, pz, 9.0, 1) > 0.0 { super::MUD } else { super::CLAY };
+                out.water = Some((site.level, bed));
+            } else if off < horn + 1.5 && horn > 0.0 {
+                out.ground = out.ground.max(site.level + 0.5);
+            }
+        }
+        Kind::Fan => {
+            // lobes of sand and gravel spreading out to sea from the mouth (dir: seaward), just over the water and
+            // just under it, the channels between them the sea's
+            let (dx, dz) = (px - site.level, pz - site.base);
+            let along = dx * site.dir[0] + dz * site.dir[1];
+            let d = dx.hypot(dz);
+            let across = (-dx * site.dir[1] + dz * site.dir[0]).abs();
+            // (the river's own way out kept open: its channel's line on out)
+            if along > 0.0 && d < site.r && across > site.reach + 2.0 {
+                let lobe = ops::fbm(seed, px, pz, 7.0, 2) + 0.5 * (1.0 - d / site.r);
+                let top = 62.3 + site.h * lobe;
+                out.ground = out.ground.max(top.min(63.4));
+            }
+        }
+        Kind::Spit => {
+            // from the shore (reach along dir) back across the inlet for its length (level), curving to a hook
+            // (h); a low ridge of sand a block or so over the sea, narrowing to its tip
+            let (sx, sz) = (site.x + site.dir[0] * site.reach, site.z + site.dir[1] * site.reach);
+            let (dx, dz) = (px - sx, pz - sz);
+            let along = -(dx * site.dir[0] + dz * site.dir[1]);
+            if (-4.0..=site.level).contains(&along) {
+                let t = (along / site.level).max(0.0);
+                let bend = site.h * site.level * t * t;
+                let across = (-dx * site.dir[1] + dz * site.dir[0]) - bend;
+                let w = site.r * (1.0 - 0.5 * t) * (1.0 + 0.3 * ops::perlin(seed ^ 5, along / 11.0, 0.3));
+                if across.abs() < w {
+                    let k = 1.0 - (across / w).powi(2);
+                    out.ground = out.ground.max(62.6 + 1.0 * k * (1.0 - 0.6 * t));
+                }
+            }
+        }
         Kind::Pond | Kind::Tarn | Kind::Lake | Kind::HotPool | Kind::Spring => {
             let d = dist(site, px, pz, still_wobble(site.kind));
             if d < 1.0 {
@@ -629,7 +844,7 @@ fn build(site: &Site, here: &Here, out: &mut Shaped) {
                 out.ground = out.ground.max(site.level + 0.5);
             }
         }
-        Kind::Tor | Kind::Basalt => {
+        Kind::Tor | Kind::Basalt | Kind::Outcrop => {
             // a few blocky stacks of rock: each a rounded square, its top stepped
             let mut r = ops::Rng::new(seed);
             let n = 2 + r.int(0, 3) as usize;
@@ -678,6 +893,27 @@ fn build(site: &Site, here: &Here, out: &mut Shaped) {
                 } else if d < rad + 2.0 {
                     out.ground = out.ground.max(site.base + 0.3 * hh * (1.0 - (d - rad) / 2.0));
                 }
+            }
+        }
+        Kind::Mesa => {
+            // two or three tiers of sheer banded rock, each set back from the one below, to a broad top; a talus
+            // skirt; a stream through it in a ravine (the rise fading to nothing a few blocks from its water)
+            let tiers = 2 + (seed % 2) as usize;
+            let d = dist(site, px, pz, 0.3);
+            let ravine = smooth(1.5, 7.0, here.to_stream);
+            let mut rise = 0.0;
+            for i in 0..tiers {
+                let outline = 1.0 - 0.16 * i as f64 * (1.0 + 0.3 * ops::perlin(seed ^ i as u64, px / 40.0, pz / 40.0));
+                if d < outline {
+                    rise = site.h * (i + 1) as f64 / tiers as f64;
+                }
+            }
+            if rise > 0.0 {
+                let top = site.base + (rise + 0.8 * ops::perlin(seed, px / 12.0, pz / 12.0)) * ravine;
+                out.ground = out.ground.max(top.floor());
+            } else if d < 1.0 + 10.0 / site.r {
+                let k = (1.0 + 10.0 / site.r - d) / (10.0 / site.r);
+                out.ground = out.ground.max(site.base + site.h / tiers as f64 * 0.4 * k * k * ravine);
             }
         }
         Kind::Butte => {
@@ -730,9 +966,12 @@ pub fn crag(seed: u64, px: f64, pz: f64, slope: f64, room: f64) -> f64 {
         let ridged = 1.0 - 2.0 * ops::fbm(seed ^ 0xC2A6, px, pz, 16.0, 2).abs();
         v += 7.0 * k * ((ridged * 3.0).floor() / 3.0);
     }
-    v += 0.9 * ops::fbm(seed ^ 0xC2A7, px, pz, 10.0, 2) * smooth(0.0, 4.0, room);
+    v += ROUGH.0 * ops::fbm(seed ^ 0xC2A7, px, pz, ROUGH.1, 2) * smooth(0.0, 4.0, room);
     v.clamp(-0.4 * room, 0.4 * room)
 }
+
+/// The fine roughness over all the land: how far it moves the ground (blocks) and its period.
+const ROUGH: (f64, f64) = (1.25, 12.0);
 
 /// Cover a site lays (surface.rs `land_cover`, a cover code), at a map point; None for none.
 pub fn cover(world: &World, px: f64, pz: f64, ground: f64) -> Option<f64> {
@@ -742,11 +981,32 @@ pub fn cover(world: &World, px: f64, pz: f64, ground: f64) -> Option<f64> {
     for site in sites_at(world, px, pz).into_iter().flatten().filter(|s| on(s.kind.family())) {
         let d = dist(&site, px, pz, 0.4);
         match site.kind {
+            Kind::Fan if (px - site.level).hypot(pz - site.base) < site.r && (62.4..64.0).contains(&ground) => {
+                return Some(if ops::fbm(site.seed ^ 2, px, pz, 5.0, 1) > 0.3 { 3.0 } else { 4.0 });
+            }
+            Kind::Oxbow if d < 1.3 && ground > site.level => {
+                let n = ops::fbm(site.seed, px, pz, 6.0, 2);
+                if n > 0.3 {
+                    return Some(6.0);
+                }
+                if n < -0.4 {
+                    return Some(1.0);
+                }
+            }
+            Kind::Spit => {
+                let (sx, sz) = (site.x + site.dir[0] * site.reach, site.z + site.dir[1] * site.reach);
+                let along = -((px - sx) * site.dir[0] + (pz - sz) * site.dir[1]);
+                if (-4.0..=site.level + 2.0).contains(&along) && ground >= 62.5 && ground < 65.0 {
+                    return Some(4.0);
+                }
+            }
             Kind::Marsh if d < 1.0 => {
                 let n = ops::fbm(site.seed, px, pz, 7.0, 2);
                 return Some(if n > 0.15 { 6.0 } else if n < -0.35 { 5.0 } else { 1.0 });
             }
-            Kind::Tor | Kind::Basalt | Kind::Erratic | Kind::Butte | Kind::Hoodoos | Kind::Stack
+            // (a mesa's broad top keeps its country's ground: only its tiers' faces and skirt are rock)
+            Kind::Mesa if d < 0.62 => {}
+            Kind::Tor | Kind::Outcrop | Kind::Basalt | Kind::Erratic | Kind::Butte | Kind::Mesa | Kind::Hoodoos | Kind::Stack
                 if d < 1.6 && ground > site.base + 1.5 =>
             {
                 return Some(if site.kind == Kind::Basalt { 23.0 } else { 22.0 });
@@ -786,7 +1046,7 @@ pub fn scatter(world: &World, px: f64, pz: f64) -> f32 {
         match site.kind {
             Kind::Boulders if d < 1.0 => return 0.9,
             Kind::Erratic if d < 3.0 => return 0.25,
-            Kind::Tor | Kind::Basalt if d < 1.6 => return 0.5,
+            Kind::Tor | Kind::Basalt | Kind::Outcrop if d < 1.6 => return 0.5,
             _ => {}
         }
     }

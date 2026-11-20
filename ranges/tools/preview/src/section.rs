@@ -32,12 +32,14 @@ pub fn render(
             let (rock, opening) = a.map_or((false, false), |a| {
                 (a.solid(x, by, z) > 0.0, a.opening(x, by, z) > 0.0)
             });
+            // (and the column's undercut, carve.rs)
+            let opening = opening || (by > f64::from(c.hollow[0]) && by < f64::from(c.hollow[1]));
             let color = if rock {
                 3
             } else if by < f64::from(c.ground) && !opening {
                 1
             } else if (c.water != DRY && y >= c.bottom.floor() as i32 && y < c.water.ceil() as i32)
-                || (by < 63.0 && (c.ground < 63.0 || opening && a.is_some_and(|a| a.kind == arch::Kind::Sea)))
+                || (by < 63.0 && (c.ground < 63.0 || opening && (c.hollow[0] < 63.0 || a.is_some_and(|a| a.kind == arch::Kind::Sea))))
             {
                 2
             } else {

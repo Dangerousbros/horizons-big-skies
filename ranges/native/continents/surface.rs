@@ -345,6 +345,8 @@ pub const RED_SAND: f64 = 15.0;
 pub const SANDSTONE: f64 = 16.0;
 pub const TERRACOTTA: f64 = 17.0;
 pub const OUTCROP: f64 = 18.0;
+/// How exposed snowfield ground must be (its convexity, patch and the wind's side) to be blown bare (stage 6).
+const SCOUR: f64 = 0.55;
 /// Stage 5's landforms (continents::landform): a hot pool's bed, a basalt crag's top, a glacier tongue's blue ice.
 pub const MAGMA: f64 = 19.0;
 pub const BASALT_TOP: f64 = 20.0;
@@ -408,7 +410,10 @@ fn land_cover_inner(world: &Arc<World>, x: i32, z: i32) -> f64 {
     let wet = c.humidity as f64;
     let (sin, cos) = (c.aspect.sin() as f64, c.aspect.cos() as f64);
     // a wall above: the ground 5 blocks off stands well over this
-    let high = [(5, 0), (-5, 0), (0, 5), (0, -5)].iter().map(|(dx, dz)| ground(world, x + dx, z + dz)).fold(g, f64::max) - g;
+    let around: [f64; 4] = [(5, 0), (-5, 0), (0, 5), (0, -5)].map(|(dx, dz)| ground(world, x + dx, z + dz));
+    let high = around.iter().copied().fold(g, f64::max) - g;
+    // how far the ground stands over (convex: a ridge, a knoll) or under (a hollow) the ground about it
+    let convex = g - around.iter().sum::<f64>() / 4.0;
     // scree at a wall's foot and on ground nearly steep enough to be bare
     if (high > 6.0 || s > 0.7) && patch > -0.45 {
         return if class >= 2 && wet > 0.1 && patch > 0.45 {
@@ -425,7 +430,7 @@ fn land_cover_inner(world: &Arc<World>, x: i32, z: i32) -> f64 {
         return ROCK;
     }
     if class == 0 || g > snow_line(c.temperature as f64) {
-        return snowfield(world, x, z, &c, s, patch, region);
+        return snowfield(world, x, z, &c, s, patch, region, convex);
     }
     // mid slopes: bare rock and gravel among the turf
     if s > 0.38 && patch > 0.42 {
@@ -513,9 +518,40 @@ fn land_cover_inner(world: &Arc<World>, x: i32, z: i32) -> f64 {
 /// A snowfield's ground (frozen country, or above the snow line): mostly snow, broken by rock outcrops on the
 /// steepish and on knolls, wind-scoured patches of gravel and bare rock where the snow lies only in drift lines (long
 /// stripes across the wind), and packed ice in the flat hollows.
-fn snowfield(world: &Arc<World>, x: i32, z: i32, c: &super::Column, s: f64, patch: f64, region: f64) -> f64 {
+#[allow(clippy::too_many_arguments)]
+fn snowfield(world: &Arc<World>, x: i32, z: i32, c: &super::Column, s: f64, patch: f64, region: f64, convex: f64) -> f64 {
     let seed = world.seed;
     let (fx, fz) = (x as f64, z as f64);
+    let g = c.ground as f64;
+    // stage 6: the snow kept in the hollows and on the lee slopes; the ridges, knolls and windward slopes blown bare
+    // (gravel, stone, frozen ground), and the rock's bands showing through on steep ground
+    let lee = (c.aspect as f64).cos() > 0.35 && c.slope > 0.1;
+    let hollow = convex < -0.7;
+    if s > 0.45 && !hollow {
+        let band = ((g + 3.0 * ops::perlin(seed ^ 0xC0B5, fx / 24.0, fz / 24.0)) / 5.0).rem_euclid(2.0);
+        if band < 1.1 {
+            return ROCK;
+        }
+    }
+    let windward = (c.aspect as f64).cos() < -0.3 && c.slope > 0.08;
+    let blown = convex + 0.8 * patch + if windward { 0.7 } else { 0.0 } - if lee { 0.8 } else { 0.0 };
+    if !hollow && blown > SCOUR {
+        // (the snow still in a few drift lines across it)
+        let line = (fx * 0.6 - fz * 0.8 + 5.0 * ops::perlin(seed ^ 0xC0B6, fx / 18.0, fz / 18.0)) / 4.0;
+        if line.sin() > 0.75 {
+            return -1.0;
+        }
+        let k = patch + 0.5 * region;
+        return if k > 0.35 {
+            OUTCROP
+        } else if k > -0.1 {
+            f64::from(super::GRAVEL)
+        } else if k > -0.45 {
+            f64::from(super::COARSE_DIRT)
+        } else {
+            PACKED_ICE
+        };
+    }
     // (not `wooded`: the stand reads the cover, so it can't be asked here)
     // outcrops: steepish ground and knolls
     let knoll = ops::perlin(seed ^ 0xC0B1, fx / 9.0, fz / 9.0);

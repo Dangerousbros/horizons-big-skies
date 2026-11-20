@@ -25,7 +25,7 @@ fn sites_follow_the_land() {
     for s in &sites {
         let c = world.base_at_map(s.x, s.z);
         match s.kind {
-            landform::Kind::Stack | landform::Kind::Skerry => {
+            landform::Kind::Stack | landform::Kind::Skerry | landform::Kind::Spit | landform::Kind::Fan => {
                 assert!(c.ground < 63.0, "{:?} on land at {:.0} {:.0}", s.kind, s.x, s.z)
             }
             landform::Kind::Spring => {}
@@ -108,4 +108,40 @@ fn sites_are_stable() {
     for (x, y) in a.iter().zip(&b) {
         assert_eq!((x.kind, x.x.to_bits(), x.z.to_bits(), x.r.to_bits()), (y.kind, y.x.to_bits(), y.z.to_bits(), y.r.to_bits()));
     }
+}
+
+/// Stage 6: undercuts are cut under rock that stands over them (an alcove's or a sea cave's roof under its column's
+/// ground), most of them open to the air at their own height, and the new kinds stand somewhere on the tile.
+#[test]
+fn undercuts_and_stage_6_kinds() {
+    let (world, sites) = sites();
+    for kind in [landform::Kind::Mesa, landform::Kind::Fan, landform::Kind::Outcrop] {
+        assert!(sites.iter().any(|s| s.kind == kind), "no {kind:?}");
+    }
+    let (mut hollows, mut open) = (0, 0);
+    let mut z = -3000;
+    while z < 3000 {
+        let mut x = -3000;
+        while x < 3000 {
+            let c = world.column(x, z);
+            let [lo, hi] = c.hollow;
+            if lo < hi {
+                hollows += 1;
+                assert!(hi - lo >= 3.0, "a hollow under 3 high at {x} {z}: {c:?}");
+                assert!(c.ground >= hi + 2.0, "a hollow with no roof at {x} {z}: {c:?}");
+                let out = (0..8).any(|k| {
+                    let a = k as f64 * std::f64::consts::TAU / 8.0;
+                    (1..=16).any(|s| {
+                        let e = world.column(x + (a.cos() * s as f64).round() as i32, z + (a.sin() * s as f64).round() as i32);
+                        e.ground < hi - 1.0
+                    })
+                });
+                open += usize::from(out);
+            }
+            x += 8;
+        }
+        z += 8;
+    }
+    assert!(hollows > 100, "only {hollows} undercut columns");
+    assert!(open * 10 >= hollows * 7, "{open} of {hollows} undercut columns open to the air");
 }

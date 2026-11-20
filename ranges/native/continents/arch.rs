@@ -3,6 +3,8 @@
 //! - Sea arches: on cliffed coasts, a headland's arch, the span out from the cliff into the sea with the sea through
 //!   the hole, rising to about the cliff's top, its top grown over with turf and moss (surface.rs).
 //! - Desert arches: in the hot country's fin districts, a window worn through a fin, its crest left as the span.
+//! - Natural bridges (stage 6): over a stream in a walled gorge, a span of rock from wall to wall, the stream running
+//!   under it, where neither of the others stands (rare: a landmark).
 //!
 //! terrain.rs reads them as two densities: `solid` (a sea arch's ring and the rock round its feet; a desert arch adds
 //! none) and `opening` (the hole under the ring, cut through whatever ground fills it). They are found from the map
@@ -15,6 +17,7 @@ pub const SITE: i32 = 384;
 /// The share of cells searched for an arch: on a cliffed coast, and in dry country.
 const SEA_CHANCE: f64 = 0.45;
 const DESERT_CHANCE: f64 = 0.8;
+const BRIDGE_CHANCE: f64 = 0.8;
 /// The largest reach of an arch from its centre: sites keep this far inside their cell, so a block only ever needs
 /// its own cell's arch.
 const REACH: f64 = 40.0;
@@ -32,6 +35,7 @@ const FIN_WINDOW: f64 = 14.0;
 pub enum Kind {
     Sea,
     Desert,
+    Bridge,
 }
 
 /// One arch.
@@ -77,7 +81,8 @@ pub fn site(world: &Arc<World>, cx: i32, cz: i32) -> Option<Arch> {
             (cz * SITE) as f64 + REACH + span * (j as f64 + r.f64()) / SEARCH as f64,
         ];
         let found = if roll < SEA_CHANCE { sea(world, p, seed) } else { None }
-            .or_else(|| if roll < DESERT_CHANCE { desert(world, p, seed) } else { None });
+            .or_else(|| if roll < DESERT_CHANCE { desert(world, p, seed) } else { None })
+            .or_else(|| if roll < BRIDGE_CHANCE { bridge(world, p, seed) } else { None });
         if found.is_some() {
             return found;
         }
@@ -242,6 +247,84 @@ fn desert(world: &Arc<World>, p: [f64; 2], seed: u64) -> Option<Arch> {
         square: r.uniform(2.0, 2.6),
         floor: foot - 6.0,
         feet: [foot, foot],
+        seed: r.next_u64(),
+    })
+}
+
+/// A natural bridge: over a stream in a gorge, from wall to wall, its springing line a few blocks over the water
+/// and its crown under the walls' tops.
+fn bridge(world: &Arc<World>, p: [f64; 2], seed: u64) -> Option<Arch> {
+    // onto the nearest stream, if one is near: down the distance to the water
+    let mut p = p;
+    for _ in 0..4 {
+        let d = column(world, p).to_water as f64;
+        if d <= 0.0 {
+            break;
+        }
+        if d > 24.0 {
+            return None;
+        }
+        let gx = column(world, [p[0] + 2.0, p[1]]).to_water as f64 - column(world, [p[0] - 2.0, p[1]]).to_water as f64;
+        let gz = column(world, [p[0], p[1] + 2.0]).to_water as f64 - column(world, [p[0], p[1] - 2.0]).to_water as f64;
+        let len = gx.hypot(gz);
+        if len < 0.5 {
+            return None;
+        }
+        p = at(p, [-gx / len, -gz / len], d + 1.0);
+    }
+    let c = column(world, p);
+    if c.water == DRY || c.channel == u32::MAX || (c.water as f64) < SEA + 8.0 {
+        return None;
+    }
+    let level = c.water as f64;
+    let across = uphill(world, p, 6.0)?;
+    let base = level + 3.0;
+    // out to each wall: the first ground standing over the springing line
+    let wall = |side: f64| (1..=14).map(|s| s as f64).find(|&s| ground(world, at(p, across, s * side)) >= base + 1.0);
+    let (a1, a2) = (wall(1.0)?, wall(-1.0)?);
+    let centre = at(p, across, (a1 - a2) / 2.0);
+    let inner = (a1 + a2) / 2.0;
+    let mut r = ops::Rng::new(seed);
+    let thick = r.uniform(3.0, 5.0);
+    let radius = inner + thick / 2.0;
+    if !(3.5..=13.0).contains(&inner) {
+        return None;
+    }
+    // walled: both sides stand well over the water past its legs, and the crown fits under the lower of them
+    let top = ground(world, at(centre, across, radius + 4.0)).min(ground(world, at(centre, across, -radius - 4.0)));
+    if top < base + 10.0 {
+        return None;
+    }
+    // sheer: each wall stands most of the way to its top within a few blocks of the span's foot (a gorge, not a
+    // valley the legs would stand free in)
+    for (a, side) in [(a1, 1.0), (a2, -1.0)] {
+        if ground(world, at(p, across, (a + 3.0) * side)) < base + 0.6 * (top - base) {
+            return None;
+        }
+    }
+    let rise = ((top - base - thick) / radius).clamp(0.5, 1.2);
+    if base + radius * rise + thick / 2.0 > top + 1.0 {
+        return None;
+    }
+    // the stream runs on under it (the span's breadth along the stream)
+    let along = [-across[1], across[0]];
+    let breadth = r.uniform(4.0, 8.0);
+    if [-breadth, breadth].iter().any(|&b| !wet(world, at(p, along, b))) {
+        return None;
+    }
+    Some(Arch {
+        kind: Kind::Bridge,
+        centre,
+        dir: across,
+        base,
+        radius,
+        thick,
+        breadth,
+        rise,
+        square: r.uniform(2.2, 3.0),
+        floor: level - 4.0,
+        // (the gorge's walls are its legs: no flared feet standing up the walls)
+        feet: [base, base],
         seed: r.next_u64(),
     })
 }

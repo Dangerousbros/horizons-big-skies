@@ -1,4 +1,4 @@
-# Landforms (stage 5)
+# Landforms (stages 5 and 6)
 
 Stage 5 aims for something worth looking at every 150–250 blocks of travel, and a landmark every 600–800. Each one
 sits where the land explains it: a stack off a cliffed headland, a pond on a flat floor, a tor on a ridge, an ice
@@ -100,8 +100,184 @@ block over 6 blocks (`HOLD` in mod.rs). The taper is left out at mouths, so the 
 | rock | dunes, crag roughness | (no site) | dry country; steep ground everywhere |
 | cold | ice tongue | common | down high hollows above the snow line (cover) |
 | cold | scoured ridge | common | ridges above the snow line (cover) |
+| coast | sea cave (stage 6) | (in the column) | at the waterline of cliffed headlands |
+| coast | cove (stage 6) | (no site) | where the shore's raggedness bites inland: a pocket beach between headlands |
+| coast | sand spit (stage 6) | common | low coasts across an inlet's mouth |
+| coast | river fan (stage 6) | common | at small rivers' mouths |
+| coast | tidal inlet (stage 6) | (no site) | every mouth's channel cut on to the sea |
+| water | ox-bow (stage 6) | common | flat floors beside rivers 6+ blocks wide |
+| water | cascade, plunge pool (stage 6) | (no site) | falls of 12+ / 8+ blocks |
+| rock | alcove, shallow cave (stage 6) | (in the column) | at the foot of the strata's walls |
+| rock | slot gorge (stage 6) | (no site) | small streams in layered country |
+| rock | natural bridge (stage 6) | landmark (arch) | over streams in sheer-walled gorges |
+| rock | mesa (stage 6) | landmark | dry country |
+| rock | outcrop (stage 6) | common | open ground |
+| cold | ice tongue landmark (stage 6) | landmark | in the snows |
 
-## Measurements
+## Stage 6: the gaps closed
+
+Stage 6 adds the forms stage 5 missed (sections above, and **Missed or cut** below), breaks up the frozen country,
+rebalances the common sites and brings the landmarks closer.
+
+### Undercuts: a hollow in the column
+
+`column()` is a heightfield, so it can't hold rock over air. The choices were:
+
+- a 3D carve field sampled from sites in the tile;
+- a second heightfield;
+- carrying the undercut in the column itself.
+
+The last was chosen. Each `Column` now has a `hollow: [floor, roof]` (`carve.rs`), worked out from the column's own
+map point like everything else in `column()`. Near terrain, far terrain, biomes and the tests therefore agree on it
+without any new cache.
+
+`terrain.rs` cuts the hollow in the 3D density through the existing `opening` field, the same `min` that cuts the
+arches' holes. The column keeps its ground as the roof's top, so trees, plants and the far terrain read the heightfield
+as before. The far terrain doesn't draw the undercut: it's a near-range form.
+
+- **Alcoves and shallow caves.** These sit at the foot of the strata's walls. `tile::strata_wall` now also returns the
+  wall a point lies on: how far up its riser, the height of its foot, the riser's rise, and the wall's height.
+  - The floor is level with the bench below the wall. The roof is 4–8 blocks up, sloping down toward the back, and
+    the alcove is 3–9 blocks deep.
+  - Alcoves come in stretches along about 40% of a wall's length, from a 56-block noise. The deepest stretches are
+    shallow caves.
+  - An alcove is cut only where the ground follows the wall's own face (within 4 blocks), with at least 3 blocks of
+    rock over the roof.
+  - In front of an alcove, and on any knoll at the wall's foot, the face is cut back to the floor so the alcove opens.
+  - The hollows follow the beds because they are measured from each wall's foot.
+- **Sea caves.** These are the same mechanism at the waterline of a cliffed headland. The floor is at y 61, so the
+  sea runs in. They are 6–16 blocks deep and 5–9 high, wherever a slow noise allows (about half the cliffed coast).
+
+### Rock
+
+- **Natural bridges** are a third arch kind (`arch.rs`, `Kind::Bridge`). Where a cell holds no sea or desert arch,
+  candidates are walked onto the nearest stream. A bridge stands only where:
+  - the stream lies in a sheer-walled gorge: each wall at least 60% of its height within 3 blocks of the span's foot,
+    and at least 10 blocks over the water;
+  - the gorge is 3.5 to 13 blocks wide;
+  - the stream runs on under the span.
+
+  The springing line is 3 blocks over the water. The crown fits under the lower wall top, and the walls themselves are
+  the bridge's legs.
+- **Slot gorges** are made in `column_map`. In layered country, stretches of small streams (half width ≤ 3, level
+  over 75, not at a fall's pool or step) have their valley cones raised 6–16 blocks from a block or two past the water's
+  edge. The sides there stand sheer, and the raise fades out 12–30 blocks out, so the cone never turns back down. The
+  stretches come from a 420-block noise.
+- **Mesas** are a dry-country landmark, half the dry landmarks.
+  - They are 42–72 blocks across, 18–34 high, in two or three tiers each set back from the one below, with a talus
+    skirt.
+  - A stream through a mesa runs in a ravine: the rise fades to nothing within 1.5–7 blocks of the water.
+  - Their sides are clad in rock like the buttes; the top keeps its country's own ground (sand, grass or
+    terracotta), so a mesa reads as a table, not a blob of stone.
+- **Outcrops** are a new common kind: a low tor-like slab of the rock (basalt in the volcanic country) on open ground.
+
+### Coast
+
+- **Coves.** The sea cliffs drop away where the shore's raggedness bites inland, leaving a pocket beach at the cove's
+  head between cliffed headlands.
+- **Sand spits.** These grow on low coasts across an inlet's mouth. A spit runs from one shore 55–75% of the way to the
+  other and curves to a hook. It is a ridge of sand a block or so over the sea, narrowing to its tip. It is never laid
+  within 24 blocks of a stream's water, so it never closes a mouth.
+- **River fans.** Lobes of sand and gravel spread seaward from a small river's mouth, just over and just under the
+  water. The river's own line out to sea is kept open.
+- **Tidal inlets.** A mouth's channel is cut on to y 61 for 48 blocks past its last piece, through any bar across it.
+  This opened seed 777's closed lagoon. Any other barrier lagoon at a mouth opens the same way. A lagoon with no stream
+  is a lake.
+
+### Water
+
+- **Stepped cascades.** About half the falls of 12+ blocks come down in three steps over the last two stretches above
+  the wall (`tile.rs`). The stream cuts a notch back into the bench above.
+- **Plunge pools.** A fall of 8+ blocks now has a pool four pieces long, widened by a block for each 6 blocks of drop
+  (up to 3).
+- **Ox-bows.** A crescent of still water on the flat floor 20–44 blocks from a river at least 6 blocks wide. Its
+  horns taper, its rim is held over its level, and it has a mud or clay bed and wet ground about it.
+
+### Cold
+
+`surface.rs` `snowfield` now blows exposed ground bare and keeps the snow in shelter:
+
+- **Exposed ground goes bare:** gravel, stone, coarse dirt and packed ice, with a few drift lines of snow. This is
+  where the ground's convexity, the patch noise and a windward (west-facing) slope add up past a threshold.
+- **Hollows and lee slopes keep their snow.**
+- **Rock bands** show through on steep ground (slope over 0.45) in 5-block bands that follow the height.
+- **The thaw** (`ground/thaw`) now also clears vanilla's snow layer off coarse dirt and packed ice, and samples 768 columns a chunk rather than 192.
+- **Ice tongues** were already blue ice down the middle and packed ice at the edges. A landmark ice tongue (45–80
+  blocks long) now stands in the snows where no other landmark does.
+
+### Commons and landmarks
+
+**Commons.** Erratics and boulder fields were most of the common sites. Open ground now splits among:
+
+| Kind | Share of open-ground draws |
+|---|---|
+| Outcrops | 13% |
+| Erratics | 12% |
+| Boulder fields | 12% |
+| Nothing | the rest |
+
+Other changes:
+- Tors stand on lower ridges (over 2 blocks rather than 3).
+- Ponds take floors up to slope 0.1 and shallower hollows.
+
+**Landmarks.**
+- Cells try 18 candidate points rather than 10, and hold a landmark at 97% chance rather than 95%.
+- Buttes and mesas take dry ground up to slope 0.25.
+- In the snows, a great ice tongue.
+- From the tenth try on, where nothing else stands, a great tor on any knoll.
+
+### Shape
+
+- Strata beds are thicker, 22–54 blocks (were 20–46), so walls are taller.
+- **Uplift.** Ground more than 20 blocks over the sea is raised a further 0.3 block per block above that
+  (`UPLIFT`), so the uplands stand higher over the lowlands without lifting the coast or the cold lowland.
+- Knolls in high country move the ground up to 22 blocks (was 16); the 14-block hummocks are 3.5–5.5 (were 2.5–5).
+  Each now takes its own share of the room down to the channel (hummocks 0.75, knolls 0.5 of `DETAIL_DOWN`), not one
+  share of their sum: the knolls' bigger reach had been flattening the small hummocks on low ground, which held seed
+  1's slope median at 0. Within about 10 blocks of a channel the hummocks fade back to stage 5's size.
+- The crag roughness on steep ground is stronger and coarser (`ROUGH` 1.25 at 12 blocks, was 0.9 at 10).
+- A perched stream's bank hold is now level for 2.5 blocks past the water's edge before it tapers
+  (`HOLD_FLAT`). Where a valley beside fell away fast, the taper had let the land within 4 blocks of the water stand
+  under it.
+- The relief rise also raised the drainage's ridge count (the test's limit holds), and the slot gorges add their own
+  steep sides.
+
+### Fixes found on the way
+
+- A pond on low coastal ground (map height just under the sea's, the land raised over it) had its bowl cut but no
+  water laid. The water now stands wherever the ground is over 63.5, as well as over the sea's map height.
+- Where two still waters' sites overlap, a later bowl could cut through an earlier one's rim. Each rim is now
+  re-held after all the sites are built, and the higher water stands.
+- A hollow whose roof the summits' soft cap or a tile edge's blend brought under 3 blocks is not cut.
+
+### Variety audit (contact sheets)
+
+`ranges-preview audit SEED X Z SIZE STEP OUT.bin` dumps a square's ground, water, cover, biome and grove;
+`tools/audit.py` lays them out as relief / cover / biome+grove panels beside an Eulyxian 1 km crop. Eighteen 1 km
+squares on seeds 20261112 and 42 (meadow, badlands, snowfield, alpine, coast, jungle, taiga, old growth, volcanic,
+mesa, hoodoos, lake, pond, tor, ice and dry country) were read for repetition. Found and fixed:
+
+- **Dunes** were straight stripes at one spacing across whole squares. The wind's direction now wanders more, the
+  spacing varies 18–27 blocks, the crests are warped at two scales, and dunes come in fields with bare ground between.
+- **Strata walls** on gentle ground drew long straight lines (the planar dip). A 150-block warp now bends them.
+- **Groves** had one size everywhere, which read as even leopard-spotting. A 700-block field now sets each region's
+  grove size, from small copses to broad woods.
+- **Mesa tops** were solid rock blobs (see above).
+
+Seen and left:
+
+- The ground cover's patch noise has one scale (period 14) everywhere. Changing it moves the measured ground shares,
+  so it was left.
+- In the alpine country the biomes follow the height tiers in bands. That is the palette's design (zone by height).
+
+### Trees
+
+- Secondary woods mix into fewer groves (`SECONDARY` 0.07–0.13, was 0.12–0.2), but more where the stand is old
+  (`MIXED_OLD`), so the mix leans to one species per square with mixed old woods.
+- Spruce's mature, tall pine and giant forms are 0.55 of their old height (`SPRUCE_TALL`), so the median comes down.
+- Acacia's giants are 3× as likely (`ACACIA_GIANT`), for its tall tail.
+
+## Measurements (stage 5)
 
 Measured off-game: the preview crate's `landforms`, `measure` and `streams` commands, and the headless probes
 `tree_probe` and `ground_probe`. Each tile figure covers the middle 80% of tile 0 0. `docs/landforms/map_views.png`
@@ -217,6 +393,18 @@ stand (30 µs).
 - The crag roughness costs about 0.8 µs a column.
 
 The far terrain reads the same `column()`. It wasn't timed on its own.
+
+## Measurements (stage 6)
+
+`docs/status.md` holds every stage 6 figure, on four seeds, beside Eulyxian and the targets. In brief:
+- **Shape:** slope median 0.50 on all four seeds. Steeper than 1 is 17.8–23.6% on three, but 12.7% on seed 1.
+  Relief medians are 80–92.
+- **Streams:** 0 land under water, 0 fins, 0 mouths blocked (seed 777's lagoon is open).
+- **Snow:** frozen squares are at most 44% snow.
+- **Spacing:** nearest landmark p90 is 439–537.
+- **Cost:** +9 to +17% over the foundation.
+- **Vanilla:** worlds are unchanged (24 of 24 chunks).
+- **Tests:** all preview tests pass, and the column golden is regenerated.
 
 ## Not verified in game (paused by James)
 

@@ -16,6 +16,7 @@
 //! and aspect, and at a stream its water level, bottom, current and bed.
 
 pub mod arch;
+pub mod carve;
 pub mod climate;
 pub mod ecology;
 pub mod ops;
@@ -43,9 +44,9 @@ const WARP_PERIOD: f64 = 600.0;
 /// Fine detail over the map: hummocks (their size, blocks) and knolls, and how far each moves the ground at most,
 /// low and high.
 const HUMMOCK_PERIOD: f64 = 14.0;
-const HUMMOCK: (f64, f64) = (2.5, 5.0);
+const HUMMOCK: (f64, f64) = (3.5, 5.5);
 const KNOLL_PERIOD: f64 = 60.0;
-const KNOLL: (f64, f64) = (4.0, 16.0);
+const KNOLL: (f64, f64) = (4.0, 22.0);
 /// At most this share of the way down to the channel below may the detail dip.
 const DETAIL_DOWN: f64 = 0.4;
 /// The shore's raggedness: how far it moves the ground up or down (blocks), at what period, and within what height of
@@ -69,8 +70,18 @@ const CAP: (f64, f64) = (298.0, 314.0);
 /// over its edge, then tapering down this many blocks out at this many blocks of height per block, so no one-column
 /// levee stands beside it (stage 5).
 const HOLD: (f64, f64) = (6.0, 0.8);
+const HOLD_FLAT: f64 = 2.5;
 /// How far the strata's benches may cut the ground down toward the channel below, as a share of the way.
 const STRATA_DOWN: f64 = 0.95;
+/// The high country's lift: this share of the map's height over this many blocks over the sea.
+const UPLIFT: (f64, f64) = (0.3, 20.0);
+/// Tidal inlets: how far past a mouth's last piece its channel is cut on, how far out past its half width, and the
+/// floor it is cut to. Coves: the shore noise under which the cliffs are gone, and over which they stand in full.
+const INLET: (f64, f64, f64) = (48.0, 1.5, 61.0);
+const COVE: (f64, f64) = (-0.3, 0.05);
+/// Slot gorges: the least and most height of their sheer sides (blocks), the period of the noise choosing the
+/// stretches, and the noise over which a stretch is a slot.
+const GORGE: (f64, f64, f64, f64) = (6.0, 16.0, 420.0, 0.15);
 /// The soft minimum's width where a channel's valley side meets the map's slope, blocks.
 const SOFT: f64 = 6.0;
 /// A stream's current at its banks, as a share less than at its middle.
@@ -125,6 +136,10 @@ pub struct Column {
     /// How far the ground was raised to stand level with the water beside it (the lip clamp): 0 where the land
     /// itself holds the stream; the preview's bank tests read the ground under it.
     pub raised: f32,
+    /// An undercut in the ground (carve.rs): air from the first height to the second under the column's own ground
+    /// (an alcove or shallow cave under a wall's cap, a sea cave under a cliff); none where the first isn't below
+    /// the second.
+    pub hollow: [f32; 2],
 }
 
 impl Default for Column {
@@ -148,6 +163,7 @@ impl Default for Column {
             aspect: 0.0,
             to_sea: 0.0,
             tier: 0.0,
+            hollow: [0.0; 2],
         }
     }
 }
@@ -384,11 +400,39 @@ impl World {
         let mut bank = f64::NEG_INFINITY;
         let mut against = f64::NEG_INFINITY;
         let mut hold = f64::NEG_INFINITY;
+        // a tidal inlet (stage 6): a mouth's channel cut on out to the open sea through any bar across it, so no
+        // mouth ends in a closed lagoon
+        let mut inlet = false;
         // the water here: (prefer a piece the column lies beside rather than past an end, then the nearer)
         let mut wet: Option<(bool, f64, u32, &tile::Piece)> = None;
+        // slot gorges (stage 6): in layered country, stretches of the small streams cut in sheer-sided slots, their
+        // valley sides standing up to GORGE.1 blocks straight up from a block or two past the water's edge
+        let gorge = if forms && landform::on("water") {
+            let layered = smooth(-0.5, -0.1, ops::fbm(s ^ 0x57A7, px, pz, 2600.0, 2));
+            let n = ops::fbm(s ^ 0x6026, px, pz, GORGE.2, 2);
+            layered * smooth(GORGE.3, GORGE.3 + 0.25, n) * (GORGE.0 + (GORGE.1 - GORGE.0) * smooth(0.0, 0.6, n))
+        } else {
+            0.0
+        };
         for (k, pieces) in tile.near(Tile::cell_at(lx, lz), lx, lz) {
+            if forms
+                && tile.links[k as usize].down == u32::MAX
+                && let Some(last) = pieces.last()
+                && last.level <= 63.5
+            {
+                let (ax, az) = (f64::from(last.a[0]), f64::from(last.a[1]));
+                let (dx, dz) = (f64::from(last.b[0]) - ax, f64::from(last.b[1]) - az);
+                let len = dx.hypot(dz).max(1e-6);
+                let ahead = ((lx - ax) * dx + (lz - az) * dz) / len - len;
+                let off = ((lx - ax) * dz - (lz - az) * dx).abs() / len;
+                inlet |= (0.0..INLET.0).contains(&ahead) && off < f64::from(last.half) + INLET.1;
+            }
             for p in pieces {
-                let (v, d, along) = tile::cone(p, lx, lz);
+                let (mut v, d, along) = tile::cone(p, lx, lz);
+                if gorge > 0.0 && p.half <= 3.0 && p.level > 75.0 && p.notch == 0.0 && p.step == 0.0 {
+                    let ph = f64::from(p.half);
+                    v += gorge * smooth(ph + 0.5, ph + 2.5, d) * (1.0 - smooth(ph + 12.0, ph + 30.0, d));
+                }
                 let ph = f64::from(p.half);
                 to_stream = to_stream.min(d - ph);
                 if p.level <= 64.5 {
@@ -400,8 +444,10 @@ impl World {
                     against = against.max(f64::from(p.level) - 0.5);
                 }
                 // (not at a mouth: the sea's own banks are its shore)
-                if d <= ph + 1.5 + HOLD.0 && p.level > 64.5 {
-                    hold = hold.max(f64::from(p.level) - 0.5 - HOLD.1 * (d - ph - 1.5).max(0.0));
+                // (stage 6: level for HOLD_FLAT past the edge first, so the land within a few blocks of the water
+                // never stands under it where the valley beside falls away fast)
+                if d <= ph + 1.5 + HOLD_FLAT + HOLD.0 && p.level > 64.5 {
+                    hold = hold.max(f64::from(p.level) - 0.5 - HOLD.1 * (d - ph - 1.5 - HOLD_FLAT).max(0.0));
                 }
                 if d <= ph + 1.5 && (-0.05..=1.05).contains(&along) {
                     lip = lip.max(f64::from(p.level));
@@ -436,12 +482,21 @@ impl World {
         let shore = (1.0 - smooth(0.0, COAST.2, hs.abs()))
             * smooth(env_half + 3.0, env_half + 12.0, env_d)
             * smooth(MOUTH_CLEAR.0, MOUTH_CLEAR.1, to_mouth);
+        let (gx, gz) = ((map(2.0, 0.0) - map(-2.0, 0.0)) / 4.0, (map(0.0, 2.0) - map(0.0, -2.0)) / 4.0);
+        let map_slope = gx.hypot(gz);
+        // (stage 6) the high country lifted a little more over the lowlands (UPLIFT), so the streams' valleys cut
+        // deeper into it: more relief, steeper sides, the cold lowlands as they were
         let mut natural = 63.0
             + hs
+            + UPLIFT.0 * (hs - UPLIFT.1).max(0.0)
             + shore * (COAST.0 * ops::fbm(s ^ 0xC0A5, px, pz, COAST.1, 3) + 0.4 * COAST.0 * ops::fbm(s ^ 0xC0A6, px, pz, COAST.1 / 3.0, 2));
         // sea cliffs: on a cliffed coast the land stands straight up out of the water (and the shore's islets are
         // stacks); beaches only where the coast isn't cliffed, as in coves
         let cliffy = smooth(0.0, 0.35, ops::fbm(s ^ 0xC058, px, pz, 2000.0, 2)) * shore;
+        let shore_height = natural - 63.0;
+        // coves (stage 6): the cliffs drop away where the shore's raggedness bites in, leaving a pocket beach at
+        // the cove's head between cliffed headlands
+        let cliffy = cliffy * smooth(COVE.0, COVE.1, ops::fbm(s ^ 0xC0A5, px, pz, COAST.1, 3));
         if cliffy > 0.0 && natural > 63.0 {
             let cliff = cliffy * (CLIFF.0 + (CLIFF.1 - CLIFF.0) * (0.5 + 0.5 * ops::fbm(s ^ 0xC059, px, pz, 300.0, 2)));
             natural = natural.max(63.0 + cliff * smooth(0.0, 1.5, natural - 63.0));
@@ -452,13 +507,19 @@ impl World {
         let below = (if env.is_finite() { env_level } else { 63.0 }).max(bank).max(against);
         let room = (ground - below).max(0.0);
         let high = smooth(10.0, 160.0, hs);
-        let detail = (HUMMOCK.0 + (HUMMOCK.1 - HUMMOCK.0) * high) * ops::fbm(s ^ 0xF1E1, px, pz, HUMMOCK_PERIOD, 2)
-            + (KNOLL.0 + (KNOLL.1 - KNOLL.0) * high) * ops::fbm(s ^ 0xF1E2, px, pz, KNOLL_PERIOD, 2);
-        let reach = HUMMOCK.1 + KNOLL.1;
-        ground += detail * (DETAIL_DOWN * room / reach).min(1.0);
+        // (stage 6: each takes its own share of the room, so the knolls' bigger reach no longer flattens the small
+        // hummocks on low ground near the water)
+        // (the hummocks fade back to stage 5's size beside a channel, so a bank never dips under the water)
+        let by_water = 0.4 + 0.6 * smooth(env_half + 2.0, env_half + 10.0, env_d);
+        let hummock = by_water * (HUMMOCK.0 + (HUMMOCK.1 - HUMMOCK.0) * high) * ops::fbm(s ^ 0xF1E1, px, pz, HUMMOCK_PERIOD, 2);
+        let knoll = (KNOLL.0 + (KNOLL.1 - KNOLL.0) * high) * ops::fbm(s ^ 0xF1E2, px, pz, KNOLL_PERIOD, 2);
+        // (and together never more than DETAIL_DOWN of the room down, as before)
+        ground += (hummock * (0.75 * DETAIL_DOWN * room / HUMMOCK.1).min(1.0)
+            + knoll * (0.5 * DETAIL_DOWN * room / KNOLL.1).min(1.0))
+            .max(-DETAIL_DOWN * room);
         // layered rock: benches and walls (tile::strata), never cut more than most of the way down to the channel
         // (and a stream's own ground never raised over its water)
-        let (stepped, tier) = tile::strata_tier(s, px, pz, ground - 63.0);
+        let (stepped, tier, wall) = tile::strata_wall(s, px, pz, ground - 63.0);
         let stepped = 63.0 + stepped;
         if stepped < ground {
             ground -= (ground - stepped).min(STRATA_DOWN * room);
@@ -470,15 +531,27 @@ impl World {
         // from the land without them, never at the streams
         let mut pond: Option<(f64, u8)> = None;
         if forms && wet.is_none() {
-            let slope = ((map(2.0, 0.0) - map(-2.0, 0.0)) / 4.0).hypot((map(0.0, 2.0) - map(0.0, -2.0)) / 4.0);
             // (never cut below the water's floor beside it)
-            ground = (ground + landform::crag(s, px, pz, slope, room)).max(below.min(ground));
+            ground = (ground + landform::crag(s, px, pz, map_slope, room)).max(below.min(ground));
         }
         if forms && wet.is_none() {
             let here = landform::Here { px, pz, hs, ground, to_stream: to_stream.max(0.0), to_mouth, room, temperature, humidity };
             let shaped = landform::shape(self, &here);
             ground = shaped.ground;
             pond = shaped.water;
+        }
+        // undercuts (carve.rs): alcoves and shallow caves at the foot of the strata's walls, sea caves under cliffs
+        // (never by a pond or other still water, whose rim must hold its level)
+        if forms && wet.is_none() && pond.is_none() {
+            let at = carve::At { px, pz, ground, to_stream: to_stream.max(0.0), to_mouth, map_slope, cliffy, shore_height };
+            match carve::hollow(s, &at, wall) {
+                Some(carve::Hollow::Roofed([lo, hi])) => c.hollow = [lo as f32, hi as f32],
+                Some(carve::Hollow::Open(floor)) => ground = ground.min(floor),
+                None => {}
+            }
+        }
+        if inlet && wet.is_none() {
+            ground = ground.min(INLET.2);
         }
         if wet.is_none() {
             // its surface block level with the water beside it, at least, and a perched stream's bank tapering away
@@ -546,7 +619,8 @@ impl World {
         if let Some((level, bed)) = pond
             && c.water == DRY
             && f64::from(c.ground) < level
-            && hs > 0.0
+            // (over the sea's map height, or on land raised over it: a strandflat's or shore's pond)
+            && (hs > 0.0 || f64::from(c.ground) >= 63.5)
         {
             c.water = level as f32;
             c.bottom = c.ground;
@@ -559,8 +633,7 @@ impl World {
         c.to_water = if c.water != DRY { 0.0 } else { to_stream.max(0.0).min(sea) as f32 };
         c.to_sea = sea as f32;
         c.tier = tier as f32;
-        let (gx, gz) = ((map(2.0, 0.0) - map(-2.0, 0.0)) / 4.0, (map(0.0, 2.0) - map(0.0, -2.0)) / 4.0);
-        c.slope = gx.hypot(gz) as f32;
+        c.slope = map_slope as f32;
         c.aspect = (-gz).atan2(-gx) as f32;
         if blend < 1.0 {
             let mix = |a: f32, b: f32| (a as f64 + (b as f64 - a as f64) * blend) as f32;
@@ -570,6 +643,11 @@ impl World {
             c.continentalness = mix(edge.continentalness, c.continentalness);
             c.erosion = mix(edge.erosion, c.erosion);
             c.weirdness = mix(edge.weirdness, c.weirdness);
+        }
+        // a hollow keeps a roof of 3 blocks or more, or isn't cut (the summits' soft cap and the tile edge's blend
+        // can bring the ground down after the carve)
+        if c.hollow[0] < c.hollow[1] && c.ground < c.hollow[1] + 3.0 {
+            c.hollow = [0.0; 2];
         }
         c
     }

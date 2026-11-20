@@ -1116,6 +1116,16 @@ impl Field {
     }
 }
 
+/// The undercut in a column (carve.rs) as a density: negative (air) in it.
+fn hollow_value(c: &continents::Column, y: i32) -> f32 {
+    let [lo, hi] = c.hollow;
+    if lo >= hi {
+        return 64.0;
+    }
+    let y = y as f32 + 0.5;
+    ((lo - y).max(y - hi) / 8.0).clamp(-64.0, 64.0)
+}
+
 fn arch_value(field: Field, arch: Option<continents::arch::Arch>, x: i32, y: i32, z: i32) -> f32 {
     let Some(a) = arch else {
         return if field == Field::Arch { -64.0 } else { 64.0 };
@@ -1129,7 +1139,9 @@ impl DensitySampler for MapSampler {
     fn sample_value(&self, _: &mut SamplerContext, [x, y, z]: [i32; 3]) -> Result<f32, SampleError> {
         let Some(world) = &self.world else { return Ok(0.0) };
         Ok(match self.field {
-            Field::Arch | Field::Opening => arch_value(self.field, continents::arch::near(world, x, z), x, y, z),
+            Field::Arch => arch_value(self.field, continents::arch::near(world, x, z), x, y, z),
+            Field::Opening => arch_value(self.field, continents::arch::near(world, x, z), x, y, z)
+                .min(hollow_value(&world.cached_column(x, z), y)),
             Field::Temperature if proof_on() => {
                 continents::ecology::temperature_field(world, x, z, &world.cached_column(x, z), y)
             }
@@ -1157,12 +1169,19 @@ impl DensitySampler for MapSampler {
             match self.field {
                 Field::Arch | Field::Opening => {
                     let arch = continents::arch::near(world, x, z);
-                    if arch.is_none() {
+                    // (the opening: an arch's hole and the column's undercut)
+                    let column = (self.field == Field::Opening).then(|| world.cached_column(x, z));
+                    let hollow = column.is_some_and(|c| c.hollow[0] < c.hollow[1]);
+                    if arch.is_none() && !hollow {
                         out.fill(arch_value(self.field, None, x, 0, z));
                     } else {
                         for (iy, value) in out.iter_mut().enumerate() {
                             let y = volume.block(Axis::Y, iy).unwrap();
-                            *value = arch_value(self.field, arch, x, y, z);
+                            let mut v = arch_value(self.field, arch, x, y, z);
+                            if let Some(c) = &column {
+                                v = v.min(hollow_value(c, y));
+                            }
+                            *value = v;
                         }
                     }
                 }

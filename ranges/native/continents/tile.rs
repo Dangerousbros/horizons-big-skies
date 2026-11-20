@@ -59,6 +59,9 @@ pub const REACH: f64 = 60.0;
 const JOIN: f64 = 5.0;
 /// Waterfalls: drops of this many blocks or more.
 pub const FALL: f32 = 4.0;
+/// Cascades: a fall of this many blocks or more may come down in three steps; a big fall's plunge pool widens by a
+/// block for each this many blocks of its drop (up to 3).
+const CASCADE: (f64, f32) = (12.0, 6.0);
 
 /// One piece of a channel: its centre line (blocks from the tile's centre, x and z), the water's surface (an absolute
 /// y: water fills the blocks under it), its half width and depth, how far its water steps down at its start, and
@@ -414,12 +417,32 @@ pub fn strata(seed: u64, x: f64, z: f64, h: f64) -> f64 {
 /// and stepping halfway up each wall (so biomes chosen by height change at the walls); where the land isn't layered,
 /// its height itself.
 pub fn strata_tier(seed: u64, x: f64, z: f64, h: f64) -> (f64, f64) {
+    let (stepped, tier, _) = strata_wall(seed, x, z, h);
+    (stepped, tier)
+}
+
+/// A wall of the strata at a point: how far up its riser the point lies (0 at its foot, 1 at its top, in the land's
+/// height as it was), the stepped height of its foot (blocks over the sea), the riser's rise in the land's height,
+/// and the wall's height when stepped.
+#[derive(Clone, Copy, Debug)]
+pub struct Wall {
+    pub u: f64,
+    pub foot: f64,
+    pub rise: f64,
+    pub height: f64,
+}
+
+/// `strata_tier`, and the wall the point lies on (where it is layered, at least half way, and on a riser).
+pub fn strata_wall(seed: u64, x: f64, z: f64, h: f64) -> (f64, f64, Option<Wall>) {
     let layered = super::smooth(-0.5, -0.1, ops::fbm(seed ^ 0x57A7, x, z, 2600.0, 2));
     if layered <= 0.0 || h <= STRATA_SHORE.0 {
-        return (h, h);
+        return (h, h, None);
     }
     let dip = std::f64::consts::PI * ops::fbm(seed ^ 0x57A8, x, z, 9000.0, 1);
-    let tilt = STRATA_DIP * (x * dip.cos() + z * dip.sin()) + 7.0 * ops::fbm(seed ^ 0x57A9, x, z, 500.0, 2);
+    // (stage 6's audit: on gentle ground the planar dip drew the walls as long straight lines; a finer warp bends them)
+    let tilt = STRATA_DIP * (x * dip.cos() + z * dip.sin())
+        + 7.0 * ops::fbm(seed ^ 0x57A9, x, z, 500.0, 2)
+        + 4.0 * ops::fbm(seed ^ 0x57AB, x, z, 150.0, 2);
     let bed = STRATA_BED.0 + (STRATA_BED.1 - STRATA_BED.0) * (0.5 + 0.7 * ops::fbm(seed ^ 0x57AA, x, z, 3000.0, 1)).clamp(0.0, 1.0);
     let v = (h + tilt) / bed;
     let t = v - v.floor();
@@ -432,13 +455,19 @@ pub fn strata_tier(seed: u64, x: f64, z: f64, h: f64) -> (f64, f64) {
     let stepped = (v.floor() + f) * bed - tilt + 0.5 * (1.0 - r - k) * bed;
     let weight = layered * super::smooth(STRATA_SHORE.0, STRATA_SHORE.1, h);
     let tier = (v.floor() + if u >= 0.5 { 1.0 } else { 0.0 }) * bed - tilt;
-    (h + weight * (stepped - h), if weight >= 0.5 { tier } else { h })
+    let wall = (weight >= 0.5 && u > 0.0 && u < 1.0).then(|| Wall {
+        u,
+        foot: h + weight * ((v.floor() + k) * bed - tilt + 0.5 * (1.0 - r - k) * bed - h),
+        rise: r * bed,
+        height: weight * (1.0 - k) * bed,
+    });
+    (h + weight * (stepped - h), if weight >= 0.5 { tier } else { h }, wall)
 }
 
 /// The strata: their thickness (blocks, least and most), their dip (blocks a block), the share of each bed (in the
 /// land's height as it was) over which its wall rises, the share of its rise left to the bench below the wall, and the
 /// heights over the sea over which they come in.
-const STRATA_BED: (f64, f64) = (20.0, 46.0);
+const STRATA_BED: (f64, f64) = (22.0, 54.0);
 const STRATA_DIP: f64 = 0.012;
 const STRATA_RISER: f64 = 0.12;
 const STRATA_BENCH: f64 = 0.3;
@@ -1030,6 +1059,19 @@ pub fn generate(world_seed: u64, tx: i32, tz: i32) -> Tile {
     }
     // the pieces: one between each two samples, its level the whole blocks under the lower (the second's); and the
     // wall behind each, the channel's own rise upstream within REACH (along the main stream in)
+    // stepped cascades (stage 6): about half the big falls (CASCADE.0 blocks or more) come down in three steps over
+    // the last stretches above the wall instead of one, the stream cutting a notch back into the bench above it
+    for (c, run) in runs.iter_mut().enumerate() {
+        let Some(run) = run.as_mut() else { continue };
+        for j in 3..run.lev.len() {
+            let (top, foot) = (run.lev[j - 1].floor(), run.lev[j].floor());
+            let d = top - foot;
+            if d >= CASCADE.0 && ops::mix(&[world_seed, tx as i64 as u64, tz as i64 as u64, c as u64, j as u64, 0xCA5C]) % 2 == 0 {
+                run.lev[j - 1] = run.lev[j - 1].min(top - (d * 2.0 / 3.0).round());
+                run.lev[j - 2] = run.lev[j - 2].min(top - (d / 3.0).round());
+            }
+        }
+    }
     let level_at = |run: &Run, i: usize| -> f64 { run.lev[i + 1].max(0.0).floor() };
     let mut pieces: Vec<Piece> = Vec::new();
     let mut raw_links: Vec<(u32, u32, usize)> = Vec::new();
@@ -1052,7 +1094,7 @@ pub fn generate(world_seed: u64, tx: i32, tz: i32) -> Tile {
         };
         let mouth = !chan[rec[c] as usize];
         // pieces left in the plunge pool under a fall, and how much deeper it is
-        let (mut pool, mut pool_depth) = (0, 0.0f32);
+        let (mut pool, mut pool_depth, mut pool_wide) = (0, 0.0f32, 1.0f32);
         // the last fall's top (blocks over the sea) and how far back it is
         let (mut fall_top, mut since) = (f64::NEG_INFINITY, f64::INFINITY);
         for i in 0..k {
@@ -1091,13 +1133,15 @@ pub fn generate(world_seed: u64, tx: i32, tz: i32) -> Tile {
             if step >= FALL {
                 falls.push([a[0] as f32, a[1] as f32, (63.0 + before) as f32, step]);
                 // the water falls into a pool it has worn at the wall's foot, wider and deeper than its channel
-                pool = 3;
+                // (a big fall's pool longer and wider: CASCADE.1)
+                pool = if step >= 8.0 { 4 } else { 3 };
                 pool_depth = (0.3 * step).clamp(1.0, 3.0).round();
+                pool_wide = if step >= 8.0 { (step / CASCADE.1).clamp(1.0, 3.0).round() } else { 1.0 };
             }
             let (mut h, mut dp) = (half, depth);
             if pool > 0 {
                 pool -= 1;
-                h += 1.0;
+                h += pool_wide;
                 dp += pool_depth;
             } else if 2.0 * half >= 4.0
                 && ops::mix(&[world_seed, tx as i64 as u64, tz as i64 as u64, c as u64, i as u64, 0x9001]) % 11 == 0
