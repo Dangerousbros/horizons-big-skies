@@ -349,6 +349,9 @@ pub const OUTCROP: f64 = 18.0;
 pub const MAGMA: f64 = 19.0;
 pub const BASALT_TOP: f64 = 20.0;
 pub const BLUE_ICE: f64 = 21.0;
+/// A landform's rock all down its sides (strata rock; basalt).
+pub const FORM_ROCK: f64 = 22.0;
+pub const FORM_BASALT: f64 = 23.0;
 const MOSS: f64 = 1.0;
 const ROCK: f64 = 7.0;
 
@@ -365,6 +368,8 @@ pub fn stony(code: f64) -> bool {
         || code == OUTCROP
         || code == BASALT_TOP
         || code == BLUE_ICE
+        || code == FORM_ROCK
+        || code == FORM_BASALT
 }
 
 /// What covers dry land at a column (a cover code), or -1 for the biome's own ground. Steep ground is left to the
@@ -380,13 +385,18 @@ fn land_cover_inner(world: &Arc<World>, x: i32, z: i32) -> f64 {
         return -1.0;
     }
     let g = c.ground as f64;
+    // a landform's own cover: a tor's rock (on its steep sides too), a basalt crag, an ice tongue, a salt marsh, a
+    // spring's wet ground
+    let (px, pz) = world.map_point(x, z);
+    let form = super::landform::cover(world, px, pz, g);
+    if let Some(code) = form.filter(|&c| c == FORM_ROCK || c == FORM_BASALT) {
+        return code;
+    }
     let s = slope(world, x, z);
     if s >= STEEP {
         return -1.0;
     }
-    // a landform's own cover: a tor's bare stone, a basalt crag, an ice tongue, a salt marsh, a spring's wet ground
-    let (px, pz) = world.map_point(x, z);
-    if let Some(code) = super::landform::cover(world, px, pz, g) {
+    if let Some(code) = form {
         return code;
     }
     let seed = world.seed;

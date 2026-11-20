@@ -13,7 +13,7 @@ const SEED: i64 = 20261112;
 #[test]
 fn land_cover_follows_the_land() {
     let world = continents::world(SEED);
-    let mut kinds = [0usize; 22];
+    let mut kinds = [0usize; 24];
     let (mut land, mut covered) = (0usize, 0usize);
     for z in (-6000..6000).step_by(23) {
         for x in (-6000..6000).step_by(23) {
@@ -24,7 +24,8 @@ fn land_cover_follows_the_land() {
             land += 1;
             let k = surface::land_cover(&world, x, z);
             let s = surface::slope(&world, x, z);
-            if s >= surface::STEEP {
+            // (a landform's rock runs down its steep sides)
+            if s >= surface::STEEP && k != surface::FORM_ROCK && k != surface::FORM_BASALT {
                 assert_eq!(k, -1.0, "cover on steep ground at {x} {z}");
             }
             if k < 0.0 {

@@ -703,14 +703,14 @@ pub fn island(seed: u64, px: f64, pz: f64, d: f64, p: &super::tile::Piece) -> Op
     if !on("all") || !on("water") {
         return None;
     }
-    if p.half < 4.5 || p.notch != 0.0 || p.step > 0.0 || p.level <= 64.5 {
+    if p.half < 3.5 || p.notch != 0.0 || p.step > 0.0 || p.level <= 64.5 {
         return None;
     }
     let half = f64::from(p.half);
     let n = ops::fbm(seed ^ 0x15A1, px, pz, 34.0, 2);
-    let w = half * (n - 0.3) * 1.6;
+    let w = half * (n - 0.12) * 1.8;
     if d < w.min(half - 2.0) {
-        Some(if n > 0.45 { 1.0 } else { 0.3 })
+        Some(if n > 0.3 { 1.0 } else { 0.3 })
     } else {
         None
     }
@@ -746,8 +746,10 @@ pub fn cover(world: &World, px: f64, pz: f64, ground: f64) -> Option<f64> {
                 let n = ops::fbm(site.seed, px, pz, 7.0, 2);
                 return Some(if n > 0.15 { 6.0 } else if n < -0.35 { 5.0 } else { 1.0 });
             }
-            Kind::Tor | Kind::Basalt | Kind::Erratic | Kind::Butte | Kind::Hoodoos if d < 1.3 && ground > site.base + 1.5 => {
-                return Some(if site.kind == Kind::Basalt { 20.0 } else { 7.0 });
+            Kind::Tor | Kind::Basalt | Kind::Erratic | Kind::Butte | Kind::Hoodoos | Kind::Stack
+                if d < 1.6 && ground > site.base + 1.5 =>
+            {
+                return Some(if site.kind == Kind::Basalt { 23.0 } else { 22.0 });
             }
             Kind::Spring if d < 2.2 => {
                 let n = ops::fbm(site.seed, px, pz, 4.0, 2);

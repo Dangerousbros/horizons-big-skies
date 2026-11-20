@@ -668,7 +668,7 @@ fn surface_rule() -> Value {
         when(noise("cover", 5.5, 6.5, false), bed("minecraft:mud")),
         // a stream's stone bed (steep reaches, below a fall): the strata's rock
         when(noise("cover", 6.5, 7.5, false), when(json!({"type": "minecraft:stone_depth", "offset": 1,
-            "add_surface_depth": false, "secondary_depth_range": 0, "surface_type": "floor"}), strata)),
+            "add_surface_depth": false, "secondary_depth_range": 0, "surface_type": "floor"}), strata.clone())),
         when(noise("cover", 7.5, 8.5, false), bed("minecraft:dirt")),
         when(noise("cover", 8.5, 9.5, false), bed("minecraft:coarse_dirt")),
         when(noise("cover", 9.5, 10.5, false), open_top("minecraft:podzol")),
@@ -685,6 +685,12 @@ fn surface_rule() -> Value {
         when(noise("cover", 18.5, 19.5, false), bed("minecraft:magma_block")),
         when(noise("cover", 19.5, 20.5, false), bed("minecraft:basalt")),
         when(noise("cover", 20.5, 21.5, false), open_top("minecraft:blue_ice")),
+        // a landform's rock (tor, hoodoo, butte, erratic, stack): the strata's rock (or basalt) down its sides, not
+        // the biome's soil under a cap
+        when(noise("cover", 21.5, 22.5, false), when(json!({"type": "minecraft:stone_depth", "offset": 16,
+            "add_surface_depth": false, "secondary_depth_range": 0, "surface_type": "floor"}), strata.clone())),
+        when(noise("cover", 22.5, 23.5, false), when(json!({"type": "minecraft:stone_depth", "offset": 16,
+            "add_surface_depth": false, "secondary_depth_range": 0, "surface_type": "floor"}), block("minecraft:basalt"))),
     ]});
     // snow on the ground (not under water) above the snow line
     let snow = when("minecraft:under_floor".into(), when(noise("snow", 0.0, f64::MAX, true),
