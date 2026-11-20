@@ -407,6 +407,10 @@ fn main() -> Result<(), Error> {
     }
     println!();
     println!("decorated chunks: {chunks}, {:.1} ms each (3x3 generated each)", gen_ms / chunks.max(1) as f64);
+    if rc::ops::prof::on() {
+        print!("profile (inclusive; generation and decoration of the measured chunks):
+{}", rc::ops::prof::report());
+    }
     println!("canopy: {:.1}% of {land} land columns   (Eulyxian ~9%)", 100.0 * canopy as f64 / land.max(1) as f64);
     for (f, (l, c)) in &by_family {
         println!("  {f:<18} {:5.1}% of {l}", 100.0 * *c as f64 / (*l).max(1) as f64);

@@ -23,6 +23,7 @@ pub mod surface;
 pub mod tile;
 pub mod trees;
 pub mod plants;
+pub mod landform;
 
 use std::{
     cell::RefCell,
@@ -64,6 +65,10 @@ const STRATA_UP: f64 = 0.25;
 /// fully, how far at all, and how fast (blocks of height per block) the hold fades between.
 const BANK_HOLD: (f64, f64, f64) = (4.0, 14.0, 0.7);
 const CAP: (f64, f64) = (298.0, 314.0);
+/// A perched stream's banks (its water over the land beside it, as at a fall's lip): held up to its water's level
+/// over its edge, then tapering down this many blocks out at this many blocks of height per block, so no one-column
+/// levee stands beside it (stage 5).
+const HOLD: (f64, f64) = (6.0, 0.8);
 /// How far the strata's benches may cut the ground down toward the channel below, as a share of the way.
 const STRATA_DOWN: f64 = 0.95;
 /// The soft minimum's width where a channel's valley side meets the map's slope, blocks.
@@ -325,10 +330,25 @@ impl World {
     }
 
     pub fn column(&self, x: i32, z: i32) -> Column {
+        ops::prof::time(0, || self.column_inner(x, z))
+    }
+
+    fn column_inner(&self, x: i32, z: i32) -> Column {
         let [hx, hz] = self.home();
         let (x, z) = (x as f64 + hx, z as f64 + hz);
-        let s = self.seed;
         let (px, pz) = self.warp(x, z);
+        self.column_map(x, z, px, pz, true)
+    }
+
+    /// The column at a map point, without the landforms (`landform`): what they are sited and shaped from.
+    pub fn base_at_map(&self, px: f64, pz: f64) -> Column {
+        self.column_map(px, pz, px, pz, false)
+    }
+
+    /// The column at map point px pz (world point x z, home added, for the current's direction), with the landforms
+    /// or without.
+    fn column_map(&self, x: f64, z: f64, px: f64, pz: f64, forms: bool) -> Column {
+        let s = self.seed;
         let (tx, tz, lx, lz) = Self::locate(px, pz);
         let in_from_edge = SIZE / 2.0 - lx.abs().max(lz.abs());
         let edge = self.edge_column(pz);
@@ -363,6 +383,7 @@ impl World {
         // fine detail never cut the ground below it (a channel lies in its own valley, a fall's lip in its wall)
         let mut bank = f64::NEG_INFINITY;
         let mut against = f64::NEG_INFINITY;
+        let mut hold = f64::NEG_INFINITY;
         // the water here: (prefer a piece the column lies beside rather than past an end, then the nearer)
         let mut wet: Option<(bool, f64, u32, &tile::Piece)> = None;
         for (k, pieces) in tile.near(Tile::cell_at(lx, lz), lx, lz) {
@@ -377,6 +398,10 @@ impl World {
                 if d <= ph + 1.5 {
                     // (any water against it, past a piece's ends too: no cutting below it, though no raising)
                     against = against.max(f64::from(p.level) - 0.5);
+                }
+                // (not at a mouth: the sea's own banks are its shore)
+                if d <= ph + 1.5 + HOLD.0 && p.level > 64.5 {
+                    hold = hold.max(f64::from(p.level) - 0.5 - HOLD.1 * (d - ph - 1.5).max(0.0));
                 }
                 if d <= ph + 1.5 && (-0.05..=1.05).contains(&along) {
                     lip = lip.max(f64::from(p.level));
@@ -441,10 +466,25 @@ impl World {
             // (and raised onto a bench only as far as the valley side's own rise here allows: no wall at the water)
             ground += (stepped - ground).min(STRATA_UP * room);
         }
+        // the landforms (landform.rs): crags on steep ground and a fine roughness everywhere; then the sites, shaped
+        // from the land without them, never at the streams
+        let mut pond: Option<(f64, u8)> = None;
+        if forms && wet.is_none() {
+            let slope = ((map(2.0, 0.0) - map(-2.0, 0.0)) / 4.0).hypot((map(0.0, 2.0) - map(0.0, -2.0)) / 4.0);
+            // (never cut below the water's floor beside it)
+            ground = (ground + landform::crag(s, px, pz, slope, room)).max(below.min(ground));
+        }
+        if forms && wet.is_none() {
+            let here = landform::Here { px, pz, hs, ground, to_stream: to_stream.max(0.0), to_mouth, room, temperature, humidity };
+            let shaped = landform::shape(self, &here);
+            ground = shaped.ground;
+            pond = shaped.water;
+        }
         if wet.is_none() {
-            // its surface block level with the water beside it, at least
+            // its surface block level with the water beside it, at least, and a perched stream's bank tapering away
+            // (`raised` is the lip clamp's alone, as the bank tests read it; the taper is the bank's own shape)
             c.raised = (lip - 0.5 - ground).max(0.0) as f32;
-            ground = ground.max(lip - 0.5);
+            ground = ground.max((lip - 0.5).max(hold));
         }
         // the summits eased under the soft cap
         if ground > CAP.0 {
@@ -463,6 +503,17 @@ impl World {
             wet = None;
             c.ground = p.level;
             c.bed = if ops::fbm(s ^ 0xBA26, px, pz, 40.0, 1) > 0.0 { GRAVEL } else { SAND };
+            c.to_water = 0.0;
+        }
+        // an island in a small river: a lens of gravel, sand or turf mid-stream, a block over the water (landform.rs)
+        if forms
+            && let Some((_, d, _, p)) = wet
+            && against <= f64::from(p.level) - 0.5
+            && let Some(top) = landform::island(s, px, pz, d, p)
+        {
+            wet = None;
+            c.ground = p.level + top as f32;
+            c.bed = if top < 0.5 { GRAVEL } else { 0 };
             c.to_water = 0.0;
         }
         if let Some((_, d, k, p)) = wet {
@@ -490,6 +541,18 @@ impl World {
                 c.bed = 0;
                 c.current = [0.0; 2];
             }
+        }
+        // a pond's, a tarn's or a spring's still water
+        if let Some((level, bed)) = pond
+            && c.water == DRY
+            && f64::from(c.ground) < level
+            && hs > 0.0
+        {
+            c.water = level as f32;
+            c.bottom = c.ground;
+            c.cut = true;
+            c.channel = u32::MAX;
+            c.bed = bed;
         }
         // for the surface and biomes: water near, slope and aspect
         let sea = if hs < 0.0 { 0.0 } else { ops::bilinear(&tile.to_sea, N, mi, mj) };
@@ -555,13 +618,13 @@ impl World {
 
     /// The column at (x, z), from a small per-thread cache: generation asks for each column's values many times.
     pub fn cached_column(self: &Arc<Self>, x: i32, z: i32) -> Column {
-        const SLOTS: usize = 4096;
+        const SLOTS: usize = 16384;
         thread_local! {
             static CACHE: RefCell<Vec<(usize, i32, i32, Column)>> = const { RefCell::new(Vec::new()) };
         }
         let id = Arc::as_ptr(self) as usize;
         let slot =
-            (((x as u32).wrapping_mul(0x9E37_79B1) ^ (z as u32).wrapping_mul(0x85EB_CA77)) >> 20) as usize % SLOTS;
+            (((x as u32).wrapping_mul(0x9E37_79B1) ^ (z as u32).wrapping_mul(0x85EB_CA77)) >> 18) as usize % SLOTS;
         CACHE.with(|cache| {
             let mut cache = cache.borrow_mut();
             if cache.is_empty() {

@@ -58,6 +58,7 @@ def tri(r):
 #   shade     under canopy and in shaded hollows: ferns, mushrooms, moss, leaf litter, berries
 #   water     in and beside streams and pools (more by larger water)
 #   cliff     on rock faces and under overhangs
+#   dry       the dry grasses of savanna and badlands: open, sunny ground
 #   arid      dry, sun-facing and desert ground
 #   rare      pumpkins, melons
 PLANTS = []
@@ -70,22 +71,22 @@ def plant(name, feature, community, centres, tries=32, spread=6, check=None, hei
 
 
 # the sward
-plant("short_grass", "minecraft:grass", "grass", 14, 48, 7, "short_grass")
+plant("short_grass", "minecraft:grass", "grass", 17, 48, 7, "short_grass")
 plant("taiga_grass", "minecraft:taiga_grass", "grass", 10, 40, 6, "fern")
 plant("jungle_grass", "minecraft:grass_jungle", "grass", 7, 40, 6, "short_grass")
-plant("dry_grass", "minecraft:dry_grass", "arid", 4, 32, 6, "short_dry_grass")
+plant("dry_grass", "minecraft:dry_grass", "dry", 9, 40, 6, "short_dry_grass")
 # flowers, one species a drift
 for f in ["dandelion", "poppy", "cornflower", "oxeye_daisy", "azure_bluet", "allium", "red_tulip", "orange_tulip",
           "white_tulip", "pink_tulip", "blue_orchid", "lily_of_the_valley"]:
-    plant(f, None, "shade" if f == "lily_of_the_valley" else "meadow", 1.5, 40, 4, f, inline=simple(block(f)))
-plant("wildflowers", "minecraft:wildflower", "meadow", 1.5, 48, 5, "wildflowers")
-plant("pink_petals", "minecraft:flower_cherry", "meadow", 1.5, 48, 5, "pink_petals")
+    plant(f, None, "shade" if f == "lily_of_the_valley" else "meadow", 7, 40, 4, f, inline=simple(block(f)))
+plant("wildflowers", "minecraft:wildflower", "meadow", 4, 48, 5, "wildflowers")
+plant("pink_petals", "minecraft:flower_cherry", "meadow", 4, 48, 5, "pink_petals")
 # tall plants at wood edges and in rough ground
-plant("tall_grass", "minecraft:tall_grass", "edge", 3, 24, 5, "tall_grass")
+plant("tall_grass", "minecraft:tall_grass", "grass", 14, 32, 6, "tall_grass")
 plant("large_fern", "minecraft:large_fern", "shade", 0.7, 20, 5, "large_fern")
 for f in ["lilac", "rose_bush", "peony"]:
-    plant(f, None, "edge", 0.15, 10, 4, f, inline=simple(block(f, half="lower")))
-plant("sunflower", "minecraft:sunflower", "meadow", 0.15, 16, 4, "sunflower")
+    plant(f, None, "edge", 0.6, 12, 4, f, inline=simple(block(f, half="lower")))
+plant("sunflower", "minecraft:sunflower", "meadow", 0.6, 16, 4, "sunflower")
 plant("bush", "minecraft:bush", "edge", 0.5, 10, 4, "bush")
 # shade
 plant("fern", None, "shade", 5, 24, 5, "fern", inline=simple(block("fern")))
@@ -191,7 +192,7 @@ BIOMES = {
                                   "bush": 0.4, "poppy": 0.3, "orange_tulip": 0.3, "vines": 0.5},
     "minecraft:windswept_savanna": {"short_grass": 1, "dry_grass": 1, "dead_bush": 0.6, "tall_grass": 0.5,
                                     "bush": 0.4, "dandelion": 0.3, "cactus": 0.2, "glow_lichen": 0.5},
-    "minecraft:desert": {"dead_bush": 1, "cactus": 1, "dry_grass": 1, "bush": 0.3, "short_grass": 0.3,
+    "minecraft:desert": {"dead_bush": 1, "cactus": 1, "dry_grass": 0.3, "bush": 0.3, "short_grass": 0.3,
                          "sugar_cane": 1, "firefly_bush": 0.5, "lily_pad": 0.4, "glow_lichen": 0.3},
     "minecraft:badlands": {"dead_bush": 1, "cactus": 0.7, "dry_grass": 1, "short_grass": 0.3, "bush": 0.3,
                            "sugar_cane": 0.8, "firefly_bush": 0.4, "glow_lichen": 0.3},

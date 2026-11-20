@@ -18,7 +18,7 @@
 //! The fields read the world whose generator was built last (`set_current`): a game has one world open at a time.
 use super::{DRY, World, ops};
 use std::{
-    cell::Cell,
+    cell::{Cell, RefCell},
     sync::{
         Arc, RwLock,
         atomic::{AtomicU64, Ordering},
@@ -111,6 +111,10 @@ pub fn set_current(seed: i64) {
 /// The field with this id at a block (2D fields ignore y); what each reads with no Continents world: nothing steep,
 /// no rock, no snow.
 pub fn field(id: i32, x: f64, y: f64, z: f64) -> f32 {
+    ops::prof::time(1 + (id.clamp(0, 3) as usize), || field_inner(id, x, y, z))
+}
+
+fn field_inner(id: i32, x: f64, y: f64, z: f64) -> f32 {
     let current = CURRENT.read().ok().and_then(|c| c.clone());
     let Some(c) = current else {
         return if id == 2 { -1000.0 } else { -1.0 };
@@ -134,7 +138,7 @@ pub fn field(id: i32, x: f64, y: f64, z: f64) -> f32 {
             // rock, dirt or coarse dirt, where no sapling survives
             _ if submerged(&c.world, bx, bz) || bar_or_wash(&c.world, bx, bz) => bed(&c.world, bx, bz),
             _ if !ground_on() => -1.0,
-            _ => memo(&LAND, (bx, 0, bz), || land_cover(&c.world, bx, bz)) as f32,
+            _ => land_memo(bx, bz, || land_cover(&c.world, bx, bz)) as f32,
         },
         1 => memo(&STRATA, (bx, y.floor() as i32, bz), || strata(&c, bx, y, bz)) as f32,
         2 => snow(&c.world, bx, y, bz) as f32,
@@ -147,7 +151,6 @@ type Memo = Cell<((i32, i32, i32), u64, f32)>;
 thread_local! {
     /// The last block each field was asked at, and its answer: the surface rule asks a field once for each of its
     /// conditions (one per rock, one per cover), at the same block.
-    static LAND: Memo = const { Cell::new(((0, i32::MIN, 0), 0, 0.0)) };
     static WOODED: Memo = const { Cell::new(((0, i32::MIN, 0), 0, 0.0)) };
     static STRATA: Memo = const { Cell::new(((0, i32::MIN, 0), 0, 0.0)) };
 }
@@ -173,6 +176,28 @@ fn memo(cell: &'static std::thread::LocalKey<Memo>, at: (i32, i32, i32), f: impl
         m.set((at, epoch, v as f32));
         v
     })
+}
+
+/// The land's cover by column, kept for the last thousand or so columns: the surface rule asks it once for each
+/// cover's condition, and not always at the same column twice running (a one-entry memo missed six times in seven).
+fn land_memo(x: i32, z: i32, f: impl FnOnce() -> f64) -> f64 {
+    const SLOTS: usize = 1024;
+    thread_local! {
+        static LANDS: RefCell<Vec<(u64, i32, i32, f32)>> = const { RefCell::new(Vec::new()) };
+    }
+    let epoch = EPOCH.load(Ordering::Relaxed);
+    let slot = (((x as u32).wrapping_mul(0x9E37_79B1) ^ (z as u32).wrapping_mul(0x85EB_CA77)) >> 22) as usize % SLOTS;
+    if let Some(v) = LANDS.with_borrow(|t| t.get(slot).filter(|e| e.0 == epoch && e.1 == x && e.2 == z).map(|e| e.3)) {
+        return f64::from(v);
+    }
+    let v = f();
+    LANDS.with_borrow_mut(|t| {
+        if t.is_empty() {
+            t.resize(SLOTS, (0, 0, i32::MIN, 0.0));
+        }
+        t[slot] = (epoch, x, z, v as f32);
+    });
+    v
 }
 
 /// The field's id from its first layer's frequency (2^(FIELD_OCTAVE + id)).
@@ -320,6 +345,10 @@ pub const RED_SAND: f64 = 15.0;
 pub const SANDSTONE: f64 = 16.0;
 pub const TERRACOTTA: f64 = 17.0;
 pub const OUTCROP: f64 = 18.0;
+/// Stage 5's landforms (continents::landform): a hot pool's bed, a basalt crag's top, a glacier tongue's blue ice.
+pub const MAGMA: f64 = 19.0;
+pub const BASALT_TOP: f64 = 20.0;
+pub const BLUE_ICE: f64 = 21.0;
 const MOSS: f64 = 1.0;
 const ROCK: f64 = 7.0;
 
@@ -334,11 +363,17 @@ pub fn stony(code: f64) -> bool {
         || code == SANDSTONE
         || code == TERRACOTTA
         || code == OUTCROP
+        || code == BASALT_TOP
+        || code == BLUE_ICE
 }
 
 /// What covers dry land at a column (a cover code), or -1 for the biome's own ground. Steep ground is left to the
 /// rock rule, and frozen and arid country mostly to its biomes (snow; sand and terracotta).
 pub fn land_cover(world: &Arc<World>, x: i32, z: i32) -> f64 {
+    ops::prof::time(7, || land_cover_inner(world, x, z))
+}
+
+fn land_cover_inner(world: &Arc<World>, x: i32, z: i32) -> f64 {
     use super::ecology;
     let c = world.cached_column(x, z);
     if c.water > DRY || c.ground < ecology::SEA {
@@ -348,6 +383,11 @@ pub fn land_cover(world: &Arc<World>, x: i32, z: i32) -> f64 {
     let s = slope(world, x, z);
     if s >= STEEP {
         return -1.0;
+    }
+    // a landform's own cover: a tor's bare stone, a basalt crag, an ice tongue, a salt marsh, a spring's wet ground
+    let (px, pz) = world.map_point(x, z);
+    if let Some(code) = super::landform::cover(world, px, pz, g) {
+        return code;
     }
     let seed = world.seed;
     let (fx, fz) = (x as f64, z as f64);

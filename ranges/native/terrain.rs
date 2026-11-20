@@ -481,6 +481,18 @@ fn with_trees(name: &str, vanilla: &str) -> Option<String> {
         step.extend(sorted.into_iter().map(|i| Value::from(continents::plants::PLANTS[i as usize].0)));
         changed = true;
     }
+    // the landforms' boulders (continents::landform `scatter`), with vanilla's forest rocks, before the trees
+    if continents::plants::BIOMES.iter().any(|(n, _)| *n == name) && continents::landform::on("rock") && continents::landform::on("all") {
+        const LOCAL: usize = 3;
+        while steps.len() <= LOCAL {
+            steps.push(json!([]));
+        }
+        if !steps[LOCAL].is_array() {
+            steps[LOCAL] = json!([steps[LOCAL].take()]);
+        }
+        steps[LOCAL].as_array_mut()?.extend(continents::ecology::ROCKS.iter().map(|r| Value::from(*r)));
+        changed = true;
+    }
     // wind-scoured ground in the cold: after vanilla's freeze has laid its snow layer over everything, the layer is
     // lifted off bare rock and gravel (surface.rs `snowfield`), which no snow holds on in a gale
     if continents::surface::ground_on() && COLD.iter().any(|c| name.contains(c)) {
@@ -512,6 +524,10 @@ pub struct FarCell {
 /// The far cell at cell cx cz (blocks cx*4.. cz*4..) of the world with this seed; None where the world isn't a
 /// Continents world or Ranges' trees are off. Cached a thread.
 pub fn far_cell(seed: i64, cx: i32, cz: i32) -> Option<std::rc::Rc<FarCell>> {
+    continents::ops::prof::time(11, || far_cell_inner(seed, cx, cz))
+}
+
+fn far_cell_inner(seed: i64, cx: i32, cz: i32) -> Option<std::rc::Rc<FarCell>> {
     use continents::{ecology, trees};
     use std::{cell::RefCell, collections::HashMap, rc::Rc};
     thread_local! {
@@ -665,6 +681,10 @@ fn surface_rule() -> Value {
         when(noise("cover", 15.5, 16.5, false), bed("minecraft:sandstone")),
         when(noise("cover", 16.5, 17.5, false), bed("minecraft:terracotta")),
         when(noise("cover", 17.5, 18.5, false), bed("minecraft:stone")),
+        // stage 5's landforms: a hot pool's bed, a basalt crag's top, a glacier tongue's ice
+        when(noise("cover", 18.5, 19.5, false), bed("minecraft:magma_block")),
+        when(noise("cover", 19.5, 20.5, false), bed("minecraft:basalt")),
+        when(noise("cover", 20.5, 21.5, false), open_top("minecraft:blue_ice")),
     ]});
     // snow on the ground (not under water) above the snow line
     let snow = when("minecraft:under_floor".into(), when(noise("snow", 0.0, f64::MAX, true),

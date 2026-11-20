@@ -105,12 +105,14 @@ fn main() -> Result<(), Error> {
     let mut biomes_seen: BTreeMap<String, usize> = BTreeMap::new();
     let mut plants: BTreeMap<String, usize> = BTreeMap::new();
     let (mut topped, mut plants_per): (usize, Vec<usize>) = (0, Vec::new());
+    let (mut dry_land, mut dry_n) = (0usize, 0usize);
     let mut plant_at: BTreeMap<String, [i32; 3]> = BTreeMap::new();
     for [sx, sz] in &squares {
         let mut here: BTreeMap<String, usize> = BTreeMap::new();
         let mut kinds_here: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
         let mut square_land = 0usize;
         let mut topped_here = 0usize;
+        let mut dry_here = 0usize;
         for cz in 0..4 {
             for cx in 0..4 {
                 let centre = ChunkPos::new((sx >> 4) + cx, (sz >> 4) + cz);
@@ -176,6 +178,9 @@ fn main() -> Result<(), Error> {
                             let k = t.trim_start_matches("minecraft:").to_string();
                             topped += 1;
                             topped_here += 1;
+                            if k.contains("dry_grass") {
+                                dry_here += 1;
+                            }
                             kinds_here.insert(k.clone());
                             plant_at.entry(k.clone()).or_insert([x, ty, z]);
                             *plants.entry(k).or_default() += 1;
@@ -203,6 +208,7 @@ fn main() -> Result<(), Error> {
             }
         }
         let c = map.column(sx + 32, sz + 32);
+        let c_biome = rc::ecology::surface(&map, sx + 32, sz + 32, &c).map(|b| rc::ecology::NAMES[b]);
         if let Some(b) = rc::ecology::surface(&map, sx + 32, sz + 32, &c) {
             *biomes_seen.entry(rc::ecology::NAMES[b].to_string()).or_default() += 1;
         }
@@ -224,6 +230,10 @@ fn main() -> Result<(), Error> {
                 "square {sx} {sz} {:?}: plants {:.1}%, {} kinds; ground {:?}; grass chance {:.2}, lush {:.2}",
                 b, 100.0 * topped_here as f64 / square_land.max(1) as f64, kinds_here.len(), top, chance / n, lush / n
             );
+        }
+        if c_biome.is_some_and(|b| b.contains("savanna") || b.contains("badlands")) {
+            dry_land += square_land;
+            dry_n += dry_here;
         }
         if square_land >= 64 * 64 / 2 {
             plants_per.push(kinds_here.len());
@@ -254,6 +264,7 @@ fn main() -> Result<(), Error> {
     for (n, v) in order.iter().take(40) {
         println!("  {n:<28} {:6.2}%   first at {:?}", 100.0 * **v as f64 / land.max(1) as f64, plant_at[*n]);
     }
+    println!("  dry grasses in savanna and badlands squares: {:.2}% of their land", 100.0 * dry_n as f64 / dry_land.max(1) as f64);
     plants_per.sort();
     let q = |f: f64| plants_per.get(((plants_per.len() as f64 - 1.0) * f).round() as usize).copied().unwrap_or(0);
     println!(

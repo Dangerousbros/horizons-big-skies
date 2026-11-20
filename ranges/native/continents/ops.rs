@@ -470,3 +470,41 @@ pub fn fbm(seed: u64, x: f64, z: f64, period: f64, octaves: u32) -> f64 {
     }
     acc / norm
 }
+
+/// A rough profile of Ranges' generation work, kept only when `RANGES_PROF` is set: for each category, the calls and
+/// their inclusive time (nested categories count inside their callers too). `prof_report` prints and clears it.
+pub mod prof {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    pub const NAMES: [&str; 14] = [
+        "column", "field.slope", "field.strata", "field.snow", "field.cover", "biome", "stand", "land_cover",
+        "rule.tree", "rule.stock", "rule.plant", "far_cell", "landform", "landform.site",
+    ];
+    static CALLS: [AtomicU64; 14] = [const { AtomicU64::new(0) }; 14];
+    static NANOS: [AtomicU64; 14] = [const { AtomicU64::new(0) }; 14];
+    pub fn on() -> bool {
+        static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        *ON.get_or_init(|| std::env::var("RANGES_PROF").is_ok())
+    }
+    /// Times `f` under category `k` (when on).
+    #[inline]
+    pub fn time<T>(k: usize, f: impl FnOnce() -> T) -> T {
+        if !on() {
+            return f();
+        }
+        let t = std::time::Instant::now();
+        let v = f();
+        NANOS[k].fetch_add(t.elapsed().as_nanos() as u64, Ordering::Relaxed);
+        CALLS[k].fetch_add(1, Ordering::Relaxed);
+        v
+    }
+    pub fn report() -> String {
+        let mut out = String::new();
+        for (k, name) in NAMES.iter().enumerate() {
+            let (n, t) = (CALLS[k].swap(0, Ordering::Relaxed), NANOS[k].swap(0, Ordering::Relaxed));
+            if n > 0 {
+                out += &format!("  {name:<14} {n:>11} calls {:>9.1} ms  ({:.0} ns each)\n", t as f64 / 1e6, t as f64 / n as f64);
+            }
+        }
+        out
+    }
+}

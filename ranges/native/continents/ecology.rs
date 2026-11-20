@@ -158,6 +158,10 @@ struct Site {
 
 /// The surface biome Ranges chooses at block x z (an index into `NAMES`), or None (the sea's, vanilla's).
 pub fn surface(world: &Arc<World>, x: i32, z: i32, c: &Column) -> Option<usize> {
+    ops::prof::time(5, || surface_inner(world, x, z, c))
+}
+
+fn surface_inner(world: &Arc<World>, x: i32, z: i32, c: &Column) -> Option<usize> {
     if c.ground < SEA + 0.5 && c.to_sea <= 0.0 {
         return None;
     }
@@ -364,7 +368,13 @@ pub enum Rule {
     Stock,
     /// One of the plant library's patches (an index into `plants::PLANTS`): kept where `plant_chance` says.
     Plant(u16),
+    /// A boulder (stage 5's landforms, an index into `ROCKS`): kept in a boulder field, about a tor, an erratic's
+    /// apron (continents::landform `scatter`).
+    Rock(u16),
 }
+
+/// The landforms' boulders (ranges:rock/NAME): plain, mossy (in the wet), andesite.
+pub const ROCKS: [&str; 3] = ["ranges:rock/boulder", "ranges:rock/mossy_boulder", "ranges:rock/stone_boulder"];
 pub const STREAMSIDE: f32 = 5.0;
 pub const STEEP: f32 = 1.0;
 
@@ -379,11 +389,24 @@ pub fn placement(name: &str) -> Option<Rule> {
     if name.starts_with("ranges:plant/") {
         return plants::PLANTS.iter().position(|p| p.0 == name).map(|i| Rule::Plant(i as u16));
     }
+    if name.starts_with("ranges:rock/") {
+        return ROCKS.iter().position(|r| *r == name).map(|i| Rule::Rock(i as u16));
+    }
     None
 }
 
 /// Whether the rule holds at block x z.
 pub fn allows(rule: Rule, world: &Arc<World>, x: i32, z: i32) -> bool {
+    let k = match rule {
+        Rule::Tree(_) => 8,
+        Rule::Stock => 9,
+        Rule::Plant(_) => 10,
+        _ => 8,
+    };
+    ops::prof::time(k, || allows_inner(rule, world, x, z))
+}
+
+fn allows_inner(rule: Rule, world: &Arc<World>, x: i32, z: i32) -> bool {
     match rule {
         Rule::Streamside => {
             let c = world.cached_column(x, z);
@@ -402,6 +425,23 @@ pub fn allows(rule: Rule, world: &Arc<World>, x: i32, z: i32) -> bool {
         Rule::Plant(i) => {
             let p = plant_chance(world, i as usize, x, z);
             p > 0.0 && unit(world.seed, x, z, 0x9A00 + u64::from(i)) < p
+        }
+        Rule::Rock(i) => {
+            let (px, pz) = world.map_point(x, z);
+            let p = super::landform::scatter(world, px, pz);
+            if p <= 0.0 || unit(world.seed, x, z, 0x20C0 + u64::from(i)) >= p {
+                return false;
+            }
+            // the kind by the place: mossy in the wet, andesite in the dry and the cold, plain cobble otherwise
+            let c = world.cached_column(x, z);
+            let want = if c.humidity > 0.15 && c.temperature > -0.3 {
+                1
+            } else if c.humidity < -0.2 || c.temperature < -0.3 {
+                2
+            } else {
+                0
+            };
+            i == want
         }
     }
 }
@@ -532,6 +572,28 @@ fn grove_noise(seed: u64, x: i32, z: i32) -> f32 {
 
 /// What the stands know of block x z.
 pub fn stand(world: &Arc<World>, x: i32, z: i32) -> Stand {
+    // (one stand per 4-block cell, read at its centre and kept per thread: every tree form's patch centres, the snow
+    // rule's woods and the far trees ask for it, and the ring and the cover behind it are dear)
+    use std::{cell::RefCell, collections::HashMap};
+    thread_local! {
+        static STANDS: RefCell<(u64, HashMap<(i32, i32), Stand>)> = RefCell::new((0, HashMap::new()));
+    }
+    let key = (x.div_euclid(4), z.div_euclid(4));
+    if let Some(s) = STANDS.with_borrow(|(seed, m)| if *seed == world.seed { m.get(&key).copied() } else { None }) {
+        return s;
+    }
+    let s = ops::prof::time(6, || stand_at(world, key.0 * 4 + 2, key.1 * 4 + 2));
+    STANDS.with_borrow_mut(|(seed, m)| {
+        if *seed != world.seed || m.len() > 200_000 {
+            *seed = world.seed;
+            m.clear();
+        }
+        m.insert(key, s);
+    });
+    s
+}
+
+fn stand_at(world: &Arc<World>, x: i32, z: i32) -> Stand {
     let c = world.cached_column(x, z);
     let Some(biome) = surface(world, x, z, &c) else { return Stand::default() };
     if c.water > DRY {
@@ -736,11 +798,13 @@ fn drift(seed: u64, i: usize, x: i32, z: i32) -> f32 {
 /// and each drift is of one; where a second, slower field is high, the drifts run together into mixed meadow.
 fn meadow_band(seed: u64, i: usize, x: i32, z: i32) -> f32 {
     let (fx, fz) = (f64::from(x), f64::from(z));
-    let f = (0.5 + ops::fbm(seed ^ 0x9A02, fx, fz, 45.0, 2) as f32).clamp(0.0, 1.0);
+    // (the field's value wrapped round several times, so each band is as common as the next: a field read straight
+    // gathers about its middle, and the flower whose band sat there took most meadows)
+    let f = (3.0 * ops::fbm(seed ^ 0x9A02, fx, fz, 110.0, 2) as f32).rem_euclid(1.0);
     let centre = (i as f32 * 0.618_034).fract();
     let d = (f - centre).abs();
     let d = d.min(1.0 - d);
-    let band = 1.0 - smooth(0.08, 0.14, d);
+    let band = 1.0 - smooth(0.12, 0.2, d);
     let mixed = smooth(0.25, 0.4, ops::fbm(seed ^ 0x9A03, fx, fz, 70.0, 2) as f32);
     band.max(0.6 * mixed)
 }
@@ -776,6 +840,7 @@ pub fn plant_chance(world: &Arc<World>, i: usize, x: i32, z: i32) -> f32 {
                 0.0
             }
         }
+        Community::Dry => (0.5 + 0.5 * s.sun.max(0.0)) * soil * (0.55 + 0.45 * dry) * (0.85 * open + 0.4 * s.edge),
         Community::Arid => (0.9 * dry + 0.2 * s.sun.max(0.0) * (1.0 - s.wet)) * (0.5 + 0.5 * drift(seed, i, x, z)),
         Community::Rare => 0.5 * open * s.lush * soil,
     };

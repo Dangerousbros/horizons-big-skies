@@ -13,7 +13,7 @@ const SEED: i64 = 20261112;
 #[test]
 fn land_cover_follows_the_land() {
     let world = continents::world(SEED);
-    let mut kinds = [0usize; 19];
+    let mut kinds = [0usize; 22];
     let (mut land, mut covered) = (0usize, 0usize);
     for z in (-6000..6000).step_by(23) {
         for x in (-6000..6000).step_by(23) {

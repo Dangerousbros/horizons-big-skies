@@ -1,6 +1,7 @@
 //! Render the Continents map and find places to visit without starting the game.
 mod bench;
 mod biomes;
+mod landforms;
 #[path = "../../../native/continents/mod.rs"]
 #[allow(dead_code)]
 mod continents;
@@ -14,6 +15,8 @@ use std::{error::Error, path::Path, str::FromStr};
 
 const USAGE: &str = "ranges-preview view SEED X Z SIZE STEP OUT.png [--mode shade|climate|slope|streams]
 ranges-preview measure SEED [SEED ...]
+ranges-preview landforms SEED [SEED ...]
+ranges-preview landforms SEED --views DIR
 ranges-preview check SEED [SEED ...]
 ranges-preview places SEED
 ranges-preview col SEED X Z [X Z ...]
@@ -136,6 +139,24 @@ fn run(args: &[String]) -> Result<(), Box<dyn Error>> {
                         println!("  link {k}: level {} half {} step {} notch {} back {} | cone {v:.2} d {d:.2} along {al:.2}", p.level, p.half, p.step, p.notch, p.back);
                     }
                 }
+            }
+        }
+        ["landforms", seed, "--views", dir] => {
+            let seed: i64 = number(seed, "seed")?;
+            let r = landforms::report(&continents::world(seed), 0.8);
+            landforms::print(seed, &r);
+            for ((_, name, landmark), (_, at)) in &r.kinds {
+                if let Some(p) = at.first() {
+                    let file = format!("{}{}.png", name.replace(' ', "_"), if *landmark { "_landmark" } else { "" });
+                    let size = if *landmark { 256.0 } else { 128.0 };
+                    render::view(seed, f64::from(p[0]), f64::from(p[2]), size, size / 256.0, &Path::new(dir).join(file), render::Mode::Shade)?;
+                }
+            }
+        }
+        ["landforms", seeds @ ..] if !seeds.is_empty() => {
+            for seed in seeds {
+                let seed = number(seed, "seed")?;
+                landforms::print(seed, &landforms::report(&continents::world(seed), 0.8));
             }
         }
         ["streams-places", seed] => streams::places(&continents::world(number(seed, "seed")?)),
