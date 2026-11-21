@@ -606,8 +606,10 @@ impl World {
                 // a mouth's bed: sand, gravel where the noise says
                 c.bed = if noise > 0.25 { GRAVEL } else { SAND };
             }
-            // a stream reaching the sea is the sea's water
-            if p.level <= 63.0 && ground < 63.0 {
+            // a stream reaching the sea is the sea's water: at its mouth, over the sea's floor, it ends (its level
+            // there is within a block and a half of the sea's, which would otherwise stand a block over the sea, on a
+            // strip of its own bed out across the sea floor)
+            if p.level <= 64.5 && ground < 63.0 {
                 c.cut = false;
                 c.water = DRY;
                 c.bottom = DRY;

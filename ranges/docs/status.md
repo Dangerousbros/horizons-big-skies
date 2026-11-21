@@ -172,3 +172,38 @@ Nothing from stage 6 was seen in game. In particular:
   - the bank hold's new flat shelf, which keeps land within 4 blocks of the water from standing under it;
   - the relief rise;
   - the slot gorges' sheer sides.
+
+## Water fixes after playtest 5 (four bugs James found)
+
+Measured headless with `tools/probe/water_probe.rs`: decorated chunks (each generated 3x3 with its neighbours) on
+coasts, at stream mouths and along rivers, 1216 chunks on seed 20261112 and 1213 on seed 777, before (b8ecf62) and
+after, with the same probe.
+
+| Check | 20261112 before | after | 777 before | after |
+|---|---|---|---|---|
+| Sea floor with air within 6 blocks under it (sea columns) | 58103 | 109 | 62911 | 154 |
+| Loose sea water (air or a plant beside or under it) | 45860 | 139 | 50656 | 186 |
+| Loose stream water (falls' lips left out) | 11742 | 784 | 10140 | 520 |
+| Water's surface over dry ground beside it (columns) | 3438 | 420 | 2948 | 296 |
+| Channel's bank 2+ over the water where the map has it 1 or less | 1257 | 37 | 1390 | 54 |
+| Wood / leaves / plants in a stream's water or on its bed | 99 / 194 / 368 | 11 / 0 / 0 | 113 / 106 / 338 | 9 / 0 / 0 |
+| Stream bed strip out at sea (bed block the sea floor beside lacks) | 198 | 49 | 70 | 6 |
+
+- Cause of 1 and 4: the density's 4-block lattice and vanilla's caves left the blocks up to 7 under the map near the
+  water, and vanilla's aquifers flood caves only under deep sea, so the shallow sea's water was laid over grass and
+  air. `fill_proto` now makes the ground up to the map's height within 3 blocks of water and 32 of the sea, fills
+  the sea from its floor to its level and clears the lattice's ground over it, keeps 6 solid blocks under every
+  water's floor, floods the caves under the sea and walls off the dry caves beside it. Undercuts (alcoves, sea caves)
+  are left; a sea cave's floor under the sea's level takes the sea's water.
+- 2: beside a stream, lattice ground standing over the map's is cut down to it (not near natural bridges), a bank the
+  map has under 2 blocks over the water is a block over it, and the ground over a stream's water is cleared in its
+  unbroken run (it left floating bed slabs). Falls keep their steps (checked at the cascade). Trees, rocks and land
+  plants are kept off streams' and ponds' water (trees a block back, mangroves 3, fallen logs 6), vanilla's own
+  surface decoration too; water plants unchanged.
+- 3: a stream piece within 1.5 blocks of the sea's level over the sea floor is the sea (it had kept its bed and stood
+  a block over the sea).
+- Not fixed: the map's own banks 2+ over the water (gorges, valley sides; 1655 and 1294 columns) are intended and
+  left. The residue in the table is unexamined except as noted. The ore veins in a chunk where caves were sealed move
+  (vanilla discards ore exposed to air), e.g. 536 to 592 ores in the cascade's chunk. Vanilla worlds unchanged
+  (24 of 24 chunks). Decorated coastal chunks about 2% slower (116 to 118 ms).
+

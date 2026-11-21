@@ -9,6 +9,12 @@ fn ranges_feature_terrain(
         return ControlFlow::Continue(());
     };
     if !name.starts_with("ranges:") {
+        // vanilla's own trees, fallen logs and land plants kept out of a Continents world's streams
+        if let Ok(seed) = world.world_seed()
+            && crate::worldgen::ranges_terrain::vanilla_feature_in_water(name, seed, position)
+        {
+            return ControlFlow::Break(Ok(false));
+        }
         return ControlFlow::Continue(());
     }
     let Ok(seed) = world.world_seed() else {

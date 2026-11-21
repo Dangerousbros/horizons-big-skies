@@ -360,6 +360,9 @@ fn proof_on() -> bool {
 pub fn feature_allowed(name: &str, seed: i64, [x, _, z]: [i32; 3]) -> Option<bool> {
     let rule = continents::ecology::placement(name)?;
     let world = continents_world(seed)?;
+    if in_water(&world, rule, name, x, z) {
+        return Some(false);
+    }
     let ok = continents::ecology::allows(rule, &world, x, z);
     if ok && TALLY.load(Ordering::Relaxed) && matches!(rule, continents::ecology::Rule::Tree(_) | continents::ecology::Rule::Stock) {
         if let Ok(mut t) = TALLIED.lock() {
@@ -367,6 +370,65 @@ pub fn feature_allowed(name: &str, seed: i64, [x, _, z]: [i32; 3]) -> Option<boo
         }
     }
     Some(ok)
+}
+
+/// Whether a feature would stand in the map's water: a tree, a rock or a land plant on a stream's or a pond's water
+/// or bed (a tree not even a block from it, since its trunk and roots would stand in the channel's edge; a mangrove
+/// not within 3), or a tree in the sea (mangroves excepted). Water plants go where they like.
+fn in_water(world: &Arc<World>, rule: continents::ecology::Rule, name: &str, x: i32, z: i32) -> bool {
+    use continents::ecology::Rule;
+    let reach = match rule {
+        Rule::Tree(_) | Rule::Stock => 1,
+        Rule::Plant(i) => {
+            let water_plant = continents::plants::PLANTS
+                .get(i as usize)
+                .is_some_and(|p| p.1 == continents::plants::Community::Water);
+            if water_plant {
+                return false;
+            }
+            0
+        }
+        _ => 0,
+    };
+    let tree = matches!(rule, Rule::Tree(_) | Rule::Stock);
+    let mangrove = name.contains("mangrove");
+    // (a mangrove's roots reach out a few blocks from its trunk)
+    let reach = if tree && mangrove { 3 } else { reach };
+    // (and a fallen log lies several blocks along the ground from where it's placed)
+    let reach = if name.contains("fallen") { 6 } else { reach };
+    (-reach..=reach).any(|dz| {
+        (-reach..=reach).any(|dx| {
+            let c = world.cached_column(x + dx, z + dz);
+            let stream = c.water > continents::DRY && c.water > c.bottom;
+            stream || (dx == 0 && dz == 0 && c.ground < 63.0 && (tree && !mangrove || !tree))
+        })
+    })
+}
+
+/// Whether vanilla's own decoration (`name`, not one of Ranges') would put a tree, a fallen log or a land plant in
+/// the water of a Continents world's stream or pond, at block x z (a tree not even a block from it, a fallen log not
+/// within 6). Only
+/// the overworld's surface features are named, so a vanilla world, and the other dimensions, are never asked.
+pub fn vanilla_feature_in_water(name: &str, seed: i64, [x, _, z]: [i32; 3]) -> bool {
+    const WOODY: &[&str] = &["fallen_", "trees_", "tree", "bamboo"];
+    const PLANTS: &[&str] = &[
+        "flower", "patch_grass", "patch_tall_grass", "patch_large_fern", "patch_bush", "patch_berry", "patch_pumpkin",
+        "patch_melon", "patch_dead_bush", "patch_leaf_litter", "patch_dry_grass", "patch_firefly", "mushroom_normal",
+        "forest_rock",
+    ];
+    let woody = WOODY.iter().any(|w| name.contains(w));
+    if !name.starts_with("minecraft:") || !(woody || PLANTS.iter().any(|p| name.contains(p))) {
+        return false;
+    }
+    let Some(world) = continents_world(seed) else { return false };
+    // (a fallen log lies several blocks along the ground from where it's placed)
+    let reach = if name.contains("fallen_") { 6 } else if woody { 1 } else { 0 };
+    (-reach..=reach).any(|dz| {
+        (-reach..=reach).any(|dx| {
+            let c = world.cached_column(x + dx, z + dz);
+            c.water > continents::DRY && c.water > c.bottom
+        })
+    })
 }
 
 /// For the measure (tools/probe/tree_probe.rs): the tree candidates the rule keeps (name, x, z), while on.
@@ -773,89 +835,253 @@ const CLEAR_OVER: i32 = 2;
 /// How far under a stream's water the dry ground beside it may lie and still be made up to it (blocks).
 const BANK_FILL: i32 = 2;
 
-/// The RETURN on `GeneratorWorker::generate_proto`: a Continents overworld chunk's streams cut and filled, as its
-/// terrain is generated. A stream is narrower than the density's lattice, so its channel is cut here block by block:
-/// water from its bottom up to its level (whatever stood there), air a couple of blocks over it; and the ground
-/// beside it, where the lattice left it under the water, made up to the water's level with its own top block so the
-/// water stays in its channel. Where the water's surface stands over a lower neighbour (a fall's lip), the top block
-/// is marked for a fluid update, so it pours over once the chunk is in place.
+/// How far from the map's water (blocks) the ground is made up to the map's height where the density's lattice left
+/// it under: there the water must meet ground (a bank, a beach, the sea floor), never air or a drop.
+const NEAR_WATER: usize = 3;
+/// And on the coast: within this far of the sea (blocks), whether or not there's water beside.
+const COAST: f32 = 32.0;
+/// How deep a gap under the map's height is made up on dry ground (a deeper one is a cave's or a gorge's mouth, left
+/// as it is), and under water (where every gap is filled: no cave opens under the sea or a stream).
+const FILL_DRY: i32 = 16;
+const FILL_WET: i32 = 48;
+/// How many blocks under every water's floor are kept solid.
+const SEAL: i32 = 6;
+/// How far the lattice's ground may stand over the map's, by a stream, and be cut down to it (a higher run is a wall
+/// or an arch, the map's own).
+const OVERSHOOT: i32 = 8;
+/// A bank beside a stream that the map has under this far over the water's surface (blocks) is a block over it.
+const LOW_BANK: f32 = 2.0;
+
+/// The RETURN on `GeneratorWorker::generate_proto`: a Continents overworld chunk's water made to agree with the map,
+/// as its terrain is generated (after vanilla's noise, aquifers, surface and carvers).
+/// - The ground near the water up to the map's height, where the density's 4-block lattice (or vanilla's caves and
+///   carvers) left it under: the water then meets banks, beaches and a sea floor, not air.
+/// - The sea: water from its floor up to the sea's level, and none of the lattice's ground standing over it; a
+///   stream: its channel cut block by block (a stream is narrower than the lattice), water from its bottom up to its
+///   level, air a couple of blocks over it, and the dry ground beside made up to its level.
+/// - Under all of it, SEAL solid blocks; the caves under the sea flooded (as vanilla's aquifers flood them under deep
+///   sea), and walled off in the columns beside, so the sea never runs into the dry caves under the land.
+///
+/// Where the water's surface stands over a lower neighbour (a fall's lip), the top block is marked for a fluid update,
+/// so it pours over once the chunk is in place.
 pub fn fill_proto(
     (dimension, seed, flat): (&str, i64, bool),
     data: &crate::worldgen::generator::GeneratorData,
     chunk: &mut crate::worldgen::generator::ProtoChunk,
 ) {
     use crate::heightmap::HeightmapState;
+    use crate::worldgen::generator::ProtoChunk;
     if flat || dimension != OVERWORLD {
         return;
     }
     let Some(world) = continents_world(seed) else { return };
-    let Some(water) = data.registry().default_state("minecraft:water") else { return };
-    let Some(air) = data.registry().default_state("minecraft:air") else { return };
+    let registry = data.registry();
+    let (Some(water), Some(air), Some(stone)) = (
+        registry.default_state("minecraft:water"),
+        registry.default_state("minecraft:air"),
+        registry.default_state("minecraft:stone"),
+    ) else {
+        return;
+    };
+    let dirt = registry.default_state("minecraft:dirt").unwrap_or(stone);
     let pos = chunk.position();
     let (x0, z0) = (pos.x * 16, pos.z * 16);
-    // the map's water round the chunk (a ring wider, for the lips and the banks)
-    let mut spans = [[None; 18]; 18];
+    // the map round the chunk (a ring NEAR_WATER wider): each column and its water
+    const R: usize = NEAR_WATER;
+    const N: usize = 16 + 2 * R;
+    let mut cols = Vec::with_capacity(N * N);
     let mut any = false;
-    for (j, row) in spans.iter_mut().enumerate() {
-        for (i, s) in row.iter_mut().enumerate() {
-            *s = water_span(&world.cached_column(x0 + i as i32 - 1, z0 + j as i32 - 1));
-            any |= s.is_some();
+    for j in 0..N {
+        for i in 0..N {
+            let c = world.cached_column(x0 + i as i32 - R as i32, z0 + j as i32 - R as i32);
+            let span = water_span(&c);
+            any |= span.is_some() || c.to_sea < COAST || c.ground < 63.0;
+            cols.push((c, span));
         }
     }
     if !any {
         return;
     }
+    let at = |i: usize, j: usize| &cols[j * N + i];
+    // the sea: no stream's or pond's water, the ground under the sea's level
+    let is_sea = |c: &continents::Column| (c.water <= continents::DRY || c.water <= c.bottom) && c.ground < 63.0;
     let (min_y, max_y) = (chunk.terrain.min_y(), chunk.terrain.min_y() + chunk.terrain.height() - 1);
     for dz in 0..16 {
         for dx in 0..16 {
+            let (i, j) = (dx + R, dz + R);
             let (x, z) = (x0 + dx as i32, z0 + dz as i32);
-            let near = [spans[dz][dx + 1], spans[dz + 2][dx + 1], spans[dz + 1][dx], spans[dz + 1][dx + 2]];
-            let Some((top, bottom)) = spans[dz + 1][dx + 1] else {
-                // dry ground beside a stream: up to the highest water beside it, where the lattice left it a block
-                // or two under (the terrain itself holds every channel in ground at its level: this only evens out
-                // the lattice, it never builds a bank)
-                let Some(level) = near.iter().flatten().map(|&(t, _)| t).max() else { continue };
-                let mut y = level.min(max_y);
-                while y >= (level - BANK_FILL).max(min_y) {
-                    let block = chunk.terrain.block(x, y, z);
-                    let state = chunk.terrain.block_properties(block);
-                    if state.has_fluid() {
-                        break;
-                    }
-                    if state.blocks_motion_in_heightmap() {
-                        for up in y + 1..=level.min(max_y) {
-                            let _ = chunk.terrain.set_block_worldgen(x, up, z, block);
-                        }
-                        break;
-                    }
-                    y -= 1;
-                }
-                continue;
+            let (c, span) = at(i, j);
+            let span = *span;
+            let sea = is_sea(c);
+            let wet = span.is_some() || sea;
+            // an undercut (an alcove, a sea cave) is the map's own air: left as it is
+            let hollow = c.hollow[0] < c.hollow[1];
+            let props = |chunk: &ProtoChunk, y: i32| chunk.terrain.block_properties(chunk.terrain.block(x, y, z));
+            let solid = |chunk: &ProtoChunk, y: i32| {
+                let p = props(chunk, y);
+                p.blocks_motion_in_heightmap() && !p.has_fluid()
             };
-            // its bed, under the water: what the map chose (the strata's rock where it says bare rock)
-            let under = bottom - 1;
-            if (min_y..=max_y).contains(&under)
-                && chunk.terrain.block_properties(chunk.terrain.block(x, under, z)).blocks_motion_in_heightmap()
-                && let Some(name) = bed_block(world.cached_column(x, z).bed)
-                && let Some(state) = data.registry().default_state(name)
-            {
-                let _ = chunk.terrain.set_block_worldgen(x, under, z, state);
-            }
-            let mut top_placed = false;
-            for y in (bottom.max(min_y)..=top.min(max_y)).rev() {
-                if chunk.terrain.set_block_worldgen(x, y, z, water).is_ok() {
-                    top_placed |= y == top;
+            // the top of the ground as the map has it: under the water, or the map's height
+            let target = span.map_or(c.ground.ceil() as i32 - 1, |(_, bottom)| bottom - 1).clamp(min_y + 1, max_y);
+            let near_wet = (j - R..=j + R).any(|jj| (i - R..=i + R).any(|ii| at(ii, jj).1.is_some()));
+            // a stream's water (not the sea's) within 2 blocks
+            let near_stream = (j - 2..=j + 2).any(|jj| {
+                (i - 2..=i + 2).any(|ii| {
+                    let (n, s) = at(ii, jj);
+                    s.is_some() && n.water > continents::DRY && n.water > n.bottom
+                })
+            });
+            // a low bank right beside a stream's water (the map's within LOW_BANK of the water's surface) stands a
+            // block over the water, not the two that rounding the map's height up to a whole block can give it
+            let stream_beside = [(i, j - 1), (i, j + 1), (i - 1, j), (i + 1, j)]
+                .into_iter()
+                .filter_map(|(ii, jj)| {
+                    let (n, s) = at(ii, jj);
+                    s.filter(|_| n.water > continents::DRY && n.water > n.bottom).map(|(t, _)| t)
+                })
+                .max();
+            let target = match stream_beside {
+                Some(level) if !wet && c.ground < (level + 1) as f32 + LOW_BANK => target.min(level + 1),
+                _ => target,
+            };
+            // (a natural bridge's rock is the map's own: never cut)
+            let arch = near_stream && continents::arch::near(&world, x, z).is_some();
+            // how many solid blocks stand over y in an unbroken run, if it ends within `most` (a wall or an arch
+            // running on higher is the map's own, and left)
+            let run_over = |chunk: &ProtoChunk, y: i32, most: i32| {
+                let n = (1..=most + 1).take_while(|&k| y + k <= max_y && solid(chunk, y + k)).count() as i32;
+                if n <= most { n } else { 0 }
+            };
+            // 1. the ground made up to the map's height with its own blocks: its top block on top (on dry ground),
+            //    the block under that below
+            if (near_wet || sea || c.to_sea < COAST) && !hollow {
+                let deepest = if wet { FILL_WET } else { FILL_DRY };
+                let found = (target - deepest..=target).rev().find(|&y| y > min_y && solid(chunk, y));
+                if let Some(ys) = found
+                    && ys < target
+                {
+                    let top = chunk.terrain.block(x, ys, z);
+                    let sub = if solid(chunk, ys - 1) { chunk.terrain.block(x, ys - 1, z) } else { dirt };
+                    for y in ys..target {
+                        let _ = chunk.terrain.set_block_worldgen(x, y, z, sub);
+                    }
+                    // (under water the ground's own top block, grass and all, is no floor; ground level with the
+                    // sea's surface, with no water over it, keeps it)
+                    let dry_top = !wet || (span.is_none() && target >= 62);
+                    let _ = chunk.terrain.set_block_worldgen(x, target, z, if dry_top { top } else { sub });
                 }
             }
-            for y in top + 1..=(top + CLEAR_OVER).min(max_y) {
-                let state = chunk.terrain.block_properties(chunk.terrain.block(x, y, z));
-                if !state.is_air() && !state.has_fluid() {
+            // 1b. beside a stream, the lattice's ground standing over the map's (a bank several blocks over the water
+            //     where the map has it level with it) cut down to the map's height, its top block kept on top
+            if near_stream && !arch && !wet && !hollow && solid(chunk, target) {
+                let n = run_over(chunk, target, OVERSHOOT);
+                if n > 0 {
+                    let top = chunk.terrain.block(x, target + n, z);
+                    for y in target + 1..=target + n {
+                        let _ = chunk.terrain.set_block_worldgen(x, y, z, air);
+                    }
+                    let _ = chunk.terrain.set_block_worldgen(x, target, z, top);
+                }
+            }
+            // 2. the sea: water from its floor up to its level, and none of the lattice's ground over it (a ledge
+            //    or a pillar of the land's blocks the map doesn't have)
+            if sea && !hollow {
+                for y in target + 1..=62.min(max_y) {
+                    if !props(chunk, y).has_fluid() {
+                        let _ = chunk.terrain.set_block_worldgen(x, y, z, water);
+                    }
+                }
+                let mut y = 63;
+                while y <= (63 + 12).min(max_y) && solid(chunk, y) {
                     let _ = chunk.terrain.set_block_worldgen(x, y, z, air);
+                    y += 1;
                 }
             }
-            let lower = |s: Option<(i32, i32)>| s.is_none_or(|(t, _)| t < top);
-            if top_placed && near.into_iter().any(lower) {
-                chunk.terrain.mark_postprocessing(x, top, z);
+            match span {
+                // 3. a stream's (or the shallow sea's) water, its bed under it, air over it
+                Some((top, bottom)) => {
+                    let under = bottom - 1;
+                    if (min_y..=max_y).contains(&under)
+                        && props(chunk, under).blocks_motion_in_heightmap()
+                        && let Some(name) = bed_block(c.bed)
+                        && let Some(state) = registry.default_state(name)
+                    {
+                        let _ = chunk.terrain.set_block_worldgen(x, under, z, state);
+                    }
+                    let mut top_placed = false;
+                    for y in (bottom.max(min_y)..=top.min(max_y)).rev() {
+                        if chunk.terrain.set_block_worldgen(x, y, z, water).is_ok() {
+                            top_placed |= y == top;
+                        }
+                    }
+                    // over it: CLEAR_OVER blocks, and the rest of the lattice's ground standing in an unbroken run over
+                    // the water (with the surface's bed cover on top, it would stand as a slab over the water)
+                    let over = if sea || arch { 0 } else { run_over(chunk, top, OVERSHOOT) };
+                    for y in top + 1..=(top + CLEAR_OVER.max(over)).min(max_y) {
+                        let state = props(chunk, y);
+                        if !state.is_air() && !state.has_fluid() {
+                            let _ = chunk.terrain.set_block_worldgen(x, y, z, air);
+                        }
+                    }
+                    let near = [at(i, j - 1).1, at(i, j + 1).1, at(i - 1, j).1, at(i + 1, j).1];
+                    let lower = |s: Option<(i32, i32)>| s.is_none_or(|(t, _)| t < top);
+                    if top_placed && near.into_iter().any(lower) {
+                        chunk.terrain.mark_postprocessing(x, top, z);
+                    }
+                }
+                // 4. dry ground beside a stream: up to the highest water beside it, where it's still a block or two
+                //    under (step 1 made it up to the map's height; this evens out what the map itself leaves)
+                None => {
+                    let near = [at(i, j - 1).1, at(i, j + 1).1, at(i - 1, j).1, at(i + 1, j).1];
+                    if let Some(level) = near.iter().flatten().map(|&(t, _)| t).max()
+                        && !hollow
+                    {
+                        let mut y = level.min(max_y);
+                        while y >= (level - BANK_FILL).max(min_y) {
+                            let block = chunk.terrain.block(x, y, z);
+                            let state = chunk.terrain.block_properties(block);
+                            if state.has_fluid() {
+                                break;
+                            }
+                            if state.blocks_motion_in_heightmap() {
+                                for up in y + 1..=level.min(max_y) {
+                                    let _ = chunk.terrain.set_block_worldgen(x, up, z, block);
+                                }
+                                break;
+                            }
+                            y -= 1;
+                        }
+                    }
+                }
+            }
+            // 5. under the water, SEAL solid blocks under its floor (no cave opening under it)
+            if wet && !hollow {
+                let floor_top = span.map_or(62, |(_, bottom)| bottom - 1).min(max_y);
+                if let Some(f) = (floor_top - FILL_WET..=floor_top).rev().find(|&y| y > min_y && solid(chunk, y)) {
+                    for y in (f - SEAL).max(min_y + 1)..f {
+                        if !solid(chunk, y) && !props(chunk, y).has_fluid() {
+                            let _ = chunk.terrain.set_block_worldgen(x, y, z, stone);
+                        }
+                    }
+                    // 6. the caves under the sea flooded, as vanilla's aquifers flood them under deep sea
+                    if sea {
+                        for y in min_y + 1..f - SEAL {
+                            if props(chunk, y).is_air() {
+                                let _ = chunk.terrain.set_block_worldgen(x, y, z, water);
+                            }
+                        }
+                    }
+                }
+            }
+            // 7. beside the sea, the dry caves under the sea's level walled off (so the flooded caves don't pour
+            //    into them); a sea cave's floor under the sea's level takes the sea's water
+            if !sea && (j - 1..=j + 1).any(|jj| (i - 1..=i + 1).any(|ii| is_sea(&at(ii, jj).0))) {
+                for y in min_y + 1..=62.min(max_y) {
+                    if props(chunk, y).is_air() {
+                        let into_hollow = hollow && (y as f32) >= c.hollow[0].floor() && (y as f32) < c.hollow[1];
+                        let _ = chunk.terrain.set_block_worldgen(x, y, z, if into_hollow { water } else { stone });
+                    }
+                }
             }
         }
     }
