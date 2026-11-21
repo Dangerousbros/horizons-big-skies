@@ -302,7 +302,7 @@ data lives in `tools/trees.py` (`SPECIES`), which writes the feature files and t
 | taiga, snowy taiga, old pine taiga | **Scots pine** | Spruce log low down, then stripped spruce log (the orange upper bark) to a flat-topped crown. |
 | stony shore, beach, windswept hills | **Monterey cypress** | A gnarled spruce-wood trunk, two across at its foot, with a kink, leans away from the nearest water (off the sea). It splits into 4 or 5 nearly level limbs thrown downwind. Over them sits a flat table crown in 2 or 3 separate layers, cut short on the windward side and streaming downwind: wider than tall, and one-sided. |
 | badlands, windswept gravelly hills | **bristlecone** | Squat and gnarled: 9 to 10 high with its spikes, 7 to 11 across, every block joined to the tree. A 2×2 spruce-wood trunk 5 or 6 high steps aside once (the twist); its half away from the living side is bleached birch wood. A living leader and one living limb each carry one dense spruce tuft. A bleached dead limb goes the other way, ending in a birch-log spike, with one more dead spike from the crown. |
-| desert | **Joshua tree** | A candelabra on sand: 9 to 10 high and 8 to 10 across. A straight spruce-wood trunk 4 high, with a few dead spruce leaves clinging to it, forks into 2 or 3 arms that angle upward. Most fork again into two arms that turn straight up, 4 to 6 arms in all. Each ends in its own compact spiky tuft of jungle leaves (a 3×3 star). Before this, the desert had no tree. |
+| desert | **Joshua tree** | A candelabra on sand: 9 high every time, 9 to 11 across. A bare spruce-wood trunk 4 high forks into 2 bare spruce-log arms (1 in 5 trees has 3). Each arm goes out 2 and up 1, then forks into two that step out and rise 3, the last straight up. Each tip carries one small tuft, a plus of jungle leaves, so the wood shows: 4 to 5 tufts. Before this, the desert had no tree. |
 | cherry grove | **weeping cherry** | Arching cherry-log limbs and a dome hung with cherry-leaf curtains. |
 
 ### Numbers (seed 20261112)
@@ -474,3 +474,28 @@ Grown / chosen: Joshua tree 20 / 20 (was 20 / 20), bristlecone 19 / 20 (was 19 /
 both (six of them) is one 26-connected piece. Cost, same 5 squares, alternating builds: 59.3 ms a chunk
 before, 59.3 after. Vanilla worlds are unchanged (24 of 24 chunks), and the preview tests pass. **Not seen in
 game.**
+
+### Third pass: Joshua tree
+
+On the sheet, the second fix still read as a bush. It was about 5 high to the eye, with 1 or 2 blocks of trunk
+showing under big leaf balls. Its 3×3 star tufts sat on short arms and hid them. Its arms were drawn as lines,
+so they stepped up diagonally right under the tufts.
+
+- **Height:** 9 every time. The trunk is 4. The first arms rise 1, the fork arms rise 3, and the tuft is one more
+  on top. All 20 grown trees are 9 high.
+- **Trunk:** 4 bare blocks. The dead leaves on it are gone, because they hid its foot.
+- **Arms:** bare logs, placed block by block. Each first arm goes out 2 and up 1. Each fork arm steps out and up,
+  then rises straight under its tuft. A tree has 2 first arms, or 3 in 1 of 5 trees. Most of them fork.
+- **Tufts:** one plus of 5 leaves on each tip, with now and then a leaf on a corner. They are only at the tips.
+- **No cut arms:** the whole frame (trunk and arms) is checked before any block is set. If a dune or rock is in
+  the way, the tree is not built on that spot, and the builder tries the next one. In the first build of this
+  pass, one of the 20 trees (-2734 5314) had an arm cut by a sand rise, which left 3 tufts floating.
+
+The sheet now draws two Joshua trees, the second as its own panel. The first is the go.cmd tree (2770 85 466), and
+the second is at 2994 78 4450. The sheet's pairs gained `jungle/joshua_2`. `tree_probe dump` now takes a
+species' ground from the origin its builder chose, so it finds a tree under an overhang too. Before, it missed
+the tree at -2734 87 5318.
+
+Grown / chosen: Joshua tree 20 / 20 (was 20 / 20). All 20 are one 26-connected piece, 9 high and 9 to 11 across.
+Cost over the same 5 squares, alternating builds: 58.3 ms a chunk before, 58.0 after. Vanilla worlds are unchanged
+(24 of 24 chunks), and the preview tests pass. **Not seen in game.**

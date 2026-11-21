@@ -249,8 +249,8 @@ fn main() -> Result<(), Error> {
         let mut tally: Vec<(String, i32, i32)> =
             ranges_terrain::tree_tally(false).into_iter().filter(|(f, _, _)| f.contains(part)).collect();
         // (a species stands at the spot its builder found in the chunk, not the placement's: where it was built)
-        let built: Vec<(String, i32, i32)> =
-            ranges_terrain::species_built().into_iter().filter(|(f, _)| f.contains(part)).map(|(f, p)| (f, p[0], p[2])).collect();
+        let built_at: Vec<(String, [i32; 3])> = ranges_terrain::species_built().into_iter().filter(|(f, _)| f.contains(part)).collect();
+        let built: Vec<(String, i32, i32)> = built_at.iter().map(|(f, p)| (f.clone(), p[0], p[2])).collect();
         if species && !built.is_empty() {
             tally = built;
         }
@@ -258,7 +258,9 @@ fn main() -> Result<(), Error> {
         tally.sort_by_key(|(_, x, z)| (x - ax).pow(2) + (z - az).pow(2));
         for (f, x, z) in tally {
             let g = map.column(x, z).ground as i32;
-            let Some(sy) = ((g - 24)..(g + 40)).rev().find(|&y| !above_ground(&block(x, z, y))) else { continue };
+            // (a species: the ground under the origin its builder chose, even under an overhang)
+            let at = built_at.iter().find(|(_, p)| p[0] == x && p[2] == z).map(|(_, p)| p[1] - 1);
+            let Some(sy) = at.or_else(|| ((g - 24)..(g + 40)).rev().find(|&y| !above_ground(&block(x, z, y)))) else { continue };
             // its base: wood just over the ground at the spot, or (a species' hollow trunk or apart stems) within 2
             let mut base = None;
             'find: for r in 0..=2 {

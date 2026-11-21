@@ -286,3 +286,7 @@ arms that rise as much as they reach, 4 to 6 separate tufts). Its old arms ran o
 sprawled. The bristlecone is now squat and tidy: one clean dead half, two tufts, two spikes, all one piece.
 Its "detached" dark cluster was a cliff edge in the ground under the sheet's tree. Grown / chosen is
 unchanged (20 / 20 and 19 / 20), and cost is 59.3 to 59.3 ms a chunk. Not seen in game.
+
+Third pass on the Joshua tree (trees.md, "Third pass"): 9 high every time on a bare trunk of 4. Bare log arms
+fork out and up, with a small plus tuft at each tip only. A tree is not built where a dune would cut an arm.
+Grown / chosen is 20 / 20, all one piece, and cost is 58.3 to 58.0 ms a chunk. Not seen in game.

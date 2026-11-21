@@ -1202,75 +1202,95 @@ fn bristlecone(c: &mut Canvas, o: [i32; 3]) -> bool {
     true
 }
 
-/// A Joshua tree's tuft about p: a compact spiky star of leaves, 3x3x3 at most, with a spike or two.
-fn spiky(c: &mut Canvas, p: [f64; 3]) {
-    let (x, y, z) = (p[0].floor() as i32, p[1].floor() as i32, p[2].floor() as i32);
-    // a star: the middle layer 3x3, single blocks over and under it
-    for dz in -1..=1 {
-        for dx in -1..=1 {
-            c.leaf([x + dx, y, z + dz], L_JUNGLE);
-        }
+/// A Joshua tree's tuft on an arm's tip t: small, so the wood shows. A plus of leaves just over the tip, and now
+/// and then a leaf on a diagonal.
+fn spiky(c: &mut Canvas, t: [i32; 3]) {
+    let (x, y, z) = (t[0], t[1] + 1, t[2]);
+    for (dx, dz) in [(0, 0), (1, 0), (-1, 0), (0, 1), (0, -1)] {
+        c.leaf([x + dx, y, z + dz], L_JUNGLE);
     }
-    c.leaf([x, y + 1, z], L_JUNGLE);
-    c.leaf([x, y - 1, z], L_JUNGLE);
-    for (dx, dy, dz) in [(0, 2, 0), (2, 0, 0), (-2, 0, 0), (0, 0, 2), (0, 0, -2)] {
-        if c.chance(0.3) {
-            c.leaf([x + dx, y + dy, z + dz], L_JUNGLE);
+    for (dx, dz) in [(1, 1), (-1, -1), (1, -1), (-1, 1)] {
+        if c.chance(0.15) {
+            c.leaf([x + dx, y, z + dz], L_JUNGLE);
         }
     }
 }
 
-/// Joshua tree: a candelabra on the sand. A straight upright trunk of 4 (shaggy with a few dead leaves) forks
-/// into 2 or 3 arms angling upward, most of them forking again, 4-6 arms in all, each ending in a compact spiky tuft:
-/// 9-10 high to its spikes, its crown about as wide as it is tall.
+/// A bare log arm's blocks from a to b: a staircase out and up (one over, one up) until it is over b, then
+/// straight up to it.
+fn arm(a: [i32; 3], b: [i32; 3], out: &mut Vec<[i32; 3]>) {
+    let mut p = a;
+    while p[0] != b[0] || p[2] != b[2] {
+        if p[0] != b[0] && (p[2] == b[2] || (b[0] - p[0]).abs() >= (b[2] - p[2]).abs()) {
+            p[0] += (b[0] - p[0]).signum();
+        } else {
+            p[2] += (b[2] - p[2]).signum();
+        }
+        out.push(p);
+        if p[1] < b[1] {
+            p[1] += 1;
+            out.push(p);
+        }
+    }
+    while p[1] < b[1] {
+        p[1] += 1;
+        out.push(p);
+    }
+}
+
+/// Joshua tree: a candelabra on the sand. A bare upright trunk of 4 forks into 2 (sometimes 3) bare log arms, each
+/// out 2 and up 1; most fork once more into two arms that step out and rise 3, the last of it straight up (an arm
+/// that doesn't fork goes straight up 2). Each tip carries a small tuft, a plus of leaves. 9 high every
+/// time, its crown about as wide as it is tall. Its whole frame must be clear (no arm cut by a dune), or it isn't
+/// built here.
 fn joshua(c: &mut Canvas, o: [i32; 3]) -> bool {
     if !footing(c, o, 0.0, HARDY, 1, 5) {
         return false;
     }
-    let (cx, cz) = centre(o);
     let t = 4;
-    for k in 0..t {
-        c.wood([o[0], o[1] + k, o[2]], "minecraft:spruce_wood", false);
-    }
-    // the shag: a few dead leaves clinging to the trunk under the fork
-    for k in 1..t {
-        for (dx, dz) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
-            if c.chance(0.2) {
-                c.leaf([o[0] + dx, o[1] + k, o[2] + dz], "minecraft:spruce_leaves[persistent=true]");
-            }
-        }
-    }
-    let top = [cx, f64::from(o[1] + t) - 0.5, cz];
-    let n = c.int(2, 3);
+    let top = [o[0], o[1] + t - 1, o[2]];
+    // each first arm climbs 1 to its fork, each fork arm 3 more (the last 1 or 2 straight up), the tuft one over
+    // that: 9 high to the tufts
+    let mid_y = top[1] + 1;
+    let tip_y = mid_y + 3;
+    let n = if c.chance(0.2) { 3 } else { 2 };
     let a0 = c.range(0.0, 6.283);
-    let mut tips: Vec<[f64; 3]> = Vec::new();
+    let mut frame: Vec<[i32; 3]> = Vec::new();
+    let mut tips: Vec<[i32; 3]> = Vec::new();
     for i in 0..n {
-        let a = a0 + f64::from(i) * 6.283 / f64::from(n) + c.range(-0.3, 0.3);
-        // the first fork: up and out at about 50 degrees
-        let (dx, dz) = polar(a, c.range(2.1, 2.4));
-        let q = [top[0] + dx, top[1] + c.range(1.4, 1.7), top[2] + dz];
-        c.line(top, q, "minecraft:spruce_log");
-        // the second fork: two arms on up, a little apart (at least 4 arms in all)
+        let a = a0 + f64::from(i) * 6.283 / f64::from(n) + c.range(-0.25, 0.25);
+        // the first arm: out 2 and up 1
+        let (dx, dz) = polar(a, 2.0);
+        let q = [top[0] + dx.round() as i32, mid_y, top[2] + dz.round() as i32];
+        arm(top, q, &mut frame);
         let left = n - i - 1;
-        let fork = c.chance(if n == 3 { 0.4 } else { 0.8 }) || tips.len() + 1 + 2 * left as usize <= 3;
-        if fork && tips.len() + 2 <= 8 {
-            for s in [-1.4, 1.4] {
-                let (ex, ez) = polar(a + s, c.range(1.7, 2.0));
-                let mid = [q[0] + ex, q[1] + 0.8, q[2] + ez];
-                c.line(q, mid, "minecraft:spruce_log");
-                let q = mid;
-                let r = [q[0], q[1] + c.range(0.6, 1.0), q[2]];
-                c.line(q, r, "minecraft:spruce_log");
+        let fork = c.chance(if n == 3 { 0.35 } else { 0.9 }) || tips.len() + 1 + 2 * left as usize <= 3;
+        if fork {
+            for s in [-1.0, 1.0] {
+                let (ex, ez) = polar(a + s, 2.0);
+                let r = [q[0] + ex.round() as i32, tip_y, q[2] + ez.round() as i32];
+                arm(q, r, &mut frame);
                 tips.push(r);
             }
         } else {
-            let r = [q[0] + dx * 0.3, q[1] + c.range(1.8, 2.2), q[2] + dz * 0.3];
-            c.line(q, r, "minecraft:spruce_log");
+            let r = [q[0], tip_y - 1, q[2]];
+            arm(q, r, &mut frame);
             tips.push(r);
         }
     }
-    for t in &tips {
-        spiky(c, [t[0], t[1] + 0.8, t[2]]);
+    for p in &frame {
+        if !matches!(c.at(*p), Cell::Air | Cell::Plant | Cell::Leaves) {
+            return false;
+        }
+    }
+    for k in 0..t {
+        c.wood([o[0], o[1] + k, o[2]], "minecraft:spruce_wood", false);
+    }
+    for p in frame {
+        c.wood(p, "minecraft:spruce_log", false);
+    }
+    for p in &tips {
+        spiky(c, *p);
     }
     true
 }
