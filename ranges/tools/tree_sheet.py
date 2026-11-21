@@ -1,10 +1,10 @@
 """Draw trees from the blocks the generator placed, side by side, as a contact sheet (docs/trees/new-forms.png).
 
-python ranges/tools/tree_sheet.py DUMPS.jsonl OUT.png PAIRS.json
+python ranges/tools/tree_sheet.py DUMPS.jsonl OUT.png PAIRS.json [TITLE]
 
 DUMPS.jsonl: lines from `tree_probe RES SEED dump X Z PART` (a tree's blocks and the ground under it).
-PAIRS.json: [[species, old form, "biomes"], ...]: each species (from two sides, a quarter turn apart) beside an old
-form of the same biome.
+PAIRS.json: [[species, old form, "biomes"(, label)], ...]: each species (from two sides, a quarter turn apart) beside an
+old form of the same biome (or anything else: the label, "old" unless given, names the first panel).
 Isometric, every tree at the same scale (a block is S pixels), seen from the south-east.
 """
 import json
@@ -27,9 +27,9 @@ COLOURS = {
     "oak_wood": (100, 78, 46), "birch_wood": (215, 215, 205), "spruce_wood": (66, 47, 28), "dark_oak_wood": (58, 40, 24),
     "jungle_wood": (90, 72, 34), "acacia_wood": (110, 104, 96), "cherry_wood": (55, 30, 40), "mangrove_wood": (92, 48, 38),
     "pale_oak_wood": (128, 120, 112), "pale_oak_log": (128, 120, 112), "stripped_spruce_wood": (150, 112, 64),
-    "pale_hanging_moss": (170, 175, 160), "hanging_roots": (150, 110, 90),
+    "pale_hanging_moss": (150, 160, 138), "hanging_roots": (150, 110, 90),
     "stripped_oak_log": (200, 165, 105), "stripped_acacia_log": (190, 100, 55), "stripped_birch_log": (205, 180, 120),
-    "stripped_spruce_log": (140, 105, 60),
+    "stripped_spruce_log": (140, 105, 60), "stripped_birch_wood": (205, 180, 120),
     # on trees
     "vine": (40, 100, 20), "cocoa": (150, 90, 40), "bee_nest": (210, 170, 70), "moss_carpet": (90, 120, 45),
     "shelf_mushroom": (180, 120, 70), "hanging_roots": (150, 110, 90), "mangrove_roots": (80, 60, 40),
@@ -123,9 +123,13 @@ def main():
     sheet = Image.new("RGB", (cell_w * panels * per_row + 20 * (per_row - 1), rows * (cell_h + label) + 40),
                       (245, 243, 236))
     d = ImageDraw.Draw(sheet)
-    d.text((10, 10), "Ranges: tree species (two views, a quarter turn apart) beside an old form of the same biome, "
-           "drawn from the blocks the generator placed, seed 20261112, all at one scale", fill=(30, 30, 30), font=font)
-    for k, (new, old, biomes) in enumerate(pairs):
+    title = sys.argv[4] if len(sys.argv) > 4 else (
+        "Ranges: tree species (two views, a quarter turn apart) beside an old form of the same biome, "
+        "drawn from the blocks the generator placed, seed 20261112, all at one scale")
+    d.text((10, 10), title, fill=(30, 30, 30), font=font)
+    for k, pair in enumerate(pairs):
+        new, old, biomes = pair[:3]
+        tag = pair[3] if len(pair) > 3 else "old"
         r, c = divmod(k, per_row)
         x0 = c * (cell_w * panels + 20)
         y0 = 40 + r * (cell_h + label)
@@ -133,7 +137,7 @@ def main():
         for j, (form, turn) in enumerate(((old, 0), (new, 0), (new, 1))):
             t = trees.get(form)
             cx = x0 + j * cell_w
-            name = (form + "  (old)") if j == 0 else (form.split("/")[-1].replace("_", " ") if j == 1 else "turned")
+            name = (form.removeprefix("before/") + f"  ({tag})") if j == 0 else (form.split("/")[-1].replace("_", " ") if j == 1 else "turned")
             d.text((cx + 6, y0 + 4), name, fill=(20, 20, 20) if j else (110, 110, 110), font=font)
             if not t:
                 d.text((cx + 6, y0 + 40), "(not found)", fill=(160, 40, 40), font=small)

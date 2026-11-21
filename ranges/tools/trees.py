@@ -314,7 +314,8 @@ add("azalea", "old", "giant", bending("azalea", 9, 4, (2, 3), spread(4, 3, 90), 
 # Each is a landmark (kind `landmark`): one candidate a chunk, of which the rule keeps one chunk in a cell of CELL
 # blocks (continents::ecology `landmark_allows`), and there only where the habitat suits it; so a few to a square
 # kilometre of its biomes. The configured feature is a no_op: continents::species builds the tree where the rule keeps
-# it (hooks/feature_terrain.rs). (name, wood, biomes, habitat, cell, water depth it may stand in, far shape)
+# it (hooks/feature_terrain.rs), at the best spot in that chunk where it finds footing (ranges_terrain `species_plan`).
+# (name, wood, biomes, habitat, cell, water depth it may stand in (the builder's own check), far shape)
 #   habitats: open (lone, out of the groves), grove, old (old growth), wet (by water, in the swamps), exposed (coasts
 #   and ridges), any.
 HABITATS = ["open", "grove", "old", "wet", "exposed", "any"]
@@ -327,11 +328,11 @@ SPECIES = [
     ("kapok", "jungle", JUNGLES, "grove", 224, 0, ("minecraft:jungle_log", "minecraft:jungle_leaves", 38, 8, 6)),
     ("banyan", "jungle", ["minecraft:jungle", "minecraft:sparse_jungle"], "open", 352, 0,
      ("minecraft:jungle_log", "minecraft:jungle_leaves", 11, 3, 7)),
-    ("bald_cypress", "spruce", ["minecraft:swamp"], "wet", 192, 2, ("minecraft:spruce_log", "minecraft:jungle_leaves", 19, 6, 3)),
+    ("bald_cypress", "spruce", ["minecraft:swamp"], "wet", 192, 3, ("minecraft:spruce_log", "minecraft:jungle_leaves", 21, 3, 3)),
     ("weeping_willow", "oak", ["minecraft:swamp", "ranges:riverwood", "minecraft:forest"], "wet", 320, 0,
-     ("minecraft:oak_log", "minecraft:oak_leaves", 6, 2, 5)),
+     ("minecraft:oak_log", "minecraft:oak_leaves", 8, 2, 6)),
     ("red_mangrove", "mangrove", ["minecraft:mangrove_swamp"], "any", 384, 3,
-     ("minecraft:mangrove_log", "minecraft:mangrove_leaves", 10, 3, 4)),
+     ("minecraft:mangrove_log", "minecraft:mangrove_leaves", 11, 2, 5)),
     ("english_oak", "oak", ["minecraft:plains", "minecraft:sunflower_plains", "minecraft:meadow"], "open", 352, 0,
      ("minecraft:oak_log", "minecraft:oak_leaves", 8, 2, 7)),
     ("lombardy_poplar", "oak", ["minecraft:plains", "minecraft:sunflower_plains", "minecraft:meadow", "ranges:riverwood"],
@@ -347,11 +348,11 @@ SPECIES = [
      ("minecraft:spruce_log", "minecraft:spruce_leaves", 16, 4, 3)),
     ("monterey_cypress", "spruce", ["minecraft:stony_shore", "minecraft:beach", "minecraft:windswept_hills",
                                     "minecraft:windswept_gravelly_hills"], "exposed", 288, 0,
-     ("minecraft:spruce_log", "minecraft:spruce_leaves", 6, 2, 6)),
+     ("minecraft:spruce_log", "minecraft:spruce_leaves", 8, 2, 6)),
     ("bristlecone", "spruce", ["minecraft:wooded_badlands", "minecraft:badlands", "minecraft:eroded_badlands",
                                "minecraft:windswept_gravelly_hills"], "any", 400, 0,
-     ("minecraft:spruce_log", "minecraft:spruce_leaves", 6, 2, 2)),
-    ("joshua", "jungle", ["minecraft:desert"], "any", 416, 0, ("minecraft:spruce_log", "minecraft:jungle_leaves", 6, 3, 2)),
+     ("minecraft:spruce_log", "minecraft:spruce_leaves", 7, 2, 4)),
+    ("joshua", "jungle", ["minecraft:desert"], "any", 416, 0, ("minecraft:spruce_log", "minecraft:jungle_leaves", 7, 2, 3)),
     ("weeping_cherry", "cherry", ["minecraft:cherry_grove"], "open", 160, 0,
      ("minecraft:cherry_log", "minecraft:cherry_leaves", 6, 2, 5)),
 ]
@@ -435,8 +436,8 @@ SAPLING = {"oak": "oak_sapling", "birch": "birch_sapling", "spruce": "spruce_sap
 def placed(feature, kind, sapling, depth=0):
     if kind == "landmark":
         return {"feature": feature, "placement": [{"type": "minecraft:count", "count": COUNT[kind]},
-                {"type": "minecraft:in_square"}, {"type": "minecraft:surface_water_depth_filter", "max_water_depth": depth},
-                {"type": "minecraft:heightmap", "heightmap": "OCEAN_FLOOR"}, {"type": "minecraft:biome"}]}
+                {"type": "minecraft:in_square"}, {"type": "minecraft:heightmap", "heightmap": "OCEAN_FLOOR"},
+                {"type": "minecraft:biome"}]}
     mods = [{"type": "minecraft:count", "count": COUNT[kind]}, {"type": "minecraft:in_square"},
             {"type": "minecraft:surface_water_depth_filter", "max_water_depth": 2 if kind == "swamp" else 0},
             {"type": "minecraft:heightmap", "heightmap": "OCEAN_FLOOR"}, {"type": "minecraft:biome"}]

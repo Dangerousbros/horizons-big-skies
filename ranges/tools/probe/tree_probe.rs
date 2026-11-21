@@ -217,6 +217,7 @@ fn main() -> Result<(), Error> {
             None
         };
         let _ = ranges_terrain::tree_tally(true);
+        let _ = ranges_terrain::species_built();
         let mut region: Vec<ProtoChunk> = Vec::new();
         for dz in -1..=1 {
             for dx in -1..=1 {
@@ -247,6 +248,12 @@ fn main() -> Result<(), Error> {
         let mut done = false;
         let mut tally: Vec<(String, i32, i32)> =
             ranges_terrain::tree_tally(false).into_iter().filter(|(f, _, _)| f.contains(part)).collect();
+        // (a species stands at the spot its builder found in the chunk, not the placement's: where it was built)
+        let built: Vec<(String, i32, i32)> =
+            ranges_terrain::species_built().into_iter().filter(|(f, _)| f.contains(part)).map(|(f, p)| (f, p[0], p[2])).collect();
+        if species && !built.is_empty() {
+            tally = built;
+        }
         let kept: Vec<[i32; 2]> = tally.iter().map(|(_, x, z)| [*x, *z]).collect();
         tally.sort_by_key(|(_, x, z)| (x - ax).pow(2) + (z - az).pow(2));
         for (f, x, z) in tally {
@@ -341,6 +348,114 @@ fn main() -> Result<(), Error> {
             println!("{}", json!({"form": part, "missing": true, "chunk": [ax, az], "kept": kept, "columns": cols}));
         }
         }
+        return Ok(());
+    }
+    // `tree_probe RES SEED grow`: how many of each species' chosen spots grow a tree. Its candidate chunks (one a cell,
+    // in its biomes, nearest the middle first) are decorated with species on; where the rule kept the species (the
+    // tally: it was chosen there), the same chunks are decorated again without species, and it grew where its own wood
+    // or roots differ (4 blocks or more). Up to TREE_GROW_N (12) chosen spots a species, from TREE_GROW_TRY (60)
+    // candidates; TREE_SPAN and TREE_ONLY as for `species`. A spot that didn't grow is printed with its ground: the
+    // top block's kind, the water over it, the ground's rise across 7 blocks, and wood or leaves standing there.
+    if args.get(3).map(String::as_str) == Some("grow") {
+        let want: usize = std::env::var("TREE_GROW_N").ok().and_then(|v| v.parse().ok()).unwrap_or(12);
+        let tries: usize = std::env::var("TREE_GROW_TRY").ok().and_then(|v| v.parse().ok()).unwrap_or(60);
+        let span: i32 = std::env::var("TREE_SPAN").ok().and_then(|v| v.parse().ok()).unwrap_or(6000);
+        let mut decorate = |centre: ChunkPos| -> Result<[ProtoChunk; 9], Error> {
+            let mut r: Vec<ProtoChunk> = Vec::new();
+            for dz in -1..=1 {
+                for dx in -1..=1 {
+                    r.push(worker.generate_proto(ChunkPos::new(centre.x + dx, centre.z + dz))?);
+                }
+            }
+            let mut r: [ProtoChunk; 9] = r.try_into().map_err(|_| "region")?;
+            worker.decorate(&mut r)?;
+            Ok(r)
+        };
+        let t0 = Instant::now();
+        for &(i, _, cell) in rc::trees::LANDMARKS {
+            let i = usize::from(i);
+            let name = rc::trees::FORMS[i].0;
+            if std::env::var("TREE_ONLY").is_ok_and(|o| !o.split(',').any(|p| name.contains(p))) {
+                continue;
+            }
+            let c = i32::from(cell);
+            let mut cand = Vec::new();
+            for cz in (-span / c)..(span / c) {
+                for cx in (-span / c)..(span / c) {
+                    let (kx, kz) = rc::ecology::landmark_chunk(seed as u64, i, cell, cx * c, cz * c);
+                    let st = rc::ecology::stand(&map, kx * 16 + 8, kz * 16 + 8);
+                    let Some(b) = st.biome else { continue };
+                    let has = rc::trees::BIOMES
+                        .iter()
+                        .any(|(n, _, f)| *n == rc::ecology::NAMES[b] && f.iter().any(|(k, _)| usize::from(*k) == i));
+                    if has {
+                        cand.push((kx, kz));
+                    }
+                }
+            }
+            cand.sort_by_key(|&(x, z)| (i64::from(x) * 16).pow(2) + (i64::from(z) * 16).pow(2));
+            let (mut tried, mut chosen, mut grown) = (0usize, 0usize, 0usize);
+            let mut fails = Vec::new();
+            let mut spots = Vec::new();
+            for &(kx, kz) in &cand {
+                if chosen >= want || tried >= tries {
+                    break;
+                }
+                tried += 1;
+                let centre = ChunkPos::new(kx, kz);
+                let _ = ranges_terrain::tree_tally(true);
+                let _ = ranges_terrain::species_built();
+                let on = decorate(centre)?;
+                let built: Vec<[i32; 3]> =
+                    ranges_terrain::species_built().into_iter().filter(|(f, _)| f == name).map(|(_, p)| p).collect();
+                let kept: Vec<(i32, i32)> =
+                    ranges_terrain::tree_tally(false).into_iter().filter(|(f, _, _)| f == name).map(|(_, x, z)| (x, z)).collect();
+                let Some(&(x, z)) = kept.first() else { continue };
+                chosen += 1;
+                ranges_terrain::species_off(true);
+                let off = decorate(centre);
+                ranges_terrain::species_off(false);
+                let off = off?;
+                let at = |r: &[ProtoChunk; 9], x: i32, z: i32, y: i32| -> String {
+                    let (cx, cz) = ((x >> 4) - centre.x, (z >> 4) - centre.z);
+                    if !(-1..=1).contains(&cx) || !(-1..=1).contains(&cz) {
+                        return String::new();
+                    }
+                    name_of(r[((cz + 1) * 3 + cx + 1) as usize].terrain.block(x & 15, y, z & 15)).to_string()
+                };
+                // its own wood: what differs, over the chunk and a margin
+                let mut wood = 0;
+                for bz in kz * 16 - 12..kz * 16 + 28 {
+                    for bx in kx * 16 - 12..kx * 16 + 28 {
+                        for y in 50..200 {
+                            let b = at(&on, bx, bz, y);
+                            if (b.ends_with("_log") || b.ends_with("_wood") || b.contains("roots")) && at(&off, bx, bz, y) != b {
+                                wood += 1;
+                            }
+                        }
+                    }
+                }
+                if wood >= 4 {
+                    grown += 1;
+                    if let Some(p) = built.first() {
+                        spots.push(format!("{},{},{}", p[0], p[1], p[2]));
+                    }
+                    continue;
+                }
+                // why not: the ground at the kept spot, in the chunks without it
+                let top = |x: i32, z: i32| (0..320).rev().find(|&y| { let b = at(&off, x, z, y); !above_ground(&b) && !b.contains("water") });
+                let g = top(x, z).unwrap_or(0);
+                let tb = at(&off, x, z, g).trim_start_matches("minecraft:").to_string();
+                let water = (g + 1..g + 8).take_while(|&y| at(&off, x, z, y).contains("water")).count();
+                let gs: Vec<i32> = (-3..=3).flat_map(|dz| (-3..=3).map(move |dx| (dx, dz))).filter_map(|(dx, dz)| top(x + dx, z + dz)).collect();
+                let rise = gs.iter().max().unwrap_or(&g) - gs.iter().min().unwrap_or(&g);
+                let over = (g + 1..g + 4).map(|y| at(&off, x, z, y)).find(|b| b.ends_with("_log") || b.ends_with("_leaves")).unwrap_or_default();
+                fails.push(format!("{x},{g},{z}:{tb} water {water} rise {rise}{}", if over.is_empty() { String::new() } else { format!(" {}", over.trim_start_matches("minecraft:")) }));
+            }
+            println!("{name:<40} tried {tried:>3}  chosen {chosen:>3}  grown {grown:>3}   {}", fails.join("; "));
+            println!("    grown at {}", spots.join(" "));
+        }
+        eprintln!("{:.0} s", t0.elapsed().as_secs_f64());
         return Ok(());
     }
     // `tree_probe RES SEED species`: each species (a landmark) over the map within 6000 blocks (TREE_SPAN): the cells whose

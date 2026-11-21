@@ -266,3 +266,17 @@ All figures below are on seed 20261112, before (907e3a0) and after.
 - **Weak:** footing failures make Lombardy poplar and bald cypress rare in practice. The sheet has no old mangrove.
   Far shapes are generic.
 - **Not seen in game.**
+
+## Species rework (trees.md, "Species rework")
+
+Six species were rebuilt so they read as themselves: weeping willow, red mangrove, bald cypress, Joshua tree,
+Monterey cypress and bristlecone (`docs/trees/rework.png`). Each species' chunk now decides once, and its builder
+tries 16 spots in the chunk.
+
+| Measure | Before (97641d4) | After |
+|---|---|---|
+| Species' chosen spots that grew (20 a species, 16000 blocks) | 251 of 310 (81%) | 290 of 312 (93%) |
+| Weakest | sequoia 7 / 20, yew 10 / 20, kapok 12 / 20 | Monterey cypress 16 / 20, yew 17 / 20 |
+| Cost, ms a decorated chunk (5 squares, alternating runs, the first cold run left out) | 89.7 | 90.9 |
+
+Vanilla worlds are unchanged (24 of 24 chunks), and the preview tests pass. Not seen in game.

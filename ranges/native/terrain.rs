@@ -360,7 +360,8 @@ fn proof_on() -> bool {
 pub fn feature_allowed(name: &str, seed: i64, [x, _, z]: [i32; 3]) -> Option<bool> {
     let rule = continents::ecology::placement(name)?;
     let world = continents_world(seed)?;
-    if in_water(&world, rule, name, x, z) {
+    // (a species' builder finds its own spot in the chunk, and keeps out of the water itself)
+    if !continents::species::is_species(name) && in_water(&world, rule, name, x, z) {
         return Some(false);
     }
     let ok = continents::ecology::allows(rule, &world, x, z);
@@ -405,19 +406,54 @@ fn in_water(world: &Arc<World>, rule: continents::ecology::Rule, name: &str, x: 
     })
 }
 
-/// A tree species' blocks (continents::species) where its placed feature (ranges:tree/WOOD/NAME, a no_op) is kept at
-/// `position`: the decoration hook writes them. None for any other feature, or where the species can't stand.
+/// A tree species' blocks (continents::species) where its placed feature (ranges:tree/WOOD/NAME, a no_op) is kept in
+/// the chunk holding `position`: the decoration hook writes them. The species' spots in that chunk are tried best first
+/// (continents::ecology `landmark_spots`), each from the ground found under it (down through air, plants, leaves and
+/// water, as the OCEAN_FLOOR heightmap would but past other trees' crowns), until one holds it. None for any other
+/// feature, or where no spot does.
 pub fn species_plan(
     name: &str,
     seed: i64,
     position: [i32; 3],
     look: &mut dyn FnMut([i32; 3]) -> continents::species::Cell,
 ) -> Option<Vec<([i32; 3], &'static str)>> {
+    use continents::species::Cell;
     if !continents::species::is_species(name) || SPECIES_OFF.load(Ordering::Relaxed) {
         return None;
     }
-    continents::species::plan(name, seed as u64, position, look)
+    let world = continents_world(seed)?;
+    let i = continents::trees::FORMS.iter().position(|f| f.0 == name)?;
+    for (x, z, _) in continents::ecology::landmark_spots(&world, i, position[0] >> 4, position[2] >> 4) {
+        let g = world.cached_column(x, z).ground as i32;
+        let mut y = g + 24;
+        let mut found = false;
+        for _ in 0..72 {
+            match look([x, y - 1, z]) {
+                Cell::Air | Cell::Plant | Cell::Leaves | Cell::Water => y -= 1,
+                _ => {
+                    found = true;
+                    break;
+                }
+            }
+        }
+        if !found {
+            continue;
+        }
+        if let Some(plan) = continents::species::plan(name, seed as u64, [x, y, z], look) {
+            if let Ok(mut b) = BUILT.lock() {
+                b.push((name.to_string(), [x, y, z]));
+            }
+            return Some(plan);
+        }
+    }
+    None
 }
+
+/// For the probes: where species were built (name, origin), since last asked; cleared on asking.
+pub fn species_built() -> Vec<(String, [i32; 3])> {
+    BUILT.lock().map(|mut b| std::mem::take(&mut *b)).unwrap_or_default()
+}
+static BUILT: Mutex<Vec<(String, [i32; 3])>> = Mutex::new(Vec::new());
 
 /// Leave the species out (a probe's switch: tools/probe/tree_probe.rs draws a species as what differs with it).
 pub fn species_off(off: bool) {

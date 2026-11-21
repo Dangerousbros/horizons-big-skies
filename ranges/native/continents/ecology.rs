@@ -730,16 +730,33 @@ pub fn landmark_chunk(seed: u64, i: usize, cell: u16, x: i32, z: i32) -> (i32, i
     ((cx * cell >> 4) + (h % n) as i32, (cz * cell >> 4) + ((h >> 24) % n) as i32)
 }
 
-/// Whether a species (a landmark) stands at block x z: only in its cell's chosen chunk, and there by its habitat's
-/// chance (tree_chance, which is that over the cell's chunks).
+/// Whether a species (a landmark) stands in the chunk holding block x z: only in its cell's chosen chunk, and there by
+/// its habitat's chance (tree_chance, which is that over the cell's chunks) over the chunk's spots, the mean of
+/// `landmark_spots`. The chunk decides, not the placement's spot in it: the builder then stands the tree on the best
+/// spot that holds it (terrain `species_plan`), so a chosen chunk nearly always grows its tree.
 fn landmark_allows(world: &Arc<World>, i: usize, x: i32, z: i32) -> bool {
     let Some((_, cell)) = landmark(i) else { return false };
-    if landmark_chunk(world.seed, i, cell, x, z) != (x >> 4, z >> 4) {
+    let (kx, kz) = (x >> 4, z >> 4);
+    if landmark_chunk(world.seed, i, cell, x, z) != (kx, kz) {
         return false;
     }
-    let s = stand(world, x, z);
-    let p = tree_chance(i, &s) * f32::from(cell).powi(2) / 256.0;
-    p > 0.0 && unit(world.seed, x, z, 0x1A4D + i as u64) < p
+    let spots = landmark_spots(world, i, kx, kz);
+    let p = spots.iter().map(|s| f64::from(s.2)).sum::<f64>() / 16.0 * f64::from(cell).powi(2) / 256.0;
+    p > 0.0 && f64::from(unit(world.seed, kx * 16, kz * 16, 0x1A4D + i as u64)) < p
+}
+
+/// A species' spots in chunk (kx, kz), on a 4-block lattice (16 of them, 2 in from each edge), where its chance
+/// (tree_chance) is above nothing, likeliest first: (x, z, chance). Its builder tries them in this order.
+pub fn landmark_spots(world: &Arc<World>, i: usize, kx: i32, kz: i32) -> Vec<(i32, i32, f32)> {
+    let mut v: Vec<(i32, i32, f32)> = (0..16)
+        .filter_map(|k| {
+            let (x, z) = (kx * 16 + 2 + (k % 4) * 4, kz * 16 + 2 + (k / 4) * 4);
+            let p = tree_chance(i, &stand(world, x, z));
+            (p > 0.0).then_some((x, z, p))
+        })
+        .collect();
+    v.sort_by(|a, b| b.2.total_cmp(&a.2).then((a.0, a.1).cmp(&(b.0, b.1))));
+    v
 }
 
 /// Whether Ranges plants its trees (stage 3). `RANGES_TREES=off` turns it off for the whole game, to measure what
