@@ -95,10 +95,10 @@ def snag(wood, base, a, b, stripped=False, decorators=()):
     return tree(wood, trunk("straight", base, a, b), blob(0, 1, 0), [*decorators], size(0, 0, 0), stripped=stripped)
 
 
-def fallen(wood, low, high, decorators):
+def fallen(wood, low, high, decorators, stripped=False):
     return {"type": "minecraft:fallen_tree", "log_decorators": decorators, "log_length": uniform(low, high),
-            "stump_decorators": [{"type": "minecraft:trunk_vine"}] if wood in ("oak", "jungle", "dark_oak") else [],
-            "trunk_provider": log(wood)}
+            "stump_decorators": [{"type": "minecraft:trunk_vine"}] if wood in ("oak", "jungle", "dark_oak") and not stripped
+            else [], "trunk_provider": log(wood, stripped)}
 
 
 def stump(wood, high=2):
@@ -169,8 +169,10 @@ THREE = {"type": "minecraft:three_layers_feature_size", "upper_size": 2}
 LIB = []
 
 
-def add(wood, form, kind, config, sapling=None):
-    LIB.append((wood, form, kind, config, sapling))
+def add(wood, form, kind, config, sapling=None, weight=1.0, biomes=None):
+    """`weight`: the form's share among its wood's forms of the kind (1 for the common ones; a rare form less);
+    `biomes`: only these biomes have it (None: every biome with its wood and kind)."""
+    LIB.append((wood, form, kind, config, sapling, weight, biomes))
 
 
 # oak: Eulyxian p10/50/90/99 = 2 / 7 / 11 / 15
@@ -307,19 +309,70 @@ add("azalea", "tree", "streamside", bending("azalea", 3, 2, (1, 2), spread(3, 2,
 add("azalea", "old", "giant", bending("azalea", 9, 4, (2, 3), spread(4, 3, 90), [HANGING_ROOTS, {"type": "minecraft:trunk_vine"}],
     below={"id": "minecraft:rooted_dirt"}), sapling="azalea")
 
+# ---- species (after playtest 5): real trees' shapes, built in vanilla blocks by Ranges' own code -----------------
+#
+# Each is a landmark (kind `landmark`): one candidate a chunk, of which the rule keeps one chunk in a cell of CELL
+# blocks (continents::ecology `landmark_allows`), and there only where the habitat suits it; so a few to a square
+# kilometre of its biomes. The configured feature is a no_op: continents::species builds the tree where the rule keeps
+# it (hooks/feature_terrain.rs). (name, wood, biomes, habitat, cell, water depth it may stand in, far shape)
+#   habitats: open (lone, out of the groves), grove, old (old growth), wet (by water, in the swamps), exposed (coasts
+#   and ridges), any.
+HABITATS = ["open", "grove", "old", "wet", "exposed", "any"]
+SAVANNAS = ["minecraft:savanna", "minecraft:savanna_plateau", "minecraft:windswept_savanna"]
+JUNGLES = ["minecraft:jungle", "minecraft:sparse_jungle", "minecraft:bamboo_jungle"]
+SPECIES = [
+    ("baobab", "acacia", ["minecraft:savanna", "minecraft:savanna_plateau"], "open", 352, 0,
+     ("minecraft:acacia_log", "minecraft:acacia_leaves", 12, 4, 4)),
+    ("umbrella_thorn", "acacia", SAVANNAS, "open", 352, 0, ("minecraft:acacia_log", "minecraft:acacia_leaves", 8, 2, 6)),
+    ("kapok", "jungle", JUNGLES, "grove", 224, 0, ("minecraft:jungle_log", "minecraft:jungle_leaves", 38, 8, 6)),
+    ("banyan", "jungle", ["minecraft:jungle", "minecraft:sparse_jungle"], "open", 352, 0,
+     ("minecraft:jungle_log", "minecraft:jungle_leaves", 11, 3, 7)),
+    ("bald_cypress", "spruce", ["minecraft:swamp"], "wet", 192, 2, ("minecraft:spruce_log", "minecraft:jungle_leaves", 19, 6, 3)),
+    ("weeping_willow", "oak", ["minecraft:swamp", "ranges:riverwood", "minecraft:forest"], "wet", 320, 0,
+     ("minecraft:oak_log", "minecraft:oak_leaves", 6, 2, 5)),
+    ("red_mangrove", "mangrove", ["minecraft:mangrove_swamp"], "any", 384, 3,
+     ("minecraft:mangrove_log", "minecraft:mangrove_leaves", 10, 3, 4)),
+    ("english_oak", "oak", ["minecraft:plains", "minecraft:sunflower_plains", "minecraft:meadow"], "open", 352, 0,
+     ("minecraft:oak_log", "minecraft:oak_leaves", 8, 2, 7)),
+    ("lombardy_poplar", "oak", ["minecraft:plains", "minecraft:sunflower_plains", "minecraft:meadow", "ranges:riverwood"],
+     "wet", 352, 0, ("minecraft:oak_log", "minecraft:birch_leaves", 14, 4, 1)),
+    ("beech", "pale_oak", ["minecraft:forest", "minecraft:flower_forest", "minecraft:dappled_forest"], "grove", 224, 0,
+     ("minecraft:pale_oak_log", "minecraft:oak_leaves", 11, 2, 6)),
+    ("paper_birch", "birch", ["minecraft:birch_forest", "minecraft:old_growth_birch_forest"], "grove", 224, 0,
+     ("minecraft:birch_log", "minecraft:birch_leaves", 11, 4, 3)),
+    ("yew", "dark_oak", ["minecraft:dark_forest"], "old", 176, 0, ("minecraft:dark_oak_log", "minecraft:spruce_leaves", 8, 2, 6)),
+    ("sequoia", "spruce", ["minecraft:old_growth_spruce_taiga", "minecraft:old_growth_pine_taiga"], "grove", 224, 0,
+     ("minecraft:mangrove_log", "minecraft:spruce_leaves", 48, 12, 5)),
+    ("scots_pine", "spruce", ["minecraft:taiga", "minecraft:snowy_taiga", "minecraft:old_growth_pine_taiga"], "open", 320, 0,
+     ("minecraft:spruce_log", "minecraft:spruce_leaves", 16, 4, 3)),
+    ("monterey_cypress", "spruce", ["minecraft:stony_shore", "minecraft:beach", "minecraft:windswept_hills",
+                                    "minecraft:windswept_gravelly_hills"], "exposed", 288, 0,
+     ("minecraft:spruce_log", "minecraft:spruce_leaves", 6, 2, 6)),
+    ("bristlecone", "spruce", ["minecraft:wooded_badlands", "minecraft:badlands", "minecraft:eroded_badlands",
+                               "minecraft:windswept_gravelly_hills"], "any", 400, 0,
+     ("minecraft:spruce_log", "minecraft:spruce_leaves", 6, 2, 2)),
+    ("joshua", "jungle", ["minecraft:desert"], "any", 416, 0, ("minecraft:spruce_log", "minecraft:jungle_leaves", 6, 3, 2)),
+    ("weeping_cherry", "cherry", ["minecraft:cherry_grove"], "open", 160, 0,
+     ("minecraft:cherry_log", "minecraft:cherry_leaves", 6, 2, 5)),
+]
+LANDMARK = {}  # placed name: (habitat index, cell, water depth, far shape)
+for name, wood, biomes, habitat, cell, depth, far in SPECIES:
+    add(wood, name, "landmark", {"type": "minecraft:no_op"}, biomes=set(biomes))
+    LANDMARK[f"ranges:tree/{wood}/{name}"] = (HABITATS.index(habitat), cell, depth, far)
+
 # giant mushrooms (dark old growth): vanilla's own, placed by the rule
 MUSHROOMS = ["huge_red_mushroom", "huge_brown_mushroom"]
 
 # Candidates a chunk for each form of a kind (the rule keeps a share).
 COUNT = {"shrub": 6, "young": 4, "mature": 6, "giant": 2, "snag": 3, "fallen": 4, "stump": 3, "windswept": 4,
-         "krummholz": 6, "tallpine": 3, "swamp": 4, "palm": 3, "thicket": 3, "broken": 2, "streamside": 4, "mushroom": 2}
+         "krummholz": 6, "tallpine": 3, "swamp": 4, "palm": 3, "thicket": 3, "broken": 2, "streamside": 4, "mushroom": 2, "landmark": 1}
 
 # ---- biomes ------------------------------------------------------------------------------------------------------
 #
 # Each palette biome: the grove bias (how wooded its land is: continents::ecology `grove`), its woods and their
 # weights, and the extra kinds it has beside the common ones. Vanilla's own trees (`STOCK`) stay, inside the groves.
 
-COMMON = {"shrub", "young", "mature", "giant", "snag", "fallen", "stump", "broken", "windswept"}
+COMMON = {"shrub", "young", "mature", "giant", "snag", "fallen", "stump", "broken", "windswept", "landmark"}
 BIOMES = {
     "minecraft:plains": (-0.35, {"oak": 1.0, "birch": 0.2}, {"thicket"}),
     "minecraft:sunflower_plains": (-0.4, {"oak": 1.0}, {"thicket"}),
@@ -355,12 +408,15 @@ BIOMES = {
     "minecraft:jungle": (0.1, {"jungle": 1.0, "oak": 0.2}, {"palm"}),
     "minecraft:sparse_jungle": (-0.08, {"jungle": 1.0, "oak": 0.3}, {"palm"}),
     "minecraft:bamboo_jungle": (0.0, {"jungle": 1.0}, {"palm"}),
+    # (bare but for a species: no grove, no wood of their own)
+    "minecraft:desert": (-1.0, {}, set()),
+    "minecraft:badlands": (-1.0, {}, set()),
+    "minecraft:eroded_badlands": (-1.0, {}, set()),
     "ranges:riverwood": (0.15, {"oak": 0.8, "birch": 0.6, "dark_oak": 0.2, "azalea": 0.5, "spruce": 0.1}, {"streamside"}),
 }
 # Biomes with no trees of Ranges' own (and none of vanilla's to thin): water, sand, ice, rock, mushroom islands.
 BARE = ["minecraft:river", "minecraft:frozen_river", "minecraft:mushroom_fields", "minecraft:ice_spikes",
-        "minecraft:frozen_peaks", "minecraft:jagged_peaks", "minecraft:desert", "minecraft:badlands",
-        "minecraft:eroded_badlands"]
+        "minecraft:frozen_peaks", "minecraft:jagged_peaks"]
 
 # Vanilla's tree features in the palette's biomes (its vegetal step's features that place a tree or a fallen tree):
 # in a Continents world each is copied as ranges:stock/NAME and placed only in the groves.
@@ -376,7 +432,11 @@ SAPLING = {"oak": "oak_sapling", "birch": "birch_sapling", "spruce": "spruce_sap
            "mangrove": "mangrove_propagule", "pale_oak": "pale_oak_sapling", "azalea": "azalea"}
 
 
-def placed(feature, kind, sapling):
+def placed(feature, kind, sapling, depth=0):
+    if kind == "landmark":
+        return {"feature": feature, "placement": [{"type": "minecraft:count", "count": COUNT[kind]},
+                {"type": "minecraft:in_square"}, {"type": "minecraft:surface_water_depth_filter", "max_water_depth": depth},
+                {"type": "minecraft:heightmap", "heightmap": "OCEAN_FLOOR"}, {"type": "minecraft:biome"}]}
     mods = [{"type": "minecraft:count", "count": COUNT[kind]}, {"type": "minecraft:in_square"},
             {"type": "minecraft:surface_water_depth_filter", "max_water_depth": 2 if kind == "swamp" else 0},
             {"type": "minecraft:heightmap", "heightmap": "OCEAN_FLOOR"}, {"type": "minecraft:biome"}]
@@ -403,16 +463,19 @@ def main():
         if d.exists():
             shutil.rmtree(d)
     forms = []  # (placed name, kind, wood)
-    for wood, form, kind, config, sapling in LIB:
+    weights = {}  # placed name: (weight, biomes)
+    for wood, form, kind, config, sapling, weight, only in LIB:
         name = f"tree/{wood}/{form}"
         sapling = sapling or SAPLING[wood]
         if sapling == "azalea":
             sapling = "azalea"
         for path, body in ((FEATURES / wood / f"{form}.json", config),
-                           (PLACED / wood / f"{form}.json", placed(f"ranges:{name}", kind, sapling))):
+                           (PLACED / wood / f"{form}.json", placed(f"ranges:{name}", kind, sapling,
+                                                                   LANDMARK.get(f"ranges:{name}", (0, 0, 0))[2]))):
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(json.dumps(body, indent=2) + "\n")
         forms.append((f"ranges:{name}", kind, wood))
+        weights[f"ranges:{name}"] = (weight, only)
     for m in MUSHROOMS:
         path = PLACED / "mushroom" / f"{m.split('_')[1]}.json"
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -421,19 +484,29 @@ def main():
                                  "state": "minecraft:brown_mushroom"}} if False else body["placement"][-1]
         path.write_text(json.dumps(body, indent=2) + "\n")
         forms.append((f"ranges:tree/mushroom/{m.split('_')[1]}", "mushroom", "mushroom"))
-    # each biome's forms and their weights: the wood's weight, shared among that wood's forms of a kind
+    # each biome's forms and their weights: the wood's weight, shared among that wood's forms of a kind that the
+    # biome has, by each form's own weight
+    def has(biome, name):
+        only = weights.get(name, (1.0, None))[1]
+        return only is None or biome in only
+    for name, (_, only) in weights.items():
+        assert only is None or all(b in BIOMES for b in only), (name, only)
     rows = []
     for biome, (bias, woods, extra) in BIOMES.items():
         kinds = COMMON | extra
         entries = []
         for i, (name, kind, wood) in enumerate(forms):
-            if kind not in kinds:
+            if kind not in kinds or not has(biome, name):
+                continue
+            if kind == "landmark":
+                entries.append((i, 1.0))
                 continue
             w = woods.get(wood, 1.0 if wood == "mushroom" else 0.0)
             if w <= 0:
                 continue
-            share = sum(1 for (_, k, wd) in forms if k == kind and wd == wood)
-            entries.append((i, w / share))
+            share = sum(weights.get(n, (1.0, None))[0] for (n, k, wd) in forms
+                        if k == kind and wd == wood and has(biome, n))
+            entries.append((i, w * weights.get(name, (1.0, None))[0] / share))
         rows.append((biome, bias, entries))
     woods = sorted({w for _, _, w in forms})
     kinds = sorted(COUNT)
@@ -458,9 +531,17 @@ def main():
             "/// Each form as the far terrain draws it (as its own `lod::vegetation` reads vanilla's trees): log, leaves,",
             "/// height, height variation, crown radius. A radius of 0 is not drawn (fallen logs, stumps, mushrooms).",
             "pub const FAR: &[(&str, &str, u8, u8, u8)] = &["]
-    configs = {f"ranges:tree/{w}/{f}": c for w, f, _, c, _ in LIB}
+    configs = {f"ranges:tree/{w}/{f}": c for w, f, _, c, *_ in LIB}
     for n, _, _ in forms:
+        if n in LANDMARK:
+            f = LANDMARK[n][3]
+            out.append(f"    ({json.dumps(f[0])}, {json.dumps(f[1])}, {f[2]}, {f[3]}, {f[4]}),")
+            continue
         out.append("    " + far_shape(configs.get(n)) + ",")
+    out += ["];", "", "/// The species (landmarks, continents::species): their form (an index into FORMS), habitat (0 open, 1 grove,",
+            "/// 2 old growth, 3 wet, 4 exposed, 5 any) and cell (blocks: one candidate chunk a cell).",
+            "pub const LANDMARKS: &[(u16, u8, u16)] = &["]
+    out += [f"    ({i}, {LANDMARK[n][0]}, {LANDMARK[n][1]})," for i, (n, _, _) in enumerate(forms) if n in LANDMARK]
     out += ["];", "", "/// Vanilla's tree features (placed) that Ranges places only in the groves, as ranges:stock/NAME.",
             "pub const STOCK: &[&str] = &["]
     out += [f"    \"minecraft:{s}\"," for s in STOCK]

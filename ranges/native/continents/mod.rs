@@ -25,6 +25,7 @@ pub mod tile;
 pub mod trees;
 pub mod plants;
 pub mod landform;
+pub mod species;
 
 use std::{
     cell::RefCell,

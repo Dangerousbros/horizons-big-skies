@@ -26,8 +26,17 @@ fn library_matches_its_data() {
         }
         assert!(*count > 0);
     }
-    let trees = trees::FORMS.iter().filter(|f| f.1 != Kind::Mushroom).count();
+    let trees = trees::FORMS.iter().filter(|f| f.1 != Kind::Mushroom && f.1 != Kind::Landmark).count();
     assert!((60..=90).contains(&trees), "{trees} trees");
+    // the landmark species (continents::species): each a builder, a rule and a cell
+    let landmarks: Vec<usize> = (0..trees::FORMS.len()).filter(|&i| trees::FORMS[i].1 == Kind::Landmark).collect();
+    assert!((15..=24).contains(&landmarks.len()), "{} species", landmarks.len());
+    for &i in &landmarks {
+        let name = trees::FORMS[i].0;
+        assert!(continents::species::is_species(name), "{name} has no builder");
+        let (_, cell) = ecology::landmark(i).unwrap_or_else(|| panic!("{name} has no landmark rule"));
+        assert!((128..=512).contains(&cell), "{name}: cell {cell}");
+    }
     for (biome, _, forms) in trees::BIOMES {
         assert!(ecology::NAMES.contains(biome), "{biome} isn't the palette's");
         assert!(forms.iter().all(|(i, w)| (*i as usize) < trees::FORMS.len() && *w > 0.0));
@@ -78,7 +87,9 @@ fn stands_follow_the_land() {
                 }
                 if s.stony {
                     stony += 1;
-                    assert!(matches!(form.1, Kind::Shrub | Kind::Krummholz | Kind::Windswept), "{} on stony ground at {x} {z}", form.0);
+                    // a hardy landmark (exposed or any ground: Monterey cypress, bristlecone, Joshua tree) may stand there
+                    let hardy = form.1 == Kind::Landmark && ecology::landmark(f).is_some_and(|(h, _)| h >= 4);
+                    assert!(matches!(form.1, Kind::Shrub | Kind::Krummholz | Kind::Windswept) || hardy, "{} on stony ground at {x} {z}", form.0);
                 }
                 if form.1 == Kind::Giant {
                     giants += 1;

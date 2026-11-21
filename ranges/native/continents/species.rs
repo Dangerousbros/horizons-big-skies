@@ -1,0 +1,1101 @@
+//! Tree species (after playtest 5, docs/trees.md "Species"): real trees' shapes that vanilla's tree placers can't
+//! make (a baobab's bottle trunk, a kapok's plank buttresses, a mangrove's arched prop roots, a cypress's knees, a
+//! willow's curtain), built here in vanilla blocks. Each is a landmark, a few to a square kilometre of its biomes
+//! (continents::ecology `landmark_allows`); the decoration hook (hooks/feature_terrain.rs) asks for a species' plan
+//! where its placed feature (ranges:tree/WOOD/NAME, a no_op) is kept, and writes it with the world's own set_block.
+//!
+//! A plan reads only the blocks about it (through `look`) and a random stream seeded by the world's seed, its block
+//! and its name, so a tree is the same whichever chunk is decorated first. It stays within 12 blocks of its origin
+//! (inside the decoration's 3x3 chunks). Nothing is placed unless the ground under it holds and its trunk is clear.
+
+use std::collections::HashMap;
+
+/// What a block is, to a tree being built over it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Cell {
+    Air,
+    /// Plants, snow layers, vines: a tree grows through them.
+    Plant,
+    Water,
+    Leaves,
+    Log,
+    /// Dirt, grass, podzol, mud, moss: roots and flares may go into it.
+    Soil,
+    Sand,
+    /// Stone, gravel, terracotta, snow blocks: only the hardy species root on it.
+    Stone,
+    Other,
+}
+
+/// What a block's name is to a tree.
+pub fn cell(name: &str) -> Cell {
+    let n = name.trim_start_matches("minecraft:");
+    match n {
+        "air" | "cave_air" | "void_air" | "" => return Cell::Air,
+        "water" | "bubble_column" => return Cell::Water,
+        "grass_block" | "dirt" | "coarse_dirt" | "podzol" | "rooted_dirt" | "mud" | "moss_block" | "mycelium"
+        | "farmland" | "muddy_mangrove_roots" | "pale_moss_block" | "dirt_path" | "clay" => return Cell::Soil,
+        "sand" | "red_sand" | "suspicious_sand" => return Cell::Sand,
+        "snow" | "vine" | "short_grass" | "tall_grass" | "fern" | "large_fern" | "dead_bush" | "bush" | "short_dry_grass"
+        | "tall_dry_grass" | "leaf_litter" | "moss_carpet" | "pale_moss_carpet" | "pink_petals" | "wildflowers"
+        | "sweet_berry_bush" | "firefly_bush" | "seagrass" | "tall_seagrass" | "lily_pad" | "glow_lichen" => {
+            return Cell::Plant;
+        }
+        _ => {}
+    }
+    if n.ends_with("_leaves") {
+        Cell::Leaves
+    } else if n.ends_with("_log") || n.ends_with("_wood") || n.ends_with("_stem") || n.ends_with("mangrove_roots") {
+        Cell::Log
+    } else if n.contains("flower") || n.contains("tulip") || n.ends_with("_sapling") || n.contains("mushroom")
+        || n.contains("orchid") || n.contains("allium") || n.contains("bluet") || n.contains("daisy")
+        || n == "poppy" || n == "dandelion" || n == "cornflower" || n.contains("lily") || n.contains("rose")
+        || n == "peony" || n == "lilac" || n == "sunflower" || n.contains("eyeblossom") || n.contains("cactus_flower")
+    {
+        Cell::Plant
+    } else if n.contains("stone") || n == "gravel" || n.contains("terracotta") || n == "snow_block" || n == "andesite"
+        || n == "diorite" || n == "granite" || n == "tuff" || n == "calcite" || n.contains("sandstone") || n == "deepslate"
+        || n == "packed_ice" || n == "ice"
+    {
+        Cell::Stone
+    } else {
+        Cell::Other
+    }
+}
+
+/// The species, by their placed features' names (the wood is the folder; the far shape is trees::FAR's).
+pub const NAMES: [&str; 18] = [
+    "ranges:tree/acacia/baobab",
+    "ranges:tree/acacia/umbrella_thorn",
+    "ranges:tree/jungle/kapok",
+    "ranges:tree/jungle/banyan",
+    "ranges:tree/spruce/bald_cypress",
+    "ranges:tree/oak/weeping_willow",
+    "ranges:tree/mangrove/red_mangrove",
+    "ranges:tree/oak/english_oak",
+    "ranges:tree/oak/lombardy_poplar",
+    "ranges:tree/pale_oak/beech",
+    "ranges:tree/birch/paper_birch",
+    "ranges:tree/dark_oak/yew",
+    "ranges:tree/spruce/sequoia",
+    "ranges:tree/spruce/scots_pine",
+    "ranges:tree/spruce/monterey_cypress",
+    "ranges:tree/spruce/bristlecone",
+    "ranges:tree/jungle/joshua",
+    "ranges:tree/cherry/weeping_cherry",
+];
+
+/// Whether a placed feature is a species (built here).
+pub fn is_species(name: &str) -> bool {
+    NAMES.contains(&name)
+}
+
+// ---- the canvas: blocks planned, logs over leaves ------------------------------------------------------------
+
+struct Canvas<'a> {
+    look: &'a mut dyn FnMut([i32; 3]) -> Cell,
+    seen: HashMap<[i32; 3], Cell>,
+    /// planned blocks: (block, is wood)
+    plan: HashMap<[i32; 3], (&'static str, bool)>,
+    rng: u64,
+}
+
+impl Canvas<'_> {
+    fn at(&mut self, p: [i32; 3]) -> Cell {
+        if let Some(c) = self.seen.get(&p) {
+            return *c;
+        }
+        let c = (self.look)(p);
+        self.seen.insert(p, c);
+        c
+    }
+    fn next(&mut self) -> u64 {
+        // splitmix64
+        self.rng = self.rng.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = self.rng;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^ (z >> 31)
+    }
+    /// 0..1
+    fn f(&mut self) -> f64 {
+        (self.next() >> 11) as f64 / (1u64 << 53) as f64
+    }
+    fn range(&mut self, a: f64, b: f64) -> f64 {
+        a + (b - a) * self.f()
+    }
+    fn int(&mut self, a: i32, b: i32) -> i32 {
+        a + (self.next() % (b - a + 1) as u64) as i32
+    }
+    fn chance(&mut self, p: f64) -> bool {
+        self.f() < p
+    }
+    /// Wood (a log with its axis, or a bark-all-round wood block): over air, plants, leaves and water, and into the
+    /// ground when `ground`.
+    fn wood(&mut self, p: [i32; 3], block: &'static str, ground: bool) {
+        if let Some((_, true)) = self.plan.get(&p) {
+            return;
+        }
+        let ok = match self.at(p) {
+            Cell::Air | Cell::Plant | Cell::Leaves | Cell::Water => true,
+            Cell::Soil | Cell::Sand => ground,
+            _ => false,
+        };
+        if ok {
+            self.plan.insert(p, (block, true));
+        }
+    }
+    /// Leaves (or a hanging block): only over air and plants, never over planned wood.
+    fn leaf(&mut self, p: [i32; 3], block: &'static str) {
+        if self.plan.contains_key(&p) {
+            return;
+        }
+        if matches!(self.at(p), Cell::Air | Cell::Plant) {
+            self.plan.insert(p, (block, false));
+        }
+    }
+    /// A log line from a to b (centres), its axis by its main direction.
+    fn line(&mut self, a: [f64; 3], b: [f64; 3], wood: &'static str) {
+        let d = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+        let n = d[0].abs().max(d[1].abs()).max(d[2].abs()).ceil().max(1.0) as i32;
+        let axis = if d[1].abs() >= d[0].abs().max(d[2].abs()) {
+            "y"
+        } else if d[0].abs() >= d[2].abs() {
+            "x"
+        } else {
+            "z"
+        };
+        let block = log(wood, axis);
+        for k in 0..=n {
+            let t = f64::from(k) / f64::from(n);
+            let p = [(a[0] + d[0] * t).floor() as i32, (a[1] + d[1] * t).floor() as i32, (a[2] + d[2] * t).floor() as i32];
+            self.wood(p, block, false);
+        }
+    }
+    /// An ellipsoid of leaves about c, its edge ragged.
+    fn blob(&mut self, c: [f64; 3], rx: f64, ry: f64, rz: f64, block: &'static str, ragged: f64) {
+        let (x0, x1) = ((c[0] - rx).floor() as i32, (c[0] + rx).ceil() as i32);
+        let (y0, y1) = ((c[1] - ry).floor() as i32, (c[1] + ry).ceil() as i32);
+        let (z0, z1) = ((c[2] - rz).floor() as i32, (c[2] + rz).ceil() as i32);
+        for y in y0..=y1 {
+            for z in z0..=z1 {
+                for x in x0..=x1 {
+                    let (dx, dy, dz) = ((f64::from(x) + 0.5 - c[0]) / rx, (f64::from(y) + 0.5 - c[1]) / ry, (f64::from(z) + 0.5 - c[2]) / rz);
+                    let r = dx * dx + dy * dy + dz * dz;
+                    if r <= 1.0 && !(r > 0.6 && self.chance(ragged)) {
+                        self.leaf([x, y, z], block);
+                    }
+                }
+            }
+        }
+    }
+    /// A disc of wood (a trunk's slice) of radius r about (cx, cz) at y.
+    fn disc(&mut self, cx: f64, y: i32, cz: f64, r: f64, block: &'static str, ground: bool) {
+        let n = r.ceil() as i32 + 1;
+        for dz in -n..=n {
+            for dx in -n..=n {
+                let (x, z) = (cx.floor() as i32 + dx, cz.floor() as i32 + dz);
+                let (ex, ez) = (f64::from(x) + 0.5 - cx, f64::from(z) + 0.5 - cz);
+                if ex * ex + ez * ez <= r * r + 0.25 {
+                    self.wood([x, y, z], block, ground);
+                }
+            }
+        }
+    }
+    /// The ground's top under column x z, looking from y down (at most `depth`): its y and kind.
+    fn ground(&mut self, x: i32, y: i32, z: i32, depth: i32) -> Option<(i32, Cell)> {
+        for k in 0..depth {
+            let c = self.at([x, y - k, z]);
+            if matches!(c, Cell::Soil | Cell::Sand | Cell::Stone | Cell::Other | Cell::Log) {
+                return Some((y - k, c));
+            }
+        }
+        None
+    }
+    /// The water's top over (x, floor, z) if water stands there.
+    fn water_top(&mut self, x: i32, floor: i32, z: i32) -> Option<i32> {
+        let mut top = None;
+        for y in floor + 1..floor + 6 {
+            if self.at([x, y, z]) == Cell::Water {
+                top = Some(y);
+            } else {
+                break;
+            }
+        }
+        top
+    }
+    /// A hanging strand from p down, `len` blocks at most, stopping over anything but air.
+    fn strand(&mut self, p: [i32; 3], len: i32, block: &'static str) {
+        for k in 0..len {
+            let q = [p[0], p[1] - k, p[2]];
+            if !matches!(self.at(q), Cell::Air | Cell::Plant) || self.plan.contains_key(&q) {
+                break;
+            }
+            // (a block of air left under the strand's end)
+            if !matches!(self.at([q[0], q[1] - 1, q[2]]), Cell::Air | Cell::Plant) {
+                break;
+            }
+            self.leaf(q, block);
+        }
+    }
+}
+
+fn log(wood: &'static str, axis: &str) -> &'static str {
+    // a small fixed table, so the plan holds &'static strs
+    macro_rules! axes {
+        ($($w:literal),*) => {
+            match (wood, axis) {
+                $(($w, "x") => concat!($w, "[axis=x]"), ($w, "z") => concat!($w, "[axis=z]"),)*
+                _ => wood,
+            }
+        };
+    }
+    axes!("minecraft:oak_log", "minecraft:birch_log", "minecraft:spruce_log", "minecraft:dark_oak_log",
+          "minecraft:jungle_log", "minecraft:acacia_log", "minecraft:cherry_log", "minecraft:mangrove_log",
+          "minecraft:pale_oak_log", "minecraft:stripped_spruce_log", "minecraft:stripped_oak_log",
+          "minecraft:stripped_acacia_log")
+}
+
+const L_ACACIA: &str = "minecraft:acacia_leaves[persistent=true]";
+const L_JUNGLE: &str = "minecraft:jungle_leaves[persistent=true]";
+const L_OAK: &str = "minecraft:oak_leaves[persistent=true]";
+const L_BIRCH: &str = "minecraft:birch_leaves[persistent=true]";
+const L_SPRUCE: &str = "minecraft:spruce_leaves[persistent=true]";
+const L_MANGROVE: &str = "minecraft:mangrove_leaves[persistent=true]";
+const L_CHERRY: &str = "minecraft:cherry_leaves[persistent=true]";
+
+/// A species' plan at origin (the air block over the ground, or the floor under shallow water): the blocks to set,
+/// as `name[prop=value,...]`, or None where it can't stand.
+pub fn plan(name: &str, seed: u64, origin: [i32; 3], look: &mut dyn FnMut([i32; 3]) -> Cell) -> Option<Vec<([i32; 3], &'static str)>> {
+    let salt = NAMES.iter().position(|n| *n == name)? as u64;
+    let rng = super::ops::mix(&[seed ^ 0x5BEC_1E5, origin[0] as u64, origin[2] as u64, salt]);
+    let mut c = Canvas { look, seen: HashMap::new(), plan: HashMap::new(), rng };
+    // the real ground: the placement's heightmap stops on another tree's crown (leaves block motion), so look down
+    // through leaves, plants and air to it
+    let mut origin = origin;
+    for _ in 0..48 {
+        match c.at([origin[0], origin[1] - 1, origin[2]]) {
+            Cell::Air | Cell::Plant | Cell::Leaves => origin[1] -= 1,
+            _ => break,
+        }
+    }
+    let ok = match salt {
+        0 => baobab(&mut c, origin),
+        1 => umbrella_thorn(&mut c, origin),
+        2 => kapok(&mut c, origin),
+        3 => banyan(&mut c, origin),
+        4 => bald_cypress(&mut c, origin),
+        5 => weeping_willow(&mut c, origin),
+        6 => red_mangrove(&mut c, origin),
+        7 => english_oak(&mut c, origin),
+        8 => lombardy_poplars(&mut c, origin),
+        9 => beech(&mut c, origin),
+        10 => paper_birch(&mut c, origin),
+        11 => yew(&mut c, origin),
+        12 => sequoia(&mut c, origin),
+        13 => scots_pine(&mut c, origin),
+        14 => monterey_cypress(&mut c, origin),
+        15 => bristlecone(&mut c, origin),
+        16 => joshua(&mut c, origin),
+        17 => weeping_cherry(&mut c, origin),
+        _ => false,
+    };
+    if !ok || c.plan.is_empty() {
+        return None;
+    }
+    let mut out: Vec<([i32; 3], &'static str)> = c.plan.into_iter().map(|(p, (b, _))| (p, b)).collect();
+    // (logs before leaves before what hangs; then by place, so the order is the same every time)
+    out.sort_by_key(|(p, b)| (!b.contains("_log") && !b.contains("_wood"), b.contains("hanging"), p[1], p[0], p[2]));
+    Some(out)
+}
+
+// ---- footing -------------------------------------------------------------------------------------------------
+
+/// The ground under a trunk of radius r at origin is `kinds`, within `slack` blocks of the origin's ground, and the
+/// trunk's first `clear` blocks are open: then the trunk's foot y (the origin's), with the footprint's columns
+/// filled down to their ground later by `foot`.
+fn footing(c: &mut Canvas, o: [i32; 3], r: f64, kinds: &[Cell], slack: i32, clear: i32) -> bool {
+    let Some((g, k)) = c.ground(o[0], o[1] - 1, o[2], 3) else { return false };
+    if !kinds.contains(&k) || g != o[1] - 1 {
+        return false;
+    }
+    let n = r.ceil() as i32;
+    for dz in -n..=n {
+        for dx in -n..=n {
+            if f64::from(dx * dx + dz * dz) > r * r + 0.25 {
+                continue;
+            }
+            match c.ground(o[0] + dx, o[1] + slack, o[2] + dz, 2 * slack + 2) {
+                Some((gy, k)) if kinds.contains(&k) && (gy - g).abs() <= slack => {}
+                // (another tree's trunk in the footprint: the trunks grow together)
+                Some((_, Cell::Log)) => {}
+                _ => return false,
+            }
+        }
+    }
+    (0..clear).all(|k| matches!(c.at([o[0], o[1] + k, o[2]]), Cell::Air | Cell::Plant | Cell::Leaves))
+}
+
+/// Fill a trunk's footprint (radius r) down from y to the ground, so it stands on uneven ground.
+fn foot(c: &mut Canvas, o: [i32; 3], r: f64, block: &'static str) {
+    let n = r.ceil() as i32 + 1;
+    for dz in -n..=n {
+        for dx in -n..=n {
+            let (ex, ez) = (f64::from(dx), f64::from(dz));
+            if ex * ex + ez * ez > r * r + 0.25 {
+                continue;
+            }
+            for k in 1..=4 {
+                let p = [o[0] + dx, o[1] - k, o[2] + dz];
+                if matches!(c.at(p), Cell::Air | Cell::Plant | Cell::Water) {
+                    c.wood(p, block, false);
+                } else {
+                    break;
+                }
+            }
+        }
+    }
+}
+
+const SOIL: &[Cell] = &[Cell::Soil];
+const SOIL_SAND: &[Cell] = &[Cell::Soil, Cell::Sand];
+const HARDY: &[Cell] = &[Cell::Soil, Cell::Sand, Cell::Stone];
+
+fn centre(o: [i32; 3]) -> (f64, f64) {
+    (f64::from(o[0]) + 0.5, f64::from(o[2]) + 0.5)
+}
+
+fn polar(a: f64, r: f64) -> (f64, f64) {
+    (a.cos() * r, a.sin() * r)
+}
+
+// ---- savanna ---------------------------------------------------------------------------------------------------
+
+/// Baobab: a fat bottle trunk (bark all round, 5-7 across), swollen above its foot and tapering, short stubby
+/// branches from its top, each with a small flat tuft.
+fn baobab(c: &mut Canvas, o: [i32; 3]) -> bool {
+    let h = c.int(10, 14);
+    let base = c.range(2.0, 2.6);
+    if !footing(c, o, base, SOIL_SAND, 1, 6) {
+        return false;
+    }
+    let (cx, cz) = centre(o);
+    let wood = "minecraft:acacia_wood";
+    foot(c, o, base, wood);
+    for k in 0..h {
+        let t = f64::from(k) / f64::from(h);
+        // the bottle: swelling to 1.15 of the base by a third up, then tapering to a neck
+        let r = if t < 0.35 { base * (1.0 + 0.45 * t) } else { base * 1.16 * (1.0 - 0.62 * ((t - 0.35) / 0.65).powf(1.3)) };
+        c.disc(cx, o[1] + k, cz, r.max(1.0), wood, k == 0);
+    }
+    let top = f64::from(o[1] + h);
+    let n = c.int(6, 8);
+    let a0 = c.range(0.0, 6.283);
+    for i in 0..n {
+        let a = a0 + f64::from(i) * 6.283 / f64::from(n) + c.range(-0.3, 0.3);
+        let len = c.range(2.5, 4.5);
+        let rise = c.range(1.0, 2.5);
+        let (sx, sz) = polar(a, 0.8);
+        let (ex, ez) = polar(a, len + 1.0);
+        let start = [cx + sx, top - 1.0, cz + sz];
+        let end = [cx + ex, top - 1.0 + rise, cz + ez];
+        c.line(start, end, "minecraft:acacia_log");
+        // a twig up and the tuft
+        c.wood([end[0].floor() as i32, end[1] as i32 + 1, end[2].floor() as i32], "minecraft:acacia_log", false);
+        c.blob([end[0], end[1] + 2.0, end[2]], 2.2, 0.9, 2.2, L_ACACIA, 0.35);
+    }
+    c.blob([cx, top + 1.0, cz], 1.8, 0.8, 1.8, L_ACACIA, 0.4);
+    true
+}
+
+/// Umbrella thorn acacia: one or two leaning stems forking low, a very wide flat crown in two layers.
+fn umbrella_thorn(c: &mut Canvas, o: [i32; 3]) -> bool {
+    if !footing(c, o, 0.0, SOIL_SAND, 1, 3) {
+        return false;
+    }
+    let (cx, cz) = centre(o);
+    let h = c.int(7, 9);
+    let fork = c.int(2, 3);
+    let stem = "minecraft:acacia_log";
+    c.line([cx, f64::from(o[1]), cz], [cx, f64::from(o[1] + fork), cz], stem);
+    let top = f64::from(o[1] + h);
+    let n = c.int(3, 4);
+    let a0 = c.range(0.0, 6.283);
+    for i in 0..n {
+        let a = a0 + f64::from(i) * 6.283 / f64::from(n) + c.range(-0.4, 0.4);
+        let (ex, ez) = polar(a, c.range(3.5, 5.0));
+        let end = [cx + ex, top - c.range(0.0, 1.5), cz + ez];
+        c.line([cx, f64::from(o[1] + fork), cz], end, stem);
+        // the lower layer under the limb's end
+        c.blob([end[0], end[1], end[2]], 3.8, 0.7, 3.8, L_ACACIA, 0.3);
+    }
+    // the upper, widest layer: a flat disc
+    let r = c.range(7.0, 8.5);
+    let rz = r * c.range(0.8, 1.0);
+    c.blob([cx, top + 1.0, cz], r, 0.75, rz, L_ACACIA, 0.25);
+    true
+}
+
+// ---- jungle ---------------------------------------------------------------------------------------------------
+
+/// Kapok: an emergent, its bare trunk rising 35-45 blocks through the canopy from wall-like plank buttresses, a wide
+/// umbrella crown on a few great limbs.
+fn kapok(c: &mut Canvas, o: [i32; 3]) -> bool {
+    if !footing(c, o, 1.5, SOIL, 2, 10) {
+        return false;
+    }
+    let (cx, cz) = centre(o);
+    let h = c.int(34, 42);
+    let bark = "minecraft:jungle_wood";
+    foot(c, o, 1.5, bark);
+    for k in 0..h {
+        let r = if k < h - 6 { 1.5 } else { 1.0 };
+        c.disc(cx, o[1] + k, cz, r, if k < 3 { bark } else { "minecraft:jungle_log" }, k == 0);
+    }
+    // the buttresses: thin walls out from the trunk, high at it and falling to the ground
+    let n = c.int(4, 6);
+    let a0 = c.range(0.0, 6.283);
+    for i in 0..n {
+        let a = a0 + f64::from(i) * 6.283 / f64::from(n) + c.range(-0.25, 0.25);
+        let len = c.range(4.0, 6.5);
+        let high = c.range(6.0, 9.0);
+        let steps = (len * 2.0) as i32;
+        for s in 0..=steps {
+            let d = 1.5 + f64::from(s) / 2.0;
+            if d > len + 1.5 {
+                break;
+            }
+            let (dx, dz) = polar(a, d);
+            let (x, z) = ((cx + dx).floor() as i32, (cz + dz).floor() as i32);
+            let top = (high * (1.0 - (d - 1.5) / len).powf(1.4)).round() as i32;
+            let Some((g, _)) = c.ground(x, o[1] + 2, z, 6) else { continue };
+            for y in g..=(o[1] + top.max(0)) {
+                c.wood([x, y, z], bark, y <= g);
+            }
+        }
+    }
+    // the crown: great limbs up and out, each ending in a flat spread of leaves, and one over the top
+    let top = f64::from(o[1] + h);
+    let limbs = c.int(4, 6);
+    let a0 = c.range(0.0, 6.283);
+    for i in 0..limbs {
+        let a = a0 + f64::from(i) * 6.283 / f64::from(limbs) + c.range(-0.3, 0.3);
+        let (ex, ez) = polar(a, c.range(5.0, 7.5));
+        let start = [cx, top - c.range(4.0, 7.0), cz];
+        let end = [cx + ex, top + c.range(0.0, 2.0), cz + ez];
+        c.line(start, end, "minecraft:jungle_log");
+        c.blob([end[0], end[1] + 1.0, end[2]], 3.6, 1.6, 3.6, L_JUNGLE, 0.3);
+    }
+    c.blob([cx, top + 1.5, cz], 4.5, 1.8, 4.5, L_JUNGLE, 0.3);
+    // vines down the trunk's upper part
+    for _ in 0..c.int(3, 6) {
+        let a = c.range(0.0, 6.283);
+        let (dx, dz) = polar(a, 2.6);
+        let (x, z) = ((cx + dx).floor() as i32, (cz + dz).floor() as i32);
+        let y0 = o[1] + h - c.int(6, 14);
+        let face = if dx.abs() > dz.abs() { if dx > 0.0 { "west" } else { "east" } } else if dz > 0.0 { "north" } else { "south" };
+        let v = match face {
+            "west" => "minecraft:vine[west=true]",
+            "east" => "minecraft:vine[east=true]",
+            "north" => "minecraft:vine[north=true]",
+            _ => "minecraft:vine[south=true]",
+        };
+        for k in 0..c.int(3, 7) {
+            c.leaf([x, y0 - k, z], v);
+        }
+    }
+    true
+}
+
+/// Banyan (a strangler fig grown out): a short thick trunk, a very wide low crown, and curtains of aerial roots let
+/// down from it, some grown thick into props.
+fn banyan(c: &mut Canvas, o: [i32; 3]) -> bool {
+    if !footing(c, o, 1.0, SOIL, 2, 6) {
+        return false;
+    }
+    let (cx, cz) = centre(o);
+    let h = c.int(10, 13);
+    let bark = "minecraft:jungle_wood";
+    foot(c, o, 1.0, bark);
+    for k in 0..h {
+        c.disc(cx, o[1] + k, cz, 1.0, bark, k == 0);
+    }
+    let top = f64::from(o[1] + h);
+    // limbs out level under the crown
+    for i in 0..5 {
+        let a = f64::from(i) * 1.2566 + c.range(-0.3, 0.3);
+        let (ex, ez) = polar(a, c.range(4.0, 6.0));
+        c.line([cx, top - 2.0, cz], [cx + ex, top - 1.0, cz + ez], "minecraft:jungle_log");
+    }
+    let r = c.range(6.5, 8.0);
+    let rz = r * c.range(0.8, 1.0);
+    c.blob([cx, top + 0.5, cz], r, 2.6, rz, L_JUNGLE, 0.25);
+    // the aerial roots: from the crown's underside down to the ground (props: wood; curtains: mangrove roots, ending
+    // in hanging roots short of the ground)
+    let n = c.int(12, 18);
+    for _ in 0..n {
+        let a = c.range(0.0, 6.283);
+        let (dx, dz) = polar(a, c.range(2.0, r - 1.0));
+        let (x, z) = ((cx + dx).floor() as i32, (cz + dz).floor() as i32);
+        let from = top as i32 - 1;
+        let Some((g, k)) = c.ground(x, from, z, 20) else { continue };
+        if !matches!(k, Cell::Soil | Cell::Sand) {
+            continue;
+        }
+        let prop = c.chance(0.35);
+        let stop = if prop { g + 1 } else { g + c.int(1, 4) };
+        for y in (stop..=from).rev() {
+            if prop {
+                c.wood([x, y, z], "minecraft:jungle_log", false);
+            } else {
+                c.wood([x, y, z], "minecraft:mangrove_roots", false);
+            }
+        }
+        if !prop {
+            c.leaf([x, stop - 1, z], "minecraft:hanging_roots");
+        }
+    }
+    true
+}
+
+// ---- swamps ---------------------------------------------------------------------------------------------------
+
+/// Bald cypress: a flared, buttressed foot standing in still water, knees rising from the water about it, a straight
+/// trunk and a thin crown high up, hung with moss.
+fn bald_cypress(c: &mut Canvas, o: [i32; 3]) -> bool {
+    // origin: the floor under shallow water, or dry ground
+    let Some((g, k)) = c.ground(o[0], o[1] - 1, o[2], 3) else { return false };
+    if !matches!(k, Cell::Soil | Cell::Sand) || g != o[1] - 1 {
+        return false;
+    }
+    let (cx, cz) = centre(o);
+    let water = c.water_top(o[0], g, o[2]);
+    let h = c.int(16, 22);
+    let bark = "minecraft:spruce_wood";
+    // the flare: wide at the foot, narrowing over 3 blocks
+    for k in 0..3 {
+        c.disc(cx, o[1] + k, cz, 2.2 - 0.6 * f64::from(k), bark, k == 0);
+    }
+    foot(c, o, 2.2, bark);
+    for k in 3..h {
+        c.wood([o[0], o[1] + k, o[2]], "minecraft:spruce_log", false);
+    }
+    // knees: short wooden spikes about it, out of the water or the mud
+    let surface = water.map_or(o[1], |w| w + 1);
+    for _ in 0..c.int(5, 9) {
+        let a = c.range(0.0, 6.283);
+        let (dx, dz) = polar(a, c.range(2.8, 5.5));
+        let (x, z) = ((cx + dx).floor() as i32, (cz + dz).floor() as i32);
+        let Some((kg, kk)) = c.ground(x, surface + 1, z, 8) else { continue };
+        if !matches!(kk, Cell::Soil | Cell::Sand) {
+            continue;
+        }
+        let up = (surface - kg).max(0) + c.int(0, 1);
+        for y in kg + 1..=kg + up.max(1) {
+            c.wood([x, y, z], bark, false);
+        }
+    }
+    // the crown: short branches in the top third, each a flat tuft, and a narrow top
+    let top = o[1] + h;
+    let mut y = o[1] + (f64::from(h) * 0.62) as i32;
+    while y < top - 1 {
+        let a = c.range(0.0, 6.283);
+        let (ex, ez) = polar(a, c.range(1.8, 3.2));
+        let end = [cx + ex, f64::from(y) + 1.0, cz + ez];
+        c.line([cx, f64::from(y), cz], end, "minecraft:spruce_log");
+        c.blob(end, 2.4, 1.0, 2.4, L_JUNGLE, 0.35);
+        // moss hanging from the tuft
+        if c.chance(0.7) {
+            let len = c.int(3, 6);
+            let (x, z) = (end[0].floor() as i32 + c.int(-1, 1), end[2].floor() as i32 + c.int(-1, 1));
+            moss(c, [x, end[1] as i32 - 2, z], len);
+        }
+        y += c.int(2, 3);
+    }
+    c.blob([cx, f64::from(top), cz], 1.8, 2.2, 1.8, L_JUNGLE, 0.3);
+    true
+}
+
+/// Pale hanging moss let down from p (its last block the tip), where it can hang.
+fn moss(c: &mut Canvas, p: [i32; 3], len: i32) {
+    if !matches!(c.plan.get(&[p[0], p[1] + 1, p[2]]), Some(_)) && !matches!(c.at([p[0], p[1] + 1, p[2]]), Cell::Leaves | Cell::Log) {
+        return;
+    }
+    let mut n = 0;
+    while n < len && matches!(c.at([p[0], p[1] - n, p[2]]), Cell::Air) && !c.plan.contains_key(&[p[0], p[1] - n, p[2]]) {
+        n += 1;
+    }
+    for k in 0..n {
+        let b = if k == n - 1 { "minecraft:pale_hanging_moss[tip=true]" } else { "minecraft:pale_hanging_moss[tip=false]" };
+        c.leaf([p[0], p[1] - k, p[2]], b);
+    }
+}
+
+/// Weeping willow: a short stout trunk, a broad dome, and a curtain of leaves trailing from its rim nearly to the
+/// ground.
+fn weeping_willow(c: &mut Canvas, o: [i32; 3]) -> bool {
+    if !footing(c, o, 0.5, SOIL_SAND, 1, 4) {
+        return false;
+    }
+    let (cx, cz) = centre(o);
+    let h = c.int(5, 7);
+    let lean = c.range(0.0, 6.283);
+    let (lx, lz) = polar(lean, c.range(0.0, 1.5));
+    let top = [cx + lx, f64::from(o[1] + h), cz + lz];
+    c.line([cx, f64::from(o[1]), cz], top, "minecraft:oak_log");
+    for i in 0..c.int(3, 5) {
+        let a = f64::from(i) * 1.7 + c.range(0.0, 1.0);
+        let (ex, ez) = polar(a, c.range(2.5, 3.5));
+        c.line([top[0], top[1] - 1.0, top[2]], [top[0] + ex, top[1] + 1.0, top[2] + ez], "minecraft:oak_log");
+    }
+    let r = c.range(4.5, 5.5);
+    c.blob([top[0], top[1] + 1.0, top[2]], r, 2.4, r, L_OAK, 0.2);
+    // the curtain
+    let n = r.ceil() as i32 + 1;
+    for dz in -n..=n {
+        for dx in -n..=n {
+            let d = f64::from(dx * dx + dz * dz).sqrt();
+            if d < r - 1.8 || d > r + 0.3 || !c.chance(0.7) {
+                continue;
+            }
+            let (x, z) = (top[0].floor() as i32 + dx, top[2].floor() as i32 + dz);
+            // from the dome's underside
+            let mut y = top[1] as i32 + 2;
+            while y > o[1] && !c.plan.contains_key(&[x, y, z]) {
+                y -= 1;
+            }
+            if y <= o[1] {
+                continue;
+            }
+            let len = c.int(3, (y - o[1]).max(3));
+            c.strand([x, y - 1, z], len, L_OAK);
+        }
+    }
+    true
+}
+
+/// Red mangrove: a trunk held up off the mud on arched prop roots, a round crown.
+fn red_mangrove(c: &mut Canvas, o: [i32; 3]) -> bool {
+    let Some((g, k)) = c.ground(o[0], o[1] - 1, o[2], 3) else { return false };
+    if !matches!(k, Cell::Soil | Cell::Sand) || g != o[1] - 1 {
+        return false;
+    }
+    let (cx, cz) = centre(o);
+    let water = c.water_top(o[0], g, o[2]).unwrap_or(g);
+    let lift = water + c.int(2, 3) - g;
+    let h = c.int(6, 9);
+    let base = g + lift;
+    for y in base..=base + h {
+        c.wood([o[0], y, o[2]], "minecraft:mangrove_log", false);
+    }
+    // the props: arcs out from the trunk's foot down into the mud
+    let n = c.int(6, 9);
+    let a0 = c.range(0.0, 6.283);
+    for i in 0..n {
+        let a = a0 + f64::from(i) * 6.283 / f64::from(n) + c.range(-0.3, 0.3);
+        let reach = c.range(3.0, 5.0);
+        let start = f64::from(base + c.int(0, 2));
+        let steps = (reach * 3.0) as i32;
+        for s in 0..=steps {
+            let t = f64::from(s) / f64::from(steps);
+            let (dx, dz) = polar(a, 0.6 + reach * t);
+            let y = start + 1.6 * (std::f64::consts::PI * t).sin() - (start - f64::from(g)) * t.powf(1.5);
+            let p = [(cx + dx).floor() as i32, y.floor() as i32, (cz + dz).floor() as i32];
+            let block = if c.at(p) == Cell::Water { "minecraft:mangrove_roots[waterlogged=true]" } else { "minecraft:mangrove_roots" };
+            c.wood(p, block, s == steps);
+        }
+    }
+    let top = [cx, f64::from(base + h), cz];
+    c.blob([top[0], top[1] + 0.5, top[2]], 4.2, 2.6, 4.2, L_MANGROVE, 0.25);
+    for _ in 0..3 {
+        let a = c.range(0.0, 6.283);
+        let (ex, ez) = polar(a, 3.0);
+        c.line([cx, top[1] - 2.0, cz], [cx + ex, top[1], cz + ez], "minecraft:mangrove_log");
+    }
+    true
+}
+
+// ---- open temperate country -------------------------------------------------------------------------------------
+
+/// English oak, the field's lone giant: a short massive bole, heavy limbs out nearly level, a dome 15-18 across.
+fn english_oak(c: &mut Canvas, o: [i32; 3]) -> bool {
+    if !footing(c, o, 1.0, SOIL, 1, 5) {
+        return false;
+    }
+    let (cx, cz) = centre(o);
+    let h = c.int(5, 7);
+    foot(c, o, 1.0, "minecraft:oak_wood");
+    for k in 0..h {
+        c.disc(cx, o[1] + k, cz, 1.0, if k < 2 { "minecraft:oak_wood" } else { "minecraft:oak_log" }, k == 0);
+    }
+    let n = c.int(5, 7);
+    let a0 = c.range(0.0, 6.283);
+    for i in 0..n {
+        let a = a0 + f64::from(i) * 6.283 / f64::from(n) + c.range(-0.3, 0.3);
+        let len = c.range(5.0, 7.5);
+        let (ex, ez) = polar(a, len);
+        let y0 = f64::from(o[1] + h) - c.range(0.0, 2.0);
+        let end = [cx + ex, y0 + len * c.range(0.25, 0.55), cz + ez];
+        c.line([cx, y0, cz], end, "minecraft:oak_log");
+        c.blob([end[0], end[1] + 1.0, end[2]], 3.4, 2.2, 3.4, L_OAK, 0.3);
+    }
+    c.blob([cx, f64::from(o[1] + h) + 3.0, cz], 5.0, 3.0, 5.0, L_OAK, 0.25);
+    true
+}
+
+/// Lombardy poplars: a row of three to five narrow columns, 12-16 blocks high, along a field's edge or a stream.
+fn lombardy_poplars(c: &mut Canvas, o: [i32; 3]) -> bool {
+    let n = c.int(3, 5);
+    let dir = [[1, 0], [0, 1], [1, 1], [1, -1]][c.int(0, 3) as usize];
+    let gap = if dir[0] != 0 && dir[1] != 0 { 2 } else { 3 };
+    let mut grown = 0;
+    for i in 0..n {
+        let off = (i - n / 2) * gap;
+        let (x, z) = (o[0] + dir[0] * off, o[2] + dir[1] * off);
+        let Some((g, k)) = c.ground(x, o[1] + 2, z, 6) else { continue };
+        if k != Cell::Soil {
+            continue;
+        }
+        let p = [x, g + 1, z];
+        if !matches!(c.at(p), Cell::Air | Cell::Plant) || !matches!(c.at([x, g + 3, z]), Cell::Air | Cell::Plant) {
+            continue;
+        }
+        let h = c.int(12, 16);
+        for k in 0..h {
+            c.wood([x, g + 1 + k, z], "minecraft:oak_log", false);
+        }
+        let (fx, fz) = (f64::from(x) + 0.5, f64::from(z) + 0.5);
+        for k in 3..=h + 1 {
+            let t = f64::from(k) / f64::from(h);
+            let r = if (0.25..0.8).contains(&t) { 1.45 } else { 1.0 };
+            c.blob([fx, f64::from(g + 1 + k) + 0.5, fz], r, 0.6, r, L_BIRCH, 0.15);
+        }
+        c.leaf([x, g + h + 3, z], L_BIRCH);
+        grown += 1;
+    }
+    grown >= 2
+}
+
+/// European beech: a smooth grey bole (pale oak's bark), forking into a few upswept limbs under a great dome.
+fn beech(c: &mut Canvas, o: [i32; 3]) -> bool {
+    if !footing(c, o, 1.0, SOIL, 2, 6) {
+        return false;
+    }
+    let (cx, cz) = centre(o);
+    let h = c.int(7, 9);
+    foot(c, o, 1.0, "minecraft:pale_oak_wood");
+    for k in 0..h {
+        c.disc(cx, o[1] + k, cz, if k < 2 { 1.0 } else { 0.7 }, if k < 1 { "minecraft:pale_oak_wood" } else { "minecraft:pale_oak_log" }, k == 0);
+    }
+    let top = f64::from(o[1] + h);
+    for i in 0..c.int(4, 5) {
+        let a = f64::from(i) * 1.4 + c.range(0.0, 0.8);
+        let (ex, ez) = polar(a, c.range(3.0, 4.5));
+        let end = [cx + ex, top + c.range(3.0, 5.0), cz + ez];
+        c.line([cx, top - 1.0, cz], end, "minecraft:pale_oak_log");
+        c.blob(end, 3.0, 2.2, 3.0, L_OAK, 0.25);
+    }
+    let r = c.range(6.0, 7.0);
+    c.blob([cx, top + 4.0, cz], r, 4.0, r, L_OAK, 0.2);
+    true
+}
+
+/// Paper birch clump: three to five white stems from one foot, leaning apart, each with a narrow crown.
+fn paper_birch(c: &mut Canvas, o: [i32; 3]) -> bool {
+    if !footing(c, o, 0.5, SOIL, 1, 4) {
+        return false;
+    }
+    let (cx, cz) = centre(o);
+    let n = c.int(3, 5);
+    let a0 = c.range(0.0, 6.283);
+    for i in 0..n {
+        let a = a0 + f64::from(i) * 6.283 / f64::from(n) + c.range(-0.3, 0.3);
+        let (bx, bz) = polar(a, 0.8);
+        let (tx, tz) = polar(a, c.range(1.8, 3.0));
+        let h = c.range(12.0, 16.0);
+        let foot_p = [cx + bx, f64::from(o[1]), cz + bz];
+        let Some((g, _)) = c.ground(foot_p[0].floor() as i32, o[1] + 1, foot_p[2].floor() as i32, 4) else { continue };
+        let top = [cx + tx, f64::from(o[1]) + h, cz + tz];
+        c.line([foot_p[0], f64::from(g + 1), foot_p[2]], top, "minecraft:birch_log");
+        c.blob([top[0], top[1] - 1.0, top[2]], 2.3, 4.0, 2.3, L_BIRCH, 0.25);
+    }
+    true
+}
+
+// ---- dark woods, old growth ---------------------------------------------------------------------------------------
+
+/// Ancient yew: a hollow, split bole (dark oak's bark), gnarled limbs twisting out low, a dense dark dome.
+fn yew(c: &mut Canvas, o: [i32; 3]) -> bool {
+    if !footing(c, o, 2.0, SOIL, 2, 3) {
+        return false;
+    }
+    let (cx, cz) = centre(o);
+    let h = c.int(5, 7);
+    let bark = "minecraft:dark_oak_wood";
+    foot(c, o, 2.0, bark);
+    let gap = c.range(0.0, 6.283);
+    for k in 0..h {
+        let r = 2.2 - 0.15 * f64::from(k);
+        let n = r.ceil() as i32 + 1;
+        for dz in -n..=n {
+            for dx in -n..=n {
+                let (ex, ez) = (f64::from(dx), f64::from(dz));
+                let d = (ex * ex + ez * ez).sqrt();
+                // the shell, hollow inside, split open on one side at the foot
+                let split = k < 3 && ((ez.atan2(ex) - gap).rem_euclid(6.283) < 0.7);
+                if d <= r + 0.5 && (d >= r - 0.9 || k >= h - 1) && !split {
+                    c.wood([o[0] + dx, o[1] + k, o[2] + dz], bark, k == 0);
+                }
+            }
+        }
+    }
+    let top = f64::from(o[1] + h);
+    for i in 0..c.int(5, 6) {
+        let a = f64::from(i) * 1.15 + c.range(0.0, 0.6);
+        // a gnarled limb: out, kinking up and down
+        let mut p = [cx, top - c.range(0.0, 2.0), cz];
+        for _ in 0..3 {
+            let (dx, dz) = polar(a + c.range(-0.5, 0.5), c.range(1.6, 2.6));
+            let q = [p[0] + dx, p[1] + c.range(-0.5, 1.5), p[2] + dz];
+            c.line(p, q, "minecraft:dark_oak_log");
+            p = q;
+        }
+        c.blob([p[0], p[1] + 1.0, p[2]], 3.0, 2.0, 3.0, L_SPRUCE, 0.2);
+    }
+    c.blob([cx, top + 2.0, cz], 5.0, 3.0, 5.0, L_SPRUCE, 0.15);
+    true
+}
+
+/// Giant sequoia: a vast red bole 7 across at its flared foot, bare for half its 42-54 blocks, then a narrow crown
+/// of short branches.
+fn sequoia(c: &mut Canvas, o: [i32; 3]) -> bool {
+    if !footing(c, o, 3.0, SOIL, 3, 12) {
+        return false;
+    }
+    let (cx, cz) = centre(o);
+    let h = c.int(42, 54);
+    let bark = "minecraft:mangrove_wood";
+    foot(c, o, 3.4, bark);
+    for k in 0..h {
+        let t = f64::from(k) / f64::from(h);
+        let r = if k < 2 { 3.4 - 0.3 * f64::from(k) } else { 3.0 - 2.0 * t };
+        c.disc(cx, o[1] + k, cz, r.max(0.6), bark, k == 0);
+    }
+    let bare = o[1] + (f64::from(h) * 0.5) as i32;
+    let top = o[1] + h;
+    let mut y = bare;
+    while y < top {
+        let t = f64::from(y - bare) / f64::from(top - bare);
+        let reach = (1.0 - t) * 3.5 + 2.0;
+        let r_trunk = 3.0 - 2.0 * f64::from(y - o[1]) / f64::from(h);
+        for _ in 0..c.int(2, 3) {
+            let a = c.range(0.0, 6.283);
+            let (sx, sz) = polar(a, r_trunk);
+            let (ex, ez) = polar(a, r_trunk + reach);
+            let end = [cx + ex, f64::from(y) + c.range(-1.0, 1.0), cz + ez];
+            c.line([cx + sx, f64::from(y), cz + sz], end, "minecraft:spruce_log");
+            c.blob([end[0], end[1] + 0.5, end[2]], 2.2, 1.4, 2.2, L_SPRUCE, 0.25);
+        }
+        y += c.int(2, 3);
+    }
+    c.blob([cx, f64::from(top) + 1.0, cz], 2.0, 3.0, 2.0, L_SPRUCE, 0.2);
+    true
+}
+
+/// Scots pine: a long bare trunk, its upper part the orange of stripped spruce, a flat-topped broken crown.
+fn scots_pine(c: &mut Canvas, o: [i32; 3]) -> bool {
+    if !footing(c, o, 0.0, SOIL, 1, 8) {
+        return false;
+    }
+    let (cx, cz) = centre(o);
+    let h = c.int(14, 18);
+    let lean = c.range(0.0, 6.283);
+    let (lx, lz) = polar(lean, c.range(0.5, 2.0));
+    let mid = [cx + lx * 0.3, f64::from(o[1]) + f64::from(h) * 0.55, cz + lz * 0.3];
+    let top = [cx + lx, f64::from(o[1] + h), cz + lz];
+    c.line([cx, f64::from(o[1]), cz], mid, "minecraft:spruce_log");
+    c.line(mid, top, "minecraft:stripped_spruce_log");
+    for i in 0..c.int(2, 4) {
+        let a = f64::from(i) * 2.1 + c.range(0.0, 1.0);
+        let (ex, ez) = polar(a, c.range(1.5, 3.0));
+        let end = [top[0] + ex, top[1] - c.range(0.0, 3.0), top[2] + ez];
+        c.line([top[0], end[1] - 1.0, top[2]], end, "minecraft:stripped_spruce_log");
+        let (rx, rz) = (c.range(2.5, 3.5), c.range(2.5, 3.5));
+        c.blob([end[0], end[1] + 0.5, end[2]], rx, 1.1, rz, L_SPRUCE, 0.3);
+    }
+    c.blob([top[0], top[1] + 0.8, top[2]], 3.0, 1.2, 3.0, L_SPRUCE, 0.3);
+    true
+}
+
+// ---- exposed country -----------------------------------------------------------------------------------------------
+
+/// Monterey cypress: a thick short trunk leaning off the sea wind, its crown a flat wind-sheared table thrown out
+/// downwind.
+fn monterey_cypress(c: &mut Canvas, o: [i32; 3]) -> bool {
+    if !footing(c, o, 0.5, HARDY, 1, 3) {
+        return false;
+    }
+    let (cx, cz) = centre(o);
+    let wind = c.range(0.0, 6.283);
+    let (wx, wz) = polar(wind, 1.0);
+    let h = f64::from(c.int(5, 7));
+    let top = [cx + wx * 2.5, f64::from(o[1]) + h, cz + wz * 2.5];
+    c.line([cx, f64::from(o[1]), cz], top, "minecraft:spruce_wood");
+    c.line([cx, f64::from(o[1]), cz], [cx, f64::from(o[1]) + 2.0, cz], "minecraft:spruce_wood");
+    for i in 0..c.int(3, 4) {
+        let a = wind + c.range(-1.0, 1.0) + f64::from(i) * 0.1;
+        let (ex, ez) = polar(a, c.range(2.5, 4.5));
+        let end = [top[0] + ex, top[1] + c.range(-0.5, 0.8), top[2] + ez];
+        c.line([top[0], top[1] - 1.0, top[2]], end, "minecraft:spruce_log");
+    }
+    // the table: an ellipse stretched downwind, flat on top and below
+    let (len, wide) = (c.range(6.0, 7.5), c.range(3.5, 4.5));
+    let mid = [top[0] + wx * 2.0, top[1] + 1.0, top[2] + wz * 2.0];
+    let n = len.ceil() as i32 + 1;
+    for dz in -n..=n {
+        for dx in -n..=n {
+            let (ex, ez) = (f64::from(dx), f64::from(dz));
+            let along = ex * wx + ez * wz;
+            let across = -ex * wz + ez * wx;
+            let r = (along / len).powi(2) + (across / wide).powi(2);
+            if r > 1.0 {
+                continue;
+            }
+            // thicker upwind, thin at the downwind tip
+            let thick = if along < 0.0 { 3 } else { 2 };
+            for k in 0..thick {
+                if r > 0.75 && c.chance(0.3) {
+                    continue;
+                }
+                c.leaf([mid[0].floor() as i32 + dx, mid[1] as i32 + k - 1, mid[2].floor() as i32 + dz], L_SPRUCE);
+            }
+        }
+    }
+    true
+}
+
+/// Bristlecone pine: a low, twisted, half-dead trunk (bark on its living side, bare stripped wood on its dead),
+/// bone-white dead spikes and a few tufts of needles.
+fn bristlecone(c: &mut Canvas, o: [i32; 3]) -> bool {
+    if !footing(c, o, 0.5, HARDY, 1, 3) {
+        return false;
+    }
+    let (cx, cz) = centre(o);
+    let side = c.range(0.0, 6.283);
+    let (sx, sz) = polar(side, 1.0);
+    let mut p = [cx, f64::from(o[1]), cz];
+    let segments = c.int(4, 5);
+    let mut tips = Vec::new();
+    for s in 0..segments {
+        let a = c.range(0.0, 6.283);
+        let (dx, dz) = polar(a, c.range(0.6, 1.4));
+        let q = [p[0] + dx, p[1] + c.range(1.5, 2.5), p[2] + dz];
+        c.line(p, q, "minecraft:spruce_wood");
+        // its dead side: stripped wood beside the living
+        let dead = [p[0] - sx, p[1], p[2] - sz];
+        c.line(dead, [q[0] - sx, q[1] - 0.5, q[2] - sz], "minecraft:stripped_spruce_wood");
+        if s + 1 < segments && c.chance(0.6) {
+            tips.push(q);
+        }
+        p = q;
+    }
+    // dead spikes up from the top and the dead side
+    for _ in 0..c.int(2, 3) {
+        let a = side + std::f64::consts::PI + c.range(-0.8, 0.8);
+        let (ex, ez) = polar(a, c.range(1.5, 3.0));
+        let up = c.range(1.0, 3.0);
+        c.line(p, [p[0] + ex, p[1] + up, p[2] + ez], "minecraft:stripped_spruce_log");
+    }
+    // the living tufts, on the living side
+    for t in tips.iter().chain(std::iter::once(&p)) {
+        let (ex, ez) = polar(side + c.range(-0.6, 0.6), c.range(1.0, 2.0));
+        c.blob([t[0] + ex, t[1] + 0.5, t[2] + ez], 1.6, 1.0, 1.6, L_SPRUCE, 0.35);
+    }
+    true
+}
+
+/// Joshua tree: a shaggy stem forking again and again into stubby arms, each ending in a tuft.
+fn joshua(c: &mut Canvas, o: [i32; 3]) -> bool {
+    if !footing(c, o, 0.0, &[Cell::Sand, Cell::Soil, Cell::Stone], 1, 3) {
+        return false;
+    }
+    let (cx, cz) = centre(o);
+    let trunk = f64::from(c.int(2, 4));
+    let start = [cx, f64::from(o[1]), cz];
+    let top = [cx, f64::from(o[1]) + trunk, cz];
+    c.line(start, top, "minecraft:spruce_wood");
+    let mut arms = vec![(top, c.range(0.0, 6.283), 0)];
+    let mut tips = Vec::new();
+    while let Some((p, a, depth)) = arms.pop() {
+        let n = if depth == 0 { c.int(2, 3) } else { c.int(1, 2) };
+        for i in 0..n {
+            let aa = a + f64::from(i) * 6.283 / f64::from(n) + c.range(-0.5, 0.5);
+            let (dx, dz) = polar(aa, c.range(1.0, 2.0));
+            // out and then up
+            let elbow = [p[0] + dx, p[1] + 1.0, p[2] + dz];
+            let q = [elbow[0], elbow[1] + c.range(1.0, 2.5), elbow[2]];
+            c.line(p, elbow, "minecraft:spruce_wood");
+            c.line(elbow, q, "minecraft:spruce_log");
+            if depth < 2 && c.chance(0.55) {
+                arms.push((q, aa, depth + 1));
+            } else {
+                tips.push(q);
+            }
+        }
+    }
+    for t in tips {
+        c.blob([t[0], t[1] + 1.0, t[2]], 1.3, 1.1, 1.3, L_JUNGLE, 0.2);
+    }
+    true
+}
+
+// ---- cherry ---------------------------------------------------------------------------------------------------
+
+/// Weeping cherry: a short trunk, arching branches, a pink dome trailing curtains of blossom to the ground.
+fn weeping_cherry(c: &mut Canvas, o: [i32; 3]) -> bool {
+    if !footing(c, o, 0.5, SOIL, 1, 4) {
+        return false;
+    }
+    let (cx, cz) = centre(o);
+    let h = c.int(4, 5);
+    let top = [cx, f64::from(o[1] + h), cz];
+    c.line([cx, f64::from(o[1]), cz], top, "minecraft:cherry_log");
+    let n = c.int(4, 6);
+    let a0 = c.range(0.0, 6.283);
+    let mut ends = Vec::new();
+    for i in 0..n {
+        let a = a0 + f64::from(i) * 6.283 / f64::from(n);
+        let (mx, mz) = polar(a, c.range(2.0, 2.8));
+        let (ex, ez) = polar(a, c.range(3.5, 4.5));
+        let mid = [cx + mx, top[1] + 1.5, cz + mz];
+        let end = [cx + ex, top[1] + 0.5, cz + ez];
+        c.line([cx, top[1] - 1.0, cz], mid, "minecraft:cherry_log");
+        c.line(mid, end, "minecraft:cherry_log");
+        ends.push(end);
+    }
+    c.blob([cx, top[1] + 1.5, cz], 4.5, 2.0, 4.5, L_CHERRY, 0.2);
+    for end in ends {
+        c.blob([end[0], end[1] + 0.5, end[2]], 2.0, 1.2, 2.0, L_CHERRY, 0.25);
+    }
+    // the curtains of blossom
+    let n = 6;
+    for dz in -n..=n {
+        for dx in -n..=n {
+            let d = f64::from(dx * dx + dz * dz).sqrt();
+            if !(3.2..=5.6).contains(&d) || !c.chance(0.65) {
+                continue;
+            }
+            let (x, z) = (o[0] + dx, o[2] + dz);
+            let mut y = top[1] as i32 + 3;
+            while y > o[1] && !c.plan.contains_key(&[x, y, z]) {
+                y -= 1;
+            }
+            if y <= o[1] {
+                continue;
+            }
+            let len = c.int(2, (y - o[1]).max(2));
+            c.strand([x, y - 1, z], len, L_CHERRY);
+        }
+    }
+    true
+}

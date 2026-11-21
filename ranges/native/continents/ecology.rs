@@ -413,6 +413,7 @@ fn allows_inner(rule: Rule, world: &Arc<World>, x: i32, z: i32) -> bool {
             c.water <= DRY && c.to_water > 0.0 && c.to_water <= STREAMSIDE && near_stream(world, x, z, c.to_water)
         }
         Rule::Steep => ground_slope(world, x, z) >= STEEP,
+        Rule::Tree(i) if trees::FORMS[i as usize].1 == Kind::Landmark => landmark_allows(world, i as usize, x, z),
         Rule::Tree(i) => {
             let s = stand(world, x, z);
             let p = tree_chance(i as usize, &s);
@@ -534,7 +535,10 @@ fn main_wood(b: usize) -> Option<u8> {
             .map(|w| {
                 let mut by = [0.0f32; trees::WOODS.len()];
                 for (i, f) in trees::FORMS.iter().enumerate() {
-                    by[f.2 as usize] += w[i];
+                    // (a species is a landmark, not the biome's wood)
+                    if f.1 != Kind::Landmark {
+                        by[f.2 as usize] += w[i];
+                    }
                 }
                 let best = (0..by.len()).max_by(|&a, &b| by[a].total_cmp(&by[b]))?;
                 (by[best] > 0.0).then_some(best as u8)
@@ -661,7 +665,8 @@ pub fn tree_chance(i: usize, s: &Stand) -> f32 {
     }
     let (open, g) = (1.0 - s.grove, s.grove);
     let kind = trees::FORMS[i].1;
-    if s.stony && !matches!(kind, Kind::Shrub | Kind::Krummholz | Kind::Windswept) {
+    let hardy = kind == Kind::Landmark && landmark(i).is_some_and(|(h, _)| h >= 4);
+    if s.stony && !hardy && !matches!(kind, Kind::Shrub | Kind::Krummholz | Kind::Windswept) {
         return 0.0;
     }
     let dead = if s.burnt { 1.0 } else { 0.0 };
@@ -683,9 +688,22 @@ pub fn tree_chance(i: usize, s: &Stand) -> f32 {
         Kind::Swamp => live * (0.25 * g + 0.3 * s.wet),
         Kind::Palm => if s.warm { live * 0.3 } else { 0.0 },
         Kind::Mushroom => live * (0.12 * s.old + 0.015 * g),
+        // a species: its habitat's share, over the cell's chunks (one candidate chunk a cell: `landmark_allows`)
+        Kind::Landmark => {
+            let Some((habitat, cell)) = landmark(i) else { return 0.0 };
+            let fit = match habitat {
+                0 => open,
+                1 => g,
+                2 => (s.old + 0.25 * g).min(1.0),
+                3 => 0.35 + 0.65 * s.wet,
+                4 => 0.25 + 0.75 * s.exposed,
+                _ => 1.0,
+            };
+            live * fit * 256.0 / f32::from(cell).powi(2)
+        }
     };
     let wood = trees::FORMS[i].2;
-    let mix = if kind == Kind::Mushroom || main_wood(b) == Some(wood) {
+    let mix = if matches!(kind, Kind::Mushroom | Kind::Landmark) || main_wood(b) == Some(wood) {
         1.0
     } else {
         secondary(wood, s.patch).max(smooth(MIXED_OLD.0, MIXED_OLD.1, s.old))
@@ -696,6 +714,32 @@ pub fn tree_chance(i: usize, s: &Stand) -> f32 {
         _ => 1.0,
     };
     (p * w * mix * size).min(1.0)
+}
+
+/// A species' habitat (0 open, 1 grove, 2 old growth, 3 wet, 4 exposed, 5 any) and cell (blocks), by its form.
+pub fn landmark(i: usize) -> Option<(u8, u16)> {
+    trees::LANDMARKS.iter().find(|l| usize::from(l.0) == i).map(|l| (l.1, l.2))
+}
+
+/// The one chunk of a species' cell where it may stand (chunk x, z), for the cell holding block x z.
+pub fn landmark_chunk(seed: u64, i: usize, cell: u16, x: i32, z: i32) -> (i32, i32) {
+    let cell = i32::from(cell);
+    let (cx, cz) = (x.div_euclid(cell), z.div_euclid(cell));
+    let n = (cell / 16) as u64;
+    let h = ops::mix(&[seed ^ 0x1A4D_3A2C, cx as u64, cz as u64, i as u64]);
+    ((cx * cell >> 4) + (h % n) as i32, (cz * cell >> 4) + ((h >> 24) % n) as i32)
+}
+
+/// Whether a species (a landmark) stands at block x z: only in its cell's chosen chunk, and there by its habitat's
+/// chance (tree_chance, which is that over the cell's chunks).
+fn landmark_allows(world: &Arc<World>, i: usize, x: i32, z: i32) -> bool {
+    let Some((_, cell)) = landmark(i) else { return false };
+    if landmark_chunk(world.seed, i, cell, x, z) != (x >> 4, z >> 4) {
+        return false;
+    }
+    let s = stand(world, x, z);
+    let p = tree_chance(i, &s) * f32::from(cell).powi(2) / 256.0;
+    p > 0.0 && unit(world.seed, x, z, 0x1A4D + i as u64) < p
 }
 
 /// Whether Ranges plants its trees (stage 3). `RANGES_TREES=off` turns it off for the whole game, to measure what

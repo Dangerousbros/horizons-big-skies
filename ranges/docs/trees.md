@@ -235,3 +235,140 @@ Spectator, at noon, in a fresh Continents world on seed 20261112 (`docs/trees/`)
 - **Mangrove runs small.** p50 is 15 against 21, and p99 39 against 48.
 - **Huge mushroom height is not set.** It comes from vanilla's own feature, which has no height setting.
 - **The far terrain has no dead wood or mushrooms**, which are too small to read at that range anyway.
+
+## Species: landmark trees after playtest 5
+
+James asked for real species with their own shapes, built from vanilla blocks, such as a baobab in the savanna.
+Each one is a landmark: rare but findable, a few per km² of its biome. There are 18 species across 20 biomes.
+No new blocks were added and progression is unchanged.
+
+### How they are built
+
+Each species is a placed feature `ranges:tree/WOOD/NAME`. Its configured feature is `minecraft:no_op`, so vanilla
+never draws it. Its placement is count 1, `in_square`, a water-depth filter, the `OCEAN_FLOOR` heightmap, then
+`biome`.
+
+The decoration hook (`hooks/feature_terrain.rs`) catches it at the biome check and asks
+`continents::species::plan` (`native/continents/species.rs`) for a block list. That builder only reads blocks
+through the world, not the map. It sets the blocks inside the decoration write zone and returns false, so
+vanilla's own feature never runs.
+
+The builder's random numbers are seeded from the world seed and the tree's position. Every chunk that builds the
+same tree therefore gets the same blocks, and a tree never depends on which chunk decorates first.
+
+Leaves are persistent. A plan first steps down through leaves and air, because `OCEAN_FLOOR` stops on a canopy.
+It then checks its footing (soil, sand, water or stone, depending on the species) and gives up if the footing
+fails.
+
+**The landmark rule (`ecology.rs`):**
+- One chunk per cell is the candidate, chosen by hashing the seed, the cell and the species. A cell is 160 to 416
+  blocks.
+- That chunk keeps the tree with probability `live × habitat fit`.
+- The habitat fit is one of:
+  - open: 1 − grove;
+  - grove: grove;
+  - old: old + ¼ grove;
+  - wet: 0.35 + 0.65 wet;
+  - exposed: 0.25 + 0.75 exposed;
+  - any: 1.
+- Landmarks are not counted as a stand's main wood, so they don't change the stand mix.
+- The hardy ones (exposed, any) may stand on stony ground.
+
+Each species has a far shape (log, leaves, height and crown), so it shows at range like every other form. The
+data lives in `tools/trees.py` (`SPECIES`), which writes the feature files and the `LANDMARKS` table in
+`continents/trees.rs`.
+
+| Biome | Species | How it is built |
+|---|---|---|
+| savanna, savanna plateau | **baobab** | A bottle trunk of acacia wood, radius 2 to 2.6, 10 to 14 high, swelling then narrowing. 6 to 8 stubby acacia-log limbs carry flat tufts. |
+| savannas | **umbrella thorn** | A forked trunk with 3 or 4 limbs reaching out 3.5 to 5. A flat top disc, radius 7 to 8.5, with a thin lower layer. |
+| jungle | **kapok** | An emergent tree: a 3×3 trunk 34 to 42 high on 4 to 6 jungle-wood buttress fins, each 4 to 6 out and 6 to 9 up. Great limbs end in flat crowns, with vines. |
+| jungle, sparse jungle | **banyan** | A jungle-wood trunk 10 to 13 high under a wide crown, radius 6.5 to 8. Aerial roots of mangrove roots and hanging roots drop from it, some thickened into jungle-log props. |
+| swamp | **bald cypress** | Stands in water: a flared spruce-wood base, a spruce-log trunk 16 to 22 high, knees through the water, a thin crown and pale hanging moss. |
+| swamp, riverwood, forest | **weeping willow** | An oak trunk 5 to 7 high with limbs under a dome, radius 4.5 to 5.5. Curtains of oak leaves hang almost to the ground. |
+| mangrove swamp | **red mangrove** | The trunk is held above the water on arched mangrove-root props (waterlogged where they stand in water), under a dome. |
+| plains, sunflower plains, meadow | **English oak** | A short bole, 5 to 7 high, with 5 to 7 near-level limbs reaching 5 to 7.5, under a broad dome. |
+| plains, meadow, riverwood | **Lombardy poplar** | A row of 3 to 5 columns of oak log and birch leaves, 12 to 16 high. At least 2 must grow. |
+| forest, flower and dappled forest | **beech** | A smooth grey bole of pale oak wood, upswept limbs and a big oak-leaf dome. |
+| birch forests | **paper birch** | A clump of 3 to 5 leaning birch stems, 12 to 16 high, with narrow crowns. |
+| dark forest | **yew** | A hollow, split dark-oak-wood shell with gnarled limbs and a dense spruce-leaf dome. |
+| old growth taigas | **sequoia** | A mangrove-wood bole (red bark) 42 to 54 high, narrowing from radius 3.4 to 0.6. Bare to half height, then short spruce branches. |
+| taiga, snowy taiga, old pine taiga | **Scots pine** | Spruce log low down, then stripped spruce log (the orange upper bark) to a flat-topped crown. |
+| stony shore, beach, windswept hills | **Monterey cypress** | A leaning spruce-wood trunk under a wind-sheared flat table of spruce leaves. |
+| badlands, windswept gravelly hills | **bristlecone** | Twisted spruce wood with a stripped dead side, dead spikes and a few tufts. |
+| desert | **Joshua tree** | Branching spruce-wood and spruce-log arms tipped with jungle-leaf tufts. Before this, the desert had no tree. |
+| cherry grove | **weeping cherry** | Arching cherry-log limbs and a dome hung with cherry-leaf curtains. |
+
+### Numbers (seed 20261112)
+
+**Density** is the rule's own count over ±6000 blocks (`tree_probe species`): trees kept per km² of the species'
+biome. Weeping cherry, bald cypress and red mangrove were counted over ±16000 because their biomes are rare.
+
+**Built** comes from `tree_probe dump`. The probe decorates each candidate chunk twice, with and without species,
+and diffs the two, so a neighbour's trunk is not counted. It is the count of candidates that grew a tree, against
+the candidates dumped.
+
+| Species | Per km² | Built / dumped | Height | Blocks |
+|---|---|---|---|---|
+| baobab | 5.6 | 5 / 5 | 15–19 | 261–365 |
+| umbrella thorn | 6.9 | 4 / 4 | 10–11 | ~300 |
+| kapok | 4.2 | 2 / 4 | 40 | 924–1054 |
+| banyan | 5.1 | 3 / 3 | 14–16 | 513–801 |
+| bald cypress | 17.9 | 1 / 1 | 20 | 173 |
+| weeping willow | 3.2 | 4 / 4 | 9–11 | 220–279 |
+| red mangrove | 6.8 | 2 / 3 | 11–13 | ~210 |
+| English oak | 6.8 | 5 / 5 | 12–13 | 672–763 |
+| Lombardy poplar | 2.7 | 1 / 1 | 20 | 276 |
+| beech | 5.4 | 2 / 2 | 16 | 641–758 |
+| paper birch | 3.4 | 5 / 5 | 19–20 | 254–361 |
+| yew | 3.4 | 2 / 2 | 13 | ~590 |
+| sequoia | 3.2 | 2 / 3 | 54–55 | 1305–1424 |
+| Scots pine | 4.8 | 5 / 5 | 19–21 | 117–163 |
+| Monterey cypress | 6.8 | 7 / 7 | 9–11 | 186–227 |
+| bristlecone | 6.2 | 7 / 7 | 10–15 | 38–74 |
+| Joshua tree | 5.8 | 8 / 8 | 8–15 | 22–71 |
+| weeping cherry | 11.2 | 2 / 2 | 8–10 | 201–230 |
+
+The rule's density is the number of candidates kept, not the number of trees grown. Over the top eight
+candidates per species, fewer grew, because footing fails on slopes, gravel or a neighbour's trunk. For example,
+baobab grew on 5 of 8, while Lombardy poplar and bald cypress each grew on 1 of 8.
+
+**Stands before and after** come from `tree_probe` at 907e3a0 and after the change, on the same squares:
+
+| Run | Canopy | Mix one / two / three+ | Forms |
+|---|---|---|---|
+| 16-square grid, before → after | 5.3% → 5.3% | 54 / 38 / 8 → 52 / 37 / 11 | 79 → 80 |
+| 15 biome squares, before → after | 9.7% → 9.9% | 44 / 40 / 17 → 42 / 38 / 19 | |
+
+**Cost** was measured over 5 squares and 1280 decorated chunks, alternating builds:
+- before: 65.9, 65.0 and 65.3 ms a chunk;
+- after: 64.9, 65.0 and 64.8 ms a chunk.
+
+That difference is within noise: a species only builds in its one candidate chunk per cell.
+
+**Vanilla worlds are unchanged**: `features_probe` gives 24 of 24 chunks.
+
+**Contact sheet:** [`trees/new-forms.png`](trees/new-forms.png) (pairs in `trees/new-forms-pairs.json`, drawn by
+`tools/tree_sheet.py`). Each species is shown from two sides a quarter turn apart, beside an old form from the same
+biome. Every tree is drawn from the blocks the generator placed, using the diff dumps.
+
+### Weak or not done
+
+- **Some species often fail to grow.** Kapok (2 of 4), sequoia (2 of 3) and red mangrove (2 of 3) lose some of
+  their candidates to footing. Lombardy poplar and bald cypress are the weakest, at about 1 in 8 of their top
+  candidates. Their biomes (riverside plains, still swamp water) are narrow, so they are rarer than their density
+  says.
+- **No old mangrove on the sheet.** The probe found no vanilla `mangrove/tree` at the dumped spots, so that panel
+  reads "not found".
+- **Far shapes are simple.** They are the usual far-tree shape (log, leaves, height and crown) placed by the same
+  statistics as other forms, not each species' silhouette.
+- **Not attempted:**
+  - dragon's blood tree;
+  - Italian cypress and stone pine (no Mediterranean biome);
+  - juniper, hawthorn hedge, aspen and balsam fir (too close to existing forms);
+  - desert ironwood.
+- **Dropped:**
+  - the first attempt's vanilla-placer variants: they only repeated the old shapes;
+  - driftwood.
+- **Not seen in game.** The game was not launched. The checklist in `ranges-playtest-5` lists a place for each
+  species.

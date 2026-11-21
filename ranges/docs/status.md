@@ -1,4 +1,4 @@
-# Ranges: where every measure stands (after stage 6)
+# Ranges: where every measure stands (after stage 6, with the tree species)
 
 One table of every measure in `foundation.md`, `palette-ground.md`, `trees.md`, `plants.md` and `landforms.md`, at
 stage 6. Each row gives the target, Eulyxian's value and the current value on the four test seeds (20261112, 42, 777,
@@ -236,3 +236,33 @@ mouths (a stream's water near the sea flooded through the generated blocks, not 
 - Not fixed: the 199 / 198 strip columns left are the coast's own flats at 62.x beside a mouth (checked at
   -4593,3237 and -3724,-4878), not banks out at sea; 4 blocked mouths on seed 777 unexamined. Loose sea water, thin
   sea floor and the bed strip rose a little and are unexamined. Vanilla worlds unchanged (24 of 24 chunks).
+
+## Tree species after playtest 5 (trees.md, "Species")
+
+There are 18 real-world species, built natively from vanilla blocks as rare landmarks in 20 biomes:
+- baobab and umbrella thorn;
+- kapok and banyan;
+- bald cypress, weeping willow and red mangrove;
+- English oak and Lombardy poplar;
+- beech and paper birch;
+- yew;
+- sequoia and Scots pine;
+- Monterey cypress and bristlecone;
+- Joshua tree;
+- weeping cherry.
+
+All figures below are on seed 20261112, before (907e3a0) and after.
+
+| Measure | Before | After |
+|---|---|---|
+| Canopy share, 15 biome squares | 9.7% | 9.9% |
+| Mix one / two / three+, biome squares | 44 / 40 / 17 | 42 / 38 / 19 |
+| Canopy share, 16-square grid | 5.3% | 5.3% |
+| Cost, ms a decorated chunk (5 squares, 3 alternating runs) | 65.4 | 64.9 |
+| Species per km² of their biome | | 2.7–17.9 |
+| Species dumps that grew a tree | | 67 of 71 |
+
+- **Vanilla worlds are unchanged** (24 of 24 chunks).
+- **Weak:** footing failures make Lombardy poplar and bald cypress rare in practice. The sheet has no old mangrove.
+  Far shapes are generic.
+- **Not seen in game.**

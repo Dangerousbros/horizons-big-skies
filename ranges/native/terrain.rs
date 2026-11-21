@@ -405,6 +405,31 @@ fn in_water(world: &Arc<World>, rule: continents::ecology::Rule, name: &str, x: 
     })
 }
 
+/// A tree species' blocks (continents::species) where its placed feature (ranges:tree/WOOD/NAME, a no_op) is kept at
+/// `position`: the decoration hook writes them. None for any other feature, or where the species can't stand.
+pub fn species_plan(
+    name: &str,
+    seed: i64,
+    position: [i32; 3],
+    look: &mut dyn FnMut([i32; 3]) -> continents::species::Cell,
+) -> Option<Vec<([i32; 3], &'static str)>> {
+    if !continents::species::is_species(name) || SPECIES_OFF.load(Ordering::Relaxed) {
+        return None;
+    }
+    continents::species::plan(name, seed as u64, position, look)
+}
+
+/// Leave the species out (a probe's switch: tools/probe/tree_probe.rs draws a species as what differs with it).
+pub fn species_off(off: bool) {
+    SPECIES_OFF.store(off, Ordering::Relaxed);
+}
+static SPECIES_OFF: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// What a block (by name) is to a tree species being built over it.
+pub fn species_cell(name: &str) -> continents::species::Cell {
+    continents::species::cell(name)
+}
+
 /// Whether vanilla's own decoration (`name`, not one of Ranges') would put a tree, a fallen log or a land plant in
 /// the water of a Continents world's stream or pond, at block x z (a tree not even a block from it, a fallen log not
 /// within 6). Only
