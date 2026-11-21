@@ -207,3 +207,32 @@ after, with the same probe.
   (vanilla discards ore exposed to air), e.g. 536 to 592 ores in the cascade's chunk. Vanilla worlds unchanged
   (24 of 24 chunks). Decorated coastal chunks about 2% slower (116 to 118 ms).
 
+
+## Mouth fixes after playtest 5 (banks out in the sea, blocked mouths)
+
+Same probe, 1261 chunks on seed 20261112 and 1275 on seed 777, before (9af7bb7) and after. Two checks are new: land
+strips (a dry block at y 62 with water on both sides across it, sea on one, within 3 of a stream's line) and blocked
+mouths (a stream's water near the sea flooded through the generated blocks, not the map, to the open sea).
+
+| Check | 20261112 before | after | 777 before | after |
+|---|---|---|---|---|
+| Land strips in the sea on a stream's line (columns / chunks) | 1512 / 86 | 199 / 53 | 1692 / 85 | 198 / 43 |
+| Blocked mouths | 82 of 82 | 0 of 68 | 110 of 110 | 4 of 93 |
+| Loose stream water | 821 | 130 | 539 | 112 |
+| Water's surface over dry ground beside it (columns) | 433 | 62 | 307 | 65 |
+| Loose sea water | 139 | 198 | 186 | 206 |
+| Thin sea floor (sea columns) | 109 | 190 | 154 | 190 |
+| Stream bed strip out at sea | 65 | 49 | 9 | 28 |
+
+- Cause of the strips: a mouth's pieces run on past the coast, and bars (ground at the piece's level, sand or
+  gravel) along their edges and the lip clamp built one-block banks for them over the sea (e.g. 2332,5712 on seed
+  20261112). A piece within 1.5 blocks of the sea's level where the ground or the land without streams is under the
+  sea's level is now the sea: no bar, island, lip or bank fill, no stream water or bed, its floor at least 2 under
+  the sea. Its `channel` mark stays (streamside plants and the probe still find the line).
+- Cause of the blocked mouths: ground a few tenths under the sea's level made a dry flat flush with the sea's
+  surface across the mouth, and one-block diagonal streams met the sea only at a corner. Both are fixed (the floor
+  above; a dry inner corner between two waters at the same level is water). The old check missed it because it
+  asked the map, where the mouth was open.
+- Not fixed: the 199 / 198 strip columns left are the coast's own flats at 62.x beside a mouth (checked at
+  -4593,3237 and -3724,-4878), not banks out at sea; 4 blocked mouths on seed 777 unexamined. Loose sea water, thin
+  sea floor and the bed strip rose a little and are unexamined. Vanilla worlds unchanged (24 of 24 chunks).

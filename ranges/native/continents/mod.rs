@@ -395,6 +395,8 @@ impl World {
         let mut to_mouth = f64::INFINITY;
         // the highest water a channel holds within a block and a half (dry ground there is never below it)
         let mut lip = f64::NEG_INFINITY;
+        // (the same from the pieces over the sea's level by more than a block and a half: not a mouth's)
+        let mut lip_inland = f64::NEG_INFINITY;
         // the highest water a channel holds beside this column within BANK_HOLD of its edge: the rock's walls and the
         // fine detail never cut the ground below it (a channel lies in its own valley, a fall's lip in its wall)
         let mut bank = f64::NEG_INFINITY;
@@ -451,6 +453,9 @@ impl World {
                 }
                 if d <= ph + 1.5 && (-0.05..=1.05).contains(&along) {
                     lip = lip.max(f64::from(p.level));
+                    if p.level > 64.5 {
+                        lip_inland = lip_inland.max(f64::from(p.level));
+                    }
                 }
                 if d <= ph + BANK_HOLD.1 && (-0.05..=1.05).contains(&along) {
                     // (fading out past BANK_HOLD.0, so the walls come in gradually, not as a step at its edge)
@@ -556,6 +561,9 @@ impl World {
         if wet.is_none() {
             // its surface block level with the water beside it, at least, and a perched stream's bank tapering away
             // (`raised` is the lip clamp's alone, as the bank tests read it; the taper is the bank's own shape)
+            // (never over the sea: a mouth's water at the coast is the sea's, and its banks are the shore, so ground
+            // under the sea's level is raised only for a stream standing well over it)
+            let lip = if ground < 63.0 || natural < 63.0 { lip_inland } else { lip };
             c.raised = (lip - 0.5 - ground).max(0.0) as f32;
             ground = ground.max((lip - 0.5).max(hold));
         }
@@ -566,7 +574,12 @@ impl World {
         c.ground = ground as f32;
         // a bar: a river's gravel or sand standing at its water's surface along its edges, here and there (never in a
         // fall's pool, nor against higher water)
+        // (a mouth's piece over the sea's floor is the sea: no bar or island raised in it)
+        // (the sea: the land here, without the stream, under the sea's level; the stream's own ground, cut to its
+        // bed, says nothing)
+        let at_sea = |p: &tile::Piece| p.level <= 64.5 && (ground < 63.0 || natural < 63.0);
         if let Some((_, d, _, p)) = wet
+            && !at_sea(p)
             && p.half >= BAR.0
             && p.notch == 0.0
             && against <= f64::from(p.level) - 0.5
@@ -581,6 +594,7 @@ impl World {
         // an island in a small river: a lens of gravel, sand or turf mid-stream, a block over the water (landform.rs)
         if forms
             && let Some((_, d, _, p)) = wet
+            && !at_sea(p)
             && against <= f64::from(p.level) - 0.5
             && let Some(top) = landform::island(s, px, pz, d, p)
         {
@@ -609,12 +623,15 @@ impl World {
             // a stream reaching the sea is the sea's water: at its mouth, over the sea's floor, it ends (its level
             // there is within a block and a half of the sea's, which would otherwise stand a block over the sea, on a
             // strip of its own bed out across the sea floor)
-            if p.level <= 64.5 && ground < 63.0 {
+            // (and its floor under the sea's water: ground a few tenths under the sea's level is a dry flat flush
+            // with it, which would close the mouth)
+            if at_sea(p) {
                 c.cut = false;
                 c.water = DRY;
                 c.bottom = DRY;
                 c.bed = 0;
                 c.current = [0.0; 2];
+                c.ground = c.ground.min(INLET.2 as f32);
             }
         }
         // a pond's, a tarn's or a spring's still water

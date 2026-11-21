@@ -911,7 +911,29 @@ pub fn fill_proto(
             let (i, j) = (dx + R, dz + R);
             let (x, z) = (x0 + dx as i32, z0 + dz as i32);
             let (c, span) = at(i, j);
-            let span = *span;
+            // an inner corner of a stream's water (water at one level on two sides at right angles, a stream's on
+            // one of them): water too, down to the shallower bottom. A stream a block wide running on a diagonal joins
+            // only at its corners on the map, and water doesn't flow across a corner (it would end there, a block
+            // short of the sea or of its own next stretch)
+            let span = (*span).or_else(|| {
+                if c.hollow[0] < c.hollow[1] {
+                    return None;
+                }
+                let side = |ii: usize, jj: usize| {
+                    let (n, s) = at(ii, jj);
+                    s.map(|s| (s, n.water > continents::DRY && n.water > n.bottom))
+                };
+                let lower = |a: Option<((i32, i32), bool)>, b: Option<((i32, i32), bool)>| match (a, b) {
+                    (Some(a), Some(b)) => Some(if a.0.0 <= b.0.0 { a } else { b }),
+                    (a, b) => a.or(b),
+                };
+                let across_x = lower(side(i - 1, j), side(i + 1, j));
+                let across_z = lower(side(i, j - 1), side(i, j + 1));
+                match (across_x, across_z) {
+                    (Some(a), Some(b)) if (a.1 || b.1) && a.0.0 == b.0.0 => Some(if a.0.1 >= b.0.1 { a.0 } else { b.0 }),
+                    _ => None,
+                }
+            });
             let sea = is_sea(c);
             let wet = span.is_some() || sea;
             // an undercut (an alcove, a sea cave) is the map's own air: left as it is
@@ -955,7 +977,9 @@ pub fn fill_proto(
             // 1. the ground made up to the map's height with its own blocks: its top block on top (on dry ground),
             //    the block under that below
             if (near_wet || sea || c.to_sea < COAST) && !hollow {
-                let deepest = if wet { FILL_WET } else { FILL_DRY };
+                // (right beside water too: a ravine or a cave's mouth there would take the water in)
+                let beside_water = (j - 1..=j + 1).any(|jj| (i - 1..=i + 1).any(|ii| at(ii, jj).1.is_some()));
+                let deepest = if wet || beside_water { FILL_WET } else { FILL_DRY };
                 let found = (target - deepest..=target).rev().find(|&y| y > min_y && solid(chunk, y));
                 if let Some(ys) = found
                     && ys < target
@@ -1033,8 +1057,11 @@ pub fn fill_proto(
                 //    under (step 1 made it up to the map's height; this evens out what the map itself leaves)
                 None => {
                     let near = [at(i, j - 1).1, at(i, j + 1).1, at(i - 1, j).1, at(i + 1, j).1];
+                    // (never the sea's: a stream's water beside it is the stream's own business, the sea stays at
+                    // its level)
                     if let Some(level) = near.iter().flatten().map(|&(t, _)| t).max()
                         && !hollow
+                        && !sea
                     {
                         let mut y = level.min(max_y);
                         while y >= (level - BANK_FILL).max(min_y) {

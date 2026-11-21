@@ -76,6 +76,10 @@ struct Tally {
     stream_cols: usize,
     not_full: usize,
     map_high: usize,
+    strip_cols: usize,
+    strip_chunks: usize,
+    mouths: usize,
+    blocked: usize,
     wood: usize,
     leaves: usize,
     plants: usize,
@@ -85,7 +89,7 @@ struct Tally {
     sea_cols: usize,
     thin_floor: usize,
     ms: f64,
-    at: [Vec<[i32; 3]>; 8],
+    at: [Vec<[i32; 3]>; 10],
 }
 
 fn note(v: &mut Vec<[i32; 3]>, p: [i32; 3]) {
@@ -106,6 +110,52 @@ fn main() -> Result<(), Error> {
     let cont = OverworldGenerator::for_world_with_settings(
         data.clone(), seed, "minecraft:normal", "minecraft:overworld", false, Some(&stem))?;
     let map = rc::world(seed);
+    // SCAN=1: map columns raised over the sea's level by a stream's lip clamp from ground under it, and stream
+    // columns over the sea's floor (every 2 blocks across the middle 12000), and nothing else
+    if std::env::var("SCAN").is_ok() {
+        let (mut raised, mut wet_sea, mut at) = (0usize, 0usize, Vec::new());
+        for z in (-4000..4000).step_by(4) {
+            for x in (-4000..4000).step_by(4) {
+                let c = map.column(x, z);
+                // (land a block or so over the sea, with the sea's ground 2 blocks off on both sides across it)
+                let sea_g = |dx: i32, dz: i32| map.column(x + dx, z + dz).ground < 63.0;
+                if c.water <= rc::DRY
+                    && (63.0..65.0).contains(&c.ground)
+                    && ((sea_g(2, 0) && sea_g(-2, 0)) || (sea_g(0, 2) && sea_g(0, -2)))
+                    && (sea_g(4, 0) || sea_g(-4, 0)) && (sea_g(0, 4) || sea_g(0, -4))
+                {
+                    raised += 1;
+                    if at.len() < 12 && at.iter().all(|&(px, pz): &(i32, i32)| (px - x).abs() + (pz - z).abs() > 200) {
+                        at.push((x, z));
+                    }
+                }
+                if c.channel != u32::MAX && c.water > rc::DRY && c.ground < 63.0 && c.water <= 64.5 {
+                    wet_sea += 1;
+                }
+            }
+        }
+        println!("narrow land strips in the sea (map): {raised} columns (of every 16th, x and z within 4000), e.g. {at:?}");
+        println!("a mouth's stream water over the sea's floor: {wet_sea} columns");
+        return Ok(());
+    }
+    // MAP=x,z,r: the map round x z (one character a column: ~ sea, w a stream's water, # land; the stream's
+    // level and to_sea along the middle row), and nothing else
+    if let Ok(v) = std::env::var("MAP") {
+        let p: Vec<i32> = v.split(',').map(|s| s.trim().parse().unwrap()).collect();
+        let (mx, mz, r) = (p[0], p[1], p[2]);
+        for z in mz - r..=mz + r {
+            let row: String = (mx - r..=mx + r).map(|x| {
+                let c = map.column(x, z);
+                if c.channel != u32::MAX && c.water > rc::DRY { 'w' } else if c.ground < 63.0 { '~' } else if c.raised > 0.0 { 'r' } else { '#' }
+            }).collect();
+            println!("{z:6} {row}");
+        }
+        for x in mx - r..=mx + r {
+            let c = map.column(x, mz);
+            println!("{x} {mz}: ground {:.1} water {:.1} channel {} to_sea {:.1} raised {:.1}", c.ground, c.water, c.channel != u32::MAX, c.to_sea, c.raised);
+        }
+        return Ok(());
+    }
     let mut worker = cont.worker();
     // the chunks: coasts, mouths and rivers, on a grid across the map's middle
     let (mut coast, mut mouth, mut river) = (BTreeSet::new(), BTreeSet::new(), BTreeSet::new());
@@ -117,6 +167,21 @@ fn main() -> Result<(), Error> {
                 if c.water <= 66.0 { mouth.insert(key) } else { river.insert(key) };
             } else if c.channel == u32::MAX && (58.0..68.0).contains(&c.ground) && c.to_sea < 24.0 {
                 coast.insert(key);
+            }
+        }
+    }
+    // mouths on a finer grid: a stream within 1.5 of the sea's level, with the map's sea 8 blocks off
+    for z in (-6000..6000).step_by(16) {
+        for x in (-6000..6000).step_by(16) {
+            let c = map.column(x, z);
+            if c.channel != u32::MAX && c.water > rc::DRY && c.water <= 64.5 {
+                let sea = [(8, 0), (-8, 0), (0, 8), (0, -8)].iter().any(|&(dx, dz)| {
+                    let o = map.column(x + dx, z + dz);
+                    o.ground < 63.0 && (o.water <= rc::DRY || o.water <= o.bottom)
+                });
+                if sea {
+                    mouth.insert((x >> 4, z >> 4));
+                }
             }
         }
     }
@@ -138,7 +203,16 @@ fn main() -> Result<(), Error> {
         let p: Vec<i32> = v.split(',').map(|s| s.trim().parse().unwrap()).collect();
         (p[0], p[1])
     });
-    let chunks = match dump { Some((x, z)) => vec![(x >> 4, z >> 4)], None => chunks };
+    // ONLY=x,z: the whole count, on that block's chunk alone
+    let only: Option<(i32, i32)> = std::env::var("ONLY").ok().map(|v| {
+        let p: Vec<i32> = v.split(',').map(|s| s.trim().parse().unwrap()).collect();
+        (p[0] >> 4, p[1] >> 4)
+    });
+    let chunks = match (dump, only) {
+        (Some((x, z)), _) => vec![(x >> 4, z >> 4)],
+        (None, Some(c)) => vec![c],
+        _ => chunks,
+    };
     for (cx, cz) in chunks {
         let start = Instant::now();
         let mut region: Vec<ProtoChunk> = Vec::new();
@@ -361,6 +435,113 @@ fn main() -> Result<(), Error> {
                 }
             }
         }
+        // land strips in the sea along a stream's line: ground standing at the sea's surface or over it (a solid
+        // block at y 62)
+        // with water on both sides across it within 2 blocks, the sea's on one side at least, a stream's map line
+        // within 3 blocks
+        // (the sea's surface: water at 62 with air over it, where the map has the sea: its ground under the sea's
+        // level, no stream's or pond's water)
+        let sea_at = |x: i32, z: i32| {
+            let c = map.cached_column(x, z);
+            c.ground < 63.0 && (c.water <= rc::DRY || c.water <= c.bottom) && kind(get(x, 62, z)) == K::Water
+                && kind(get(x, 63, z)) == K::Open
+        };
+        let mut strip_here = 0;
+        for lz in 0..16 {
+            for lx in 0..16 {
+                let (x, z) = (x0 + lx, z0 + lz);
+                // (dry at the sea's surface or over it: a solid block at y 62, where the sea has water)
+                let b = get(x, 62, z);
+                if kind(b) != K::Solid || feature(b) {
+                    continue;
+                }
+                let across = [
+                    ((1, 0), (-1, 0)), ((2, 0), (-2, 0)), ((0, 1), (0, -1)), ((0, 2), (0, -2)),
+                    ((1, 1), (-1, -1)), ((1, -1), (-1, 1)), ((2, 2), (-2, -2)), ((2, -2), (-2, 2)),
+                ];
+                // (water on both sides across it, the sea's on one at least: between two such strips lies the
+                // stream's own water, standing out over the sea)
+                let water_at = |x: i32, z: i32| kind(get(x, 62, z)) == K::Water && kind(get(x, 63, z)) != K::Solid;
+                let both = |(ax, az): (i32, i32), (bx, bz): (i32, i32)| {
+                    water_at(x + ax, z + az) && water_at(x + bx, z + bz) && (sea_at(x + ax, z + az) || sea_at(x + bx, z + bz))
+                };
+                if !across.iter().any(|&(a, b)| both(a, b)) {
+                    continue;
+                }
+                if !(-3..=3).any(|dz| (-3..=3).any(|dx| map.cached_column(x + dx, z + dz).channel != u32::MAX)) {
+                    continue;
+                }
+                strip_here += 1;
+                t.strip_cols += 1;
+                note(&mut t.at[8], [x, 62, z]);
+            }
+        }
+        if strip_here > 0 {
+            t.strip_chunks += 1;
+        }
+        // blocked mouths: each body of a stream's water at a mouth (a stream column of the map in this chunk, its
+        // level within 1.5 of the sea's), followed through the generated surface water (a water block at y 61..=66
+        // with nothing solid over it) across the 3x3 chunks: it must reach the open sea (a column the map has as
+        // sea, under y 62, with the sea's water in the blocks)
+        const W: i32 = 48;
+        let (rx, rz) = (x0 - 16, z0 - 16);
+        let surf = |x: i32, z: i32| {
+            (61..=66).rev().find(|&y| kind(get(x, y, z)) == K::Water).filter(|&y| kind(get(x, y + 1, z)) != K::Solid)
+        };
+        let open_sea = |x: i32, z: i32| {
+            let c = map.cached_column(x, z);
+            c.ground < 63.0 && sea_at(x, z)
+        };
+        let mut seen = vec![false; (W * W) as usize];
+        for lz in 0..16 {
+            for lx in 0..16 {
+                let (x, z) = (x0 + lx, z0 + lz);
+                let c = map.cached_column(x, z);
+                // (a mouth's water: within a block and a half of the sea's level)
+                if c.channel == u32::MAX || c.water <= rc::DRY || c.water > 64.5 {
+                    continue;
+                }
+                // (and the map's sea within 12 blocks: a mouth, not a low stream on a coastal plain)
+                let sea_near = (1..=3).any(|r| {
+                    (0..16).any(|k| {
+                        let a = k as f64 * std::f64::consts::TAU / 16.0;
+                        let (sx, sz) = (x + (4.0 * r as f64 * a.cos()).round() as i32, z + (4.0 * r as f64 * a.sin()).round() as i32);
+                        let o = map.cached_column(sx, sz);
+                        o.ground < 63.0 && (o.water <= rc::DRY || o.water <= o.bottom)
+                    })
+                });
+                if !sea_near {
+                    continue;
+                }
+                let i = ((z - rz) * W + (x - rx)) as usize;
+                if seen[i] || surf(x, z).is_none() {
+                    continue;
+                }
+                t.mouths += 1;
+                let mut open = false;
+                let mut stack = vec![(x, z)];
+                seen[i] = true;
+                while let Some((qx, qz)) = stack.pop() {
+                    // (on through the whole body, so a second start in it isn't counted as another mouth)
+                    open |= open_sea(qx, qz);
+                    for (dx, dz) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+                        let (nx, nz) = (qx + dx, qz + dz);
+                        if nx < rx || nz < rz || nx >= rx + W || nz >= rz + W {
+                            continue;
+                        }
+                        let j = ((nz - rz) * W + (nx - rx)) as usize;
+                        if !seen[j] && surf(nx, nz).is_some() {
+                            seen[j] = true;
+                            stack.push((nx, nz));
+                        }
+                    }
+                }
+                if !open {
+                    t.blocked += 1;
+                    note(&mut t.at[9], [x, surf(x, z).unwrap_or(63), z]);
+                }
+            }
+        }
     }
     let n = t.chunks.max(1) as f64;
     println!("decorated chunks: {}, {:.1} ms each (3x3 generated each)", t.chunks, t.ms / n);
@@ -372,6 +553,8 @@ fn main() -> Result<(), Error> {
     println!("in a stream's water or on its bed: wood {}, leaves {}, plants {}   wood e.g. {:?}", t.wood, t.leaves, t.plants, t.at[4]);
     println!("stream bed strip out at sea (a bed block the sea floor beside lacks): {} of {} sea columns on a stream's line   e.g. {:?}", t.bed_at_sea, t.sea_line_cols, t.at[5]);
     println!("water at y 63 over ground under the sea's level, at sea: {} columns", t.over_sea_level);
+    println!("land strips in the sea on a stream's line: {} columns in {} chunks   e.g. {:?}", t.strip_cols, t.strip_chunks, t.at[8]);
+    println!("blocked mouths (a stream's water near the sea not joined to the open sea through water): {} of {}   e.g. {:?}", t.blocked, t.mouths, t.at[9]);
     println!("thin sea floor (air within {SEA_FLOOR} under it): {} of {} sea columns   e.g. {:?}", t.thin_floor, t.sea_cols, t.at[6]);
     Ok(())
 }
