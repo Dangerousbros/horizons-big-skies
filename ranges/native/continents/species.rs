@@ -1136,135 +1136,141 @@ fn monterey_cypress(c: &mut Canvas, o: [i32; 3]) -> bool {
     true
 }
 
-/// Bristlecone pine: squat and gnarled, wider than tall: a thick twisted trunk (two across low down) with a large
-/// bleached dead side of bare wood, dead spikes, and a few sparse living tufts on its living side only.
+/// Bristlecone pine: squat and gnarled, about as wide as tall. A twisted 2x2 trunk, its dead half bleached white
+/// (birch wood) the whole way up; a living leader and one living limb on the other side, each under a dense tuft; a
+/// big bleached dead limb ending in a spike, and a dead spike from the crown. Every part a clear mass, all joined.
 fn bristlecone(c: &mut Canvas, o: [i32; 3]) -> bool {
-    if !footing(c, o, 1.0, HARDY, 2, 3) {
+    // (fairly flat ground: no footing hung down a ledge)
+    if !footing(c, o, 1.0, HARDY, 1, 3) {
         return false;
     }
-    let (cx, cz) = centre(o);
+
     let live = c.range(0.0, 6.283);
     let (lx, lz) = polar(live, 1.0);
     let bark = "minecraft:spruce_wood";
     let bone = "minecraft:birch_wood";
-    foot(c, o, 1.0, bark);
-    // the trunk: 2x2 low down, twisting (its offset turning), bark on the living side, bleached on the dead
-    let h = c.int(5, 7);
-    let twist = c.range(0.0, 6.283);
-    let mut p = [cx, f64::from(o[1]), cz];
+    // the trunk: 2x2, stepping one block aside once (the twist); the two columns away from the living side bleached
+    let h = c.int(5, 6);
+    let step = c.int(2, h - 2);
+    let (sx, sz) = (if lx > 0.0 { -1 } else { 1 }, if lz > 0.0 { 1 } else { -1 });
+    let mut base = [o[0], o[2]];
     for k in 0..h {
-        let a = twist + f64::from(k) * 0.9;
-        let (dx, dz) = polar(a, 0.45);
-        let q = [cx + dx, f64::from(o[1] + k), cz + dz];
-        let wide = k < h - 2;
-        for (ox, oz) in [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0)] {
-            if !wide && (ox, oz) != (0.0, 0.0) {
-                continue;
+        if k == step {
+            base = [base[0] + sx, base[1] + sz];
+        }
+        for (ox, oz) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+            let (x, z) = (base[0] + ox, base[1] + oz);
+            let side = (f64::from(x) + 0.5 - (f64::from(base[0]) + 1.0)) * lx + (f64::from(z) + 0.5 - (f64::from(base[1]) + 1.0)) * lz;
+            let b = if side < 0.0 && k >= 1 { bone } else { bark };
+            c.wood([x, o[1] + k, z], b, k == 0);
+            // (its foot on uneven ground: down at most 2)
+            if k == 0 {
+                for d in 1..=2 {
+                    if matches!(c.at([x, o[1] - d, z]), Cell::Air | Cell::Plant | Cell::Water) {
+                        c.wood([x, o[1] - d, z], bark, false);
+                    } else {
+                        break;
+                    }
+                }
             }
-            let (bx, bz) = (q[0] - 0.5 + ox, q[2] - 0.5 + oz);
-            let side = (bx.floor() + 0.5 - cx) * lx + (bz.floor() + 0.5 - cz) * lz;
-            let b = if side < -0.1 || (side < 0.4 && k >= 2) { bone } else { bark };
-            c.wood([bx.floor() as i32, o[1] + k, bz.floor() as i32], b, k == 0);
-        }
-        p = q;
-    }
-    let top = [p[0], f64::from(o[1] + h), p[2]];
-    // limbs: thick and low, out sideways; the dead ones bleached and ending in a spike
-    let n = c.int(4, 5);
-    let mut tufts = Vec::new();
-    for i in 0..n {
-        let a = twist + f64::from(i) * 6.283 / f64::from(n) + c.range(-0.4, 0.4);
-        let (ex, ez) = polar(a, c.range(4.0, 5.5));
-        let start = [top[0], top[1] - f64::from(c.int(1, 3)), top[2]];
-        let mid = [start[0] + ex * 0.5, start[1] + c.range(0.5, 1.5), start[2] + ez * 0.5];
-        let end = [start[0] + ex, start[1] + c.range(1.0, 3.0), start[2] + ez];
-        let dead = ex * lx + ez * lz < 0.0;
-        c.line(start, mid, if dead { bone } else { bark });
-        // (thick: a second line beside the first half)
-        c.line([start[0] + 0.7, start[1], start[2] + 0.7], [mid[0] + 0.4, mid[1], mid[2] + 0.4], if dead { bone } else { bark });
-        c.line(mid, end, if dead { "minecraft:birch_log" } else { "minecraft:spruce_log" });
-        if dead {
-            let up = c.range(1.5, 3.0);
-            c.line(end, [end[0] + ex * 0.15, end[1] + up, end[2] + ez * 0.15], "minecraft:birch_log");
-        } else {
-            tufts.push(end);
         }
     }
-    // dead spikes from the crown, on the dead side
-    for _ in 0..c.int(2, 3) {
-        let a = live + std::f64::consts::PI + c.range(-0.9, 0.9);
-        let (ex, ez) = polar(a, c.range(0.5, 1.5));
-        let up = c.range(2.0, 3.5);
-        c.line(top, [top[0] + ex, top[1] + up, top[2] + ez], "minecraft:birch_log");
-    }
-    // the living tufts: sparse, on the living side
-    if tufts.is_empty() {
-        tufts.push([top[0] + lx * 2.0, top[1], top[2] + lz * 2.0]);
-    }
-    for t in tufts {
-        c.blob([t[0], t[1] + 0.6, t[2]], 1.8, 0.9, 1.8, L_SPRUCE, 0.35);
-    }
-    c.blob([top[0] + lx * 1.2, top[1] + 0.5, top[2] + lz * 1.2], 1.3, 0.7, 1.3, L_SPRUCE, 0.4);
+    let top = [f64::from(base[0]) + 1.0, f64::from(o[1] + h) - 0.5, f64::from(base[1]) + 1.0];
+    // the living leader, up and a little to the living side, under its tuft
+    let leader = [top[0] + lx * 1.5, top[1] + f64::from(c.int(2, 3)), top[2] + lz * 1.5];
+    c.line([top[0] + lx * 0.5, top[1] - 1.0, top[2] + lz * 0.5], leader, "minecraft:spruce_log");
+    c.blob([leader[0], leader[1] + 0.8, leader[2]], 2.6, 1.2, 2.6, L_SPRUCE, 0.1);
+    // a living limb out low on the living side, under a smaller tuft
+    let a = live + c.range(-0.7, 0.7);
+    let (ex, ez) = polar(a, c.range(3.5, 4.5));
+    let limb = [top[0] + ex, top[1] - 1.0 + c.range(0.5, 1.5), top[2] + ez];
+    c.line([top[0], top[1] - 2.0, top[2]], limb, "minecraft:spruce_log");
+    c.blob([limb[0], limb[1] + 0.8, limb[2]], 2.2, 1.1, 2.2, L_SPRUCE, 0.1);
+    // the dead limb: bleached, out the other way and up, ending in a spike
+    let a = live + std::f64::consts::PI + c.range(-0.6, 0.6);
+    let (ex, ez) = polar(a, c.range(3.0, 4.0));
+    let end = [top[0] + ex, top[1] + c.range(1.0, 2.0), top[2] + ez];
+    c.line([top[0], top[1] - 1.5, top[2]], end, bone);
+    // (thick: a second course under it)
+    c.line([top[0], top[1] - 2.5, top[2]], [end[0], end[1] - 1.0, end[2]], bone);
+    let up = c.range(1.5, 2.5);
+    c.line(end, [end[0] + ex * 0.1, end[1] + up, end[2] + ez * 0.1], "minecraft:birch_log");
+    // a dead spike from the crown, on the dead side
+    let (dx, dz) = polar(live + std::f64::consts::PI, 0.8);
+    let up = c.range(2.0, 3.0);
+    c.line([top[0] + dx, top[1], top[2] + dz], [top[0] + dx * 1.5, top[1] + up, top[2] + dz * 1.5], "minecraft:birch_log");
     true
 }
 
-/// A Joshua tree's spiky tuft about p: a round ball of leaves with points sticking out of it.
+/// A Joshua tree's tuft about p: a compact spiky star of leaves, 3x3x3 at most, with a spike or two.
 fn spiky(c: &mut Canvas, p: [f64; 3]) {
     let (x, y, z) = (p[0].floor() as i32, p[1].floor() as i32, p[2].floor() as i32);
-    for (dx, dy, dz) in [(0, 0, 0), (1, 0, 0), (-1, 0, 0), (0, 0, 1), (0, 0, -1), (0, 1, 0), (0, -1, 0)] {
-        c.leaf([x + dx, y + dy, z + dz], L_JUNGLE);
+    // a star: the middle layer 3x3, single blocks over and under it
+    for dz in -1..=1 {
+        for dx in -1..=1 {
+            c.leaf([x + dx, y, z + dz], L_JUNGLE);
+        }
     }
-    // the spikes: points out a block further, up and to the sides
-    for (dx, dy, dz) in [(2, 0, 0), (-2, 0, 0), (0, 0, 2), (0, 0, -2), (1, 0, 1), (-1, 0, -1), (1, 0, -1), (-1, 0, 1), (1, -1, 0), (-1, -1, 0)] {
-        if c.chance(0.6) {
+    c.leaf([x, y + 1, z], L_JUNGLE);
+    c.leaf([x, y - 1, z], L_JUNGLE);
+    for (dx, dy, dz) in [(0, 2, 0), (2, 0, 0), (-2, 0, 0), (0, 0, 2), (0, 0, -2)] {
+        if c.chance(0.3) {
             c.leaf([x + dx, y + dy, z + dz], L_JUNGLE);
         }
     }
 }
 
-/// Joshua tree: 6-9 high, a shaggy trunk (bark with dead leaves clinging to it) forking two or three times into 4-8
-/// arms, each ending in a spiky ball of leaves; alone on the sand.
+/// Joshua tree: a candelabra on the sand. A straight upright trunk of 4 (shaggy with a few dead leaves) forks
+/// into 2 or 3 arms angling upward, most of them forking again, 4-6 arms in all, each ending in a compact spiky tuft:
+/// 9-10 high to its spikes, its crown about as wide as it is tall.
 fn joshua(c: &mut Canvas, o: [i32; 3]) -> bool {
-    if !footing(c, o, 0.0, HARDY, 1, 3) {
+    if !footing(c, o, 0.0, HARDY, 1, 5) {
         return false;
     }
     let (cx, cz) = centre(o);
-    let trunk = f64::from(c.int(2, 3));
-    let top = [cx, f64::from(o[1]) + trunk, cz];
-    c.line([cx, f64::from(o[1]), cz], top, "minecraft:spruce_wood");
-    let mut arms = vec![(top, c.range(0.0, 6.283), 0)];
-    let mut tips: Vec<[f64; 3]> = Vec::new();
-    let mut wood = vec![[cx, f64::from(o[1]) + 1.0, cz], top];
-    while let Some((p, a, depth)) = arms.pop() {
-        let n = if depth == 0 { c.int(2, 3) } else { 2 };
-        for i in 0..n {
-            let aa = a + f64::from(i) * 6.283 / f64::from(n) + c.range(-0.4, 0.4);
-            let (dx, dz) = polar(aa, c.range(1.4, 2.2));
-            // out at an elbow, then up
-            let elbow = [p[0] + dx, p[1] + if depth == 0 { 1.0 } else { 0.6 }, p[2] + dz];
-            let q = [elbow[0] + dx * 0.3, elbow[1] + c.range(0.0, 0.6), elbow[2] + dz * 0.3];
-            c.line(p, elbow, "minecraft:spruce_wood");
-            c.line(elbow, q, "minecraft:spruce_log");
-            wood.push(elbow);
-            // fork again (two or three forkings in all), up to 8 arms
-            let more = depth == 0 || (depth == 1 && tips.len() + 2 * arms.len() < 5 && c.chance(0.5));
-            if more {
-                arms.push((q, aa, depth + 1));
-            } else {
-                tips.push(q);
+    let t = 4;
+    for k in 0..t {
+        c.wood([o[0], o[1] + k, o[2]], "minecraft:spruce_wood", false);
+    }
+    // the shag: a few dead leaves clinging to the trunk under the fork
+    for k in 1..t {
+        for (dx, dz) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+            if c.chance(0.2) {
+                c.leaf([o[0] + dx, o[1] + k, o[2] + dz], "minecraft:spruce_leaves[persistent=true]");
             }
+        }
+    }
+    let top = [cx, f64::from(o[1] + t) - 0.5, cz];
+    let n = c.int(2, 3);
+    let a0 = c.range(0.0, 6.283);
+    let mut tips: Vec<[f64; 3]> = Vec::new();
+    for i in 0..n {
+        let a = a0 + f64::from(i) * 6.283 / f64::from(n) + c.range(-0.3, 0.3);
+        // the first fork: up and out at about 50 degrees
+        let (dx, dz) = polar(a, c.range(2.1, 2.4));
+        let q = [top[0] + dx, top[1] + c.range(1.4, 1.7), top[2] + dz];
+        c.line(top, q, "minecraft:spruce_log");
+        // the second fork: two arms on up, a little apart (at least 4 arms in all)
+        let left = n - i - 1;
+        let fork = c.chance(if n == 3 { 0.4 } else { 0.8 }) || tips.len() + 1 + 2 * left as usize <= 3;
+        if fork && tips.len() + 2 <= 8 {
+            for s in [-1.4, 1.4] {
+                let (ex, ez) = polar(a + s, c.range(1.7, 2.0));
+                let mid = [q[0] + ex, q[1] + 0.8, q[2] + ez];
+                c.line(q, mid, "minecraft:spruce_log");
+                let q = mid;
+                let r = [q[0], q[1] + c.range(0.6, 1.0), q[2]];
+                c.line(q, r, "minecraft:spruce_log");
+                tips.push(r);
+            }
+        } else {
+            let r = [q[0] + dx * 0.3, q[1] + c.range(1.8, 2.2), q[2] + dz * 0.3];
+            c.line(q, r, "minecraft:spruce_log");
+            tips.push(r);
         }
     }
     for t in &tips {
-        spiky(c, [t[0], t[1] + 0.6, t[2]]);
-    }
-    // the shag: dead leaves clinging about the trunk and the elbows
-    for w in wood {
-        for (dx, dz) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
-            if c.chance(0.45) {
-                c.leaf([w[0].floor() as i32 + dx, w[1].floor() as i32, w[2].floor() as i32 + dz], "minecraft:spruce_leaves[persistent=true]");
-            }
-        }
+        spiky(c, [t[0], t[1] + 0.8, t[2]]);
     }
     true
 }

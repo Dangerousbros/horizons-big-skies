@@ -280,3 +280,9 @@ tries 16 spots in the chunk.
 | Cost, ms a decorated chunk (5 squares, alternating runs, the first cold run left out) | 89.7 | 90.9 |
 
 Vanilla worlds are unchanged (24 of 24 chunks), and the preview tests pass. Not seen in game.
+
+Second fix (trees.md, "Second fix"): the Joshua tree is now an upright candelabra (a straight trunk of 4,
+arms that rise as much as they reach, 4 to 6 separate tufts). Its old arms ran out 2 for every 1 up, so it
+sprawled. The bristlecone is now squat and tidy: one clean dead half, two tufts, two spikes, all one piece.
+Its "detached" dark cluster was a cliff edge in the ground under the sheet's tree. Grown / chosen is
+unchanged (20 / 20 and 19 / 20), and cost is 59.3 to 59.3 ms a chunk. Not seen in game.

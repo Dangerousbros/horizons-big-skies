@@ -301,8 +301,8 @@ data lives in `tools/trees.py` (`SPECIES`), which writes the feature files and t
 | old growth taigas | **sequoia** | A mangrove-wood bole (red bark) 42 to 54 high, narrowing from radius 3.4 to 0.6. Bare to half height, then short spruce branches. |
 | taiga, snowy taiga, old pine taiga | **Scots pine** | Spruce log low down, then stripped spruce log (the orange upper bark) to a flat-topped crown. |
 | stony shore, beach, windswept hills | **Monterey cypress** | A gnarled spruce-wood trunk, two across at its foot, with a kink, leans away from the nearest water (off the sea). It splits into 4 or 5 nearly level limbs thrown downwind. Over them sits a flat table crown in 2 or 3 separate layers, cut short on the windward side and streaming downwind: wider than tall, and one-sided. |
-| badlands, windswept gravelly hills | **bristlecone** | Squat and gnarled: 10 high to its living crown, its dead spikes to 12, and 10 to 12 across. A twisting spruce-wood trunk, 2×2 low down, has a large bleached dead side of birch wood. Thick low limbs go out sideways: the dead ones white, ending in birch-log spikes, with more dead spikes from the crown. Sparse spruce tufts grow on the living side only. |
-| desert | **Joshua tree** | 8 to 9 high, alone on sand. A shaggy spruce-wood trunk with dead spruce leaves clinging to it forks two or three times into 4 to 8 arms. Each arm ends in a spiky ball of jungle leaves. Before this, the desert had no tree. |
+| badlands, windswept gravelly hills | **bristlecone** | Squat and gnarled: 9 to 10 high with its spikes, 7 to 11 across, every block joined to the tree. A 2×2 spruce-wood trunk 5 or 6 high steps aside once (the twist); its half away from the living side is bleached birch wood. A living leader and one living limb each carry one dense spruce tuft. A bleached dead limb goes the other way, ending in a birch-log spike, with one more dead spike from the crown. |
+| desert | **Joshua tree** | A candelabra on sand: 9 to 10 high and 8 to 10 across. A straight spruce-wood trunk 4 high, with a few dead spruce leaves clinging to it, forks into 2 or 3 arms that angle upward. Most fork again into two arms that turn straight up, 4 to 6 arms in all. Each ends in its own compact spiky tuft of jungle leaves (a 3×3 star). Before this, the desert had no tree. |
 | cherry grove | **weeping cherry** | Arching cherry-log limbs and a dome hung with cherry-leaf curtains. |
 
 ### Numbers (seed 20261112)
@@ -453,3 +453,24 @@ slower than in the first report's cost runs, about 90 ms against 65 ms, because 
 machine. Compare the two columns with each other, not with the earlier figures.)
 
 **Vanilla worlds are unchanged** (24 of 24 chunks), and the preview tests pass. **Not seen in game.**
+
+### Second fix: Joshua tree and bristlecone
+
+After `trees/rework.png`, two of the six still read poorly.
+
+- **Joshua tree** spread low like a bush. There was no placement offset: the cause was the arms. Each arm ran
+  out about 2 blocks for every 1 up and forked up to three times. Its blocks massed 5 to 7 above the ground in
+  a flat, sideways sprawl. Now a straight trunk of 4 forks into 2 or 3 arms that rise as much as they reach.
+  Most fork again into a pair that turns straight up. That gives 4 to 6 arms, their tips 3 or more apart, so
+  each spiky tuft stands on its own.
+- **Bristlecone** looked messy, with a dark cluster at its foot. The tree was already one piece. The dark
+  cluster was the ground: the sheet's tree (274 162 -1038) stood on a cliff edge 8 blocks high. Its foot
+  could also hang 4 blocks of wood down a ledge. Its clutter came from doubled limbs, ragged tufts and bark
+  mixed block by block. Now its footing must be fairly flat, and its foot goes down at most 2. The trunk is
+  2×2 with one clean dead half. There is one living leader, one living limb and one dead limb, two dense tufts,
+  and two dead spikes. The sheet now draws one on flat badlands (-462 65 4098), and go.cmd goes there.
+
+Grown / chosen: Joshua tree 20 / 20 (was 20 / 20), bristlecone 19 / 20 (was 19 / 20). Every dumped tree of
+both (six of them) is one 26-connected piece. Cost, same 5 squares, alternating builds: 59.3 ms a chunk
+before, 59.3 after. Vanilla worlds are unchanged (24 of 24 chunks), and the preview tests pass. **Not seen in
+game.**
