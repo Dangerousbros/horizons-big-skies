@@ -877,11 +877,12 @@ fn english_oak(c: &mut Canvas, o: [i32; 3]) -> bool {
     true
 }
 
-/// Lombardy poplars: a row of three to five narrow columns, 12-16 blocks high, along a field's edge or a stream.
+/// Lombardy poplars: a row of four to six narrow columns, 12-16 blocks high, along a field's edge or a stream, with
+/// a clear gap of air between each column's leaves (trunks 4 apart; a column's leaves reach 1 out).
 fn lombardy_poplars(c: &mut Canvas, o: [i32; 3]) -> bool {
-    let n = c.int(3, 5);
+    let n = c.int(4, 6);
     let dir = [[1, 0], [0, 1], [1, 1], [1, -1]][c.int(0, 3) as usize];
-    let gap = if dir[0] != 0 && dir[1] != 0 { 2 } else { 3 };
+    let gap = 4;
     let mut grown = 0;
     for i in 0..n {
         let off = (i - n / 2) * gap;
@@ -1123,10 +1124,16 @@ fn monterey_cypress(c: &mut Canvas, o: [i32; 3]) -> bool {
                 let across = -ex * wz + ez * wx;
                 let la = if along < 0.0 { len * 0.45 } else { len };
                 let r = (along / la).powi(2) + (across / wide).powi(2);
-                if r > 1.0 || (r > 0.7 && c.chance(0.35)) {
+                if r > 1.0 {
+                    continue;
+                }
+                // (two thick, the layers stacked with no gap between: one solid table; only its rim ragged)
+                if r > 0.8 && c.chance(0.3) {
+                    c.leaf([x, y, z], L_SPRUCE);
                     continue;
                 }
                 c.leaf([x, y, z], L_SPRUCE);
+                c.leaf([x, y + 1, z], L_SPRUCE);
             }
         }
     }
@@ -1137,7 +1144,7 @@ fn monterey_cypress(c: &mut Canvas, o: [i32; 3]) -> bool {
 }
 
 /// Bristlecone pine: squat and gnarled, about as wide as tall. A twisted 2x2 trunk, its dead half bleached white
-/// (birch wood) the whole way up; a living leader and one living limb on the other side, each under a dense tuft; a
+/// (stripped birch wood) the whole way up; a living leader and one living limb on the other side, each under a dense tuft; a
 /// big bleached dead limb ending in a spike, and a dead spike from the crown. Every part a clear mass, all joined.
 fn bristlecone(c: &mut Canvas, o: [i32; 3]) -> bool {
     // (fairly flat ground: no footing hung down a ledge)
@@ -1148,7 +1155,7 @@ fn bristlecone(c: &mut Canvas, o: [i32; 3]) -> bool {
     let live = c.range(0.0, 6.283);
     let (lx, lz) = polar(live, 1.0);
     let bark = "minecraft:spruce_wood";
-    let bone = "minecraft:birch_wood";
+    let bone = "minecraft:stripped_birch_wood";
     // the trunk: 2x2, stepping one block aside once (the twist); the two columns away from the living side bleached
     let h = c.int(5, 6);
     let step = c.int(2, h - 2);
@@ -1194,11 +1201,11 @@ fn bristlecone(c: &mut Canvas, o: [i32; 3]) -> bool {
     // (thick: a second course under it)
     c.line([top[0], top[1] - 2.5, top[2]], [end[0], end[1] - 1.0, end[2]], bone);
     let up = c.range(1.5, 2.5);
-    c.line(end, [end[0] + ex * 0.1, end[1] + up, end[2] + ez * 0.1], "minecraft:birch_log");
+    c.line(end, [end[0] + ex * 0.1, end[1] + up, end[2] + ez * 0.1], "minecraft:stripped_birch_log");
     // a dead spike from the crown, on the dead side
     let (dx, dz) = polar(live + std::f64::consts::PI, 0.8);
     let up = c.range(2.0, 3.0);
-    c.line([top[0] + dx, top[1], top[2] + dz], [top[0] + dx * 1.5, top[1] + up, top[2] + dz * 1.5], "minecraft:birch_log");
+    c.line([top[0] + dx, top[1], top[2] + dz], [top[0] + dx * 1.5, top[1] + up, top[2] + dz * 1.5], "minecraft:stripped_birch_log");
     true
 }
 

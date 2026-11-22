@@ -492,6 +492,11 @@ pub struct Stand {
 const GROVE_AT: f32 = 0.2;
 const GROVE_SOFT: f32 = 0.03;
 const EDGE_BAND: f32 = 0.1;
+/// A biome whose grove bias is this or more is a dense wood (the jungle, the dark woods): grove nearly throughout,
+/// on steep ground too, its own trees in the grove DENSE_TREES times as many (after James's playtest: "jungle and dark
+/// forests where the tree cover is a lot of the gimic").
+const DENSE: f32 = 0.3;
+const DENSE_TREES: f32 = 1.6;
 /// The grove noise's scale (blocks), and the glades' (holes inside groves).
 const GROVE_SCALE: f64 = 48.0;
 const GLADE_SCALE: f64 = 24.0;
@@ -638,7 +643,9 @@ fn stand_at(world: &Arc<World>, x: i32, z: i32) -> Stand {
     let high = smooth(110.0, 170.0, c.tier);
     let exposed = ridge.max(coast * smooth(0.0, 0.2, c.slope + 0.1)).max(high * smooth(0.2, 0.5, slope));
     let cover = super::surface::land_cover(world, x, z);
-    let stony = super::surface::stony(cover) || f64::from(slope) >= super::surface::STEEP;
+    // (a dense wood, the jungle and the dark woods, holds on steep ground too, as vanilla's do: only rock stops it)
+    let dense = bias[biome].unwrap_or(-1.0) >= DENSE;
+    let stony = super::surface::stony(cover) || (!dense && f64::from(slope) >= super::surface::STEEP);
     let raw = grove_noise(seed, x, z) + bias[biome].unwrap_or(-1.0) + 0.25 * wet + 0.12 * hollow
         - 0.2 * exposed
         - 0.25 * smooth(0.5, 1.0, slope);
@@ -688,9 +695,9 @@ pub fn tree_chance(i: usize, s: &Stand) -> f32 {
         Kind::Swamp => live * (0.25 * g + 0.3 * s.wet),
         Kind::Palm => if s.warm { live * 0.3 } else { 0.0 },
         Kind::Mushroom => live * (0.12 * s.old + 0.015 * g),
-        // a species: its habitat's share, over the cell's chunks (one candidate chunk a cell: `landmark_allows`)
+        // a species: its habitat's share, times its expected trees a chunk (a patch a cell: `landmark_allows`)
         Kind::Landmark => {
-            let Some((habitat, cell)) = landmark(i) else { return 0.0 };
+            let Some((habitat, _)) = landmark(i) else { return 0.0 };
             let fit = match habitat {
                 0 => open,
                 1 => g,
@@ -699,7 +706,7 @@ pub fn tree_chance(i: usize, s: &Stand) -> f32 {
                 4 => 0.25 + 0.75 * s.exposed,
                 _ => 1.0,
             };
-            live * fit * 256.0 / f32::from(cell).powi(2)
+            live * fit * landmark_density(i)
         }
     };
     let wood = trees::FORMS[i].2;
@@ -708,12 +715,17 @@ pub fn tree_chance(i: usize, s: &Stand) -> f32 {
     } else {
         secondary(wood, s.patch).max(smooth(MIXED_OLD.0, MIXED_OLD.1, s.old))
     };
+    let dense = if biome_tables().0[b].unwrap_or(-1.0) >= DENSE && matches!(kind, Kind::Young | Kind::Mature | Kind::Tallpine | Kind::Giant) {
+        DENSE_TREES
+    } else {
+        1.0
+    };
     let size = match (trees::WOODS[usize::from(wood)], kind) {
         ("spruce", Kind::Mature | Kind::Tallpine | Kind::Giant) => SPRUCE_TALL,
         ("acacia", Kind::Giant) => ACACIA_GIANT,
         _ => 1.0,
     };
-    (p * w * mix * size).min(1.0)
+    (p * w * mix * size * dense).min(1.0)
 }
 
 /// A species' habitat (0 open, 1 grove, 2 old growth, 3 wet, 4 exposed, 5 any) and cell (blocks), by its form.
@@ -721,27 +733,55 @@ pub fn landmark(i: usize) -> Option<(u8, u16)> {
     trees::LANDMARKS.iter().find(|l| usize::from(l.0) == i).map(|l| (l.1, l.2))
 }
 
-/// The one chunk of a species' cell where it may stand (chunk x, z), for the cell holding block x z.
-pub fn landmark_chunk(seed: u64, i: usize, cell: u16, x: i32, z: i32) -> (i32, i32) {
-    let cell = i32::from(cell);
-    let (cx, cz) = (x.div_euclid(cell), z.div_euclid(cell));
-    let n = (cell / 16) as u64;
-    let h = ops::mix(&[seed ^ 0x1A4D_3A2C, cx as u64, cz as u64, i as u64]);
-    ((cx * cell >> 4) + (h % n) as i32, (cz * cell >> 4) + ((h >> 24) % n) as i32)
+/// A species' patch, by its form: its radius (chunks about the cell's chosen chunk), the share of the patch's other
+/// chunks kept, its trees a chunk, and their spacing (blocks).
+pub fn landmark_patch(i: usize) -> Option<(u8, f32, u8, u8)> {
+    trees::LANDMARKS.iter().find(|l| usize::from(l.0) == i).map(|l| (l.3, l.4, l.5, l.6))
 }
 
-/// Whether a species (a landmark) stands in the chunk holding block x z: only in its cell's chosen chunk, and there by
-/// its habitat's chance (tree_chance, which is that over the cell's chunks) over the chunk's spots, the mean of
-/// `landmark_spots`. The chunk decides, not the placement's spot in it: the builder then stands the tree on the best
-/// spot that holds it (terrain `species_plan`), so a chosen chunk nearly always grows its tree.
+/// Whether chunk offset (dx, dz) from a patch's middle is in a patch of this radius: 0 the middle; 1 the 3x3;
+/// 2 the 5x5 less its corners.
+fn in_patch(radius: u8, dx: i32, dz: i32) -> bool {
+    let r = i32::from(radius);
+    dx * dx + dz * dz <= r * r + r
+}
+
+/// A species' expected trees a chunk where its habitat suits it fully: a patch's chunks over the cell's, times its
+/// trees a chunk (a second and third tree stand in about 4 chunks in 5 that have room: 0.8).
+fn landmark_density(i: usize) -> f32 {
+    let (Some((_, cell)), Some((radius, fill, per, _))) = (landmark(i), landmark_patch(i)) else { return 0.0 };
+    let r = i32::from(radius);
+    let chunks = (-r..=r).flat_map(|dz| (-r..=r).map(move |dx| (dx, dz))).filter(|&(dx, dz)| in_patch(radius, dx, dz)).count();
+    let trees = if per <= 1 { 1.0 } else { 1.0 + 0.8 * f32::from(per - 1) };
+    (1.0 + fill * (chunks as f32 - 1.0)) * trees * 256.0 / f32::from(cell).powi(2)
+}
+
+/// The middle chunk of a species' patch in its cell (chunk x, z), for the cell holding block x z: kept a radius in
+/// from the cell's edges, so a patch never crosses into the next cell.
+pub fn landmark_chunk(seed: u64, i: usize, cell: u16, x: i32, z: i32) -> (i32, i32) {
+    let cell = i32::from(cell);
+    let r = landmark_patch(i).map_or(0, |p| i32::from(p.0));
+    let (cx, cz) = (x.div_euclid(cell), z.div_euclid(cell));
+    let n = ((cell / 16) - 2 * r).max(1) as u64;
+    let h = ops::mix(&[seed ^ 0x1A4D_3A2C, cx as u64, cz as u64, i as u64]);
+    ((cx * cell >> 4) + r + (h % n) as i32, (cz * cell >> 4) + r + ((h >> 24) % n) as i32)
+}
+
+/// Whether a species (a landmark) stands in the chunk holding block x z: only in its cell's patch, about the cell's
+/// chosen chunk (`landmark_chunk`), and there by its habitat's share over the chunk's spots (the mean of
+/// `landmark_spots`), the patch's other chunks by its fill of that. The chunk decides, not the placement's spot in
+/// it: the builder then stands its trees on the best spots that hold them (terrain `species_plan`), so a kept chunk
+/// nearly always grows its tree.
 fn landmark_allows(world: &Arc<World>, i: usize, x: i32, z: i32) -> bool {
-    let Some((_, cell)) = landmark(i) else { return false };
+    let (Some((_, cell)), Some((radius, fill, _, _))) = (landmark(i), landmark_patch(i)) else { return false };
     let (kx, kz) = (x >> 4, z >> 4);
-    if landmark_chunk(world.seed, i, cell, x, z) != (kx, kz) {
+    let (mx, mz) = landmark_chunk(world.seed, i, cell, x, z);
+    if !in_patch(radius, kx - mx, kz - mz) {
         return false;
     }
     let spots = landmark_spots(world, i, kx, kz);
-    let p = spots.iter().map(|s| f64::from(s.2)).sum::<f64>() / 16.0 * f64::from(cell).powi(2) / 256.0;
+    let fit = spots.iter().map(|s| f64::from(s.2)).sum::<f64>() / 16.0 / f64::from(landmark_density(i)).max(1e-9);
+    let p = if (kx, kz) == (mx, mz) { fit } else { fit * f64::from(fill) };
     p > 0.0 && f64::from(unit(world.seed, kx * 16, kz * 16, 0x1A4D + i as u64)) < p
 }
 

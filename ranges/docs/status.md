@@ -290,3 +290,11 @@ unchanged (20 / 20 and 19 / 20), and cost is 59.3 to 59.3 ms a chunk. Not seen i
 Third pass on the Joshua tree (trees.md, "Third pass"): 9 high every time on a bare trunk of 4. Bare log arms
 fork out and up, with a small plus tuft at each tip only. A tree is not built where a dune would cut an arm.
 Grown / chosen is 20 / 20, all one piece, and cost is 58.3 to 58.0 ms a chunk. Not seen in game.
+
+After James's in-game notes (trees.md, "James's notes after playing"): the species are several times as
+common, in patches (groves, rows, clumps and scatters) built around each cell's chosen chunk (10 to 100 trees a
+km² of their biome, from 3 to 20). The giants stay the rarest. Jungle and dark forest are now dense and nearly
+continuous: canopy 46% and 69% (was 15% and 33%), matching vanilla's trees on the same terrain. Poplar rows have
+air between columns, the Monterey cypress table is solid, and the bristlecone's dead wood is stripped birch.
+Grown / chosen is 283 / 317 chunks (347 trees). Cost is about 2 ms a chunk more. `docs/trees/patches.png` draws
+six patches. Not seen in game.

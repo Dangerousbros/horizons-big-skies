@@ -294,14 +294,14 @@ data lives in `tools/trees.py` (`SPECIES`), which writes the feature files and t
 | swamp, riverwood, forest | **weeping willow** | A stout oak trunk 6 to 8 high leaning toward the nearest water, with 5 to 7 limbs arching out under a low dome 11 to 13 across. Oak-leaf curtains fall 4 to 7 blocks all round the rim, to a block or two over the ground. |
 | mangrove swamp | **red mangrove** | The trunk is raised 3 to 5 blocks over the water on 10 to 14 arching mangrove-root props (waterlogged in the water). They reach out 4.5 to 6.5 and then drop into the mud, wider than the modest round crown. |
 | plains, sunflower plains, meadow | **English oak** | A short bole, 5 to 7 high, with 5 to 7 near-level limbs reaching 5 to 7.5, under a broad dome. |
-| plains, meadow, riverwood | **Lombardy poplar** | A row of 3 to 5 columns of oak log and birch leaves, 12 to 16 high. At least 2 must grow. |
+| plains, meadow, riverwood | **Lombardy poplar** | A row of 4 to 6 columns of oak log and birch leaves, 12 to 16 high, 4 apart, so at least one block of air shows between their leaves. At least 2 must grow. |
 | forest, flower and dappled forest | **beech** | A smooth grey bole of pale oak wood, upswept limbs and a big oak-leaf dome. |
 | birch forests | **paper birch** | A clump of 3 to 5 leaning birch stems, 12 to 16 high, with narrow crowns. |
 | dark forest | **yew** | A hollow, split dark-oak-wood shell with gnarled limbs and a dense spruce-leaf dome. |
 | old growth taigas | **sequoia** | A mangrove-wood bole (red bark) 42 to 54 high, narrowing from radius 3.4 to 0.6. Bare to half height, then short spruce branches. |
 | taiga, snowy taiga, old pine taiga | **Scots pine** | Spruce log low down, then stripped spruce log (the orange upper bark) to a flat-topped crown. |
-| stony shore, beach, windswept hills | **Monterey cypress** | A gnarled spruce-wood trunk, two across at its foot, with a kink, leans away from the nearest water (off the sea). It splits into 4 or 5 nearly level limbs thrown downwind. Over them sits a flat table crown in 2 or 3 separate layers, cut short on the windward side and streaming downwind: wider than tall, and one-sided. |
-| badlands, windswept gravelly hills | **bristlecone** | Squat and gnarled: 9 to 10 high with its spikes, 7 to 11 across, every block joined to the tree. A 2×2 spruce-wood trunk 5 or 6 high steps aside once (the twist); its half away from the living side is bleached birch wood. A living leader and one living limb each carry one dense spruce tuft. A bleached dead limb goes the other way, ending in a birch-log spike, with one more dead spike from the crown. |
+| stony shore, beach, windswept hills | **Monterey cypress** | A gnarled spruce-wood trunk, two across at its foot, with a kink, leans away from the nearest water (off the sea). It splits into 4 or 5 nearly level limbs thrown downwind. Over them sits a flat table crown in 2 or 3 layers, each two thick and stacked with no gap, so it reads as one solid mass with a ragged rim. It is cut short on the windward side and streams downwind: wider than tall, and one-sided. |
+| badlands, windswept gravelly hills | **bristlecone** | Squat and gnarled: 9 to 10 high with its spikes, 7 to 11 across, every block joined to the tree. A 2×2 spruce-wood trunk 5 or 6 high steps aside once (the twist); its half away from the living side is pale stripped birch wood. A living leader and one living limb each carry one dense spruce tuft. A bleached dead limb goes the other way, ending in a stripped birch-log spike, with one more dead spike from the crown. |
 | desert | **Joshua tree** | A candelabra on sand: 9 high every time, 9 to 11 across. A bare spruce-wood trunk 4 high forks into 2 bare spruce-log arms (1 in 5 trees has 3). Each arm goes out 2 and up 1, then forks into two that step out and rise 3, the last straight up. Each tip carries one small tuft, a plus of jungle leaves, so the wood shows: 4 to 5 tufts. Before this, the desert had no tree. |
 | cherry grove | **weeping cherry** | Arching cherry-log limbs and a dome hung with cherry-leaf curtains. |
 
@@ -499,3 +499,112 @@ the tree at -2734 87 5318.
 Grown / chosen: Joshua tree 20 / 20 (was 20 / 20). All 20 are one 26-connected piece, 9 high and 9 to 11 across.
 Cost over the same 5 squares, alternating builds: 58.3 ms a chunk before, 58.0 after. Vanilla worlds are unchanged
 (24 of 24 chunks), and the preview tests pass. **Not seen in game.**
+
+### James's notes after playing: patches, denser woods
+
+James's in-game notes, with the fixes:
+
+- **Poplar row:** the columns' leaves touched. The columns are now 4 apart. A row is 4 to 6 columns. In 30 grown
+  rows, no leaf touches a leaf of the next column.
+- **Monterey cypress:** the table had gaps in the middle and at the top. Each layer is now two thick, and the
+  layers are stacked with no gap, so the crown reads as one solid layered mass. Only its rim is ragged. In 2412
+  multi-block crown columns, 51 still have a gap, all under limb tufts.
+- **Bristlecone:** the pale dead wood is now stripped birch wood, and its spikes are stripped birch logs.
+- **More species, in patches:** each species' cell now holds one patch, around the cell's chosen chunk
+  (`ecology::landmark_allows`, `landmark_patch`). A patch is the chunks within `radius` of that middle chunk
+  (radius 1 is 3×3, and radius 2 is 5×5 less its corners). The middle chunk keeps its tree when the habitat suits
+  it, and each other chunk keeps one with chance `fill`. A chunk may build up to `per` trees, `spacing` apart
+  (`species_plan`). Groves, rows and scatters come from those numbers:
+
+| Species | Cell | Radius | Fill | Per chunk | Spacing | Reads as |
+|---|---|---|---|---|---|---|
+| baobab | 288 | 2 | 0.08 | 1 | | scatter (giant) |
+| umbrella thorn | 256 | 2 | 0.15 | 1 | | scatter |
+| kapok | 192 | 1 | 0.2 | 1 | | repeated emergents (giant) |
+| banyan | 288 | 1 | 0.3 | 1 | | grove |
+| bald cypress | 192 | 1 | 0.3 | 2 | 8 | grove |
+| weeping willow | 256 | 2 | 0.2 | 1 | | along streams |
+| red mangrove | 256 | 1 | 0.3 | 2 | 6 | grove |
+| English oak | 288 | 1 | 0.3 | 1 | | a few together |
+| Lombardy poplar | 288 | 1 | 0.35 | 1 | | rows |
+| beech | 192 | 1 | 0.35 | 2 | 12 | grove |
+| paper birch | 192 | 1 | 0.3 | 2 | 7 | clumps |
+| yew | 160 | 1 | 0.3 | 1 | | grove |
+| sequoia | 256 | 1 | 0.3 | 2 | 12 | grove (giant) |
+| Scots pine | 256 | 2 | 0.15 | 1 | | scatter |
+| Monterey cypress | 256 | 1 | 0.35 | 1 | | a few together |
+| bristlecone | 288 | 2 | 0.15 | 1 | | scatter |
+| Joshua tree | 256 | 2 | 0.15 | 1 | | scatter |
+| weeping cherry | 160 | 1 | 0.3 | 1 | | a few together |
+
+  The far view counts a patch's trees (`tree_chance` for a landmark is now the expected trees a chunk).
+  Banyan's habitat is now grove: the jungle is nearly all grove now, so in the open it would almost never stand.
+  `docs/trees/patches.png` draws six patches from the blocks placed: a sequoia grove, a mangrove grove, a bald
+  cypress grove, poplar rows, a beech grove and paper birch clumps.
+- **Jungle and dark forest canopy:** much denser. The grove bias is now 0.8 in jungle (was 0.1), 0.5 in bamboo
+  jungle (was 0), 0.75 in dark forest (was 0.15) and 0.45 in pale garden (was 0.12). In a biome with a grove bias
+  of 0.3 or more ("dense woods"), steep ground no longer counts as stony, and young, mature, tall-pine and giant
+  trees are 1.6 times as likely. Other biomes are not changed.
+
+**Density**, expected trees per km² of the species' biomes (`tree_probe species`, ±6000 blocks):
+
+| Species | Before | After |
+|---|---|---|
+| baobab | 5.6 | 25.2 |
+| umbrella thorn | 6.9 | 49.0 |
+| kapok | 4.2 | 37.3 |
+| banyan | 5.1 | 9.9 (measured before the change to grove) |
+| bald cypress | 20.3 | 98.3 |
+| weeping willow | 3.2 | 24.7 |
+| red mangrove | 6.8 | 92.7 |
+| English oak | 6.8 | 31.1 |
+| Lombardy poplar (rows) | 2.7 | 16.2 |
+| beech | 5.4 | 41.9 |
+| paper birch (clumps) | 3.4 | 36.0 |
+| yew | 3.4 | 32.6 |
+| sequoia | 3.2 | 17.7 |
+| Scots pine | 4.8 | 29.4 |
+| Monterey cypress | 6.8 | 33.6 |
+| bristlecone | 6.2 | 47.7 |
+| Joshua tree | 5.8 | 60.1 |
+| weeping cherry | 5.6 | 45.5 |
+
+The giants stay the rarest for their size: sequoia 17.7, kapok 37.3 and baobab 25.2 a km², so one stands every
+150 to 250 blocks in their biomes, and they are seen from nearly anywhere in them.
+
+**Grow** (`tree_probe grow`, 20 cells a species over 16000 blocks, every chunk of the patch): 317 chunks chosen,
+283 grew (89%), with 347 trees. Bald cypress, mangrove, beech, paper birch and sequoia build 1.5 to 2 trees a
+chunk. Weak: Monterey cypress 12 of 20 and weeping cherry 8 of 18. Their patches reach snow, packed ice and bare
+stone above y 200, where nothing should grow.
+
+**Canopy**, share of land columns under leaves (15 standard squares):
+
+| Family | Before | After |
+|---|---|---|
+| all land | 9.9% | 13.9% |
+| dark woods | 33.3% | 68.9% |
+| jungle (jungle, bamboo jungle) | 14.5% (with sparse) | 46.4% |
+| sparse jungle | | 8.6% |
+| temperate woods | 15.1% | 15.9% |
+| taiga | 9.4% | 9.5% |
+| swamp | 20.2% | 20.3% |
+| savanna | 2.6% | 3.1% |
+| plains | 2.6% | 2.7% |
+| meadow and cherry | 1.4% | 1.8% |
+| arid | 1.2% | 1.3% |
+| upland | 0.6% | 0.6% |
+
+On 8 squares chosen in jungle and dark forest, dark woods went from 28.9% to 59.4% and jungle from 16.2% to 46.6%.
+Vanilla's own trees on the same terrain (`RANGES_TREES=off`) give 57.0% and 48.4%, so these woods now match
+vanilla. Sparse jungle is 9.0% (vanilla 16.8%), which is left as it is. Inside the groves, the jungle is about 85%
+under leaves and dark woods about 80%. The largest clump of joined canopy grew from 3684 columns to 10226.
+
+`tree_probe` changes: `grow` checks every chunk of a patch and counts trees; `species` now gives expected trees
+per km²; a new `stands` mode gives grove, stony, steep and burnt shares per family; jungle is split from sparse
+jungle. The preview test checks every species' patch (radius at most 2, fill in 0 to 1, 1 to 3 trees a chunk).
+
+The preview test's bound on the largest grove is now 4% of the land, not 2%: the largest grove is one jungle,
+about 2.2% (25975 of 1.2 million samples), as a vanilla jungle would be. Cost over the same 5 squares, three
+alternating rounds: 58.3 to 76.6 ms a chunk before, 60.6 to 73.1 after (best 58.3 against 60.6, so about 2 ms
+more for several times the trees). Vanilla worlds are unchanged (24 of 24 chunks), and the preview tests pass.
+**Seen only on the sheets, not in game.**
