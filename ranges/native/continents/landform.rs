@@ -318,6 +318,10 @@ fn common_at(world: &World, x: f64, z: f64, s: u64) -> Option<Site> {
                     let c = world.base_at_map(x + back[0] * e, z + back[1] * e);
                     c.ground >= 63.0 && c.water == DRY
                 });
+                // (after playtest 5: off an open shore too, now and then, a shorter spit hooked round at its end)
+                let free = far.is_none() && r.f64() < 0.4;
+                let hooked = if free { r.uniform(0.3, 0.55) * if r.f64() < 0.5 { -1.0 } else { 1.0 } } else { 0.0 };
+                let far = far.or(free.then(|| r.uniform(30.0, 50.0)));
                 if let Some(e) = far {
                     let gap = d + e;
                     // (all of it inside the site's cell: from the shore at d to len back across)
@@ -332,7 +336,7 @@ fn common_at(world: &World, x: f64, z: f64, s: u64) -> Option<Site> {
                         })
                     });
                     if clear && gap > 30.0 && d < COMMON_REACH - 4.0 {
-                        let hook = r.uniform(-0.25, 0.25);
+                        let hook = if free { hooked } else { r.uniform(-0.25, 0.25) };
                         return Some(Site { h: hook, ..mk(Kind::Spit, r.uniform(2.5, 4.0), 0.0, g, 0.0, dir, d) }).map(|s| Site { level: len, ..s });
                     }
                 }

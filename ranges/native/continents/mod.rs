@@ -48,6 +48,44 @@ const HUMMOCK_PERIOD: f64 = 14.0;
 const HUMMOCK: (f64, f64) = (3.5, 5.5);
 const KNOLL_PERIOD: f64 = 60.0;
 const KNOLL: (f64, f64) = (4.0, 22.0);
+/// How deep a knoll's hollow is, as a share of its rise's height.
+const KNOLL_HOLLOW: f64 = 0.35;
+
+/// The kinds of shore (after playtest 5), by a noise over SHORE_KIND.0 blocks: sand beaches, shingle, boulders and
+/// low bare rock, with SHORE_KIND.1 the noise's bounds between them; and sand in the coves of a cliffed coast.
+const SHORE_KIND: (f64, [f64; 3]) = (700.0, [-0.12, 0.15, 0.3]);
+/// A boulder shore's bumps: how high (blocks) and how big.
+const BOULDERS: (f64, f64) = (2.5, 5.0);
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Shore {
+    Sand,
+    Shingle,
+    Boulders,
+    Rocky,
+    Cove,
+}
+
+/// The kind of shore at a map point.
+pub fn shore_kind(seed: u64, px: f64, pz: f64) -> Shore {
+    if ops::fbm(seed ^ 0xC058, px, pz, 2000.0, 2) > CLIFFED.1 + 0.25 {
+        return Shore::Cove;
+    }
+    let k = ops::fbm(seed ^ 0x5402, px, pz, SHORE_KIND.0, 2);
+    let [a, b, c] = SHORE_KIND.1;
+    if k < a {
+        if k < a - 0.25 { Shore::Rocky } else { Shore::Sand }
+    } else if k < b {
+        Shore::Shingle
+    } else if k < c {
+        Shore::Sand
+    } else {
+        Shore::Boulders
+    }
+}
+/// The land's character: the detail (hummocks and knolls) times ROUGH.0 in the smoothest country to ROUGH.1 in the
+/// roughest, over regions about ROUGH.2 blocks across.
+const ROUGH: (f64, f64, f64) = (0.3, 1.5, 1100.0);
 /// At most this share of the way down to the channel below may the detail dip.
 const DETAIL_DOWN: f64 = 0.4;
 /// The shore's raggedness: how far it moves the ground up or down (blocks), at what period, and within what height of
@@ -55,6 +93,16 @@ const DETAIL_DOWN: f64 = 0.4;
 const COAST: (f64, f64, f64) = (11.0, 110.0, 26.0);
 /// Sea cliffs' height (blocks over the sea, least and most).
 const CLIFF: (f64, f64) = (8.0, 26.0);
+/// How far the land rises over the sea (blocks, in the land without the cliff) across which a cliff stands up to its
+/// full height, and how deep the sea is made at its foot.
+const CLIFF_EDGE: f64 = 0.3;
+const CLIFF_FOOT: f64 = 3.5;
+/// How far in from the waterline (blocks) the sea cliff stands at its height, and where it has come down to the land.
+const CLIFF_DEPTH: (f64, f64) = (14.0, 40.0);
+/// A cliff stands no higher over the sea than the land half this far inland or this far (blocks), and this much.
+const CLIFF_BACK: (f64, f64) = (48.0, 1.5);
+/// The coast's cliffed stretches: the 2000-block noise over which the cliffs come in, and over which they stand in full.
+const CLIFFED: (f64, f64) = (-0.3, 0.0);
 /// Ground over the first eases toward the second (y), never reaching it.
 /// Mouths: the coast's raggedness and sea cliffs fade in only past this far (blocks) from a channel at sea level, so
 /// every stream reaching the sea stays open to it.
@@ -66,7 +114,7 @@ const STRATA_UP: f64 = 0.25;
 /// How far past a channel's edge (blocks) its own valley side holds the rock's walls and the detail back from it
 /// fully, how far at all, and how fast (blocks of height per block) the hold fades between.
 const BANK_HOLD: (f64, f64, f64) = (4.0, 14.0, 0.7);
-const CAP: (f64, f64) = (298.0, 314.0);
+const CAP: (f64, f64) = (232.0, 314.0);
 /// A perched stream's banks (its water over the land beside it, as at a fall's lip): held up to its water's level
 /// over its edge, then tapering down this many blocks out at this many blocks of height per block, so no one-column
 /// levee stands beside it (stage 5).
@@ -496,16 +544,41 @@ impl World {
             + hs
             + UPLIFT.0 * (hs - UPLIFT.1).max(0.0)
             + shore * (COAST.0 * ops::fbm(s ^ 0xC0A5, px, pz, COAST.1, 3) + 0.4 * COAST.0 * ops::fbm(s ^ 0xC0A6, px, pz, COAST.1 / 3.0, 2));
+        // a boulder shore's rocks, standing out of the shallows and on the beach
+        if shore > 0.0 && natural > 58.0 && natural < 68.0 && shore_kind(s, px, pz) == Shore::Boulders {
+            natural += shore * BOULDERS.0 * (2.0 * ops::fbm(s ^ 0x5403, px, pz, BOULDERS.1, 1)).max(0.0);
+        }
         // sea cliffs: on a cliffed coast the land stands straight up out of the water (and the shore's islets are
         // stacks); beaches only where the coast isn't cliffed, as in coves
-        let cliffy = smooth(0.0, 0.35, ops::fbm(s ^ 0xC058, px, pz, 2000.0, 2)) * shore;
+        let cliffy = smooth(CLIFFED.0, CLIFFED.1, ops::fbm(s ^ 0xC058, px, pz, 2000.0, 2)) * shore;
         let shore_height = natural - 63.0;
         // coves (stage 6): the cliffs drop away where the shore's raggedness bites in, leaving a pocket beach at
         // the cove's head between cliffed headlands
         let cliffy = cliffy * smooth(COVE.0, COVE.1, ops::fbm(s ^ 0xC0A5, px, pz, COAST.1, 3));
-        if cliffy > 0.0 && natural > 63.0 {
-            let cliff = cliffy * (CLIFF.0 + (CLIFF.1 - CLIFF.0) * (0.5 + 0.5 * ops::fbm(s ^ 0xC059, px, pz, 300.0, 2)));
-            natural = natural.max(63.0 + cliff * smooth(0.0, 1.5, natural - 63.0));
+        // (after playtest 5: the cliff stands up within a block or two of the waterline, with water 3 or 4 deep at
+        // its foot: a plunging sea cliff, not a ramp up from a shelf; and it is laid on after the strata, which had
+        // stepped the cliff-raised shore down into pits)
+        let mut cliff_top = f64::NEG_INFINITY;
+        if cliffy > 0.0 {
+            if natural > 63.0 {
+                let cliff = cliffy * (CLIFF.0 + (CLIFF.1 - CLIFF.0) * (0.5 + 0.5 * ops::fbm(s ^ 0xC059, px, pz, 300.0, 2)));
+                // (never a ridge along the shore over lower land behind it: no higher than the land CLIFF_BACK.0
+                // inland, uphill, and CLIFF_BACK.1)
+                let g = map_slope.max(1e-6);
+                let inland = |d: f64| {
+                    let h = map(d * gx / g, d * gz / g);
+                    h + UPLIFT.0 * (h - UPLIFT.1).max(0.0)
+                };
+                let back = inland(0.5 * CLIFF_BACK.0).max(inland(CLIFF_BACK.0));
+                let cliff = cliff.min(back.max(0.0) + CLIFF_BACK.1);
+                cliff_top = 63.0 + cliff * smooth(0.0, CLIFF_EDGE, natural - 63.0);
+                // (and only along the shore: CLIFF_DEPTH blocks in from the waterline it comes down to the land behind,
+                // so a cliffed low coast is a cliff and no wide raised strip walling a hollow off behind it)
+                let d_in = (natural - 63.0) / map_slope.max(0.02);
+                cliff_top -= (cliff_top - natural).max(0.0) * smooth(CLIFF_DEPTH.0, CLIFF_DEPTH.1, d_in);
+            } else {
+                natural -= CLIFF_FOOT * cliffy.min(0.5) * 2.0 * smooth(-8.0, -0.5, natural - 63.0);
+            }
         }
         let k = SOFT * smooth(env_half + 2.0, env_half + 12.0, env_d);
         let mut ground = soft_min(natural, env, k);
@@ -518,20 +591,48 @@ impl World {
         // (the hummocks fade back to stage 5's size beside a channel, so a bank never dips under the water)
         let by_water = 0.4 + 0.6 * smooth(env_half + 2.0, env_half + 10.0, env_d);
         let hummock = by_water * (HUMMOCK.0 + (HUMMOCK.1 - HUMMOCK.0) * high) * ops::fbm(s ^ 0xF1E1, px, pz, HUMMOCK_PERIOD, 2);
+        // (after playtest 5: knolls are mostly rises; their hollows a third as deep, so they leave no closed bowls)
         let knoll = (KNOLL.0 + (KNOLL.1 - KNOLL.0) * high) * ops::fbm(s ^ 0xF1E2, px, pz, KNOLL_PERIOD, 2);
+        let knoll = if knoll < 0.0 { KNOLL_HOLLOW * knoll } else { knoll };
         // (and together never more than DETAIL_DOWN of the room down, as before)
-        ground += (hummock * (0.75 * DETAIL_DOWN * room / HUMMOCK.1).min(1.0)
+        // (the land's character: rolling country here, smooth plains there, at the scale of a day's walk)
+        let rough = ROUGH.0 + (ROUGH.1 - ROUGH.0) * smooth(-0.35, 0.35, ops::fbm(s ^ 0xC4A7, px, pz, ROUGH.2, 2));
+        let (hummock, knoll) = (hummock * rough, knoll * rough);
+        let detail = (hummock * (0.75 * DETAIL_DOWN * room / HUMMOCK.1).min(1.0)
             + knoll * (0.5 * DETAIL_DOWN * room / KNOLL.1).min(1.0))
             .max(-DETAIL_DOWN * room);
         // layered rock: benches and walls (tile::strata), never cut more than most of the way down to the channel
         // (and a stream's own ground never raised over its water)
-        let (stepped, tier, wall) = tile::strata_wall(s, px, pz, ground - 63.0);
+        // (after playtest 5: a dip in the detail steps the ground down no further than the smooth ground's own step
+        // less the dip; a dip of a few blocks across a bed's edge had stepped it down a whole bed, a sheer-walled pit
+        // 5 to 35 deep with no way out)
+        // (and a patch the beds' warp dips under a bed's edge, with higher beds all about, lifted onto the bench above)
+        let beds = tile::Beds::at(s, px, pz);
+        let mut lifted = false;
+        let (stepped, tier, wall) = match beds {
+            Some(b) => {
+                let lift = b.lift(s, px, pz, ground - 63.0, gx, gz);
+                lifted = lift.is_some();
+                let h = lift.unwrap_or(ground - 63.0);
+                let (st, tier, wall) = b.wall(h + detail);
+                let floor = b.wall(h).0 + detail.min(0.0);
+                if st < floor || lifted { (st.max(floor), tier, None) } else { (st, tier, wall) }
+            }
+            None => (ground + detail - 63.0, ground + detail - 63.0, None),
+        };
+        ground += detail;
         let stepped = 63.0 + stepped;
         if stepped < ground {
             ground -= (ground - stepped).min(STRATA_DOWN * room);
         } else if wet.is_none() {
-            // (and raised onto a bench only as far as the valley side's own rise here allows: no wall at the water)
-            ground += (stepped - ground).min(STRATA_UP * room);
+            // (and raised onto a bench only as far as the valley side's own rise here allows: no wall at the water;
+            // a lifted pit away from the streams in full)
+            let most = if lifted && bank == f64::NEG_INFINITY { f64::INFINITY } else { STRATA_UP * room };
+            ground += (stepped - ground).min(most);
+        }
+        // the sea cliff over all of it, cut through by the streams' valleys as the land is
+        if cliff_top > ground {
+            ground = ground.max(soft_min(cliff_top + 0.5 * detail.max(0.0), env, k));
         }
         // the landforms (landform.rs): crags on steep ground and a fine roughness everywhere; then the sites, shaped
         // from the land without them, never at the streams

@@ -36,6 +36,11 @@ const JAGGED: f64 = 0.4;
 /// which it fades, and the ground's height over which it fades on the coast. Vanilla's factor runs from about 0.6
 /// by the sea to 6 or more inland; its 3D noise moves the ground by roughly its amplitude over the factor.
 const CALM: (f32, f64, f64, f64, f64) = (32.0, 6.0, 20.0, 66.0, 76.0);
+/// The cover over the caves: vanilla's big caves (cheese) stay this many blocks under the map's ground. Vanilla
+/// keeps them under the near-surface switch of `sloped_cheese` (1.5625), which with its factor of about 4 lies some
+/// 12 blocks down; the calm factor by the water (32) would bring it up to under 2, and the caves open to the sky in
+/// great pits under the banks and the low coast.
+const COVER: f64 = 12.0;
 /// The terrain's top slide, from vanilla's 240..256 to this, so the highest summits round off under the build limit.
 const TOP_SLIDE: (i64, i64) = (264, 316);
 
@@ -1042,10 +1047,13 @@ pub fn fill_proto(
                 let beside_water = (j - 1..=j + 1).any(|jj| (i - 1..=i + 1).any(|ii| at(ii, jj).1.is_some()));
                 let deepest = if wet || beside_water { FILL_WET } else { FILL_DRY };
                 let found = (target - deepest..=target).rev().find(|&y| y > min_y && solid(chunk, y));
+                // (over a gap deeper than that under the water or beside it, a plug SEAL deep: no stream or sea runs
+                // into a cave's mouth or over a shaft)
+                let found = found.or_else(|| (wet || beside_water).then_some(target - SEAL).filter(|&y| y > min_y));
                 if let Some(ys) = found
                     && ys < target
                 {
-                    let top = chunk.terrain.block(x, ys, z);
+                    let top = if solid(chunk, ys) { chunk.terrain.block(x, ys, z) } else { stone };
                     let sub = if solid(chunk, ys - 1) { chunk.terrain.block(x, ys - 1, z) } else { dirt };
                     for y in ys..target {
                         let _ = chunk.terrain.set_block_worldgen(x, y, z, sub);
@@ -1288,6 +1296,21 @@ pub fn definition(name: &str, vanilla: impl Fn(&str) -> Option<String>) -> Optio
             if moved == 0 {
                 log::warn!("Ranges: vanilla's final density has no 240..256 top slide; summits may be cut flat");
             }
+            // the big caves' switch read through the map's cover: under the near-surface regime within COVER blocks
+            // of the map's ground, whatever the factor
+            let mut covered = 0;
+            walk(&mut d, &mut |o| {
+                if o.get("type").and_then(Value::as_str) == Some("minecraft:range_choice")
+                    && o.get("input").and_then(Value::as_str).is_some_and(|i| i.ends_with("/sloped_cheese"))
+                {
+                    let input = o["input"].clone();
+                    o.insert("input".into(), json!({"type": "minecraft:min", "left": input, "right": field("cover")}));
+                    covered += 1;
+                }
+            });
+            if covered == 0 {
+                log::warn!("Ranges: vanilla's final density has no sloped_cheese switch; caves may open by the water");
+            }
             d
         }
         _ => serde_json::from_str(&rename(&vanilla(&format!("{VANILLA}{key}"))?)).ok()?,
@@ -1352,6 +1375,8 @@ enum Field {
     Opening,
     /// A floor for vanilla's factor: high by the water and on the low coast, 0 elsewhere.
     Calm,
+    /// The depth under the map's ground on `sloped_cheese`'s scale: 1.5625 (the caves' switch) COVER blocks down.
+    Cover,
 }
 
 impl Field {
@@ -1370,6 +1395,7 @@ impl Field {
             "arch" => Self::Arch,
             "opening" => Self::Opening,
             "calm" => Self::Calm,
+            "cover" => Self::Cover,
             _ => return None,
         })
     }
@@ -1377,7 +1403,7 @@ impl Field {
     fn axes(self) -> u8 {
         match self {
             // the temperature carries Ranges' own biome's code near the surface (continents::ecology)
-            Self::Arch | Self::Opening | Self::Temperature => 0b111,
+            Self::Arch | Self::Opening | Self::Temperature | Self::Cover => 0b111,
             _ => 0b101,
         }
     }
@@ -1390,6 +1416,7 @@ impl Field {
             Self::CurrentX | Self::CurrentZ => (-16.0, 16.0),
             Self::Temperature => (-1.0, 8.0),
             Self::Calm => (0.0, CALM.0),
+            Self::Cover => (-8.0, 8.0),
             _ => (-1.0, 1.0),
         };
         Interval::new(a, b).unwrap_or(Interval::INFINITE)
@@ -1408,7 +1435,7 @@ impl std::fmt::Debug for MapSampler {
 }
 
 impl Field {
-    fn column_value(self, c: continents::Column, _y: i32) -> f32 {
+    fn column_value(self, c: continents::Column, y: i32) -> f32 {
         match self {
             Field::Offset => ((c.ground - 128.0) / 128.0).clamp(-1.5, 1.5),
             Field::Continentalness => c.continentalness,
@@ -1425,6 +1452,7 @@ impl Field {
                 let low_coast = 1.0 - continents::smooth(CALM.3, CALM.4, f64::from(c.ground));
                 (CALM.0 as f64 * near_water.max(low_coast)) as f32
             }
+            Field::Cover => ((c.ground - (y as f32 + 0.5)) * (1.5625 / COVER) as f32).clamp(-8.0, 8.0),
             Field::Arch | Field::Opening => unreachable!("arch fields use site geometry"),
         }
     }

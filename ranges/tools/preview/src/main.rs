@@ -11,6 +11,7 @@ mod places;
 mod render;
 mod section;
 mod streams;
+mod terrain;
 
 use std::{error::Error, path::Path, str::FromStr};
 
@@ -181,6 +182,12 @@ fn run(args: &[String]) -> Result<(), Box<dyn Error>> {
             }
             measure::print("Eulyxian (the brief's measurements)", &measure::eulyxian());
         }
+        ["terrain", seeds @ ..] if !seeds.is_empty() => {
+            for seed in seeds {
+                let seed = number(seed, "seed")?;
+                terrain::print(seed, &terrain::report(&continents::world(seed)));
+            }
+        }
         ["streams", seeds @ ..] if !seeds.is_empty() => {
             for seed in seeds {
                 let seed = number(seed, "seed")?;
@@ -197,6 +204,23 @@ fn run(args: &[String]) -> Result<(), Box<dyn Error>> {
             let warm = counts.first().map_or(Ok(1_000_000), |n| number(n, "warm columns"))?;
             let cold = counts.get(1).map_or(Ok(3), |n| number(n, "cold tiles"))?;
             bench::run(number(seed, "seed")?, warm, cold)?;
+        }
+        ["grid", seed, x, z, r, step] => {
+            let world = continents::world(number(seed, "seed")?);
+            let (x, z, r, step): (i32, i32, i32, i32) = (number(x, "x")?, number(z, "z")?, number(r, "r")?, number(step, "step")?);
+            let mut dz = -r;
+            while dz <= r {
+                let mut line = format!("{:6} ", z + dz);
+                let mut dx = -r;
+                while dx <= r {
+                    let c = world.column(x + dx, z + dz);
+                    let ch = if c.water != continents::DRY { format!("{:>4}", format!("~{:.0}", c.water)) } else if c.hollow[0] < c.hollow[1] { format!("{:>4}", format!("h{:.0}", c.ground)) } else { format!("{:4.0}", c.ground) };
+                    line += &ch;
+                    dx += step;
+                }
+                println!("{line}");
+                dz += step;
+            }
         }
         ["col", seed, points @ ..] => {
             if points.is_empty() || points.len() % 2 != 0 {

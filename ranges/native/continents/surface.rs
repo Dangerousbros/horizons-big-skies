@@ -439,9 +439,28 @@ fn land_cover_inner(world: &Arc<World>, x: i32, z: i32) -> f64 {
     if s > 0.3 && patch < -0.62 {
         return f64::from(super::GRAVEL);
     }
-    if g - 63.0 < 5.0 && c.to_sea < 14.0 {
-        // the shore: shingle among the sand
-        return if patch + 0.4 * region > 0.35 { f64::from(super::GRAVEL) } else { -1.0 };
+    if g - 63.0 < 5.0 && c.to_sea < 16.0 {
+        // the shore, by its kind (after playtest 5: every beach had been sand with a little shingle)
+        let k = patch + 0.4 * region;
+        let gravel = f64::from(super::GRAVEL);
+        return match super::shore_kind(seed, px, pz) {
+            // a cove between cliffs: a pocket of sand
+            super::Shore::Cove => if k > 0.7 { gravel } else { -1.0 },
+            // boulders: cobbles, mossy where it's wet, bare rock and shingle between
+            super::Shore::Boulders => {
+                if k > 0.25 {
+                    if wet > 0.0 && k > 0.6 { MOSSY_COBBLESTONE } else { COBBLESTONE }
+                } else if k < -0.35 {
+                    ROCK
+                } else {
+                    gravel
+                }
+            }
+            super::Shore::Shingle => if k > -0.45 { gravel } else { -1.0 },
+            // a low rocky shore: the bare rock running into the sea, shingle in its hollows
+            super::Shore::Rocky => if convex > -0.3 && k > -0.5 { ROCK } else { gravel },
+            super::Shore::Sand => if k > 0.35 { gravel } else { -1.0 },
+        };
     }
     if ecology::arid(&c) {
         return desert(seed, x, z, &c, s, patch, region);

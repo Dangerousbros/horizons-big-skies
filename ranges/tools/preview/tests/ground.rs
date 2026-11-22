@@ -39,7 +39,9 @@ fn land_cover_follows_the_land() {
                     .iter()
                     .map(|(dx, dz)| world.column(x + dx, z + dz).ground)
                     .fold(g, f32::max);
-                assert!(high - g > 6.0 || s > 0.7, "scree on open ground at {x} {z}");
+                // (or a boulder shore's cobbles, by the sea)
+                let shore = c.to_sea < 16.0 && g - SEA < 5.0;
+                assert!(high - g > 6.0 || s > 0.7 || shore, "scree on open ground at {x} {z}");
             }
         }
     }

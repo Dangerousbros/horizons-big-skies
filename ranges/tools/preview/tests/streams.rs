@@ -15,7 +15,8 @@ fn streams_lie_in_their_valleys_and_reach_the_sea() {
     let world = continents::world(SEED);
     let r = streams::report(&world, 2);
     streams::print(SEED, &r);
-    assert!(r.pieces > 50_000, "only {} pieces checked", r.pieces);
+    // (after playtest 5's terrain pass a channel starts at 14 cells, not 9: about 38% fewer stream heads)
+    assert!(r.pieces > 35_000, "only {} pieces checked", r.pieces);
     // land under the water within BANK of it on both sides: a fin (an aqueduct): none
     assert_eq!(r.fins, 0, "fins: {:?}", r.examples);
     // on one side: a few at most (where a lattice-scale wobble of the warp crosses a bank)
@@ -30,7 +31,8 @@ fn streams_lie_in_their_valleys_and_reach_the_sea() {
     // the hierarchy: trickles, brooks, streams and a few small rivers, by length
     let total: f64 = r.widths.iter().sum();
     let share = |k: usize| r.widths[k] / total;
-    assert!(share(0) > 0.35, "trickles {:.2}", share(0));
+    // (trickles were over 35% of the length; after playtest 5's cut in stream heads about a third)
+    assert!(share(0) > 0.3, "trickles {:.2}", share(0));
     assert!(share(1) + share(2) > 0.2, "brooks {:.2}", share(1) + share(2));
     assert!(share(3) > 0.1, "streams {:.2}", share(3));
     assert!((0.01..0.1).contains(&share(4)), "small rivers {:.2}", share(4));

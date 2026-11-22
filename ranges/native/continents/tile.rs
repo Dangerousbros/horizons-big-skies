@@ -48,7 +48,7 @@ const D_HILL: f64 = 0.12;
 /// The sea's rise after erosion, as the share of the eroded land it covers: the valleys it reaches are inlets.
 const DROWN: f64 = 0.2;
 /// A channel holds a stream where this many cells (32 x 32 blocks each) drain through it.
-pub const STREAM_CELLS: f32 = 9.0;
+pub const STREAM_CELLS: f32 = 14.0;
 /// The deepest a stream cuts below the map's ground (blocks).
 pub const INCISE: f64 = 34.0;
 /// Channel samples, blocks apart along it.
@@ -79,6 +79,8 @@ pub struct Piece {
     /// piece's start the fall is (blocks); 0 and infinity elsewhere.
     pub notch: f32,
     pub back: f32,
+    /// A floodplain: how much wider than its own the flat floor beside the water runs (blocks), 0 for none.
+    pub plain: f32,
 }
 
 /// A channel from one cell to the next downstream: its pieces[first..last], the box (blocks from the tile's centre)
@@ -348,12 +350,18 @@ const TRICKLE: f32 = 25.0;
 const WIDEN: f32 = 2.2;
 /// Banks: where a channel passes near a lower one, the ground this far past its water's edge (blocks) must be the
 /// land's own, at its level: so it comes down to the lower one's level (they join) where their valleys meet, rather
-/// than running on above it on a fin of ground between the two.
-const SIDE: f64 = 6.0;
+/// than running on above it on a fin of ground between the two. SIDE.0 for a stream of the same river close by
+/// (downstream of it, or joining it, within RELATED pieces), SIDE.1 for another's: a wide margin there would bring
+/// a river's every piece down to the next one's level in turn, and the whole river down to the sea.
+const SIDE: (f64, f64) = (6.0, 16.0);
+const RELATED: usize = 6;
 /// Mouths: a channel reaching the sea runs on out into it (to where the sea floor is this far under sea level, or
 /// MOUTH_RUN blocks at most), widening over its last stretch (an estuary for the larger).
 const MOUTH_DEPTH: f64 = 4.0;
 const MOUTH_RUN: f64 = 96.0;
+/// Hanging mouths: a stream at most HANG.0 half wide, where the coast's cliff noise passes HANG.1, holds the level it
+/// has HANG.2 blocks back from the coast out to it, when that stands HANG.3 or more over the sea, and falls.
+const HANG: (f64, f64, f64, f64) = (1.6, 0.15, 24.0, 6.0);
 
 /// A fall of at least NOTCH.0 blocks is set back in a notch: the wall beside its pool NOTCH.1 blocks (and the
 /// channel's half width) on downstream.
@@ -362,7 +370,36 @@ const NOTCH: (f32, f64) = (2.0, 4.0);
 /// The rise of the ground over a channel's water `d` blocks from its centre line (`half` its half width): none in
 /// it, a block over a narrow floor beside it, then a valley side.
 pub fn rise(d: f64, half: f64) -> f64 {
-    let floor = 2.0 + 1.5 * half;
+    rise_over(d, half, 0.0)
+}
+
+/// Floodplains: the widest (blocks) a lowland river's flat floor runs on past its own, the river's half width over
+/// which they come in, the height above the sea over which they fade out, and the share of the rivers with one (by
+/// a broad noise: some lowlands are wide flat valleys, others hill country).
+const PLAIN: (f64, (f64, f64), (f64, f64), (f64, f64)) = (40.0, (1.5, 4.5), (18.0, 60.0), (-0.15, 0.2));
+
+/// A floodplain's width for a channel `half` wide whose water stands `level` over the sea, at x z (blocks).
+fn plain_at(seed: u64, x: f64, z: f64, level: f64, half: f64) -> f64 {
+    plain_low(plain_wide(seed, x, z, half), level)
+}
+
+/// A floodplain's width at x z for a channel `half` wide in the lowest country (its share by level: `plain_low`).
+fn plain_wide(seed: u64, x: f64, z: f64, half: f64) -> f64 {
+    let size = super::smooth(PLAIN.1.0, PLAIN.1.1, half);
+    if size > 0.0 {
+        PLAIN.0 * size * super::smooth(PLAIN.3.0, PLAIN.3.1, ops::fbm(seed ^ 0xF100D, x, z, 1800.0, 2))
+    } else {
+        0.0
+    }
+}
+
+fn plain_low(wide: f64, level: f64) -> f64 {
+    wide * (1.0 - super::smooth(PLAIN.2.0, PLAIN.2.1, level))
+}
+
+/// `rise` with a floor `plain` blocks wider (rising as gently, a block over its width).
+pub fn rise_over(d: f64, half: f64, plain: f64) -> f64 {
+    let floor = 2.0 + 1.5 * half + plain;
     if d <= half {
         0.0
     } else if d < half + floor {
@@ -388,7 +425,7 @@ pub fn cone(p: &Piece, x: f64, z: f64) -> (f64, f64, f64) {
         return (f64::INFINITY, d, along);
     }
     let half = f64::from(p.half);
-    let mut v = f64::from(p.level) + rise(d, half);
+    let mut v = f64::from(p.level) + rise_over(d, half, f64::from(p.plain));
     let ahead = along * len2.sqrt();
     let behind = if along < 0.0 { f64::from(p.wall) * (-ahead / 1.0).min(1.0) } else { 0.0 };
     // below a fall the wall it falls over runs on beside the pool at its foot: the fall set back in a notch, its lip
@@ -434,26 +471,99 @@ pub struct Wall {
 
 /// `strata_tier`, and the wall the point lies on (where it is layered, at least half way, and on a riser).
 pub fn strata_wall(seed: u64, x: f64, z: f64, h: f64) -> (f64, f64, Option<Wall>) {
-    let layered = super::smooth(-0.5, -0.1, ops::fbm(seed ^ 0x57A7, x, z, 2600.0, 2));
-    if layered <= 0.0 || h <= STRATA_SHORE.0 {
-        return (h, h, None);
+    match Beds::at(seed, x, z) {
+        Some(b) => b.wall(h),
+        None => (h, h, None),
     }
-    let dip = std::f64::consts::PI * ops::fbm(seed ^ 0x57A8, x, z, 9000.0, 1);
-    // (stage 6's audit: on gentle ground the planar dip drew the walls as long straight lines; a finer warp bends them)
-    let tilt = STRATA_DIP * (x * dip.cos() + z * dip.sin())
-        + 7.0 * ops::fbm(seed ^ 0x57A9, x, z, 500.0, 2)
-        + 4.0 * ops::fbm(seed ^ 0x57AB, x, z, 150.0, 2);
-    let bed = STRATA_BED.0 + (STRATA_BED.1 - STRATA_BED.0) * (0.5 + 0.7 * ops::fbm(seed ^ 0x57AA, x, z, 3000.0, 1)).clamp(0.0, 1.0);
+}
+
+/// The beds at a point: how layered the country is, their tilt here and their thickness (what `strata_wall` steps
+/// any height by), so one point's heights can be stepped more than once at the cost of one.
+#[derive(Clone, Copy, Debug)]
+pub struct Beds {
+    layered: f64,
+    tilt: f64,
+    bed: f64,
+    dip: f64,
+    /// the share of a bed's rise its bench keeps as a slope (STRATA_BENCH by region), and the beds' fading out over
+    /// the high summits, by region (SUMMIT_BEDS)
+    bench: f64,
+    summit: f64,
+}
+
+impl Beds {
+    /// None where the country isn't layered.
+    pub fn at(seed: u64, x: f64, z: f64) -> Option<Beds> {
+        let layered = super::smooth(-0.5, -0.1, ops::fbm(seed ^ 0x57A7, x, z, 2600.0, 2));
+        if layered <= 0.0 {
+            return None;
+        }
+        let dip = std::f64::consts::PI * ops::fbm(seed ^ 0x57A8, x, z, 9000.0, 1);
+        let bed =
+            STRATA_BED.0 + (STRATA_BED.1 - STRATA_BED.0) * (0.5 + 0.7 * ops::fbm(seed ^ 0x57AA, x, z, 3000.0, 1)).clamp(0.0, 1.0);
+        let bench = STRATA_BENCH.0
+            + (STRATA_BENCH.1 - STRATA_BENCH.0) * super::smooth(-0.3, 0.3, ops::fbm(seed ^ 0x57AD, x, z, 1400.0, 2));
+        let summit = super::smooth(SUMMIT_BEDS.2.0, SUMMIT_BEDS.2.1, ops::fbm(seed ^ 0x57AC, x, z, 1700.0, 2));
+        Some(Beds { layered, tilt: Self::tilt_at(seed, dip, x, z), bed, dip, bench, summit })
+    }
+
+    /// The beds' tilt at a point: the regional dip, warped (stage 6's audit: on gentle ground the planar dip drew the
+    /// walls as long straight lines; a finer warp bends them).
+    fn tilt_at(seed: u64, dip: f64, x: f64, z: f64) -> f64 {
+        STRATA_DIP * (x * dip.cos() + z * dip.sin())
+            + 7.0 * ops::fbm(seed ^ 0x57A9, x, z, 500.0, 2)
+            + 4.0 * ops::fbm(seed ^ 0x57AB, x, z, 150.0, 2)
+    }
+
+    /// Where a height h (over the sea) at x z lies in a bed lower than the beds all about it (the land as it was,
+    /// carried on at its slope gx gz, blocks a block, 10 and 20 blocks off): the tilt's warp dipping a patch of nearly
+    /// level ground under a bed's edge (six of the eight about it in higher beds), which the steps would make a
+    /// sheer-walled pit with no way out. Then the height
+    /// at the foot of the bed above (its bench), to step instead (after playtest 5).
+    pub fn lift(&self, seed: u64, x: f64, z: f64, h: f64, gx: f64, gz: f64) -> Option<f64> {
+        if h <= STRATA_SHORE.1 {
+            return None;
+        }
+        let k = ((h + self.tilt) / self.bed).floor();
+        const AROUND: [(f64, f64); 8] =
+            [(10.0, 0.0), (-10.0, 0.0), (0.0, 10.0), (0.0, -10.0), (14.0, 14.0), (-14.0, 14.0), (14.0, -14.0), (-14.0, -14.0)];
+        // (six of the eight: a pit opening by a narrow gap onto the bed below, or a notch of the bed below into the
+        // bench, filled as well)
+        let mut lower = 0;
+        for (dx, dz) in AROUND {
+            let hn = h + gx * dx + gz * dz;
+            if ((hn + Self::tilt_at(seed, self.dip, x + dx, z + dz)) / self.bed).floor() <= k {
+                lower += 1;
+                if lower > 2 {
+                    return None;
+                }
+            }
+        }
+        Some((k + 1.0) * self.bed - self.tilt + 0.01)
+    }
+
+    /// `strata_wall` at a height h (blocks over the sea).
+    pub fn wall(&self, h: f64) -> (f64, f64, Option<Wall>) {
+        let Beds { layered, tilt, bed, .. } = *self;
+        if h <= STRATA_SHORE.0 {
+            return (h, h, None);
+        }
+        self.wall_inner(layered, tilt, bed, h)
+    }
+
+    fn wall_inner(&self, layered: f64, tilt: f64, bed: f64, h: f64) -> (f64, f64, Option<Wall>) {
     let v = (h + tilt) / bed;
     let t = v - v.floor();
     // the bench, then the wall: the bench keeps BENCH of the bed's rise as a gentle slope, and the last RISER of the
     // bed's height (in the land as it was) rises the rest over a short run
-    let (r, k) = (STRATA_RISER, STRATA_BENCH);
+    let (r, k) = (STRATA_RISER, self.bench);
     let u = ((t - (1.0 - r)) / r).clamp(0.0, 1.0);
     let f = k * (t / (1.0 - r)).min(1.0) + (1.0 - k) * u * u * (3.0 - 2.0 * u);
     // (raised so the steps stand about the ground rather than all under it: f's mean is short of t's by this)
     let stepped = (v.floor() + f) * bed - tilt + 0.5 * (1.0 - r - k) * bed;
-    let weight = layered * super::smooth(STRATA_SHORE.0, STRATA_SHORE.1, h);
+    let weight = layered
+        * super::smooth(STRATA_SHORE.0, STRATA_SHORE.1, h)
+        * (1.0 - self.summit * super::smooth(SUMMIT_BEDS.0, SUMMIT_BEDS.1, h));
     let tier = (v.floor() + if u >= 0.5 { 1.0 } else { 0.0 }) * bed - tilt;
     let wall = (weight >= 0.5 && u > 0.0 && u < 1.0).then(|| Wall {
         u,
@@ -462,6 +572,7 @@ pub fn strata_wall(seed: u64, x: f64, z: f64, h: f64) -> (f64, f64, Option<Wall>
         height: weight * (1.0 - k) * bed,
     });
     (h + weight * (stepped - h), if weight >= 0.5 { tier } else { h }, wall)
+    }
 }
 
 /// The strata: their thickness (blocks, least and most), their dip (blocks a block), the share of each bed (in the
@@ -470,7 +581,10 @@ pub fn strata_wall(seed: u64, x: f64, z: f64, h: f64) -> (f64, f64, Option<Wall>
 const STRATA_BED: (f64, f64) = (22.0, 54.0);
 const STRATA_DIP: f64 = 0.012;
 const STRATA_RISER: f64 = 0.12;
-const STRATA_BENCH: f64 = 0.3;
+const STRATA_BENCH: (f64, f64) = (0.3, 0.6);
+/// Over the high summits the beds fade out (from SUMMIT_BEDS.0 to SUMMIT_BEDS.1 over the sea) where a broad noise
+/// passes SUMMIT_BEDS.2: peaks and rounded tops there, not every mountain a mesa (after playtest 5).
+const SUMMIT_BEDS: (f64, f64, (f64, f64)) = (110.0, 190.0, (-0.25, 0.15));
 const STRATA_SHORE: (f64, f64) = (3.0, 16.0);
 
 pub fn generate(world_seed: u64, tx: i32, tz: i32) -> Tile {
@@ -842,6 +956,8 @@ pub fn generate(world_seed: u64, tx: i32, tz: i32) -> Tile {
     struct Run {
         pts: Vec<[f64; 2]>,
         lev: Vec<f64>,
+        /// each sample's floodplain in the lowest country (`plain_wide`); its width at a level is `plain_low`
+        pl: Vec<f64>,
     }
     let mut runs: Vec<Option<Run>> = (0..n * n).map(|_| None).collect();
     let mut arrive = vec![f64::INFINITY; n * n];
@@ -904,7 +1020,7 @@ pub fn generate(world_seed: u64, tx: i32, tz: i32) -> Tile {
             let l = dx.hypot(dz).max(1e-9);
             let (nx, nz) = (-dz / l, dx / l);
             let mut low = hs(p[0], p[1]);
-            for off in [half + 2.0, half + 7.0] {
+            for off in [half + 2.0, half + 7.0, half + 14.0] {
                 low = low.min(hs(p[0] + nx * off, p[1] + nz * off)).min(hs(p[0] - nx * off, p[1] - nz * off));
             }
             // (the stream wears down through the strata as the ground beside it does: it crosses a wall as a fall)
@@ -916,7 +1032,8 @@ pub fn generate(world_seed: u64, tx: i32, tz: i32) -> Tile {
         if chan[r] {
             arrive[r] = arrive[r].min(level);
         }
-        runs[c] = Some(Run { pts, lev });
+        let pl = pts.iter().map(|p| plain_wide(world_seed, p[0] + f64::from(tx) * SIZE, p[1] + f64::from(tz) * SIZE, half)).collect();
+        runs[c] = Some(Run { pts, lev, pl });
     }
     // a tributary meets the stream it joins at that stream's level, over the last stretch before it; and where one
     // stream passes close by a lower one (not one it runs into), it comes down to where the lower one's valley side
@@ -950,6 +1067,25 @@ pub fn generate(world_seed: u64, tx: i32, tz: i32) -> Tile {
             fill[s] += 1;
         }
     }
+    // each piece's next RELATED pieces downstream
+    let down = |c: usize| {
+        let mut d = [u32::MAX; RELATED];
+        let mut at = c;
+        for slot in d.iter_mut() {
+            let r = rec[at] as usize;
+            if r == at || !chan[r] {
+                break;
+            }
+            *slot = r as u32;
+            at = r;
+        }
+        d
+    };
+    let downs: std::collections::HashMap<usize, [u32; RELATED]> = channel_cells.iter().map(|&c| (c, down(c))).collect();
+    let related = |a: usize, b: usize| {
+        let (da, db) = (&downs[&a], &downs[&b]);
+        da.contains(&(b as u32)) || db.contains(&(a as u32)) || da.iter().any(|&x| x != u32::MAX && db.contains(&x))
+    };
     let mut active: Option<std::collections::HashSet<(i32, i32)>> = None;
     for pass in 0..200 {
     let before: Vec<Vec<f64>> = channel_cells.iter().map(|&c| runs[c].as_ref().unwrap().lev.clone()).collect();
@@ -958,7 +1094,7 @@ pub fn generate(world_seed: u64, tx: i32, tz: i32) -> Tile {
         {
             let runs = &runs;
             let active = &active;
-            let (start, entries, channel_cells) = (&start, &entries, &channel_cells);
+            let (start, entries, channel_cells, related) = (&start, &entries, &channel_cells, &related);
             ops::rows(&mut found, 1, |first, out| {
                 for (o, slot_out) in out.iter_mut().enumerate() {
                     let c = channel_cells[first + o];
@@ -988,7 +1124,9 @@ pub fn generate(world_seed: u64, tx: i32, tz: i32) -> Tile {
                                         continue;
                                     }
                                     // (within a block of its water: at its level)
-                                    let up = rise((d - hc - SIDE).max(0.0), half_at(c2 as usize));
+                                    let side = if related(c, c2 as usize) { SIDE.0 } else { SIDE.1 };
+                                    let pl = plain_low(other.pl[j as usize], lq);
+                                    let up = rise_over((d - hc - side).max(0.0), half_at(c2 as usize), pl);
                                     best = best.min(lq + if up < 1.0 { 0.0 } else { up });
                                 }
                             }
@@ -1070,6 +1208,34 @@ pub fn generate(world_seed: u64, tx: i32, tz: i32) -> Tile {
                 run.lev[j - 1] = run.lev[j - 1].min(top - (d * 2.0 / 3.0).round());
                 run.lev[j - 2] = run.lev[j - 2].min(top - (d / 3.0).round());
             }
+        }
+    }
+    // hanging mouths (after playtest 5): a small stream reaching a cliffed coast keeps its level out to the cliff's
+    // edge and falls into the sea, rather than cutting its valley down through the cliff
+    for &c in &channel_cells {
+        if chan[rec[c] as usize] || half_at(c) > HANG.0 {
+            continue;
+        }
+        let run = runs[c].as_mut().unwrap();
+        let Some(e) = (0..run.pts.len()).rev().find(|&i| hs(run.pts[i][0], run.pts[i][1]) > 0.0) else { continue };
+        if e + 1 >= run.pts.len() {
+            continue;
+        }
+        let p = run.pts[e];
+        if ops::fbm(world_seed ^ 0xC058, p[0] + f64::from(tx) * SIZE, p[1] + f64::from(tz) * SIZE, 2000.0, 2) < HANG.1 {
+            continue;
+        }
+        let (mut b, mut back) = (e, 0.0);
+        while b > 0 && back < HANG.2 {
+            back += (run.pts[b][0] - run.pts[b - 1][0]).hypot(run.pts[b][1] - run.pts[b - 1][1]);
+            b -= 1;
+        }
+        let held = run.lev[b];
+        if held < HANG.3 || back < HANG.2 {
+            continue;
+        }
+        for v in &mut run.lev[b..=e] {
+            *v = held;
         }
     }
     let level_at = |run: &Run, i: usize| -> f64 { run.lev[i + 1].max(0.0).floor() };
@@ -1158,6 +1324,12 @@ pub fn generate(world_seed: u64, tx: i32, tz: i32) -> Tile {
                 (fall_top, since) = (before, 0.0);
             }
             let notched = since == 0.0;
+            let plain = if mouth {
+                0.0
+            } else {
+                let (mx, mz) = (0.5 * (a[0] + b[0]) + f64::from(tx) * SIZE, 0.5 * (a[1] + b[1]) + f64::from(tz) * SIZE);
+                plain_at(world_seed, mx, mz, level, f64::from(half))
+            };
             pieces.push(Piece {
                 a: [a[0] as f32, a[1] as f32],
                 b: [b[0] as f32, b[1] as f32],
@@ -1168,6 +1340,7 @@ pub fn generate(world_seed: u64, tx: i32, tz: i32) -> Tile {
                 wall: (wall_top - level) as f32,
                 notch: if notched { (fall_top - level) as f32 } else { 0.0 },
                 back: if notched { since as f32 } else { f32::INFINITY },
+                plain: plain as f32,
             });
             since += (b[0] - a[0]).hypot(b[1] - a[1]);
         }

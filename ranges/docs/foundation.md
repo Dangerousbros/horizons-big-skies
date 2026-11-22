@@ -41,15 +41,19 @@ tiles agree. Tiles are built in this order:
      the shore is up to half as steep, and the difference is taken up before 75. The reshaping is monotonic and done
      before the flood fill and the streams, so summits are untouched and every channel is worked out on the
      reshaped land. It widens the cold country's usable lowland by about a quarter (see *Measurements*).
-4. **Streams.** A channel starts wherever 9 cells (about 9,000 m²) drain together. Each channel is a chain of
+4. **Streams.** A channel starts wherever 14 cells (about 14,000 m²) drain together (9 before the playtest 5
+   terrain pass, which cut the stream heads by about 38% and left the rivers as they were). Each channel is a chain of
    *pieces* resampled every 4 blocks. Its level is the running minimum downstream of three things: the lowest ground
    along and beside the line, that ground less its *incision* (2 + 2.5·ln(1 + area) + 0.16·height, up to 34 blocks),
-   and that floor stepped by the strata. Levels are whole blocks, so the water descends in one-block steps. A step of 4
+   and that floor stepped by the strata. The lowest ground beside it is sampled 2, 7 and 14 blocks past its edge. Levels are whole blocks, so the water descends in one-block steps. A step of 4
    or more is a **fall** (`FALL`).
    - **The junction rule:** a tributary arrives at the level of the stream it joins.
    - **The conflict pass:** any stretch within 60 blocks (a cone's reach) of a lower channel comes down until it
-     has 6 blocks of the land's own bank (`SIDE`) past its edge before the lower one's valley side begins, and the
-     running minimum is propagated again. It repeats until nothing changes, which takes about 37 passes; after the
+     has 6 blocks of the land's own bank (`SIDE.0`) past its edge before the lower one's valley side begins, and the
+     running minimum is propagated again. For a stream of another river (not downstream of it, nor joining it within
+     6 pieces) the bank is 16 blocks (`SIDE.1`). The wide bank applies only between rivers: for a river's own pieces
+     it brought each piece down to the next one's level in turn, and whole rivers down to the sea. The lower one's
+     valley side includes its floodplain, at the width its current level gives it. It repeats until nothing changes, which takes about 37 passes; after the
      first, only samples within reach of one that changed are looked at again. So two channels never run close
      alongside at different levels: the higher comes down to join the lower, or stays a valley side away.
    - **The hierarchy:** width grows with the log of the catchment, `1 + 2.2·ln(cells/25)` blocks, to at most 12:
@@ -82,14 +86,22 @@ tiles agree. Tiles are built in this order:
 
 ### Layered rock (`tile::strata`)
 
-Wherever a regional noise puts it (about half the land), the ground steps into beds 20–46 blocks thick. The beds dip
-about 1.2% in a direction set per region and warp ±7 blocks over 500 blocks. Within each bed:
+Wherever a regional noise puts it (about half the land), the ground steps into beds 22–54 blocks thick. The beds dip
+about 1.2% in a direction set per region and warp ±7 blocks over 500 blocks (and ±4 over 150). Within each bed:
 
-- **The bench** keeps 30% of the bed's rise as a gentle slope.
+- **The bench** keeps 30–60% of the bed's rise as a gentle slope, by a noise over about 1400 blocks (it was 30%
+  everywhere, and every summit in a bed was planed flat to its bench).
 - **The wall** rises the other 70% (14–32 blocks) over the last 12% of the bed's span in the land as it was. That
   is a true wall, not a ramp.
 
-The beds fade out within 16 blocks of sea level. The same function steps the stream's floor (step 4 above), so a
+The beds fade out within 16 blocks of sea level, and over the high summits (110–190 over the sea) in about half the
+country (`SUMMIT_BEDS`), so there the mountains keep their peaks and rounded tops.
+
+Two guards keep the steps from making pits (after playtest 5, whose sheer-walled pits 5–35 deep were strata):
+- a dip in the detail steps the ground down no further than the smooth ground's own step less the dip (a few blocks
+  of dip across a bed's edge had stepped it down a whole bed);
+- a patch the beds' warp dips under a bed's edge, with at most two of the eight points 10–14 blocks about it in a
+  bed as low (`Beds::lift`), is lifted onto the bench above. The same function steps the stream's floor (step 4 above), so a
 stream crosses a wall as a fall, with the walls on each side stepping with it. In the column, a bench may cut the
 ground no more than 95% of the way down to the channel, and it raises dry ground only, by at most a quarter of its
 height over the channel (so it never stands a wall at the water's edge). Within 4 blocks of a channel's edge, both
@@ -101,18 +113,27 @@ rock wall or hummock cuts a bank below the water it holds, and none steps the ba
 
 The ground is built outward from the streams:
 
-1. **Natural ground:** `Hs`, the eroded tile height, plus a ragged coast, plus sea cliffs where a noise puts them.
-   Cliffs are 8–26 tall and drop straight into the water; beaches come only where the land is low. Both the ragged
-   coast and the cliffs fade out within 4–24 blocks of a channel at sea level (`MOUTH_CLEAR`), so they never close a
-   mouth. A stream meeting a cliffed coast cuts its notch down to the sea through it; cliffs are a column-only
-   feature, so there is no lip in the stream's profile to fall from.
+1. **Natural ground:** `Hs`, the eroded tile height, plus a ragged coast, plus sea cliffs where a noise puts them
+   (about half the coast's length is cliffed country, `CLIFFED`). Cliffs are 8–26 tall and stand up within a block
+   or two of the waterline with water 3–4 deep at the foot. They are laid on after the strata. A cliff stands no higher
+   than the land 24 and 48 blocks inland plus 1.5 (`CLIFF_BACK`), and comes down to the land behind between 14 and 40
+   blocks in from the waterline (`CLIFF_DEPTH`), so a cliffed low coast is never a raised rim walling a hollow off
+   behind it. Coves (where the shore's raggedness bites in) drop the cliffs for a pocket beach. A boulder shore
+   (see `shore_kind`) has rocks up to 2.5 high on the beach and in the shallows. The ragged coast and the cliffs fade
+   out within 4–24 blocks of a channel at sea level (`MOUTH_CLEAR`), so they never close a mouth. A stream meeting a
+   cliffed coast cuts its notch down to the sea through it, except a small one (half width 1.6 or less) where the
+   cliff noise is strong: that holds the level it has 24 blocks back out to the coast and falls into the sea
+   (`HANG`; 6–11 a tile, 6–7 blocks high).
 2. **Cones:** soft-min with the stream cones. Each piece gives `level + rise(d)`:
    - 0 in the channel;
-   - 0.15–1.1 over a floor 2 + 1.5·half wide;
+   - 0.15–1.1 over a floor 2 + 1.5·half wide, plus a **floodplain** of up to 40 blocks beside the larger lowland
+     rivers (half width 1.5–4.5 and up, level under 18–60 over the sea) where a noise over 1800 blocks gives one
+     (`PLAIN`): broad flat valley floors there, hill country to the water elsewhere;
    - then 1.1 + 1.4 a block for 8 blocks and 0.8 a block after that;
    - fading out between 50 and 60 blocks.
-3. **Detail:** hummocks (2.5–5, period 14) and knolls (4–16, period 60), never more than 40% of the way down to the
-   channel.
+3. **Detail:** hummocks (3.5–5.5, period 14) and knolls (4–22, period 60; their hollows a third as deep as their
+   rises), times the land's **character** (0.3 in the smoothest country to 1.5 in the roughest, over regions about
+   1100 blocks across, `ROUGH`), never more than 40% of the way down to the channel.
    - In rivers (3 or more wide), gravel or sand **bars** stand at the water's surface along the edges here and there.
    - A mouth's bed is sand, or gravel where a noise says.
 4. **Strata**, as above.
@@ -120,7 +141,8 @@ The ground is built outward from the streams:
    within half + 1.5 of a piece the column lies beside (not past either end, where the column belongs to the water
    below a fall). With the rules above this is a backstop: on all four seeds it raises no bank column more than a
    block. `Column::raised` records how far it raised a column.
-6. **A soft cap** from y 298 to 314.
+6. **A soft cap** from y 232 to 314 (`232 + 82·tanh((g − 232)/82)`). The old cap, 298 to 314, squeezed every
+   summit over 298 into its top 16 blocks, so all of them came out at y 312–314.
 
 ### The engine (`terrain.rs`)
 
@@ -145,6 +167,17 @@ grass at 63–69) and 0–5 inland. `factor` is now `max(vanilla's, calm)`. **`c
 water and on low coast (ground under 66–76), and 0 elsewhere, so the drift falls under a block where the streams
 and the sea meet the land, and the uplands keep vanilla's roughness. At 8 the coast still stood 3 blocks high.
 `far_water` reads the same column and `water_span`, so far terrain shows the same water.
+
+**The cover over the caves** (after playtest 5's great pits): vanilla switches between its near-surface density and
+its big caves (cheese) where `sloped_cheese` passes 1.5625. With vanilla's factor of about 4 that lies some 12 blocks
+down; with the calm factor of 32 it came up to under 2 blocks, so the caves opened to the sky in pits tens of blocks
+deep and wide under the banks and the low coast, with the streams pouring in. The switch now reads
+`min(sloped_cheese, cover)`, where **`cover`** is the depth under the map's ground on the same scale (1.5625 at
+`COVER` = 12 blocks down): no big cave comes within 12 blocks of the map's surface anywhere, whatever the factor.
+Vanilla's cave entrances and its spaghetti and noodle caves still open on slopes as small mouths.
+
+`fill_proto` also plugs a gap deeper than its reach (48) under or beside water: the water's floor is laid `SEAL` (6)
+blocks deep over it, so no stream or sea runs over a shaft.
 
 The old Carve and Bank density fields are gone.
 
