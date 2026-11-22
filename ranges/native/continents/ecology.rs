@@ -154,6 +154,20 @@ struct Site {
     /// Variant (about 500 blocks) and special (about 900 blocks) noise, -1..1.
     v: f32,
     sp: f32,
+    /// Under the snow: the ground within CHERRY_SNOW of the local snow line or over it (whose line wobbles about
+    /// 10 either way), so no cherry grove stands where its trees would find snow.
+    snowbound: bool,
+}
+
+/// How far under the snow line a cherry grove keeps: a high meadow below the snows, as vanilla's are.
+const CHERRY_SNOW: f64 = 12.0;
+/// The lowest tier a cherry grove comes down to on a sunny mid-slope, under the temperate uplands (UPLAND[1]):
+/// the uplands mostly lie within CHERRY_SNOW of the snow line, so the groves live on the slopes below them.
+const CHERRY_LOW: f32 = 55.0;
+
+/// A cherry grove's ground: temperate, sunny, in its special regions, under the snows.
+fn cherry(s: &Site) -> bool {
+    s.class == 2 && s.sunny && s.sp > 0.25 && !s.snowbound
 }
 
 /// The surface biome Ranges chooses at block x z (an index into `NAMES`), or None (the sea's, vanilla's).
@@ -182,6 +196,7 @@ fn surface_inner(world: &Arc<World>, x: i32, z: i32, c: &Column) -> Option<usize
         exposed: (c.to_sea < 260.0 && c.slope > 0.06 && cos < -0.5) || (c.tier > 120.0 && c.slope > 0.35),
         v: ops::fbm(s ^ 0xB10E, fx, fz, 500.0, 2) as f32,
         sp: ops::fbm(s ^ 0xB10F, fx, fz, 900.0, 2) as f32,
+        snowbound: f64::from(c.ground) > super::surface::snow_line(f64::from(c.temperature)) - CHERRY_SNOW,
     };
     let stream = c.to_water < c.to_sea - 1.0;
     let b = if above < SHORE.1 && c.to_sea < SHORE.0 {
@@ -205,6 +220,8 @@ fn surface_inner(world: &Arc<World>, x: i32, z: i32, c: &Column) -> Option<usize
             summit(&site)
         } else if c.tier >= UPLAND[family] {
             upland(&site)
+        } else if c.tier >= CHERRY_LOW && cherry(&site) {
+            B::CherryGrove
         } else if site.slope > WOODED || site.shaded {
             woodland(&site)
         } else {
@@ -289,7 +306,7 @@ fn upland(s: &Site) -> B {
         (1, _) if s.sunny && s.slope < 0.25 => B::Meadow,
         (1, false) => B::WindsweptGravelly,
         (1, true) => B::WindsweptForest,
-        (2, _) if s.sunny && s.sp > 0.25 => B::CherryGrove,
+        (2, _) if cherry(s) => B::CherryGrove,
         (2, _) if s.exposed => B::WindsweptHills,
         (2, false) => B::Meadow,
         (2, true) => if s.v > 0.0 { B::Meadow } else { B::Taiga },

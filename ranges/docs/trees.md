@@ -631,3 +631,14 @@ more for several times the trees). Vanilla worlds are unchanged (24 of 24 chunks
 
 Vanilla worlds are unchanged (24 of 24 chunks). Cost over the same 5 squares, three alternating rounds: 58.7 to
 60.6 ms a chunk before, 56.5 to 58.6 after (no change past the noise). **Seen only on the sheets, not in game.**
+
+### Cherry groves under the snow (terrain pass after playtest 5)
+
+With the terrain pass's higher, rougher uplands the cherry groves lay wholly on snow, and none of the 40 candidate
+chunks within 8000 grew a weeping cherry. The fix is in the groves, not the trees (`ecology.rs`): a cherry grove now
+needs its ground 12 or more under the local snow line (`CHERRY_SNOW`, past the line's wobble), as vanilla's are high
+grassy meadows, and it comes down onto the sunny temperate mid-slopes from tier 55 (`CHERRY_LOW`), below the
+uplands (tier 95), which mostly lie within 12 of the snow line. Weeping cherry grows 12 / 12 chosen on 20261112 and
+11 / 11 on 777 (y 124-173), its biomes 0.2 km² within ±6000 on each (0.1 before). The other 17 species grow exactly
+as before on both seeds (107 / 111 and 110 / 114 in all with cherry, 95 / 99 and 99 / 103 without).
+

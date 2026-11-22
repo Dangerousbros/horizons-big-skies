@@ -46,6 +46,9 @@ const COVER: f64 = 12.0;
 /// blocks down, so an entrance opens to the sky only
 /// where its noise is strongest: a narrow mouth on a hillside or in a hollow, not a broad shaft out of the flat.
 const THROAT: f64 = 1.0;
+/// The throat fades out by the water (to_water 2..6), where the cover alone keeps the caves shut: across the
+/// engine's 4-block cells a bank's throat would otherwise spill a block-thick lid over the stream beside it.
+const THROAT_FADE: (f64, f64) = (2.0, 6.0);
 /// The terrain's top slide, from vanilla's 240..256 to this, so the highest summits round off under the build limit.
 const TOP_SLIDE: (i64, i64) = (264, 316);
 
@@ -1491,7 +1494,11 @@ impl Field {
             Field::Cover => ((c.ground - (y as f32 + 0.5)) * (1.5625 / COVER) as f32).clamp(-8.0, 8.0),
             Field::Throat => {
                 let d = f64::from(c.ground) - (f64::from(y) + 0.5);
-                if d <= 2.0 || d >= COVER { 0.0 } else { (THROAT * ((d - 2.0) / 2.0).min(1.0) * (1.0 - d / COVER)) as f32 }
+                if d <= 2.0 || d >= COVER {
+                    return 0.0;
+                }
+                let room = continents::smooth(THROAT_FADE.0, THROAT_FADE.1, f64::from(c.to_water));
+                (THROAT * ((d - 2.0) / 2.0).min(1.0) * (1.0 - d / COVER) * room) as f32
             }
             Field::Arch | Field::Opening => unreachable!("arch fields use site geometry"),
         }

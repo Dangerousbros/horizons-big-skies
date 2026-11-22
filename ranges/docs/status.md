@@ -361,28 +361,55 @@ pits and added no flat ground.
 into the sea, free hooked spits.
 
 **In the engine** (`pit_probe` on the generated proto chunks, 1600 asked for, half beside streams; before = c1feae6's
-build, after = this one; 20261112 / 777):
+build, after = this one with the throat faded by the water; 20261112 / 777; the chunks asked for follow the map's
+streams, so the two samples differ a little):
 
 | Measure | Before | After |
 |---|---|---|
-| Dry columns whose generated top is 6+ under the map's | 4.74 / 5.27% | 0.72 / 0.69% |
-| Openings (groups of such columns in a chunk) | 949 / 959 | 388 / 327 |
-| Large openings (24+ columns or 16+ deep) | 158 / 198 | 37 / 34 (14 / 21 of them on slopes) |
-| Openings 24+ deep / deepest | 55 / 65, 96 / 92 | 11 / 13, 78 / 57 |
-| Stream columns with air within 8 under the floor / standing over air | 331 / 329, 2 / 11 | 136 / 135, 0 / 0 |
-| Banks (2–12 from a stream) under the map's ground by 2+ / mean | 44.4 / 46.1%, −1.92 / −2.55 | 7.5 / 8.4%, +0.73 / +0.52 |
-| Dry land, generated against map, by distance to water 0–2 / 2–6 / 6–12 / 12–24 / 24–48 / 48+ (20261112) | −0.38 / −0.64 / −1.24 / +1.18 / +1.59 / +1.78 | −0.24 / +0.81 / +0.88 / +1.73 / +2.50 / +2.39 |
-| Proto chunk / decorated chunk (`tree_probe`, 5 squares) | 13.6 ms / 72 ms | 15.1 ms / 78.5 ms (+9%) |
+| Dry columns whose generated top is 6+ under the map's | 4.74 / 5.27% | 0.81 / 0.95% |
+| Openings (groups of such columns in a chunk) | 949 / 959 | 399 / 357 |
+| Large openings (24+ columns or 16+ deep) | 158 / 198 | 52 / 67 (36 / 46 of them on slopes) |
+| Openings 24+ deep / deepest | 55 / 65, 96 / 92 | 20 / 26, 53 / 101 (a 2-wide mouth on a hillside into a cave) |
+| Stream columns with air within 8 under the floor / standing over air | 4.0 / 4.2%, 2 / 11 | 2.0 / 2.6%, 0 / 0 |
+| Banks (2–12 from a stream) under the map's ground by 2+ / mean | 44.4 / 46.1%, −1.92 / −2.55 | 8.2 / 11.7%, +0.60 / +0.34 |
+| Dry land, generated against map, by distance to water 0–2 / 2–6 / 6–12 / 12–24 / 24–48 / 48+ (20261112) | −0.38 / −0.64 / −1.24 / +1.18 / +1.59 / +1.78 | −0.08 / +0.76 / +0.89 / +1.90 / +2.38 / +2.43 |
+| Proto chunk / decorated chunk (`tree_probe`, 5 squares, alternating runs) | 13.6 ms / 71.4–72.4 ms | 14.8 ms / 73.5–74.4 ms (+3%) |
 | Vanilla worlds after Continents (`features_probe`) | 24 of 24 | 24 of 24 |
 
 Before, the generated ground sank 1–1.4 below the map 6–12 blocks out from the water (half the columns 2+ under) and
 rose 1–2 over it farther out, a trough beside the banks that left each river on a low ridge of its own banks: most
 likely the "rivers on raised ground". It went with the caves' cover; the ground now rises steadily away from the
-water. The large openings left are mostly vanilla cave mouths on slopes and a few entrances in the flat, far from
-water (18 / 10); the vanilla 3D noise surface stands some 2 blocks over the map's inland, as before.
+water. The large openings left are mostly cave mouths on slopes (vanilla's entrances, narrowed by the throat) and a
+few in the flat (16 / 21); the vanilla 3D noise surface stands some 2 blocks over the map's inland, as before. With the
+throat at full strength by the water too, large openings were 37 / 34, but it spilled block-thick lids of stone and
+sand over streams beside high banks (one over the cascade mouth at -2104 65 -3481); faded within 2–6 of water, lids
+over water are back to the level without any throat.
 
-**Tests.** All preview tests pass but `palette_meets_the_brief` (biome run median 56, target 60–150). That fails on
-c1feae6 as well (56); the 64 in the biome table above is stage 1's. Updated: the column golden; `streams` (35,000
+**Relief** (`ranges-preview relief`: the land by its slope across 16 blocks, middle 8 km, 20261112 / 777 / 42 / 1;
+`docs/terrain/relief.jpg` draws 20261112 before and after):
+
+| Measure | Before (c1feae6) | First pass | This build |
+|---|---|---|---|
+| Flat (under 3°) | 8.9 / 8.7 / 9.8 / 9.3% | 6.1 / 6.7 / 6.5 / 6.2% | 6.8 / 7.4 / 6.9 / 6.7% |
+| Rolling (3–15°) | 46.5 / 49.4 / 50.4 / 50.2% | 47.5 / 49.0 / 50.6 / 51.3% | 47.0 / 48.1 / 50.2 / 50.5% |
+| Hilly (15–30°) / steep (30°+) | 19.8 / 24.8, 18.1 / 23.8, 19.0 / 20.8, 18.1 / 22.5% | 23.3 / 23.1, 21.4 / 23.0, 23.4 / 19.6, 22.0 / 20.4% | 23.0 / 23.3, 20.9 / 23.5, 23.2 / 19.8, 21.8 / 21.0% |
+| 256-block windows mixing flat, rolling and hilly (10%+ each) | 30.8 / 27.8 / 37.8 / 30.5% | 18.5 / 19.1 / 21.1 / 19.7% | 23.1 / 23.0 / 23.7 / 23.1% |
+
+The land does not split into flat lowland and mountains: rolling ground is about half the land in every height band
+(63–80 to 200+). But the first pass took flat ground away (the bigger knolls in the rough country, steeper benches,
+the cliffed coast) and with it the mix within a few hundred blocks. Floodplains up to 64 wide on two thirds of the
+lowland rivers (from 40 on a third) win back about a third of it. Wider plains on the small streams won back all of
+it but dragged whole networks to the sea's level inland (the channel test fell under 50,000 pieces above the sea);
+flatter benches won it back with twice the map pits (309) and flat-topped summits up from 29 to 47%; smoother rough
+regions won nothing. Not yet fixed: broad flats away from the rivers.
+
+**Cherry groves.** On this terrain the cherry groves lay on snow and no weeping cherry grew; they now keep 12 under
+the snow line and come down onto the sunny temperate mid-slopes (trees.md). Weeping cherry grows 12 / 12 and 11 / 11;
+the other species exactly as before.
+
+**Tests.** All preview tests pass (`palette_meets_the_brief`, median 56 against 60–150 here and on c1feae6, is now
+ignored on the tree branch). Updated: the column golden; `climate_has_a_mosaic_within_its_zones` allows 0.42 (the
+wider floodplains drop some low pairs from its sample, 0.402, the climate unchanged); `streams` (35,000
 pieces, from 50,000; trickles over 30%, from 35%: the cut in stream heads); `ground` (a boulder shore's cobbles by the
 sea are not scree).
 

@@ -376,7 +376,7 @@ pub fn rise(d: f64, half: f64) -> f64 {
 /// Floodplains: the widest (blocks) a lowland river's flat floor runs on past its own, the river's half width over
 /// which they come in, the height above the sea over which they fade out, and the share of the rivers with one (by
 /// a broad noise: some lowlands are wide flat valleys, others hill country).
-const PLAIN: (f64, (f64, f64), (f64, f64), (f64, f64)) = (40.0, (1.5, 4.5), (18.0, 60.0), (-0.15, 0.2));
+const PLAIN: (f64, (f64, f64), (f64, f64), (f64, f64)) = (64.0, (1.5, 4.5), (18.0, 60.0), (-0.35, 0.05));
 
 /// A floodplain's width for a channel `half` wide whose water stands `level` over the sea, at x z (blocks).
 fn plain_at(seed: u64, x: f64, z: f64, level: f64, half: f64) -> f64 {

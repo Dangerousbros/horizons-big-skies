@@ -62,6 +62,11 @@ struct Tally {
     large: usize,
     /// large openings by where: [flat far from water, flat near water (under 24), slope (map ground 6+ apart over 8 blocks)]
     large_at: [usize; 3],
+    /// lids: a solid block 1-12 over the map's ground (or water) with air or water under it, in a column with no
+    /// undercut or arch: over water / over dry ground
+    lid_water: usize,
+    lid_dry: usize,
+    at_lid: Vec<[i32; 3]>,
     shafts: usize,
     deepest: i32,
     stream_cols: usize,
@@ -156,6 +161,13 @@ fn main() -> Result<(), Error> {
                 let (x, z) = (x0 + lx, z0 + lz);
                 let c = map.cached_column(x, z);
                 t.columns += 1;
+                if c.hollow[0] >= c.hollow[1] && c.ground >= 63.0 && rc::arch::near(&map, x, z).is_none() {
+                    let base = c.ground.max(c.water).ceil() as i32;
+                    if let Some(y) = (base + 1..base + 12).find(|&y| kind(get(x, y, z)) == K::Solid && kind(get(x, y - 1, z)) != K::Solid) {
+                        if c.water > rc::DRY { t.lid_water += 1 } else { t.lid_dry += 1 }
+                        if t.at_lid.len() < 12 { t.at_lid.push([x, y, z]) }
+                    }
+                }
                 let stream = c.channel != u32::MAX && c.water > rc::DRY;
                 if stream && c.water > 64.0 {
                     t.stream_cols += 1;
@@ -266,6 +278,8 @@ fn main() -> Result<(), Error> {
         t.open_cols, t.dry_columns, 100.0 * t.open_cols as f64 / t.dry_columns.max(1) as f64, t.openings, t.large, t.shafts, t.deepest);
     println!("  large by place: flat far from water {}, flat near water {}, on a slope {}", t.large_at[0], t.large_at[1], t.large_at[2]);
     println!("  large e.g. (x, ground, z, depth) {:?}", t.at_open);
+    println!("lids (solid 1-12 over the map's ground or water, air or water under it): over water {}, over dry ground {}, of {} columns   e.g. {:?}",
+        t.lid_water, t.lid_dry, t.columns, t.at_lid);
     println!("streams over a gap: {} with air within 8 under the floor, {} standing over air, of {} stream columns   e.g. {:?}",
         t.stream_gap, t.stream_over_air, t.stream_cols, t.at_gap);
     println!("banks (dry, 2-12 from a stream): generated top over the map's by 2+: {} ({:.2}%), under by 2+: {} ({:.2}%), mean {:+.2}, of {}   e.g. (x, map top, z, over) {:?}",

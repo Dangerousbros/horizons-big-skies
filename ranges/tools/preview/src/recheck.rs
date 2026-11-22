@@ -110,15 +110,30 @@ fn find(world: &Arc<World>, kind: &str, at: [f64; 3]) -> Option<[f64; 2]> {
         "fall" | "seafall" | "cascade" => {
             let cell = world.tile(0, 0);
             let t = cell.get().unwrap();
+            // a cascade: the top of three steps within 30 blocks, 12 or more in all
+            let steps = |f: &[f32; 4]| -> (usize, f32) {
+                let near: Vec<&[f32; 4]> = t.falls.iter().filter(|g| (g[0] - f[0]).hypot(g[1] - f[1]) <= 30.0 && g[2] <= f[2]).collect();
+                (near.len(), near.iter().map(|g| g[3]).sum())
+            };
             let pick = |f: &[f32; 4]| match kind {
                 "seafall" => f[3] >= 6.0 && f[2] - f[3] <= 63.5,
-                "cascade" => f[3] >= 4.0,
+                "cascade" => f[3] >= 4.0 && { let (n, d) = steps(f); n >= 3 && d >= 12.0 },
                 _ => f[3] >= 4.0,
             };
-            nearest(at, t.falls.iter().filter(|f| pick(f)).map(|f| {
+            let found = nearest(at, t.falls.iter().filter(|f| pick(f)).map(|f| {
                 let (x, z) = world.unwarp(f64::from(f[0]), f64::from(f[1]));
                 [x, z]
-            }))
+            }));
+            // (a cascade's steps: where each is, its lip's level and its drop)
+            if let (Some(p), "cascade") = (found, kind) {
+                for f in &t.falls {
+                    let (x, z) = world.unwarp(f64::from(f[0]), f64::from(f[1]));
+                    if (x - p[0]).hypot(z - p[1]) <= 30.0 {
+                        eprintln!("    step at {x:.0} {z:.0}: lip {:.0}, drop {:.0}", f[2], f[3]);
+                    }
+                }
+            }
+            found
         }
         name => {
             let name = name.replace('_', " ");

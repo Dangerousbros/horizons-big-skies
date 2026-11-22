@@ -9,6 +9,7 @@ mod continents;
 mod measure;
 mod places;
 mod recheck;
+mod relief;
 mod render;
 mod section;
 mod streams;
@@ -18,6 +19,7 @@ use std::{error::Error, path::Path, str::FromStr};
 
 const USAGE: &str = "ranges-preview view SEED X Z SIZE STEP OUT.png [--mode shade|climate|slope|streams]
 ranges-preview measure SEED [SEED ...]
+ranges-preview relief SEED [SEED ...]
 ranges-preview landforms SEED [SEED ...]
 ranges-preview landforms SEED --views DIR
 ranges-preview audit SEED X Z SIZE STEP OUT.bin
@@ -182,6 +184,11 @@ fn run(args: &[String]) -> Result<(), Box<dyn Error>> {
                 places::measure(number(seed, "seed")?);
             }
             measure::print("Eulyxian (the brief's measurements)", &measure::eulyxian());
+        }
+        ["relief", seeds @ ..] if !seeds.is_empty() => {
+            for seed in seeds {
+                relief::run(number(seed, "seed")?);
+            }
         }
         ["recheck", seed, file] => {
             recheck::run(number(seed, "seed")?, file)?;

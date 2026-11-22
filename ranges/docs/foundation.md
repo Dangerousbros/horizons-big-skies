@@ -126,9 +126,14 @@ The ground is built outward from the streams:
    (`HANG`; 6–11 a tile, 6–7 blocks high).
 2. **Cones:** soft-min with the stream cones. Each piece gives `level + rise(d)`:
    - 0 in the channel;
-   - 0.15–1.1 over a floor 2 + 1.5·half wide, plus a **floodplain** of up to 40 blocks beside the larger lowland
-     rivers (half width 1.5–4.5 and up, level under 18–60 over the sea) where a noise over 1800 blocks gives one
-     (`PLAIN`): broad flat valley floors there, hill country to the water elsewhere;
+   - 0.15–1.1 over a floor 2 + 1.5·half wide, plus a **floodplain** of up to 64 blocks beside the larger lowland
+     rivers (half width 1.5–4.5 and up, level under 18–60 over the sea) where a noise over 1800 blocks gives one,
+     on about two thirds of them (`PLAIN`): broad flat valley floors there, hill country to the water elsewhere.
+     (From 40 blocks on about a third: the first terrain pass after playtest 5 had cut the flat ground, under 3°
+     over 16 blocks, from 9% of the land to 6%, and the 256-block windows that mix flat, rolling and hilly ground
+     from 31% to 19%. Wider plains on the small streams too, or fading out higher, won back all of it but only by
+     dragging whole networks down to the sea's level inland; flatter strata benches won it back with twice the pits
+     and half again the flat-topped summits; smoother rough regions won nothing.);
    - then 1.1 + 1.4 a block for 8 blocks and 0.8 a block after that;
    - fading out between 50 and 60 blocks.
 3. **Detail:** hummocks (3.5–5.5, period 14) and knolls (4–22, period 60; their hollows a third as deep as their
@@ -180,7 +185,10 @@ near-surface density now has a **throat** added under the map's ground (`THROAT`
 to full 4 down, gone `COVER` blocks down), so an entrance breaks through only where its noise is strongest: on a
 hillside, where the cave meets the slope sideways, or as a narrow mouth. The top 2 blocks are left alone so the
 surface keeps its height (the throat at the surface itself raised the ground a block on average); filling the
-noise's dips 2+ under the map's ground, it still lifts the ground some 0.3 on average.
+noise's dips 2+ under the map's ground, it still lifts the ground some 0.3 on average. It fades out within 2-6
+blocks of water (`THROAT_FADE`): the engine interpolates its density over 4-block cells, and a high bank's throat
+spilled a block-thick lid of stone and sand over the stream beside it (`pit_probe`'s *lids*: over water 52 / 57 with
+the throat everywhere, 40 / 51 without it, 45 / 51 faded). By the water the cover alone keeps the caves shut.
 
 `fill_proto` also plugs a gap deeper than its reach (48) under or beside water: the water's floor is laid `SEAL` (6)
 blocks deep over it, so no stream or sea runs over a shaft.
