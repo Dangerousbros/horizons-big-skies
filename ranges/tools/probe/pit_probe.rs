@@ -60,6 +60,8 @@ struct Tally {
     open_cols: usize,
     openings: usize,
     large: usize,
+    /// large openings by where: [flat far from water, flat near water (under 24), slope (map ground 6+ apart over 8 blocks)]
+    large_at: [usize; 3],
     shafts: usize,
     deepest: i32,
     stream_cols: usize,
@@ -70,6 +72,9 @@ struct Tally {
     bank_low: usize,
     bank_sum: f64,
     at_bank: Vec<[i32; 4]>,
+    /// the generated top against the map's on dry land by distance to water: 0-2, 2-6, 6-12, 12-24, 24-48, 48+
+    /// (columns, sum of the difference, under by 2+)
+    by_dist: [(usize, f64, usize); 6],
     ms: f64,
     at_open: Vec<[i32; 4]>,
     at_gap: Vec<[i32; 3]>,
@@ -181,6 +186,16 @@ fn main() -> Result<(), Error> {
                 t.dry_columns += 1;
                 let map_top = c.ground.ceil() as i32 - 1;
                 let gen_top = (-63..=map_top + 30).rev().find(|&y| kind(get(x, y, z)) == K::Solid).unwrap_or(-64);
+                {
+                    let d = gen_top - map_top;
+                    let k = [2.0, 6.0, 12.0, 24.0, 48.0].iter().position(|&e| c.to_water < e).unwrap_or(5);
+                    if d > -6 {
+                        let b = &mut t.by_dist[k];
+                        b.0 += 1;
+                        b.1 += f64::from(d);
+                        b.2 += usize::from(d <= -2);
+                    }
+                }
                 // the banks: dry ground 2..12 blocks from a stream, the generated top against the map's
                 if c.to_water >= 2.0 && c.to_water <= 12.0 && c.to_sea > 48.0 {
                     let d = gen_top - map_top;
@@ -232,7 +247,11 @@ fn main() -> Result<(), Error> {
                 if n >= 24 || deep >= 16 {
                     t.large += 1;
                     let (x, z) = (x0 + at.0 as i32, z0 + at.1 as i32);
-                    let g = map.cached_column(x, z).ground as i32;
+                    let mc = map.cached_column(x, z);
+                    let g = mc.ground as i32;
+                    let hs: Vec<f32> = [(4, 0), (-4, 0), (0, 4), (0, -4)].iter().map(|&(dx, dz)| map.cached_column(x + dx, z + dz).ground).collect();
+                    let span = hs.iter().cloned().fold(f32::MIN, f32::max) - hs.iter().cloned().fold(f32::MAX, f32::min);
+                    t.large_at[if span >= 6.0 { 2 } else if mc.to_water < 24.0 { 1 } else { 0 }] += 1;
                     note(&mut t.at_open, [x, g, z, deep]);
                 }
                 if deep >= 24 {
@@ -245,12 +264,16 @@ fn main() -> Result<(), Error> {
     println!("proto chunks: {}, {:.1} ms each", t.chunks, t.ms / n);
     println!("deep openings (generated top 6+ under the map's, dry, no undercut): {} columns of {} dry ({:.3}%), {} openings, {} large (24+ columns or 16+ deep), {} 24+ deep, deepest {}",
         t.open_cols, t.dry_columns, 100.0 * t.open_cols as f64 / t.dry_columns.max(1) as f64, t.openings, t.large, t.shafts, t.deepest);
+    println!("  large by place: flat far from water {}, flat near water {}, on a slope {}", t.large_at[0], t.large_at[1], t.large_at[2]);
     println!("  large e.g. (x, ground, z, depth) {:?}", t.at_open);
     println!("streams over a gap: {} with air within 8 under the floor, {} standing over air, of {} stream columns   e.g. {:?}",
         t.stream_gap, t.stream_over_air, t.stream_cols, t.at_gap);
     println!("banks (dry, 2-12 from a stream): generated top over the map's by 2+: {} ({:.2}%), under by 2+: {} ({:.2}%), mean {:+.2}, of {}   e.g. (x, map top, z, over) {:?}",
         t.bank_high, 100.0 * t.bank_high as f64 / t.bank_cols.max(1) as f64, t.bank_low, 100.0 * t.bank_low as f64 / t.bank_cols.max(1) as f64,
         t.bank_sum / t.bank_cols.max(1) as f64, t.bank_cols, t.at_bank);
+    let names = ["0-2", "2-6", "6-12", "12-24", "24-48", "48+"];
+    println!("dry land by distance to water (openings 6+ left out): generated top against the map's, mean / under by 2+: {}",
+        (0..6).map(|k| { let b = t.by_dist[k]; format!("{} {:+.2} / {:.0}%", names[k], b.1 / b.0.max(1) as f64, 100.0 * b.2 as f64 / b.0.max(1) as f64) }).collect::<Vec<_>>().join(", "));
     Ok(())
 }
 

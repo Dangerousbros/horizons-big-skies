@@ -406,6 +406,23 @@ The far terrain reads the same `column()`. It wasn't timed on its own.
 - **Vanilla:** worlds are unchanged (24 of 24 chunks).
 - **Tests:** all preview tests pass, and the column golden is regenerated.
 
+## Terrain pass after playtest 5
+
+`status.md` has the before and after figures. What changed for the landforms:
+- **Sea cliffs** stand on twice the coast (`CLIFFED` −0.3..0, from −0.12..0.18): 6–10% of the coast's edge is a
+  plunging cliff, from 0.1%. A cliff comes down to the land behind 14–40 blocks in from the waterline, so a low coast
+  is not walled off.
+- **Shore kinds** (`shore_kind`, a noise over 700 blocks): sand beaches, shingle (gravel with sand patches), boulder
+  shores (cobblestone, mossy where it's wet, bare rock and shingle, with rocks up to 2.5 high on the beach and in the
+  shallows), low rocky shores (bare rock, shingle in the hollows), and sand in the coves of a cliffed coast.
+- **Hanging mouths:** a stream at most 1.6 half wide reaching a strongly cliffed coast holds its level 24 blocks back
+  out to the coast and falls into the sea (6–7 blocks).
+- **Spits:** where a spit site finds no far shore, 40% of the time a free spit 30–50 blocks long runs out with a
+  strong hook (its own hashed draws: every other site stays where it was).
+- **Summits and benches:** the strata fade over the high summits in half the country, and benches keep 30–60% of their
+  bed's rise, so fewer mountains are mesas (flat-topped summits 21–36% of summits, from 31–44%).
+- **Floodplains** beside the larger lowland rivers in some regions: broad flats between the valley walls.
+
 ## Not verified in game (paused by James)
 
 One in-game round was taken before the pause. It showed the butte (sheer, banded), hoodoos, boulder blobs, a skerry,
@@ -425,8 +442,10 @@ tests and a native build, but was **not verified in game (paused by James)**. Al
 - **Coast:**
   - sea caves and further sea arches: only the existing arches;
   - coves with pocket beaches: the foundation's ragged shore has coves, but nothing new was added;
-  - sand spits and bars: only tombolos to skerries;
-  - streams meeting a sea cliff still leave a gap rather than falling into the sea;
+  - sand spits and bars: tombolos to skerries, spits across inlets and (after playtest 5) free hooked spits off
+    open low shores, 6–8 a tile;
+  - streams meeting a sea cliff: the small ones fall into the sea since the terrain pass (5–14 a tile); larger ones
+    still cut down to the sea;
   - the seed-777 closed lagoon is unchanged.
 - **Water:**
   - ox-bows, backwaters and deltas: a delta implementation exists on `claude/ranges-deltas-48310a`, and main's older

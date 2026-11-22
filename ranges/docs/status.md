@@ -159,11 +159,10 @@ Nothing from stage 6 was seen in game. In particular:
 - **Grass block share is 28.3%,** under 30%, for the same reason.
 - **Mud and sand are low** (see the ground table).
 - **Height near water is far over Eulyxian's,** and the **land share is 0.31** against 0.56 (`foundation.md`).
-- **The summits' cap of y 314 holds every seed at a 251 maximum.** Eulyxian reaches 255.
-- **No stream falls into the sea at a sea cliff.** The cliffs are made in the column, not in the tile's stream
-  profile, so a stream has no lip to fall from. Doing it means changing the stream levels; it was cut.
+- **Summits top out at 244 over the sea** (the terrain pass's wider soft cap; it was a hard 251 on every seed).
+  Eulyxian reaches 255.
 - **No ice on shaded stream margins.** Cut.
-- **Spits are few** (0–3 a seed). They need a low coast facing land within 70 blocks, and few inlets qualify.
+- **Spits are still few** (6–8 a tile, from 3–4; the terrain pass added free hooked spits off open low shores).
 - **About 20% of alcoves are enclosed,** with no column within 16 blocks lower than their floor.
 - **The ground cover's patch noise has one scale everywhere** (period 14). It was left so as not to move the
   measured ground shares (see the variety audit in `landforms.md`).
@@ -298,3 +297,87 @@ continuous: canopy 46% and 69% (was 15% and 33%), matching vanilla's trees on th
 air between columns, the Monterey cypress table is solid, and the bristlecone's dead wood is stripped birch.
 Grown / chosen is 283 / 317 chunks (347 trees). Cost is about 2 ms a chunk more. `docs/trees/patches.png` draws
 six patches. Not seen in game.
+
+## Terrain pass after playtest 5 (foundation.md, landforms.md)
+
+James's notes: large holes and deep caves opening to the surface, some with rivers over them; rivers on raised
+ground; too many streams; too little variety (rolling hills, flats, mixed scales); flat-topped mountains; beaches all
+alike. Preview measures over the middle 8 km of tile 0 0 (`ranges-preview terrain` and `measure`), before (c1feae6)
+and after, on 20261112 / 777 / 42 / 1.
+
+| Measure | Before | After |
+|---|---|---|
+| Dry pits in the map (3+ deep, 128+ m²) | 406 / 349 / 369 / 360 | 169 / 131 / 168 / 133 |
+| of which with a sheer side | 157 / 186 / 131 / 169 | 29 / 23 / 27 / 40 |
+| of which 8+ deep | 81 / 104 / 60 / 80 | 6 / 10 / 5 / 6 |
+| Channels with water over the median ground 8–24 out, one side / both | 2.07 / 0.03% (20261112), 1.97 / 0.04% (777) | 1.56 / 0.03%, 0.99 / 0.02% |
+| Stream heads in the tile | 2204 / 2073 / 2104 / 2094 | 1338 / 1283 / 1350 / 1328 (−38%) |
+| Distance to water, median / p90 | 52 / 122, 49 / 117, 52 / 120, 52 / 118 | 61 / 144, 57 / 138, 61 / 142, 61 / 140 |
+| Summits with a flat top (1600+ m² within 3 of the top) | 38 / 44 / 31 / 39% | 29 / 29 / 21 / 36% |
+| Summits at the cap (245+ over the sea) | 11 / 8 / 5 / 3 | 0 on all four |
+| Land height above sea, max | 251 on all four | 244–245 |
+| Relief within 64: <4 / 4–12 / 12–32 / 32+ (20261112) | 1.7 / 21.7 / 30.3 / 46.3% | 0.5 / 21.8 / 38.9 / 38.7% |
+| Flatter than 0.15 / steeper than 1 | 32.8 / 19.4%, 29.8 / 23.6%, 38.6 / 17.7%, 49.0 / 12.7% | 32.2 / 16.9%, 25.2 / 22.0%, 36.1 / 17.1%, 50.6 / 11.1% |
+| Height over water at 0–8 / 8–16 / 16–32 (20261112) | 6 / 11 / 19 | 6 / 9 / 14 |
+| Coast: plunging cliffs / low shore | 0.1 / 92–96% | 6.1–9.6 / 56–60% |
+| Coast cover: biome sand / gravel and cobble / rock | 66–67 / 11–12 / 4–5% | 66–70 / 15–18 / 5–6% |
+| Streams falling into the sea (6+) | 0 | 9 / 9 / 14 / 5 a tile |
+| Sand spits (landforms) | 4 / 3 | 8 / 6 |
+| Bank ridges (`streams`) | 565 / 453 / 579 / 560 | 329 / 272 / 353 / 359 |
+| Land under water beside a piece, fins, banks raised > 1 | 0 | 0 |
+
+**What made the pits.** Two things:
+- **Caves.** Ranges' calm factor (32 by the water and on the low coast) moves vanilla's near-surface/cave switch on
+  `sloped_cheese` from about 12 blocks down to under 2, so the big cheese caves opened to the sky in wide pits under
+  the banks and the coast, and streams ran over them. The switch now reads the map's own depth too (`cover`, 12
+  blocks), the near-surface density gets a throat 2–12 blocks down so cave entrances break through only as narrow
+  mouths or on slopes, and `fill_proto` plugs any gap deeper than its reach under or beside water.
+- **Strata.** Detail dips across a bed's edge stepped a patch down a whole bed (sheer pits 5–35 deep), and the beds'
+  warp left notches a bed lower inside benches. Both are bounded now (`foundation.md`, *Layered rock*).
+
+The remaining map pits are mostly 3–6 deep hollows of a few thousand m² on low coastal flats (knolls and the coast's
+raggedness), with gentle sides.
+
+**Rivers.** The conflict pass keeps 16 blocks of bank between streams of different rivers (6 within a river), and the
+lowest ground beside a stream is sampled out to 14 blocks. Streams start at 14 cells instead of 9: 38% fewer heads,
+the rivers and the width spread as they were (trickles 34% of the length, brooks 32%, streams 27%, rivers 6%). The
+remaining "raised" samples are side gullies coming down into a lower main valley (water 2–8 over the floor 8–24
+off to one side), which is the valley's shape.
+
+**Variety.** Floodplains up to 40 blocks wide beside the larger lowland rivers in some regions; the hummocks and knolls
+scaled 0.3–1.5 by a regional roughness; benches keeping 30–60% of their bed's rise; the beds fading over the high
+summits in half the country; a soft cap from 232. The flat share on three seeds is unchanged or lower (the bigger
+knolls in the rough country offset the plains); seed 1 is flatter (slope median now 0, 50.6% under 0.15). A
+regional planation (ground brought most of the way down to the channels) was tried and dropped: it doubled the
+pits and added no flat ground.
+
+**Coasts.** Twice the cliffed country, cliffs coming down to the land behind 14–40 blocks in (no rims), shore kinds
+(sand, shingle, boulders with rocks up to 2.5 high, low bare rock, sand in coves), small streams falling off cliffs
+into the sea, free hooked spits.
+
+**In the engine** (`pit_probe` on the generated proto chunks, 1600 asked for, half beside streams; before = c1feae6's
+build, after = this one; 20261112 / 777):
+
+| Measure | Before | After |
+|---|---|---|
+| Dry columns whose generated top is 6+ under the map's | 4.74 / 5.27% | 0.72 / 0.69% |
+| Openings (groups of such columns in a chunk) | 949 / 959 | 388 / 327 |
+| Large openings (24+ columns or 16+ deep) | 158 / 198 | 37 / 34 (14 / 21 of them on slopes) |
+| Openings 24+ deep / deepest | 55 / 65, 96 / 92 | 11 / 13, 78 / 57 |
+| Stream columns with air within 8 under the floor / standing over air | 331 / 329, 2 / 11 | 136 / 135, 0 / 0 |
+| Banks (2–12 from a stream) under the map's ground by 2+ / mean | 44.4 / 46.1%, −1.92 / −2.55 | 7.5 / 8.4%, +0.73 / +0.52 |
+| Dry land, generated against map, by distance to water 0–2 / 2–6 / 6–12 / 12–24 / 24–48 / 48+ (20261112) | −0.38 / −0.64 / −1.24 / +1.18 / +1.59 / +1.78 | −0.24 / +0.81 / +0.88 / +1.73 / +2.50 / +2.39 |
+| Proto chunk / decorated chunk (`tree_probe`, 5 squares) | 13.6 ms / 72 ms | 15.1 ms / 78.5 ms (+9%) |
+| Vanilla worlds after Continents (`features_probe`) | 24 of 24 | 24 of 24 |
+
+Before, the generated ground sank 1–1.4 below the map 6–12 blocks out from the water (half the columns 2+ under) and
+rose 1–2 over it farther out, a trough beside the banks that left each river on a low ridge of its own banks: most
+likely the "rivers on raised ground". It went with the caves' cover; the ground now rises steadily away from the
+water. The large openings left are mostly vanilla cave mouths on slopes and a few entrances in the flat, far from
+water (18 / 10); the vanilla 3D noise surface stands some 2 blocks over the map's inland, as before.
+
+**Tests.** All preview tests pass but `palette_meets_the_brief` (biome run median 56, target 60–150). That fails on
+c1feae6 as well (56); the 64 in the biome table above is stage 1's. Updated: the column golden; `streams` (35,000
+pieces, from 50,000; trickles over 30%, from 35%: the cut in stream heads); `ground` (a boulder shore's cobbles by the
+sea are not scree).
+

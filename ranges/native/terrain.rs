@@ -41,6 +41,11 @@ const CALM: (f32, f64, f64, f64, f64) = (32.0, 6.0, 20.0, 66.0, 76.0);
 /// 12 blocks down; the calm factor by the water (32) would bring it up to under 2, and the caves open to the sky in
 /// great pits under the banks and the low coast.
 const COVER: f64 = 12.0;
+/// The throat of vanilla's cave entrances: added to the near-surface regime's density (its `5 * entrances`) under
+/// the map's ground, from nothing 2 blocks down (the surface itself stays as it was) to full 4 down and gone COVER
+/// blocks down, so an entrance opens to the sky only
+/// where its noise is strongest: a narrow mouth on a hillside or in a hollow, not a broad shaft out of the flat.
+const THROAT: f64 = 1.0;
 /// The terrain's top slide, from vanilla's 240..256 to this, so the highest summits round off under the build limit.
 const TOP_SLIDE: (i64, i64) = (264, 316);
 
@@ -1329,6 +1334,9 @@ pub fn definition(name: &str, vanilla: impl Fn(&str) -> Option<String>) -> Optio
                 {
                     let input = o["input"].clone();
                     o.insert("input".into(), json!({"type": "minecraft:min", "left": input, "right": field("cover")}));
+                    if let Some(near) = o.get("when_in_range").cloned() {
+                        o.insert("when_in_range".into(), json!({"type": "minecraft:add", "left": near, "right": field("throat")}));
+                    }
                     covered += 1;
                 }
             });
@@ -1401,6 +1409,8 @@ enum Field {
     Calm,
     /// The depth under the map's ground on `sloped_cheese`'s scale: 1.5625 (the caves' switch) COVER blocks down.
     Cover,
+    /// The throat of the cave entrances (THROAT): 0 over the map's ground and COVER blocks under it.
+    Throat,
 }
 
 impl Field {
@@ -1420,6 +1430,7 @@ impl Field {
             "opening" => Self::Opening,
             "calm" => Self::Calm,
             "cover" => Self::Cover,
+            "throat" => Self::Throat,
             _ => return None,
         })
     }
@@ -1427,7 +1438,7 @@ impl Field {
     fn axes(self) -> u8 {
         match self {
             // the temperature carries Ranges' own biome's code near the surface (continents::ecology)
-            Self::Arch | Self::Opening | Self::Temperature | Self::Cover => 0b111,
+            Self::Arch | Self::Opening | Self::Temperature | Self::Cover | Self::Throat => 0b111,
             _ => 0b101,
         }
     }
@@ -1441,6 +1452,7 @@ impl Field {
             Self::Temperature => (-1.0, 8.0),
             Self::Calm => (0.0, CALM.0),
             Self::Cover => (-8.0, 8.0),
+            Self::Throat => (0.0, THROAT as f32),
             _ => (-1.0, 1.0),
         };
         Interval::new(a, b).unwrap_or(Interval::INFINITE)
@@ -1477,6 +1489,10 @@ impl Field {
                 (CALM.0 as f64 * near_water.max(low_coast)) as f32
             }
             Field::Cover => ((c.ground - (y as f32 + 0.5)) * (1.5625 / COVER) as f32).clamp(-8.0, 8.0),
+            Field::Throat => {
+                let d = f64::from(c.ground) - (f64::from(y) + 0.5);
+                if d <= 2.0 || d >= COVER { 0.0 } else { (THROAT * ((d - 2.0) / 2.0).min(1.0) * (1.0 - d / COVER)) as f32 }
+            }
             Field::Arch | Field::Opening => unreachable!("arch fields use site geometry"),
         }
     }

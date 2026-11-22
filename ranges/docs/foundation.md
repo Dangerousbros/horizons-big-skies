@@ -174,7 +174,13 @@ down; with the calm factor of 32 it came up to under 2 blocks, so the caves open
 deep and wide under the banks and the low coast, with the streams pouring in. The switch now reads
 `min(sloped_cheese, cover)`, where **`cover`** is the depth under the map's ground on the same scale (1.5625 at
 `COVER` = 12 blocks down): no big cave comes within 12 blocks of the map's surface anywhere, whatever the factor.
-Vanilla's cave entrances and its spaghetti and noodle caves still open on slopes as small mouths.
+Vanilla's cave entrances (its `5 * entrances` in the near-surface density) then made most of the openings left:
+shafts 20 or more blocks deep and several wide out of flat ground under a crust a block or two thick. The
+near-surface density now has a **throat** added under the map's ground (`THROAT` = 1.0, from nothing 2 blocks down
+to full 4 down, gone `COVER` blocks down), so an entrance breaks through only where its noise is strongest: on a
+hillside, where the cave meets the slope sideways, or as a narrow mouth. The top 2 blocks are left alone so the
+surface keeps its height (the throat at the surface itself raised the ground a block on average); filling the
+noise's dips 2+ under the map's ground, it still lifts the ground some 0.3 on average.
 
 `fill_proto` also plugs a gap deeper than its reach (48) under or beside water: the water's floor is laid `SEAL` (6)
 blocks deep over it, so no stream or sea runs over a shaft.
