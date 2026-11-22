@@ -486,6 +486,10 @@ pub struct Stand {
     pub burnt: bool,
     /// 0..1: which of the biome's secondary woods grow here (a 90-block field; `secondary`).
     pub patch: f32,
+    /// 0..1: on the coast proper, within about 100 blocks of the sea and below y 120 (the coastal species).
+    pub sea: f32,
+    /// Well above the snow line (snowfield ground, where no species roots).
+    pub snowy: bool,
 }
 
 /// The grove field's threshold (fbm about -0.6..0.6) and the width of a grove's edge band below it.
@@ -640,6 +644,9 @@ fn stand_at(world: &Arc<World>, x: i32, z: i32) -> Stand {
     let wet = if stream { 1.0 - smooth(2.0, 14.0, c.to_water) } else { 0.0 };
     let slope = ground_slope(world, x, z);
     let coast = 1.0 - smooth(10.0, 50.0, c.to_sea);
+    let sea = (1.0 - smooth(60.0, 110.0, c.to_sea)) * (1.0 - smooth(105.0, 120.0, g));
+    // (the line wobbles about 6 either way, and a grove lifts the snow off its own ground: well over it, then)
+    let snowy = f64::from(g) > super::surface::snow_line(f64::from(c.temperature)) + 8.0;
     let high = smooth(110.0, 170.0, c.tier);
     let exposed = ridge.max(coast * smooth(0.0, 0.2, c.slope + 0.1)).max(high * smooth(0.2, 0.5, slope));
     let cover = super::surface::land_cover(world, x, z);
@@ -655,7 +662,7 @@ fn stand_at(world: &Arc<World>, x: i32, z: i32) -> Stand {
     let alpine = smooth(50.0, 90.0, c.tier) * (1.0 - smooth(150.0, 230.0, c.tier));
     let burnt = ops::fbm(seed ^ 0x6A10, f64::from(x), f64::from(z), 260.0, 2) > 0.5;
     let patch = (0.5 + ops::fbm(seed ^ 0x6A11, f64::from(x), f64::from(z), 90.0, 2) as f32).clamp(0.0, 1.0);
-    Stand { biome: Some(biome), grove, edge, old, wet, exposed, ridge, alpine, warm: class(&c) >= 3, stony, burnt, patch }
+    Stand { biome: Some(biome), grove, edge, old, wet, exposed, ridge, alpine, warm: class(&c) >= 3, stony, burnt, patch, sea, snowy }
 }
 
 /// The share of vanilla's own tree candidates kept at a stand: all of them in a grove, none outside.
@@ -698,12 +705,17 @@ pub fn tree_chance(i: usize, s: &Stand) -> f32 {
         // a species: its habitat's share, times its expected trees a chunk (a patch a cell: `landmark_allows`)
         Kind::Landmark => {
             let Some((habitat, _)) = landmark(i) else { return 0.0 };
+            // (no species on snowfield ground: it would find snow, ice or bare rock where it roots)
+            if s.snowy {
+                return 0.0;
+            }
             let fit = match habitat {
                 0 => open,
                 1 => g,
                 2 => (s.old + 0.25 * g).min(1.0),
                 3 => 0.35 + 0.65 * s.wet,
-                4 => 0.25 + 0.75 * s.exposed,
+                // (exposed coast: the sea cliffs and headlands, not inland ridges)
+                4 => s.sea * (0.25 + 0.75 * s.exposed),
                 _ => 1.0,
             };
             live * fit * landmark_density(i)
@@ -728,7 +740,7 @@ pub fn tree_chance(i: usize, s: &Stand) -> f32 {
     (p * w * mix * size * dense).min(1.0)
 }
 
-/// A species' habitat (0 open, 1 grove, 2 old growth, 3 wet, 4 exposed, 5 any) and cell (blocks), by its form.
+/// A species' habitat (0 open, 1 grove, 2 old growth, 3 wet, 4 exposed coast, 5 any) and cell (blocks), by its form.
 pub fn landmark(i: usize) -> Option<(u8, u16)> {
     trees::LANDMARKS.iter().find(|l| usize::from(l.0) == i).map(|l| (l.1, l.2))
 }
