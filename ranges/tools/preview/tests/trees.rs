@@ -36,6 +36,9 @@ fn library_matches_its_data() {
         assert!(continents::species::is_species(name), "{name} has no builder");
         let (_, cell) = ecology::landmark(i).unwrap_or_else(|| panic!("{name} has no landmark rule"));
         assert!((128..=512).contains(&cell), "{name}: cell {cell}");
+        // its patch: within 2 chunks of the middle, part of it kept, 1 to 3 trees a chunk
+        let (radius, fill, per, _) = ecology::landmark_patch(i).unwrap_or_else(|| panic!("{name} has no patch"));
+        assert!(radius <= 2 && (0.0..=1.0).contains(&fill) && (1..=3).contains(&per), "{name}: patch");
     }
     for (biome, _, forms) in trees::BIOMES {
         assert!(ecology::NAMES.contains(biome), "{biome} isn't the palette's");
@@ -149,7 +152,9 @@ fn stands_follow_the_land() {
     );
     assert!((0.04..0.35).contains(&share), "grove share {share}");
     assert!(sizes.len() > 500, "too few groves");
-    assert!(sizes[sizes.len() - 1] < land / 50, "one grove takes over");
+    // (jungle and dark forest are near-continuous groves now, as vanilla's are: James, after playtest 5; the largest
+    // is one jungle, about 2% of the land, so the bound is 4%, not 2%)
+    assert!(sizes[sizes.len() - 1] < land / 25, "one grove takes over");
     assert!(old_giants * 5 >= giants, "giants mostly outside old growth");
     assert!(mean(krumm[1]) > mean(krumm[2]), "krummholz doesn't thin upward");
 }

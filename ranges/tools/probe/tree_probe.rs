@@ -56,7 +56,8 @@ fn above_ground(name: &str) -> bool {
 fn family(biome: &str) -> &'static str {
     let b = biome.trim_start_matches("minecraft:").trim_start_matches("ranges:");
     match b {
-        "jungle" | "sparse_jungle" | "bamboo_jungle" => "jungle",
+        "jungle" | "bamboo_jungle" => "jungle",
+        "sparse_jungle" => "sparse jungle",
         "dark_forest" | "pale_garden" => "dark woods",
         "forest" | "flower_forest" | "birch_forest" | "old_growth_birch_forest" | "dappled_forest" | "riverwood" => {
             "temperate woods"
@@ -374,29 +375,39 @@ fn main() -> Result<(), Error> {
             Ok(r)
         };
         let t0 = Instant::now();
-        for &(i, _, cell) in rc::trees::LANDMARKS {
+        for &(i, _, cell, radius, ..) in rc::trees::LANDMARKS {
             let i = usize::from(i);
             let name = rc::trees::FORMS[i].0;
             if std::env::var("TREE_ONLY").is_ok_and(|o| !o.split(',').any(|p| name.contains(p))) {
                 continue;
             }
             let c = i32::from(cell);
+            let r = i32::from(radius);
             let mut cand = Vec::new();
             for cz in (-span / c)..(span / c) {
                 for cx in (-span / c)..(span / c) {
-                    let (kx, kz) = rc::ecology::landmark_chunk(seed as u64, i, cell, cx * c, cz * c);
-                    let st = rc::ecology::stand(&map, kx * 16 + 8, kz * 16 + 8);
-                    let Some(b) = st.biome else { continue };
-                    let has = rc::trees::BIOMES
-                        .iter()
-                        .any(|(n, _, f)| *n == rc::ecology::NAMES[b] && f.iter().any(|(k, _)| usize::from(*k) == i));
-                    if has {
-                        cand.push((kx, kz));
+                    let (mx, mz) = rc::ecology::landmark_chunk(seed as u64, i, cell, cx * c, cz * c);
+                    // (every chunk of the cell's patch)
+                    for dz in -r..=r {
+                        for dx in -r..=r {
+                            if dx * dx + dz * dz > r * r + r {
+                                continue;
+                            }
+                            let (kx, kz) = (mx + dx, mz + dz);
+                            let st = rc::ecology::stand(&map, kx * 16 + 8, kz * 16 + 8);
+                            let Some(b) = st.biome else { continue };
+                            let has = rc::trees::BIOMES
+                                .iter()
+                                .any(|(n, _, f)| *n == rc::ecology::NAMES[b] && f.iter().any(|(k, _)| usize::from(*k) == i));
+                            if has {
+                                cand.push((kx, kz));
+                            }
+                        }
                     }
                 }
             }
             cand.sort_by_key(|&(x, z)| (i64::from(x) * 16).pow(2) + (i64::from(z) * 16).pow(2));
-            let (mut tried, mut chosen, mut grown) = (0usize, 0usize, 0usize);
+            let (mut tried, mut chosen, mut grown, mut trees) = (0usize, 0usize, 0usize, 0usize);
             let mut fails = Vec::new();
             let mut spots = Vec::new();
             for &(kx, kz) in &cand {
@@ -439,6 +450,7 @@ fn main() -> Result<(), Error> {
                 }
                 if wood >= 4 {
                     grown += 1;
+                    trees += built.len();
                     if let Some(p) = built.first() {
                         spots.push(format!("{},{},{}", p[0], p[1], p[2]));
                     }
@@ -454,7 +466,7 @@ fn main() -> Result<(), Error> {
                 let over = (g + 1..g + 4).map(|y| at(&off, x, z, y)).find(|b| b.ends_with("_log") || b.ends_with("_leaves")).unwrap_or_default();
                 fails.push(format!("{x},{g},{z}:{tb} water {water} rise {rise}{}", if over.is_empty() { String::new() } else { format!(" {}", over.trim_start_matches("minecraft:")) }));
             }
-            println!("{name:<40} tried {tried:>3}  chosen {chosen:>3}  grown {grown:>3}   {}", fails.join("; "));
+            println!("{name:<40} tried {tried:>3}  chosen {chosen:>3}  grown {grown:>3}  trees {trees:>3}   {}", fails.join("; "));
             println!("    grown at {}", spots.join(" "));
         }
         eprintln!("{:.0} s", t0.elapsed().as_secs_f64());
@@ -463,40 +475,55 @@ fn main() -> Result<(), Error> {
     // `tree_probe RES SEED species`: each species (a landmark) over the map within 6000 blocks (TREE_SPAN): the cells whose
     // chosen chunk lies in one of its biomes, the trees the rule would keep (the sum of the chances, and a density per
     // square kilometre of those biomes), and its likeliest chunks (x z chance) to decorate with `dump`
-    if args.get(3).map(String::as_str) == Some("species") {
-        for &(i, _, cell) in rc::trees::LANDMARKS {
-            let i = usize::from(i);
-            let name = rc::trees::FORMS[i].0;
-            let (mut cells, mut sum, mut best) = (0usize, 0.0f64, Vec::new());
-            let c = i32::from(cell);
-            // (TREE_SPAN: how far out, 6000 blocks unless given; TREE_ONLY: only species whose names hold it)
-            let span: i32 = std::env::var("TREE_SPAN").ok().and_then(|v| v.parse().ok()).unwrap_or(6000);
-            if std::env::var("TREE_ONLY").is_ok_and(|o| !o.split(',').any(|p| name.contains(p))) {
-                continue;
-            }
-            for cz in (-span / c)..(span / c) {
-                for cx in (-span / c)..(span / c) {
-                    let (kx, kz) = rc::ecology::landmark_chunk(seed as u64, i, cell, cx * c, cz * c);
-                    let (x, z) = (kx * 16 + 8, kz * 16 + 8);
+    // `tree_probe RES SEED stands`: over TREE_SQUARES' 256-squares, every 4th block, by biome family: the share of the
+    // land in a grove, stony (cover or steep: no grove), steep alone, and burnt
+    if args.get(3).map(String::as_str) == Some("stands") {
+        let list = std::env::var("TREE_SQUARES").unwrap_or_default();
+        let mut by: BTreeMap<&str, [usize; 5]> = BTreeMap::new();
+        for sq in list.split(';').filter(|t| !t.trim().is_empty()) {
+            let v: Vec<i32> = sq.split(',').filter_map(|t| t.trim().parse().ok()).collect();
+            let (x0, z0) = (v[0], v[1]);
+            for z in (z0..z0 + SIDE).step_by(4) {
+                for x in (x0..x0 + SIDE).step_by(4) {
                     let st = rc::ecology::stand(&map, x, z);
                     let Some(b) = st.biome else { continue };
-                    let has = rc::trees::BIOMES
-                        .iter()
-                        .any(|(n, _, f)| *n == rc::ecology::NAMES[b] && f.iter().any(|(k, _)| usize::from(*k) == i));
-                    if !has {
-                        continue;
-                    }
-                    cells += 1;
-                    let p = f64::from(rc::ecology::tree_chance(i, &st)) * f64::from(c * c) / 256.0;
-                    sum += p.min(1.0);
-                    best.push((p, x, z));
+                    let e = by.entry(family(rc::ecology::NAMES[b])).or_default();
+                    e[0] += 1;
+                    e[1] += usize::from(st.grove > 0.5);
+                    e[2] += usize::from(st.stony);
+                    e[3] += usize::from(rc::ecology::ground_slope(&map, x, z) as f64 >= 1.0);
+                    e[4] += usize::from(st.burnt);
                 }
             }
-            best.sort_by(|a, b| b.0.total_cmp(&a.0));
-            let km2 = cells as f64 * f64::from(c * c) / 1e6;
-            let top: Vec<String> = best.iter().take(8).map(|(p, x, z)| format!("{x},{z},{p:.2}")).collect();
-            println!("{name:<40} cells {cells:>4} ({km2:.1} km2)  kept {sum:.1}  {:.1} / km2   top {}", sum / km2.max(1e-9),
-                     top.join(" "));
+        }
+        for (f, e) in by {
+            let pc = |k: usize| 100.0 * e[k] as f64 / e[0].max(1) as f64;
+            println!("{f:<20} {:>7} samples  grove {:5.1}%  stony {:5.1}%  steep {:5.1}%  burnt {:5.1}%", e[0], pc(1), pc(2), pc(3), pc(4));
+        }
+        return Ok(());
+    }
+    if args.get(3).map(String::as_str) == Some("species") {
+        // (TREE_SPAN: how far out, 6000 blocks unless given; every other chunk sampled)
+        let span: i32 = std::env::var("TREE_SPAN").ok().and_then(|v| v.parse().ok()).unwrap_or(6000);
+        let n = rc::trees::LANDMARKS.len();
+        let (mut chunks, mut sum) = (vec![0usize; n], vec![0.0f64; n]);
+        for kz in (-span / 16..span / 16).step_by(2) {
+            for kx in (-span / 16..span / 16).step_by(2) {
+                let st = rc::ecology::stand(&map, kx * 16 + 8, kz * 16 + 8);
+                let Some(b) = st.biome else { continue };
+                let Some((_, _, forms)) = rc::trees::BIOMES.iter().find(|(nm, _, _)| *nm == rc::ecology::NAMES[b]) else { continue };
+                for (k, l) in rc::trees::LANDMARKS.iter().enumerate() {
+                    if forms.iter().any(|(f, _)| *f == l.0) {
+                        chunks[k] += 1;
+                        sum[k] += f64::from(rc::ecology::tree_chance(usize::from(l.0), &st));
+                    }
+                }
+            }
+        }
+        for (k, l) in rc::trees::LANDMARKS.iter().enumerate() {
+            let name = rc::trees::FORMS[usize::from(l.0)].0;
+            let km2 = chunks[k] as f64 * 4.0 * 256.0 / 1e6;
+            println!("{name:<40} {km2:>7.1} km2 of its biomes   {:>6.1} trees / km2 expected", sum[k] * 4.0 / km2.max(1e-9));
         }
         return Ok(());
     }

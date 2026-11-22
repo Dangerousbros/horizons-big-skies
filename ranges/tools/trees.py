@@ -311,9 +311,9 @@ add("azalea", "old", "giant", bending("azalea", 9, 4, (2, 3), spread(4, 3, 90), 
 
 # ---- species (after playtest 5): real trees' shapes, built in vanilla blocks by Ranges' own code -----------------
 #
-# Each is a landmark (kind `landmark`): one candidate a chunk, of which the rule keeps one chunk in a cell of CELL
-# blocks (continents::ecology `landmark_allows`), and there only where the habitat suits it; so a few to a square
-# kilometre of its biomes. The configured feature is a no_op: continents::species builds the tree where the rule keeps
+# Each is a landmark (kind `landmark`): one candidate a chunk, of which the rule keeps a patch of chunks in a cell of
+# CELL blocks (continents::ecology `landmark_allows`; `PATCH` below), and there only where the habitat suits it; so
+# tens to a square kilometre of its biomes, in groves, rows and scatters. The configured feature is a no_op: continents::species builds the tree where the rule keeps
 # it (hooks/feature_terrain.rs), at the best spot in that chunk where it finds footing (ranges_terrain `species_plan`).
 # (name, wood, biomes, habitat, cell, water depth it may stand in (the builder's own check), far shape)
 #   habitats: open (lone, out of the groves), grove, old (old growth), wet (by water, in the swamps), exposed (coasts
@@ -322,44 +322,60 @@ HABITATS = ["open", "grove", "old", "wet", "exposed", "any"]
 SAVANNAS = ["minecraft:savanna", "minecraft:savanna_plateau", "minecraft:windswept_savanna"]
 JUNGLES = ["minecraft:jungle", "minecraft:sparse_jungle", "minecraft:bamboo_jungle"]
 SPECIES = [
-    ("baobab", "acacia", ["minecraft:savanna", "minecraft:savanna_plateau"], "open", 352, 0,
+    ("baobab", "acacia", ["minecraft:savanna", "minecraft:savanna_plateau"], "open", 288, 0,
      ("minecraft:acacia_log", "minecraft:acacia_leaves", 12, 4, 4)),
-    ("umbrella_thorn", "acacia", SAVANNAS, "open", 352, 0, ("minecraft:acacia_log", "minecraft:acacia_leaves", 8, 2, 6)),
-    ("kapok", "jungle", JUNGLES, "grove", 224, 0, ("minecraft:jungle_log", "minecraft:jungle_leaves", 38, 8, 6)),
-    ("banyan", "jungle", ["minecraft:jungle", "minecraft:sparse_jungle"], "open", 352, 0,
+    ("umbrella_thorn", "acacia", SAVANNAS, "open", 256, 0, ("minecraft:acacia_log", "minecraft:acacia_leaves", 8, 2, 6)),
+    ("kapok", "jungle", JUNGLES, "grove", 192, 0, ("minecraft:jungle_log", "minecraft:jungle_leaves", 38, 8, 6)),
+    # (in the grove: the jungle is grove nearly throughout now, so in the open it would almost never stand)
+    ("banyan", "jungle", ["minecraft:jungle", "minecraft:sparse_jungle"], "grove", 288, 0,
      ("minecraft:jungle_log", "minecraft:jungle_leaves", 11, 3, 7)),
     ("bald_cypress", "spruce", ["minecraft:swamp"], "wet", 192, 3, ("minecraft:spruce_log", "minecraft:jungle_leaves", 21, 3, 3)),
-    ("weeping_willow", "oak", ["minecraft:swamp", "ranges:riverwood", "minecraft:forest"], "wet", 320, 0,
+    ("weeping_willow", "oak", ["minecraft:swamp", "ranges:riverwood", "minecraft:forest"], "wet", 256, 0,
      ("minecraft:oak_log", "minecraft:oak_leaves", 8, 2, 6)),
-    ("red_mangrove", "mangrove", ["minecraft:mangrove_swamp"], "any", 384, 3,
+    ("red_mangrove", "mangrove", ["minecraft:mangrove_swamp"], "any", 256, 3,
      ("minecraft:mangrove_log", "minecraft:mangrove_leaves", 11, 2, 5)),
-    ("english_oak", "oak", ["minecraft:plains", "minecraft:sunflower_plains", "minecraft:meadow"], "open", 352, 0,
+    ("english_oak", "oak", ["minecraft:plains", "minecraft:sunflower_plains", "minecraft:meadow"], "open", 288, 0,
      ("minecraft:oak_log", "minecraft:oak_leaves", 8, 2, 7)),
     ("lombardy_poplar", "oak", ["minecraft:plains", "minecraft:sunflower_plains", "minecraft:meadow", "ranges:riverwood"],
-     "wet", 352, 0, ("minecraft:oak_log", "minecraft:birch_leaves", 14, 4, 1)),
-    ("beech", "pale_oak", ["minecraft:forest", "minecraft:flower_forest", "minecraft:dappled_forest"], "grove", 224, 0,
+     "wet", 288, 0, ("minecraft:oak_log", "minecraft:birch_leaves", 14, 4, 1)),
+    ("beech", "pale_oak", ["minecraft:forest", "minecraft:flower_forest", "minecraft:dappled_forest"], "grove", 192, 0,
      ("minecraft:pale_oak_log", "minecraft:oak_leaves", 11, 2, 6)),
-    ("paper_birch", "birch", ["minecraft:birch_forest", "minecraft:old_growth_birch_forest"], "grove", 224, 0,
+    ("paper_birch", "birch", ["minecraft:birch_forest", "minecraft:old_growth_birch_forest"], "grove", 192, 0,
      ("minecraft:birch_log", "minecraft:birch_leaves", 11, 4, 3)),
-    ("yew", "dark_oak", ["minecraft:dark_forest"], "old", 176, 0, ("minecraft:dark_oak_log", "minecraft:spruce_leaves", 8, 2, 6)),
-    ("sequoia", "spruce", ["minecraft:old_growth_spruce_taiga", "minecraft:old_growth_pine_taiga"], "grove", 224, 0,
+    ("yew", "dark_oak", ["minecraft:dark_forest"], "old", 160, 0, ("minecraft:dark_oak_log", "minecraft:spruce_leaves", 8, 2, 6)),
+    ("sequoia", "spruce", ["minecraft:old_growth_spruce_taiga", "minecraft:old_growth_pine_taiga"], "grove", 256, 0,
      ("minecraft:mangrove_log", "minecraft:spruce_leaves", 48, 12, 5)),
-    ("scots_pine", "spruce", ["minecraft:taiga", "minecraft:snowy_taiga", "minecraft:old_growth_pine_taiga"], "open", 320, 0,
+    ("scots_pine", "spruce", ["minecraft:taiga", "minecraft:snowy_taiga", "minecraft:old_growth_pine_taiga"], "open", 256, 0,
      ("minecraft:spruce_log", "minecraft:spruce_leaves", 16, 4, 3)),
     ("monterey_cypress", "spruce", ["minecraft:stony_shore", "minecraft:beach", "minecraft:windswept_hills",
-                                    "minecraft:windswept_gravelly_hills"], "exposed", 288, 0,
+                                    "minecraft:windswept_gravelly_hills"], "exposed", 256, 0,
      ("minecraft:spruce_log", "minecraft:spruce_leaves", 8, 2, 6)),
     ("bristlecone", "spruce", ["minecraft:wooded_badlands", "minecraft:badlands", "minecraft:eroded_badlands",
-                               "minecraft:windswept_gravelly_hills"], "any", 400, 0,
+                               "minecraft:windswept_gravelly_hills"], "any", 288, 0,
      ("minecraft:spruce_log", "minecraft:spruce_leaves", 7, 2, 4)),
-    ("joshua", "jungle", ["minecraft:desert"], "any", 416, 0, ("minecraft:spruce_log", "minecraft:jungle_leaves", 7, 2, 3)),
+    ("joshua", "jungle", ["minecraft:desert"], "any", 256, 0, ("minecraft:spruce_log", "minecraft:jungle_leaves", 7, 2, 3)),
     ("weeping_cherry", "cherry", ["minecraft:cherry_grove"], "open", 160, 0,
      ("minecraft:cherry_log", "minecraft:cherry_leaves", 6, 2, 5)),
 ]
-LANDMARK = {}  # placed name: (habitat index, cell, water depth, far shape)
+# Patches (after James's playtest of the species: "I basically only saw them when teleporting to them"): a species
+# now grows in a patch about its cell's chosen chunk, the chunks within RADIUS of it (0: that chunk; 1: 3x3; 2: 5x5
+# less its corners), the chosen chunk by its habitat's chance and each other by FILL of that; and up to PER trees
+# in a chunk, SPACING apart (a grove). (radius, fill, trees a chunk, spacing): groves of several (sequoia, bald
+# cypress, mangrove, paper birch, beech), rows repeated (poplar: each tree is a row), loose scatters (baobab,
+# umbrella thorn, Joshua tree, bristlecone, Scots pine, willow along the streams), emergents repeated through the
+# jungle (kapok); the giants (sequoia, kapok, baobab) kept the rarest for their size.
+PATCH = {
+    "baobab": (2, 0.08, 1, 0), "umbrella_thorn": (2, 0.15, 1, 0), "kapok": (1, 0.2, 1, 0), "banyan": (1, 0.3, 1, 0),
+    "bald_cypress": (1, 0.3, 2, 8), "weeping_willow": (2, 0.2, 1, 0), "red_mangrove": (1, 0.3, 2, 6),
+    "english_oak": (1, 0.3, 1, 0), "lombardy_poplar": (1, 0.35, 1, 0), "beech": (1, 0.35, 2, 12),
+    "paper_birch": (1, 0.3, 2, 7), "yew": (1, 0.3, 1, 0), "sequoia": (1, 0.3, 2, 12), "scots_pine": (2, 0.15, 1, 0),
+    "monterey_cypress": (1, 0.35, 1, 0), "bristlecone": (2, 0.15, 1, 0), "joshua": (2, 0.15, 1, 0),
+    "weeping_cherry": (1, 0.3, 1, 0),
+}
+LANDMARK = {}  # placed name: (habitat index, cell, water depth, far shape, patch)
 for name, wood, biomes, habitat, cell, depth, far in SPECIES:
     add(wood, name, "landmark", {"type": "minecraft:no_op"}, biomes=set(biomes))
-    LANDMARK[f"ranges:tree/{wood}/{name}"] = (HABITATS.index(habitat), cell, depth, far)
+    LANDMARK[f"ranges:tree/{wood}/{name}"] = (HABITATS.index(habitat), cell, depth, far, PATCH[name])
 
 # giant mushrooms (dark old growth): vanilla's own, placed by the rule
 MUSHROOMS = ["huge_red_mushroom", "huge_brown_mushroom"]
@@ -381,9 +397,11 @@ BIOMES = {
     "minecraft:flower_forest": (0.0, {"oak": 1.0, "birch": 0.6, "azalea": 0.4}, {"thicket"}),
     "minecraft:birch_forest": (0.1, {"birch": 1.0, "oak": 0.15}, {"streamside"}),
     "minecraft:old_growth_birch_forest": (0.2, {"birch": 1.0}, set()),
-    "minecraft:dark_forest": (0.15, {"dark_oak": 1.0, "oak": 0.3, "birch": 0.1}, {"mushroom"}),
+    # (the jungle and the dark woods: their canopy is the point, so they are grove nearly throughout, as in vanilla;
+    # after James's playtest: "jungle and dark forests where the tree cover is a lot of the gimic")
+    "minecraft:dark_forest": (0.75, {"dark_oak": 1.0, "oak": 0.3, "birch": 0.1}, {"mushroom"}),
     "minecraft:dappled_forest": (0.1, {"oak": 0.6, "birch": 0.6}, {"thicket"}),
-    "minecraft:pale_garden": (0.12, {"pale_oak": 1.0, "dark_oak": 0.15}, set()),
+    "minecraft:pale_garden": (0.45, {"pale_oak": 1.0, "dark_oak": 0.15}, set()),
     "minecraft:meadow": (-0.45, {"oak": 0.6, "birch": 0.5, "spruce": 0.3}, set()),
     "minecraft:cherry_grove": (-0.05, {"cherry": 1.0, "birch": 0.1}, set()),
     "minecraft:swamp": (0.1, {"oak": 1.0}, {"swamp", "streamside"}),
@@ -406,9 +424,9 @@ BIOMES = {
     "minecraft:savanna_plateau": (-0.2, {"acacia": 1.0}, set()),
     "minecraft:windswept_savanna": (-0.3, {"acacia": 1.0}, {"windswept"}),
     "minecraft:wooded_badlands": (-0.2, {"oak": 0.6, "acacia": 0.3}, set()),
-    "minecraft:jungle": (0.1, {"jungle": 1.0, "oak": 0.2}, {"palm"}),
+    "minecraft:jungle": (0.8, {"jungle": 1.0, "oak": 0.2}, {"palm"}),
     "minecraft:sparse_jungle": (-0.08, {"jungle": 1.0, "oak": 0.3}, {"palm"}),
-    "minecraft:bamboo_jungle": (0.0, {"jungle": 1.0}, {"palm"}),
+    "minecraft:bamboo_jungle": (0.5, {"jungle": 1.0}, {"palm"}),
     # (bare but for a species: no grove, no wood of their own)
     "minecraft:desert": (-1.0, {}, set()),
     "minecraft:badlands": (-1.0, {}, set()),
@@ -540,9 +558,10 @@ def main():
             continue
         out.append("    " + far_shape(configs.get(n)) + ",")
     out += ["];", "", "/// The species (landmarks, continents::species): their form (an index into FORMS), habitat (0 open, 1 grove,",
-            "/// 2 old growth, 3 wet, 4 exposed, 5 any) and cell (blocks: one candidate chunk a cell).",
-            "pub const LANDMARKS: &[(u16, u8, u16)] = &["]
-    out += [f"    ({i}, {LANDMARK[n][0]}, {LANDMARK[n][1]})," for i, (n, _, _) in enumerate(forms) if n in LANDMARK]
+            "/// 2 old growth, 3 wet, 4 exposed, 5 any), cell (blocks: one patch a cell), and patch: its radius (chunks about",
+            "/// the cell's chosen chunk), the share of the patch's other chunks kept, trees a chunk, and their spacing (blocks).",
+            "pub const LANDMARKS: &[(u16, u8, u16, u8, f32, u8, u8)] = &["]
+    out += [f"    ({i}, {LANDMARK[n][0]}, {LANDMARK[n][1]}, {LANDMARK[n][4][0]}, {LANDMARK[n][4][1]}, {LANDMARK[n][4][2]}, {LANDMARK[n][4][3]})," for i, (n, _, _) in enumerate(forms) if n in LANDMARK]
     out += ["];", "", "/// Vanilla's tree features (placed) that Ranges places only in the groves, as ranges:stock/NAME.",
             "pub const STOCK: &[&str] = &["]
     out += [f"    \"minecraft:{s}\"," for s in STOCK]

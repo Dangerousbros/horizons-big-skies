@@ -423,12 +423,21 @@ pub fn species_plan(
     }
     let world = continents_world(seed)?;
     let i = continents::trees::FORMS.iter().position(|f| f.0 == name)?;
+    // (a grove: up to `per` trees in the chunk, `spacing` apart, each seeing the ones planned before it)
+    let (_, _, per, spacing) = continents::ecology::landmark_patch(i).unwrap_or((0, 0.0, 1, 0));
+    let mut planned: std::collections::HashMap<[i32; 3], &'static str> = std::collections::HashMap::new();
+    let mut origins: Vec<[i32; 3]> = Vec::new();
     for (x, z, _) in continents::ecology::landmark_spots(&world, i, position[0] >> 4, position[2] >> 4) {
+        let sp = i32::from(spacing);
+        if origins.iter().any(|o| (o[0] - x).pow(2) + (o[2] - z).pow(2) < sp * sp) {
+            continue;
+        }
+        let mut see = |p: [i32; 3]| planned.get(&p).map_or_else(|| look(p), |b| continents::species::cell(b));
         let g = world.cached_column(x, z).ground as i32;
         let mut y = g + 24;
         let mut found = false;
         for _ in 0..72 {
-            match look([x, y - 1, z]) {
+            match see([x, y - 1, z]) {
                 Cell::Air | Cell::Plant | Cell::Leaves | Cell::Water => y -= 1,
                 _ => {
                     found = true;
@@ -439,14 +448,29 @@ pub fn species_plan(
         if !found {
             continue;
         }
-        if let Some(plan) = continents::species::plan(name, seed as u64, [x, y, z], look) {
-            if let Ok(mut b) = BUILT.lock() {
-                b.push((name.to_string(), [x, y, z]));
+        let Some(plan) = continents::species::plan(name, seed as u64, [x, y, z], &mut see) else { continue };
+        for (p, b) in plan {
+            // (where two trees meet, wood over leaves)
+            let wood = !b.contains("_leaves");
+            if wood || !planned.get(&p).is_some_and(|o| !o.contains("_leaves")) {
+                planned.insert(p, b);
             }
-            return Some(plan);
+        }
+        if let Ok(mut b) = BUILT.lock() {
+            b.push((name.to_string(), [x, y, z]));
+        }
+        origins.push([x, y, z]);
+        if origins.len() >= usize::from(per.max(1)) {
+            break;
         }
     }
-    None
+    if planned.is_empty() {
+        return None;
+    }
+    let mut out: Vec<([i32; 3], &'static str)> = planned.into_iter().collect();
+    // (logs before leaves before what hangs; then by place, so the order is the same every time)
+    out.sort_by_key(|(p, b)| (!b.contains("_log") && !b.contains("_wood"), b.contains("hanging"), p[1], p[0], p[2]));
+    Some(out)
 }
 
 /// For the probes: where species were built (name, origin), since last asked; cleared on asking.
