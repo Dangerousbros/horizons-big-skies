@@ -8,6 +8,7 @@ mod landforms;
 mod continents;
 mod measure;
 mod places;
+mod recheck;
 mod render;
 mod section;
 mod streams;
@@ -181,6 +182,9 @@ fn run(args: &[String]) -> Result<(), Box<dyn Error>> {
                 places::measure(number(seed, "seed")?);
             }
             measure::print("Eulyxian (the brief's measurements)", &measure::eulyxian());
+        }
+        ["recheck", seed, file] => {
+            recheck::run(number(seed, "seed")?, file)?;
         }
         ["terrain", seeds @ ..] if !seeds.is_empty() => {
             for seed in seeds {

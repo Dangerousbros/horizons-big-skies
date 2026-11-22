@@ -319,9 +319,11 @@ fn common_at(world: &World, x: f64, z: f64, s: u64) -> Option<Site> {
                     c.ground >= 63.0 && c.water == DRY
                 });
                 // (after playtest 5: off an open shore too, now and then, a shorter spit hooked round at its end)
-                let free = far.is_none() && r.f64() < 0.4;
-                let hooked = if free { r.uniform(0.3, 0.55) * if r.f64() < 0.5 { -1.0 } else { 1.0 } } else { 0.0 };
-                let far = far.or(free.then(|| r.uniform(30.0, 50.0)));
+                // (its own draws, from the site's place: the site's stream of draws, and every other site, as before)
+                let own = |k: u64| (ops::mix(&[seed, x.to_bits(), z.to_bits(), 0x5917, k]) % 10_000) as f64 / 10_000.0;
+                let free = far.is_none() && own(0) < 0.4;
+                let hooked = (0.3 + 0.25 * own(1)) * if own(2) < 0.5 { -1.0 } else { 1.0 };
+                let far = far.or(free.then(|| 30.0 + 20.0 * own(3)));
                 if let Some(e) = far {
                     let gap = d + e;
                     // (all of it inside the site's cell: from the shore at d to len back across)
