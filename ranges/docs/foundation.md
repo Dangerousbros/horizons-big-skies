@@ -149,6 +149,28 @@ The ground is built outward from the streams:
 6. **A soft cap** from y 232 to 314 (`232 + 82·tanh((g − 232)/82)`). The old cap, 298 to 314, squeezed every
    summit over 298 into its top 16 blocks, so all of them came out at y 312–314.
 
+**Plains and tablelands** (`PLAINS`, the relief pass after playtest 5; `tile.rs` `eased` and `calm`): a regional
+field (fbm over about 1100 blocks, rising over −0.4 to −0.1) marks broad plains and tablelands several hundred blocks
+to 1–2 km across, with rolling and rugged country between and gradual edges. It fades out on the high ground (the
+country's broad rise 40–90 over the sea) and by the coast (50–150 blocks from it), so mountain cores, sea cliffs and
+shores are as they were. On the tile's 32-block cells, where the field lies:
+
+- the height is eased down toward a level a fifth of the way from the valley floors (the land's lowest within 4
+  cells, smoothed over 6; the sea left out) to the broad rise: lowland plains on the low ground, level tablelands on
+  the middle ground;
+- never more than `PLAINS_DROP` (20 blocks): a hill standing higher over the plain keeps its top and its detail,
+  lowered by that, so the country keeps its relief (relief within 256, median 70+ on 20261112);
+- never under a fan falling 0.3 a block from each channel cell (`PLAINS_FAN`), so a stream coming down onto the plain
+  is never left standing on a ridge;
+- the result has its hollows filled to their spill, as the map's own are: no closed bowls.
+
+`calm` is how much of a plain each cell is (0 on a hill the drop cap left standing). In the column, the natural
+ground is lifted from `eased` instead of `Hs`, and the hummocks, knolls, the landforms' fine roughness and the
+shore's raggedness inland are damped by up to 90% of `calm`. Within `REACH` of a channel the ground is held over a
+floor falling from each piece's level (0.03 a block, plus 0.02·(out − 16)² beyond 16 blocks out), so the streams'
+levels, which come from the unchanged map, are never left over their banks. The rivers, stream heads and the cones
+are as before; only the ground between them is lowered.
+
 ### The engine (`terrain.rs`)
 
 The density functions and the far terrain (`far_water`, the far-terrain hook) read the same `column()`. Streams are
@@ -189,6 +211,9 @@ noise's dips 2+ under the map's ground, it still lifts the ground some 0.3 on av
 blocks of water (`THROAT_FADE`): the engine interpolates its density over 4-block cells, and a high bank's throat
 spilled a block-thick lid of stone and sand over the stream beside it (`pit_probe`'s *lids*: over water 52 / 57 with
 the throat everywhere, 40 / 51 without it, 45 / 51 faded). By the water the cover alone keeps the caves shut.
+On gentle ground it is twice as strong (`THROAT_FLAT`: map slope under 0.1, fading out by 0.4): the plains lower the
+ground toward vanilla's caves, and there an entrance is a shaft out of open ground, on a slope a mouth in the
+hillside (large openings on the flat 17 / 14 without it, 9 / 7 with it; 8 / 11 before the plains).
 
 `fill_proto` also plugs a gap deeper than its reach (48) under or beside water: the water's floor is laid `SEAL` (6)
 blocks deep over it, so no stream or sea runs over a shaft.

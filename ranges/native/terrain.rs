@@ -46,6 +46,10 @@ const COVER: f64 = 12.0;
 /// blocks down, so an entrance opens to the sky only
 /// where its noise is strongest: a narrow mouth on a hillside or in a hollow, not a broad shaft out of the flat.
 const THROAT: f64 = 1.0;
+/// More throat on gentle ground: THROAT_FLAT.0 more where the map's slope is under THROAT_FLAT.1.0, fading out by
+/// THROAT_FLAT.1.1. An entrance on the flat (a plain's, whose ground is lowered toward vanilla's caves) is a shaft out
+/// of open ground; on a slope it is a mouth in the hillside.
+const THROAT_FLAT: (f64, (f64, f64)) = (1.0, (0.1, 0.4));
 /// The throat fades out by the water (to_water 2..6), where the cover alone keeps the caves shut: across the
 /// engine's 4-block cells a bank's throat would otherwise spill a block-thick lid over the stream beside it.
 const THROAT_FADE: (f64, f64) = (2.0, 6.0);
@@ -1455,7 +1459,7 @@ impl Field {
             Self::Temperature => (-1.0, 8.0),
             Self::Calm => (0.0, CALM.0),
             Self::Cover => (-8.0, 8.0),
-            Self::Throat => (0.0, THROAT as f32),
+            Self::Throat => (0.0, (THROAT + THROAT_FLAT.0) as f32),
             _ => (-1.0, 1.0),
         };
         Interval::new(a, b).unwrap_or(Interval::INFINITE)
@@ -1498,7 +1502,8 @@ impl Field {
                     return 0.0;
                 }
                 let room = continents::smooth(THROAT_FADE.0, THROAT_FADE.1, f64::from(c.to_water));
-                (THROAT * ((d - 2.0) / 2.0).min(1.0) * (1.0 - d / COVER) * room) as f32
+                let flat = 1.0 - continents::smooth(THROAT_FLAT.1.0, THROAT_FLAT.1.1, f64::from(c.slope));
+                ((THROAT + THROAT_FLAT.0 * flat) * ((d - 2.0) / 2.0).min(1.0) * (1.0 - d / COVER) * room) as f32
             }
             Field::Arch | Field::Opening => unreachable!("arch fields use site geometry"),
         }

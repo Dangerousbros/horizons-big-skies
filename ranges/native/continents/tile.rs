@@ -104,6 +104,12 @@ pub struct Tile {
     pub height: Vec<f32>,
     /// Blocks from the sea (0 in it), from cell centres.
     pub to_sea: Vec<f32>,
+    /// The plains' ground (mod.rs, PLAINS): `height` eased down toward the valley floors where the plains lie, and
+    /// then its hollows filled to their spill (the same as `height` elsewhere).
+    pub eased: Vec<f32>,
+    /// How much of a plain each cell is (0 to 1): its weight where the easing levelled the ground, 0 on a hill the
+    /// plain left standing (PLAINS_DROP) and off the plains. The fine detail is damped by it (mod.rs).
+    pub calm: Vec<f32>,
     pub temperature: Vec<f32>,
     pub humidity: Vec<f32>,
     pub continentalness: Vec<f32>,
@@ -391,6 +397,29 @@ fn plain_wide(seed: u64, x: f64, z: f64, half: f64) -> f64 {
     } else {
         0.0
     }
+}
+
+/// The valley floors' level a plain is eased toward (`Tile::eased`): the land's lowest within LOW.0 cells, smoothed
+/// over LOW.1 cells (a gaussian's sigma).
+const LOW: (usize, f64) = (4, 6.0);
+
+/// The lowest within `reach` cells along each row.
+fn min_filter(a: &[f64], n: usize, reach: usize) -> Vec<f64> {
+    let mut out = vec![0.0; n * n];
+    for z in 0..n {
+        for x in 0..n {
+            let (lo, hi) = (x.saturating_sub(reach), (x + reach).min(n - 1));
+            out[z * n + x] = (lo..=hi).map(|i| a[z * n + i]).fold(f64::INFINITY, f64::min);
+        }
+    }
+    out
+}
+
+/// The same along each column (transposed in and out).
+fn min_filter_t(a: &[f64], n: usize, reach: usize) -> Vec<f64> {
+    let t: Vec<f64> = (0..n * n).map(|c| a[(c % n) * n + c / n]).collect();
+    let m = min_filter(&t, n, reach);
+    (0..n * n).map(|c| m[(c % n) * n + c / n]).collect()
 }
 
 fn plain_low(wide: f64, level: f64) -> f64 {
@@ -816,9 +845,60 @@ pub fn generate(world_seed: u64, tx: i32, tz: i32) -> Tile {
         let t = sea_temperature(c) + 0.06 * warm_noise[c] - hh[c].max(0.0) / LAPSE;
         temperature[c] = t.clamp(-1.0, 1.0) as f32;
     }
+    // (the rise of the ranges, not of each ridge and gorge: the land smoothed over a couple of hundred blocks)
+    let hs = ops::gaussian(&hh.iter().map(|v| v.max(0.0)).collect::<Vec<_>>(), n, 7.0);
+    // ---- the plains (mod.rs PLAINS): where the plains' field lies, the land's relief eased down toward a level a
+    // little over the valley floors (the land's lowest within LOW.0 cells, smoothed over LOW.1, PLAINS.6 of the way
+    // up to the broad rise); then the hollows filled to their spill as the map's own are, so a basin behind ground the
+    // plains leave as it was (the coast, the high country) is a level plain at its rim, not a bowl
+    let (eased, calm): (Vec<f32>, Vec<f32>) = {
+        // (the land's alone: the sea's floor is no valley, and a plain near the coast is not drawn down to it)
+        const NONE: f64 = 1e6;
+        let ground: Vec<f64> = (0..n * n).map(|c| if land[c] { hh[c].max(0.0) } else { NONE }).collect();
+        let lowest: Vec<f64> =
+            min_filter(&min_filter_t(&ground, n, LOW.0), n, LOW.0).iter().map(|&v| if v >= NONE { 0.0 } else { v }).collect();
+        let low = ops::gaussian(&lowest, n, LOW.1);
+        let mut e = hh.clone();
+        let mut calm = vec![0.0; n * n];
+        for c in 0..n * n {
+            if !land[c] {
+                continue;
+            }
+            let plain = super::plains(world_seed, x0 + xc(c), z0 + zc(c), hs[c], sea_cells[c] * CELL);
+            if plain > 0.0 {
+                // (never lowered more than PLAINS_DROP: a hill over the plain stands out of it, its top as it was)
+                let level = low[c] + super::PLAINS.6 * (hs[c] - low[c]);
+                let levelled = level + (hh[c] - level) * (1.0 - super::PLAINS.1 * plain);
+                let standing = hh[c] - super::PLAINS_DROP * plain;
+                e[c] = hh[c].min(levelled.max(standing));
+                calm[c] = plain * super::smooth(-6.0, 0.0, levelled - standing);
+            }
+        }
+        // (and never eased under the streams: the ground no lower than each channel cell's height less PLAINS_FAN a
+        // block out from it, so where a stream comes down onto a plain the plain rises to it as a gentle fan)
+        let mut guard: Vec<f64> =
+            (0..n * n).map(|c| if land[c] && cells[c] as f32 >= STREAM_CELLS { hh[c] - 1.0 } else { f64::NEG_INFINITY }).collect();
+        let (step, diag) = (super::PLAINS_FAN * CELL, super::PLAINS_FAN * CELL * std::f64::consts::SQRT_2);
+        for pass in 0..2 {
+            let order: Box<dyn Iterator<Item = usize>> = if pass == 0 { Box::new(0..n * n) } else { Box::new((0..n * n).rev()) };
+            for c in order {
+                let (i, j) = ((c / n) as i64, (c % n) as i64);
+                let s = if pass == 0 { -1 } else { 1 };
+                for (di, dj, cost) in [(s, -1, diag), (s, 0, step), (s, 1, diag), (0, s, step)] {
+                    let (a, b) = (i + di, j + dj);
+                    if a >= 0 && b >= 0 && a < n as i64 && b < n as i64 {
+                        guard[c] = guard[c].max(guard[a as usize * n + b as usize] - cost);
+                    }
+                }
+            }
+        }
+        for c in 0..n * n {
+            e[c] = e[c].max(guard[c].min(hh[c]));
+        }
+        let calm = ops::gaussian(&calm, n, 1.0);
+        (drain.flood(&e).0.iter().map(|&v| v as f32).collect(), calm.iter().map(|&v| v as f32).collect())
+    };
     let rain = {
-        // (the rise of the ranges, not of each ridge and gorge: the land smoothed over a couple of hundred blocks)
-        let hs = ops::gaussian(&hh.iter().map(|v| v.max(0.0)).collect::<Vec<_>>(), n, 7.0);
         let mut m = vec![1.0; n];
         let mut rain = vec![0.0; n * n];
         let mut prev: Vec<f64> = (0..n).map(|z| hs[z * n]).collect();
@@ -1398,6 +1478,8 @@ pub fn generate(world_seed: u64, tx: i32, tz: i32) -> Tile {
     Tile {
         height,
         to_sea,
+        eased,
+        calm,
         temperature,
         humidity,
         continentalness,

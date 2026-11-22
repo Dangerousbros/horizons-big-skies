@@ -38,6 +38,21 @@ const LANDMARK_ANY: u64 = 10;
 /// Sites keep this far (blocks, past their reach) from any stream, and the sea's sites from any mouth.
 const STREAM_CLEAR: f64 = 8.0;
 const MOUTH_CLEAR: f64 = 30.0;
+/// On a plain (mod.rs PLAINS) the flat ground would make nearly every site a pond, and every landmark by a rise a bench
+/// lake: there a pond is passed over PLAIN_THIN.0 of the time, a bench lake PLAIN_THIN.1 (full from half a plain's
+/// weight, `plain_thin`), so the still waters stay about as common as before the plains (237 / 278 ponds on 20261112
+/// / 777, from 170 / 316; 637 without this) and the rock's forms keep their share.
+const PLAIN_THIN: (f64, f64) = (0.85, 0.95);
+
+/// How often a still water is passed over here (PLAIN_THIN): `most` of the time on a plain, fading out at its edges.
+fn plain_thin(world: &World, x: f64, z: f64, most: f64) -> f64 {
+    most * smooth(0.0, 0.5, world.plain_at(x, z))
+}
+
+/// A site's own draw in 0..1 for `salt`, apart from its sequence (so the sites off the plains are as they were).
+fn draw(s: u64, salt: u64) -> f64 {
+    (ops::mix(&[s, salt]) >> 11) as f64 / (1u64 << 53) as f64
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Kind {
@@ -151,6 +166,9 @@ pub struct Shaped {
     pub ground: f64,
     /// Still water here: its level and the bed's code.
     pub water: Option<(f64, u8)>,
+    /// Where a still water's rim is held (within a few blocks of its edge): the ground's least there, which nothing cut
+    /// after the landforms (an undercut's open floor, carve.rs) may take it under; NEG_INFINITY elsewhere.
+    pub rim: f64,
 }
 
 fn unit(seed: u64, a: i64, b: i64, salt: u64) -> f64 {
@@ -412,7 +430,7 @@ fn common_at(world: &World, x: f64, z: f64, s: u64) -> Option<Site> {
             }
         }
     }
-    if slope < 0.1 && dry < 0.45 && g < 150.0 && hollow > -4.0 {
+    if slope < 0.1 && dry < 0.45 && g < 150.0 && hollow > -4.0 && draw(s, 0x9A1D) >= plain_thin(world, x, z, PLAIN_THIN.0) {
         let rad = r.uniform(5.0, 10.0);
         if pond_ok(rad) {
             let hot = volcanic(seed, x, z, t) && r.f64() < 0.25;
@@ -547,7 +565,7 @@ fn landmark_at(world: &World, x: f64, z: f64, s: u64, late: bool) -> Option<Site
         return None;
     }
     // a lake on a bench: flat ground walled on one side by the strata
-    if slope < 0.08 && dry < 0.5 && g < 200.0 {
+    if slope < 0.08 && dry < 0.5 && g < 200.0 && draw(s, 0x9A1E) >= plain_thin(world, x, z, PLAIN_THIN.1) {
         let rad = r.uniform(16.0, 28.0);
         let l = look(world, x, z, rad + 10.0);
         if l.ring_max - g > 8.0 && clear(world, x, z, 1.7 * rad + 4.0) && f64::from(c.to_sea) > rad + 40.0 {
@@ -694,7 +712,7 @@ pub fn shape(world: &World, here: &Here) -> Shaped {
 }
 
 fn shape_inner(world: &World, here: &Here) -> Shaped {
-    let mut out = Shaped { ground: here.ground, water: None };
+    let mut out = Shaped { ground: here.ground, water: None, rim: f64::NEG_INFINITY };
     if !on("all") {
         return out;
     }
@@ -723,13 +741,17 @@ fn shape_inner(world: &World, here: &Here) -> Shaped {
     for site in sites.iter().filter(|s| matches!(s.kind, Kind::Pond | Kind::Tarn | Kind::Lake | Kind::HotPool | Kind::Spring)) {
         let d = dist(site, here.px, here.pz, still_wobble(site.kind));
         if d < 1.0 {
-            if out.water.is_none_or(|(level, _)| level < site.level) {
-                let mut alone = Shaped { ground: out.ground, water: None };
+            // (as high: another's rim may have been raised over it in `build`, and is cut back to this bowl)
+            if out.water.is_none_or(|(level, _)| level <= site.level) {
+                let mut alone = Shaped { ground: out.ground, water: None, rim: f64::NEG_INFINITY };
                 build(site, here, &mut alone);
+                out.ground = alone.ground;
                 out.water = alone.water.or(out.water);
             }
-        } else if d < 1.0 + 4.0 / site.r {
+        } else if d < 1.0 + 4.0 / site.r && out.water.is_none_or(|(level, _)| level < site.level) {
+            // (a rim lying in another still water as high is that water: the two are one pool)
             out.ground = out.ground.max(site.level + 0.5);
+            out.rim = out.rim.max(site.level + 0.5);
         }
     }
     out
@@ -961,8 +983,8 @@ pub fn island(seed: u64, px: f64, pz: f64, d: f64, p: &super::tile::Piece) -> Op
 /// Crag detail on steep ground (the foundation's slopes run flatter than Eulyxian's, median 0.5 and a fifth of the
 /// land steeper than 1): ridged steps across steep faces, more on steeper ground; and over all the land a fine
 /// roughness a block or so high, so open ground is not left as smooth terraces. Never more than part of the way down
-/// to the water below (`room`), either way.
-pub fn crag(seed: u64, px: f64, pz: f64, slope: f64, room: f64) -> f64 {
+/// to the water below (`room`), either way. The fine roughness times `calm` (1, less on a plain: mod.rs PLAINS).
+pub fn crag(seed: u64, px: f64, pz: f64, slope: f64, room: f64, calm: f64) -> f64 {
     if !on("all") || !on("rock") {
         return 0.0;
     }
@@ -972,7 +994,7 @@ pub fn crag(seed: u64, px: f64, pz: f64, slope: f64, room: f64) -> f64 {
         let ridged = 1.0 - 2.0 * ops::fbm(seed ^ 0xC2A6, px, pz, 16.0, 2).abs();
         v += 7.0 * k * ((ridged * 3.0).floor() / 3.0);
     }
-    v += ROUGH.0 * ops::fbm(seed ^ 0xC2A7, px, pz, ROUGH.1, 2) * smooth(0.0, 4.0, room);
+    v += ROUGH.0 * calm * ops::fbm(seed ^ 0xC2A7, px, pz, ROUGH.1, 2) * smooth(0.0, 4.0, room);
     v.clamp(-0.4 * room, 0.4 * room)
 }
 

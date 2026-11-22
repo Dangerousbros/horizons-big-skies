@@ -88,6 +88,27 @@ pub fn shore_kind(seed: u64, px: f64, pz: f64) -> Shore {
 const ROUGH: (f64, f64, f64) = (0.3, 1.5, 1100.0);
 /// At most this share of the way down to the channel below may the detail dip.
 const DETAIL_DOWN: f64 = 0.4;
+/// Plains and tablelands (the relief pass after playtest 5): over regions of about PLAINS.0 blocks, where a field rises
+/// from PLAINS.3.0 to PLAINS.3.1, the land's own relief is eased down by up to PLAINS.1 of itself toward a level a
+/// little over the valley floors (PLAINS.6 of the way up to the country's broad rise: tile.rs `eased`), and the fine
+/// detail (hummocks, knolls, the landforms' fine roughness, the shore's raggedness inland) damped by up to PLAINS.2:
+/// broad plains on the lowland and level tablelands on the middle ground, with rolling and rugged country between and
+/// gradual edges. None on the high ground (fading out over broad heights PLAINS.4 over the sea) nor by the coast
+/// (PLAINS.5 blocks from it), so the mountain cores, the sea cliffs and the shores stay as they were. The streams'
+/// levels come from the map, untouched, and a plain's ground is held up to them (PLAINS_FAN, PLAIN_FLOOR), so no
+/// stream is left standing over its banks.
+pub(crate) const PLAINS: (f64, f64, f64, (f64, f64), (f64, f64), (f64, f64), f64) =
+    (1100.0, 1.0, 0.9, (-0.4, -0.1), (40.0, 90.0), (50.0, 150.0), 0.2);
+/// The most a plain lowers the ground (blocks, at full weight): a hill standing higher over the plain keeps its top and
+/// detail, lowered by this, and the country's relief stays near the foundation's (relief within 256, median 70+).
+pub(crate) const PLAINS_DROP: f64 = 20.0;
+/// How gently a plain rises to a stream coming down onto it: the eased ground never more than this a block under the
+/// stream's own ground out from it (tile.rs `eased`, at the map's cells).
+pub(crate) const PLAINS_FAN: f64 = 0.3;
+/// And beside a channel, at full resolution: the ground no lower than its water less half a block, less PLAIN_FLOOR.1
+/// a block out from its edge, less PLAIN_FLOOR.2 a block more for each block past PLAIN_FLOOR.0 (falling away
+/// steadily, so it hands over to the fan with no step).
+const PLAIN_FLOOR: (f64, f64, f64) = (16.0, 0.03, 0.02);
 /// The shore's raggedness: how far it moves the ground up or down (blocks), at what period, and within what height of
 /// the sea.
 const COAST: (f64, f64, f64) = (11.0, 110.0, 26.0);
@@ -405,6 +426,15 @@ impl World {
         self.column_map(x, z, px, pz, true)
     }
 
+    /// How much of a plain a map point is (PLAINS; tile.rs `calm`): 0 to 1.
+    pub fn plain_at(&self, px: f64, pz: f64) -> f64 {
+        let (tx, tz, lx, lz) = Self::locate(px, pz);
+        let cell = self.tile(tx, tz);
+        let Some(tile) = cell.get() else { return 0.0 };
+        let half = (N / 2) as f64;
+        ops::bilinear(&tile.calm, N, lz / tile::CELL + half, lx / tile::CELL + half).clamp(0.0, 1.0)
+    }
+
     /// The column at a map point, without the landforms (`landform`): what they are sited and shaped from.
     pub fn base_at_map(&self, px: f64, pz: f64) -> Column {
         self.column_map(px, pz, px, pz, false)
@@ -436,6 +466,10 @@ impl World {
         };
         let map = |dx: f64, dz: f64| ops::bicubic(&tile.height, N, mi + dz / tile::CELL, mj + dx / tile::CELL);
         let hs = map(0.0, 0.0);
+        // the plains (PLAINS): the ground eased down there, and how much of a plain this is (its detail damped)
+        let eased = ops::bicubic(&tile.eased, N, mi, mj).min(hs);
+        let plain = ops::bilinear(&tile.calm, N, mi, mj).clamp(0.0, 1.0);
+        let sea = if hs < 0.0 { 0.0 } else { ops::bilinear(&tile.to_sea, N, mi, mj) };
         // the channels near: the lowest of their cones (and its channel's level and distance), and the water here
         let mut env = f64::INFINITY;
         let (mut env_level, mut env_d, mut env_half) = (63.0f64, f64::INFINITY, 0.0f64);
@@ -451,6 +485,8 @@ impl World {
         let mut bank = f64::NEG_INFINITY;
         let mut against = f64::NEG_INFINITY;
         let mut hold = f64::NEG_INFINITY;
+        // the lowest a plain's ground may be eased to near a channel: its level, falling gently away from it (PLAINS)
+        let mut floor = f64::NEG_INFINITY;
         // a tidal inlet (stage 6): a mouth's channel cut on out to the open sea through any bar across it, so no
         // mouth ends in a closed lagoon
         let mut inlet = false;
@@ -486,6 +522,12 @@ impl World {
                 }
                 let ph = f64::from(p.half);
                 to_stream = to_stream.min(d - ph);
+                if eased < hs && d < tile::REACH {
+                    let fade = ((d - (tile::REACH - 10.0)) / 10.0).clamp(0.0, 1.0);
+                    let out = (d - ph).max(0.0);
+                    let fall = PLAIN_FLOOR.1 * out + PLAIN_FLOOR.2 * (out - PLAIN_FLOOR.0).max(0.0).powi(2);
+                    floor = floor.max(f64::from(p.level) - 0.5 - fall - 400.0 * fade * fade);
+                }
                 if p.level <= 64.5 {
                     to_mouth = to_mouth.min(d - ph);
                 }
@@ -540,10 +582,11 @@ impl World {
         let map_slope = gx.hypot(gz);
         // (stage 6) the high country lifted a little more over the lowlands (UPLIFT), so the streams' valleys cut
         // deeper into it: more relief, steeper sides, the cold lowlands as they were
-        let mut natural = 63.0
-            + hs
-            + UPLIFT.0 * (hs - UPLIFT.1).max(0.0)
-            + shore * (COAST.0 * ops::fbm(s ^ 0xC0A5, px, pz, COAST.1, 3) + 0.4 * COAST.0 * ops::fbm(s ^ 0xC0A6, px, pz, COAST.1 / 3.0, 2));
+        let lift = |h: f64| 63.0 + h + UPLIFT.0 * (h - UPLIFT.1).max(0.0);
+        let ragged = shore * (COAST.0 * ops::fbm(s ^ 0xC0A5, px, pz, COAST.1, 3) + 0.4 * COAST.0 * ops::fbm(s ^ 0xC0A6, px, pz, COAST.1 / 3.0, 2));
+        // (a plain: the shore's raggedness, which reaches the low ground well inland, damped with the detail; and the
+        // ground never eased under a channel's floor, the raggedness included)
+        let mut natural = (lift(eased) + ragged * (1.0 - PLAINS.2 * plain)).max(floor.min(lift(hs) + ragged));
         // a boulder shore's rocks, standing out of the shallows and on the beach
         if shore > 0.0 && natural > 58.0 && natural < 68.0 && shore_kind(s, px, pz) == Shore::Boulders {
             natural += shore * BOULDERS.0 * (2.0 * ops::fbm(s ^ 0x5403, px, pz, BOULDERS.1, 1)).max(0.0);
@@ -597,7 +640,8 @@ impl World {
         // (and together never more than DETAIL_DOWN of the room down, as before)
         // (the land's character: rolling country here, smooth plains there, at the scale of a day's walk)
         let rough = ROUGH.0 + (ROUGH.1 - ROUGH.0) * smooth(-0.35, 0.35, ops::fbm(s ^ 0xC4A7, px, pz, ROUGH.2, 2));
-        let (hummock, knoll) = (hummock * rough, knoll * rough);
+        let calm = 1.0 - PLAINS.2 * plain;
+        let (hummock, knoll) = (hummock * rough * calm, knoll * rough * calm);
         let detail = (hummock * (0.75 * DETAIL_DOWN * room / HUMMOCK.1).min(1.0)
             + knoll * (0.5 * DETAIL_DOWN * room / KNOLL.1).min(1.0))
             .max(-DETAIL_DOWN * room);
@@ -636,16 +680,17 @@ impl World {
         }
         // the landforms (landform.rs): crags on steep ground and a fine roughness everywhere; then the sites, shaped
         // from the land without them, never at the streams
-        let mut pond: Option<(f64, u8)> = None;
+        let (mut pond, mut rim): (Option<(f64, u8)>, f64) = (None, f64::NEG_INFINITY);
         if forms && wet.is_none() {
             // (never cut below the water's floor beside it)
-            ground = (ground + landform::crag(s, px, pz, map_slope, room)).max(below.min(ground));
+            ground = (ground + landform::crag(s, px, pz, map_slope * (1.0 - PLAINS.1 * plain), room, calm)).max(below.min(ground));
         }
         if forms && wet.is_none() {
             let here = landform::Here { px, pz, hs, ground, to_stream: to_stream.max(0.0), to_mouth, room, temperature, humidity };
             let shaped = landform::shape(self, &here);
             ground = shaped.ground;
             pond = shaped.water;
+            rim = shaped.rim;
         }
         // undercuts (carve.rs): alcoves and shallow caves at the foot of the strata's walls, sea caves under cliffs
         // (never by a pond or other still water, whose rim must hold its level)
@@ -653,7 +698,8 @@ impl World {
             let at = carve::At { px, pz, ground, to_stream: to_stream.max(0.0), to_mouth, map_slope, cliffy, shore_height };
             match carve::hollow(s, &at, wall) {
                 Some(carve::Hollow::Roofed([lo, hi])) => c.hollow = [lo as f32, hi as f32],
-                Some(carve::Hollow::Open(floor)) => ground = ground.min(floor),
+                // (never under a still water's held rim beside it)
+                Some(carve::Hollow::Open(floor)) => ground = ground.min(floor).max(rim.min(ground)),
                 None => {}
             }
         }
@@ -750,11 +796,10 @@ impl World {
             c.bed = bed;
         }
         // for the surface and biomes: water near, slope and aspect
-        let sea = if hs < 0.0 { 0.0 } else { ops::bilinear(&tile.to_sea, N, mi, mj) };
         c.to_water = if c.water != DRY { 0.0 } else { to_stream.max(0.0).min(sea) as f32 };
         c.to_sea = sea as f32;
         c.tier = tier as f32;
-        c.slope = map_slope as f32;
+        c.slope = (map_slope * (1.0 - PLAINS.1 * plain)) as f32;
         c.aspect = (-gz).atan2(-gx) as f32;
         if blend < 1.0 {
             let mix = |a: f32, b: f32| (a as f64 + (b as f64 - a as f64) * blend) as f32;
@@ -838,4 +883,14 @@ impl World {
             col
         })
     }
+}
+
+/// The plains' weight at a map point (PLAINS): 0 in rolling or rugged country, on the high ground and by the sea, to 1
+/// in the middle of a plain or tableland.
+pub fn plains(seed: u64, px: f64, pz: f64, broad: f64, to_sea: f64) -> f64 {
+    let field = smooth(PLAINS.3.0, PLAINS.3.1, ops::fbm(seed ^ 0x9A1A5, px, pz, PLAINS.0, 2));
+    if field <= 0.0 {
+        return 0.0;
+    }
+    field * (1.0 - smooth(PLAINS.4.0, PLAINS.4.1, broad)) * smooth(PLAINS.5.0, PLAINS.5.1, to_sea)
 }

@@ -8,6 +8,7 @@ pub enum Mode {
     Shade,
     Climate,
     Slope,
+    Relief,
     /// Each stream's water by its level (light high, dark low), the land grey.
     Streams,
 }
@@ -20,6 +21,7 @@ impl FromStr for Mode {
             "shade" => Ok(Self::Shade),
             "climate" => Ok(Self::Climate),
             "slope" => Ok(Self::Slope),
+            "relief" => Ok(Self::Relief),
             "streams" => Ok(Self::Streams),
             _ => Err(()),
         }
@@ -109,6 +111,16 @@ pub fn view(seed: i64, cx: f64, cz: f64, size: f64, step: f64, out: &Path, mode:
                     let t = (f64::from(c.temperature) + 1.0) / 2.0;
                     let h = (f64::from(c.humidity) + 1.0) / 2.0;
                     if w > g { [30.0, 50.0, 110.0] } else { [255.0 * t, 90.0 + 120.0 * h, 255.0 * (1.0 - t)] }
+                }
+                // the relief measure's classes (relief.rs): the slope over 16 blocks, flat under 3° (pale), rolling to
+                // 15° (green), hilly to 30° (orange), steep (red)
+                Mode::Relief => {
+                    let o = (8.0 / step).round().max(1.0) as usize;
+                    let d = 2.0 * o as f64 * step;
+                    let sx = (at(i, j + o) - at(i, j.saturating_sub(o))) / d;
+                    let sz = (at(i + o, j) - at(i.saturating_sub(o), j)) / d;
+                    let deg = sx.hypot(sz).atan().to_degrees();
+                    if w > g { [40.0, 80.0, 180.0] } else if deg < 3.0 { [235.0, 225.0, 150.0] } else if deg < 15.0 { [110.0, 180.0, 90.0] } else if deg < 30.0 { [220.0, 140.0, 60.0] } else { [170.0, 40.0, 40.0] }
                 }
                 Mode::Slope => {
                     let s = (gx.hypot(gz) / step).min(2.0) / 2.0;

@@ -386,14 +386,15 @@ sand over streams beside high banks (one over the cascade mouth at -2104 65 -348
 over water are back to the level without any throat.
 
 **Relief** (`ranges-preview relief`: the land by its slope across 16 blocks, middle 8 km, 20261112 / 777 / 42 / 1;
-`docs/terrain/relief.jpg` draws 20261112 before and after):
+`docs/terrain/relief.jpg` draws 20261112 before and after the plains, `docs/terrain/plains.jpg` a plain meeting
+rolling hills):
 
-| Measure | Before (c1feae6) | First pass | This build |
-|---|---|---|---|
-| Flat (under 3°) | 8.9 / 8.7 / 9.8 / 9.3% | 6.1 / 6.7 / 6.5 / 6.2% | 6.8 / 7.4 / 6.9 / 6.7% |
-| Rolling (3–15°) | 46.5 / 49.4 / 50.4 / 50.2% | 47.5 / 49.0 / 50.6 / 51.3% | 47.0 / 48.1 / 50.2 / 50.5% |
-| Hilly (15–30°) / steep (30°+) | 19.8 / 24.8, 18.1 / 23.8, 19.0 / 20.8, 18.1 / 22.5% | 23.3 / 23.1, 21.4 / 23.0, 23.4 / 19.6, 22.0 / 20.4% | 23.0 / 23.3, 20.9 / 23.5, 23.2 / 19.8, 21.8 / 21.0% |
-| 256-block windows mixing flat, rolling and hilly (10%+ each) | 30.8 / 27.8 / 37.8 / 30.5% | 18.5 / 19.1 / 21.1 / 19.7% | 23.1 / 23.0 / 23.7 / 23.1% |
+| Measure | Before (c1feae6) | First pass | Floodplains (261d326) | Plains (this build) |
+|---|---|---|---|---|
+| Flat (under 3°) | 8.9 / 8.7 / 9.8 / 9.3% | 6.1 / 6.7 / 6.5 / 6.2% | 6.8 / 7.4 / 6.9 / 6.7% | 14.6 / 14.5 / 18.1 / 15.3% |
+| Rolling (3–15°) | 46.5 / 49.4 / 50.4 / 50.2% | 47.5 / 49.0 / 50.6 / 51.3% | 47.0 / 48.1 / 50.2 / 50.5% | 44.6 / 46.4 / 45.9 / 48.5% |
+| Hilly (15–30°) / steep (30°+) | 19.8 / 24.8, 18.1 / 23.8, 19.0 / 20.8, 18.1 / 22.5% | 23.3 / 23.1, 21.4 / 23.0, 23.4 / 19.6, 22.0 / 20.4% | 23.0 / 23.3, 20.9 / 23.5, 23.2 / 19.8, 21.8 / 21.0% | 20.6 / 20.2, 18.6 / 20.5, 19.5 / 16.5, 19.2 / 17.1% |
+| 256-block windows mixing flat, rolling and hilly (10%+ each) | 30.8 / 27.8 / 37.8 / 30.5% | 18.5 / 19.1 / 21.1 / 19.7% | 23.1 / 23.0 / 23.7 / 23.1% | 37.7 / 34.3 / 35.9 / 37.4% |
 
 The land does not split into flat lowland and mountains: rolling ground is about half the land in every height band
 (63–80 to 200+). But the first pass took flat ground away (the bigger knolls in the rough country, steeper benches,
@@ -401,13 +402,60 @@ the cliffed coast) and with it the mix within a few hundred blocks. Floodplains 
 lowland rivers (from 40 on a third) win back about a third of it. Wider plains on the small streams won back all of
 it but dragged whole networks to the sea's level inland (the channel test fell under 50,000 pieces above the sea);
 flatter benches won it back with twice the map pits (309) and flat-topped summits up from 29 to 47%; smoother rough
-regions won nothing. Not yet fixed: broad flats away from the rivers.
+regions won nothing.
+
+**Plains and tablelands** (this build; `foundation.md`, *Plains and tablelands*). A regional field over about 1100
+blocks makes broad plains and level tablelands several hundred blocks to 1–2 km across, rolling and rugged country
+between, with gradual edges, independent of the rivers: on the tile's cells the land is eased down toward a level a
+fifth of the way from the valley floors to the country's broad rise, never by more than 20 blocks, and the fine
+detail (hummocks, knolls, the landforms' roughness, the shore's raggedness inland) is damped by up to 90% there. It
+fades out on the high ground and within 50–150 blocks of the coast, so mountain cores and sea cliffs are untouched.
+The plains are mostly lowland: in the 63–80 band 29–32% of the land is now flat. Smoothing only the detail (as the
+brief suggested) gave 9–10% flat: most of the slope on the lowland is the map's own relief, not its detail, so the
+base height is lowered too; the 20-block cap keeps the hills standing out of a plain and the relief within 256 at a
+median of 72 on 20261112 (the foundation's 70–130). The streams keep their levels from the unchanged map: the ground
+is held over a fan falling 0.3 a block from each channel cell on the tile and a floor falling from each piece in the
+column, so no stream stands over its banks.
+
+| Measure (20261112 / 777 / 42 / 1) | Floodplains (261d326) | Plains (this build) |
+|---|---|---|
+| Dry pits in the map (3+ deep, 128+ m²) | 169 / 131 / 168 / 133 | 125 / 124 / 121 / 119 |
+| of which 8+ deep | 6 / 10 / 5 / 6 | 2 / 7 / 3 / 3 |
+| Channels over their surroundings, one side | 1.75 / 1.37 / 1.87 / 1.78% | 1.58 / 1.37 / 1.53 / 1.65% |
+| Stream heads | 1338 / 1283 / 1350 / 1328 | the same |
+| Summits with a flat top | 29 / 28 / 21 / 36% | 28 / 29 / 17 / **37%** |
+| Relief within 256, median | 89 / 79 / 89 / 90 | 72 / 63 / 73 / 76 |
+| Fins, bank columns raised over a block, blocked mouths (`streams`) | 0 | 0 |
+
+In the engine (`pit_probe`; 20261112 / 777): large openings (24+ columns or 16+ deep) 60 / 55 of 1600 chunks asked
+for (261d326: 52 / 67), and on a sample twice the size 93 / 73 (88 / 80); deep-opening columns 0.59 / 0.64% (0.81 /
+0.95%); lids over water 31 / 35 (44 / 31), 36 / 42 on the larger sample (67 / 59); no stream standing over air. The
+lowered ground brought vanilla's cave entrances nearer the surface (large openings on the flat were 17 / 14 at
+first, 8 / 11 before); the throat is now twice as strong on gentle ground (`THROAT_FLAT`, slope under 0.1 fading out
+by 0.4), which brings the flat ones back (9 / 7). A stronger throat on moderate slopes too gave more narrow, deep
+mouths (68 large), so it stops at 0.4. The chunks asked for follow the map's land and streams, so the samples differ
+a little between builds: the remaining excess on 20261112 (on slopes, 41 against 36) is within the spread of the
+samples (the same build drew 88–93 on the larger one as two chunks moved). Vanilla worlds after Continents: 24 of 24
+identical. Decorated chunk (`tree_probe`, 5 squares, alternating runs): 77.2–77.9 ms, against 79.5–80.7 for 261d326
+and 76.8–77.4 for c1feae6. Weeping cherry grows 12 / 12 and 5 / 5.
+
+The flat ground would have made a pond of nearly every common site on a plain (637 ponds on 20261112, from 170, and
+a quarter fewer rock forms) and a bench lake of every landmark by a rise (27, from 3): there a pond is now passed
+over 85% of the time and a bench lake 95% (`PLAIN_THIN`), giving 237 / 278 ponds (170 / 316) and the rock forms
+within 10% of before. Two still-water bugs the plains exposed are fixed: two ponds at the same level overlapping
+left a dry ridge across one (its neighbour's rim raised over its water), and an alcove's open floor could cut a
+pond's held rim (`Shaped::rim`).
+
+Known looks: the strata's beds show as terrace bands across a plain in layered country (one bed's edge every few
+blocks of height: contour rings on the shaded view); where a perched stream head comes down onto a lowered plain it
+does so on a gentle fan; one new 14-deep strata pit on seed 42 at -1048 -3012; a 6-deep, 1.2 ha hollow on 20261112
+at -1328 2192. Not fixed: seed 1's flat-topped summits (37%, 36% before the plains; the brief's 30% is not met there).
 
 **Cherry groves.** On this terrain the cherry groves lay on snow and no weeping cherry grew; they now keep 12 under
 the snow line and come down onto the sunny temperate mid-slopes (trees.md). Weeping cherry grows 12 / 12 and 11 / 11;
 the other species exactly as before.
 
-**Tests.** All preview tests pass (`palette_meets_the_brief`, median 56 against 60–150 here and on c1feae6, is now
+**Tests.** All preview tests pass (this build: the column golden updated again) (`palette_meets_the_brief`, median 56 against 60–150 here and on c1feae6, is now
 ignored on the tree branch). Updated: the column golden; `climate_has_a_mosaic_within_its_zones` allows 0.42 (the
 wider floodplains drop some low pairs from its sample, 0.402, the climate unchanged); `streams` (35,000
 pieces, from 50,000; trickles over 30%, from 35%: the cut in stream heads); `ground` (a boulder shore's cobbles by the

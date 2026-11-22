@@ -17,7 +17,7 @@ mod terrain;
 
 use std::{error::Error, path::Path, str::FromStr};
 
-const USAGE: &str = "ranges-preview view SEED X Z SIZE STEP OUT.png [--mode shade|climate|slope|streams]
+const USAGE: &str = "ranges-preview view SEED X Z SIZE STEP OUT.png [--mode shade|climate|slope|relief|streams]
 ranges-preview measure SEED [SEED ...]
 ranges-preview relief SEED [SEED ...]
 ranges-preview landforms SEED [SEED ...]
