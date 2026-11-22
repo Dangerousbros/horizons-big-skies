@@ -316,8 +316,8 @@ add("azalea", "old", "giant", bending("azalea", 9, 4, (2, 3), spread(4, 3, 90), 
 # tens to a square kilometre of its biomes, in groves, rows and scatters. The configured feature is a no_op: continents::species builds the tree where the rule keeps
 # it (hooks/feature_terrain.rs), at the best spot in that chunk where it finds footing (ranges_terrain `species_plan`).
 # (name, wood, biomes, habitat, cell, water depth it may stand in (the builder's own check), far shape)
-#   habitats: open (lone, out of the groves), grove, old (old growth), wet (by water, in the swamps), exposed (coasts
-#   and ridges), any.
+#   habitats: open (lone, out of the groves), grove, old (old growth), wet (by water, in the swamps), exposed (the coast:
+#   sea cliffs and headlands within about 100 blocks of the sea, below y 120), any.
 HABITATS = ["open", "grove", "old", "wet", "exposed", "any"]
 SAVANNAS = ["minecraft:savanna", "minecraft:savanna_plateau", "minecraft:windswept_savanna"]
 JUNGLES = ["minecraft:jungle", "minecraft:sparse_jungle", "minecraft:bamboo_jungle"]
@@ -348,7 +348,7 @@ SPECIES = [
     ("scots_pine", "spruce", ["minecraft:taiga", "minecraft:snowy_taiga", "minecraft:old_growth_pine_taiga"], "open", 256, 0,
      ("minecraft:spruce_log", "minecraft:spruce_leaves", 16, 4, 3)),
     ("monterey_cypress", "spruce", ["minecraft:stony_shore", "minecraft:beach", "minecraft:windswept_hills",
-                                    "minecraft:windswept_gravelly_hills"], "exposed", 256, 0,
+                                    "minecraft:windswept_gravelly_hills"], "exposed", 128, 0,
      ("minecraft:spruce_log", "minecraft:spruce_leaves", 8, 2, 6)),
     ("bristlecone", "spruce", ["minecraft:wooded_badlands", "minecraft:badlands", "minecraft:eroded_badlands",
                                "minecraft:windswept_gravelly_hills"], "any", 288, 0,
@@ -369,7 +369,7 @@ PATCH = {
     "bald_cypress": (1, 0.3, 2, 8), "weeping_willow": (2, 0.2, 1, 0), "red_mangrove": (1, 0.3, 2, 6),
     "english_oak": (1, 0.3, 1, 0), "lombardy_poplar": (1, 0.35, 1, 0), "beech": (1, 0.35, 2, 12),
     "paper_birch": (1, 0.3, 2, 7), "yew": (1, 0.3, 1, 0), "sequoia": (1, 0.3, 2, 12), "scots_pine": (2, 0.15, 1, 0),
-    "monterey_cypress": (1, 0.35, 1, 0), "bristlecone": (2, 0.15, 1, 0), "joshua": (2, 0.15, 1, 0),
+    "monterey_cypress": (1, 0.5, 1, 0), "bristlecone": (2, 0.15, 1, 0), "joshua": (2, 0.15, 1, 0),
     "weeping_cherry": (1, 0.3, 1, 0),
 }
 LANDMARK = {}  # placed name: (habitat index, cell, water depth, far shape, patch)

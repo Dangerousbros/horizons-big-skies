@@ -298,6 +298,11 @@ air between columns, the Monterey cypress table is solid, and the bristlecone's 
 Grown / chosen is 283 / 317 chunks (347 trees). Cost is about 2 ms a chunk more. `docs/trees/patches.png` draws
 six patches. Not seen in game.
 
+Fixes after the patches (trees.md, "Fixes after the patches"): the Monterey cypress crown is a flat, sheared table
+of thin layers (2 or 3 high, 10 to 12 across). It now grows only on the coast (within about 100 blocks of the sea,
+below y 120), and 20 / 20 grow (was 12 / 20). No species stands on snowfield ground, so weeping cherry grows 7 / 7
+(was 8 / 18). Banyan in its jungle groves is 25.9 trees a km². Not seen in game.
+
 ## Terrain pass after playtest 5 (foundation.md, landforms.md)
 
 James's notes: large holes and deep caves opening to the surface, some with rivers over them; rivers on raised

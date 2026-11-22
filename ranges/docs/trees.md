@@ -300,7 +300,7 @@ data lives in `tools/trees.py` (`SPECIES`), which writes the feature files and t
 | dark forest | **yew** | A hollow, split dark-oak-wood shell with gnarled limbs and a dense spruce-leaf dome. |
 | old growth taigas | **sequoia** | A mangrove-wood bole (red bark) 42 to 54 high, narrowing from radius 3.4 to 0.6. Bare to half height, then short spruce branches. |
 | taiga, snowy taiga, old pine taiga | **Scots pine** | Spruce log low down, then stripped spruce log (the orange upper bark) to a flat-topped crown. |
-| stony shore, beach, windswept hills | **Monterey cypress** | A gnarled spruce-wood trunk, two across at its foot, with a kink, leans away from the nearest water (off the sea). It splits into 4 or 5 nearly level limbs thrown downwind. Over them sits a flat table crown in 2 or 3 layers, each two thick and stacked with no gap, so it reads as one solid mass with a ragged rim. It is cut short on the windward side and streams downwind: wider than tall, and one-sided. |
+| stony shore, beach, windswept hills (on the coast) | **Monterey cypress** | A gnarled spruce-wood trunk, two across at its foot, with a kink, leans away from the nearest water (off the sea). It splits into 4 or 5 nearly level limbs thrown downwind. The trunk is 6 to 8 high. Over the limbs sits a flat table crown of 2 or 3 thin layers, one block each, stacked with no gap. Each layer is smaller and further downwind than the one below, so the crown is sheared to one side: 2 or 3 high and 10 to 12 across, cut short on the windward side. It grows only on the coast proper, within about 100 blocks of the sea and below y 120. |
 | badlands, windswept gravelly hills | **bristlecone** | Squat and gnarled: 9 to 10 high with its spikes, 7 to 11 across, every block joined to the tree. A 2×2 spruce-wood trunk 5 or 6 high steps aside once (the twist); its half away from the living side is pale stripped birch wood. A living leader and one living limb each carry one dense spruce tuft. A bleached dead limb goes the other way, ending in a stripped birch-log spike, with one more dead spike from the crown. |
 | desert | **Joshua tree** | A candelabra on sand: 9 high every time, 9 to 11 across. A bare spruce-wood trunk 4 high forks into 2 bare spruce-log arms (1 in 5 trees has 3). Each arm goes out 2 and up 1, then forks into two that step out and rise 3, the last straight up. Each tip carries one small tuft, a plus of jungle leaves, so the wood shows: 4 to 5 tufts. Before this, the desert had no tree. |
 | cherry grove | **weeping cherry** | Arching cherry-log limbs and a dome hung with cherry-leaf curtains. |
@@ -532,7 +532,7 @@ James's in-game notes, with the fixes:
 | yew | 160 | 1 | 0.3 | 1 | | grove |
 | sequoia | 256 | 1 | 0.3 | 2 | 12 | grove (giant) |
 | Scots pine | 256 | 2 | 0.15 | 1 | | scatter |
-| Monterey cypress | 256 | 1 | 0.35 | 1 | | a few together |
+| Monterey cypress | 128 | 1 | 0.5 | 1 | | a few together, on the coast |
 | bristlecone | 288 | 2 | 0.15 | 1 | | scatter |
 | Joshua tree | 256 | 2 | 0.15 | 1 | | scatter |
 | weeping cherry | 160 | 1 | 0.3 | 1 | | a few together |
@@ -608,3 +608,26 @@ about 2.2% (25975 of 1.2 million samples), as a vanilla jungle would be. Cost ov
 alternating rounds: 58.3 to 76.6 ms a chunk before, 60.6 to 73.1 after (best 58.3 against 60.6, so about 2 ms
 more for several times the trees). Vanilla worlds are unchanged (24 of 24 chunks), and the preview tests pass.
 **Seen only on the sheets, not in game.**
+
+### Fixes after the patches: Monterey cypress, cherry, banyan
+
+- **Monterey cypress:** on the sheet, the two-thick layers made a tall lumpy cube. The crown is now 2 or 3 thin
+  layers, one block each, stacked with no gap. Each is smaller and further downwind than the one under it, so the
+  table is sheared to one side. The limbs end just under it, and the lumpy tufts at their ends are gone. The trunk
+  is 6 to 8 high (was 4 or 5), so it shows under the table. Every crown of the 6 harness trees and the 3 dumped
+  ones is 2 or 3 high and 10 to 12 across.
+- **Monterey on the coast only:** it grew at y 184 on bare inland stone. The exposed habitat now needs the coast:
+  a stand's new `sea` is 1 within 60 blocks of the sea, fading to 0 at 110, and fades out between y 105 and 120.
+  The coast is a thin strip, so its cell is now 128 (was 256), with fill 0.5 (was 0.35). Grown / chosen is 20 / 20
+  (was 12 / 20), every one at y 64 to 68, on stony shore and beach. Its density is 65.7 trees a km² of its biomes,
+  all on their coastal part. The sheets draw it at 678 66 422 (stony shore by the sea).
+- **No species on snowfield:** a stand's new `snowy` is set where the ground is more than 8 above the snow line,
+  which wobbles about 6 either way. No species stands there. The cherry groves straddle the snow line, and their
+  patches reached snow, packed ice and bare rock above it. Weeping cherry is now 7 / 7 grown (was 8 / 18). Its
+  density is 18.3 a km² (the 45.5 before counted spots where it could not grow). The cherry groves are rare in
+  this seed (0.1 km² within ±6000), so 124 tries find only 7 chunks.
+- **Banyan,** measured again in its jungle groves: 25.9 trees a km² (9.9 before the move, 5.1 before patches).
+  20 / 20 grown.
+
+Vanilla worlds are unchanged (24 of 24 chunks). Cost over the same 5 squares, three alternating rounds: 58.7 to
+60.6 ms a chunk before, 56.5 to 58.6 after (no change past the noise). **Seen only on the sheets, not in game.**

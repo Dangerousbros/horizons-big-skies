@@ -1090,30 +1090,30 @@ fn monterey_cypress(c: &mut Canvas, o: [i32; 3]) -> bool {
         c.wood([o[0] + wx.round() as i32, o[1] + k, o[2] + wz.round() as i32], bark, false);
     }
     // the trunk: a kinked lean downwind
-    let h = f64::from(c.int(4, 5));
+    let h = f64::from(c.int(6, 8));
     let knee = [cx + wx - wz * 0.8, f64::from(o[1]) + h * 0.5, cz + wz + wx * 0.8];
     let fork = [cx + wx * 2.2, f64::from(o[1]) + h, cz + wz * 2.2];
     c.line([cx, f64::from(o[1]) + 1.0, cz], knee, bark);
     c.line(knee, fork, bark);
-    // the limbs: out downwind and to the sides, nearly level
+    // the limbs: out downwind and to the sides, nearly level, their ends just under the table
     let n = c.int(4, 5);
-    let mut ends = Vec::new();
+    let base = fork[1].floor() + 2.0;
     for i in 0..n {
         let side = (f64::from(i) / f64::from(n - 1) - 0.5) * 2.4;
         let a = wind + side + c.range(-0.2, 0.2);
-        let (ex, ez) = polar(a, c.range(3.0, 5.0));
-        let end = [fork[0] + ex, fork[1] + c.range(0.5, 2.0), fork[2] + ez];
+        let (ex, ez) = polar(a, c.range(3.5, 5.5));
+        let end = [fork[0] + ex, base - 0.5, fork[2] + ez];
         c.line(fork, end, "minecraft:spruce_log");
-        ends.push(end);
     }
-    // the table: layers of flat foliage, each an ellipse thrown downwind and cut short on its windward side
-    let top = fork[1] + 2.0;
+    // the table: 2 or 3 thin flat layers, one block each, stacked with no gap (one solid mass). Each is an
+    // ellipse thrown downwind and cut short on its windward side; each higher one smaller and further downwind,
+    // so the crown is sheared to one side, and wider than twice its height.
     let layers = c.int(2, 3);
     for l in 0..layers {
-        let y = top as i32 - 1 + l * 2 - (layers - 2);
-        let len = c.range(6.5, 7.5) - f64::from(l) * 1.2;
-        let wide = c.range(4.5, 5.5) - f64::from(l) * 0.9;
-        let off = 3.0 + f64::from(l) * 1.0;
+        let y = base as i32 + l;
+        let len = c.range(7.5, 8.5) - f64::from(l) * 1.8;
+        let wide = c.range(5.0, 5.8) - f64::from(l) * 1.3;
+        let off = 2.5 + f64::from(l) * 1.5;
         let mid = [fork[0] + wx * off, fork[2] + wz * off];
         let m = len.ceil() as i32 + 1;
         for dz in -m..=m {
@@ -1122,23 +1122,15 @@ fn monterey_cypress(c: &mut Canvas, o: [i32; 3]) -> bool {
                 let (ex, ez) = (f64::from(x) + 0.5 - mid[0], f64::from(z) + 0.5 - mid[1]);
                 let along = ex * wx + ez * wz;
                 let across = -ex * wz + ez * wx;
-                let la = if along < 0.0 { len * 0.45 } else { len };
+                let la = if along < 0.0 { len * 0.4 } else { len };
                 let r = (along / la).powi(2) + (across / wide).powi(2);
-                if r > 1.0 {
-                    continue;
-                }
-                // (two thick, the layers stacked with no gap between: one solid table; only its rim ragged)
-                if r > 0.8 && c.chance(0.3) {
-                    c.leaf([x, y, z], L_SPRUCE);
+                // (only the rim ragged)
+                if r > 1.0 || (r > 0.75 && c.chance(0.35)) {
                     continue;
                 }
                 c.leaf([x, y, z], L_SPRUCE);
-                c.leaf([x, y + 1, z], L_SPRUCE);
             }
         }
-    }
-    for e in ends {
-        c.blob([e[0], e[1] + 0.5, e[2]], 1.6, 0.7, 1.6, L_SPRUCE, 0.2);
     }
     true
 }
