@@ -26,6 +26,7 @@ pub mod trees;
 pub mod plants;
 pub mod landform;
 pub mod species;
+pub mod geothermal;
 
 use std::{
     cell::RefCell,

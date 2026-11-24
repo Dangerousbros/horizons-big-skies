@@ -533,6 +533,194 @@ pub fn vanilla_feature_in_water(name: &str, seed: i64, [x, _, z]: [i32; 3]) -> b
     })
 }
 
+// ---- springs, lava and the geothermal patches (docs/features-geothermal.md) ---------------------------------------
+
+/// Whether vanilla's spring or lava feature `name` may go at `position` in a Continents world, from the sky's height
+/// about it (`surface`: the WORLD_SURFACE_WG heightmap's first free y at a column); None for every other feature, and
+/// in a vanilla world. In a Continents world:
+/// - no lava under the sky: a lava spring or an underground lava lake near the surface is dropped, and the surface
+///   lava lakes are gone (underground lava, deep under the ground, stays: the ruined portals' and the geothermal
+///   patches' own lava are the only lava in the open);
+/// - a water spring that would come out of a cliff face (its block at or over the sky's height beside it) is kept only
+///   now and then: SPRING_BY_WATER near a stream, a pond or the sea, where its water runs into them, SPRING_DRY
+///   elsewhere. Springs inside the ground stay.
+pub fn vanilla_fluid_allowed(name: &str, seed: i64, [x, y, z]: [i32; 3], surface: &mut dyn FnMut(i32, i32) -> i32) -> Option<bool> {
+    const FLUIDS: [&str; 5] = [
+        "minecraft:spring_water",
+        "minecraft:spring_lava",
+        "minecraft:spring_lava_frozen",
+        "minecraft:lake_lava_surface",
+        "minecraft:lake_lava_underground",
+    ];
+    if !FLUIDS.contains(&name) {
+        return None;
+    }
+    let world = continents_world(seed)?;
+    if !fluids_on() {
+        return None;
+    }
+    let sky = |surface: &mut dyn FnMut(i32, i32) -> i32, r: i32, step: usize| {
+        let mut lo = i32::MAX;
+        for dz in (-r..=r).step_by(step) {
+            for dx in (-r..=r).step_by(step) {
+                lo = lo.min(surface(x + dx, z + dz));
+            }
+        }
+        lo
+    };
+    let ok = match name {
+        "minecraft:lake_lava_surface" => false,
+        // (a lake's basin is 16 across and reaches 4 over its origin; kept well under the sky's height)
+        "minecraft:lake_lava_underground" => y + 12 < sky(surface, 8, 4),
+        "minecraft:spring_lava" | "minecraft:spring_lava_frozen" => y + 6 < sky(surface, 2, 1),
+        _ => {
+            if y + 1 < sky(surface, 1, 1) {
+                true
+            } else {
+                let c = world.cached_column(x, z);
+                let near = c.to_water < SPRING_NEAR || c.to_sea < SPRING_NEAR;
+                let keep = if near { SPRING_BY_WATER } else { SPRING_DRY };
+                let u = (continents::ops::mix(&[world.seed() ^ 0x5B12_6A00, x as u64, y as u64, z as u64]) >> 40) as f32
+                    / (1u64 << 24) as f32;
+                u < keep
+            }
+        }
+    };
+    if FLUID_TALLY.load(Ordering::Relaxed)
+        && let Ok(mut t) = FLUID_TALLIED.lock()
+    {
+        let e = t.entry(name.to_owned()).or_default();
+        e.0 += 1;
+        e.1 += usize::from(ok);
+    }
+    Some(ok)
+}
+
+/// An exposed spring is kept with this chance near water (within SPRING_NEAR blocks of a stream, a pond or the sea),
+/// and with this one elsewhere.
+const SPRING_NEAR: f32 = 10.0;
+const SPRING_BY_WATER: f32 = 0.5;
+const SPRING_DRY: f32 = 0.12;
+
+/// `RANGES_FLUIDS=off`: vanilla's springs and lava as they were (for the measure, docs/features-geothermal.md).
+fn fluids_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("RANGES_FLUIDS").map_or(true, |v| v.trim() != "off"))
+}
+
+/// For the measure (tools/probe/fluid_probe.rs): spring and lava candidates asked and kept, by feature, while on.
+static FLUID_TALLY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static FLUID_TALLIED: Mutex<BTreeMap<String, (usize, usize)>> = Mutex::new(BTreeMap::new());
+
+/// Starts or stops the fluid tally; returns (and clears) what it holds: name, (asked, kept).
+pub fn fluid_tally(on: bool) -> BTreeMap<String, (usize, usize)> {
+    FLUID_TALLY.store(on, Ordering::Relaxed);
+    FLUID_TALLIED.lock().map(|mut t| std::mem::take(&mut *t)).unwrap_or_default()
+}
+
+/// The geothermal feature (a no_op placed once a chunk; Ranges builds the patch's blocks there).
+pub const GEOTHERMAL: &str = "ranges:ground/geothermal";
+
+/// `RANGES_GEOTHERMAL=off`: no geothermal patches.
+fn geothermal_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("RANGES_GEOTHERMAL").map_or(true, |v| v.trim() != "off"))
+}
+
+/// The geothermal patch's kind at block x z of the world with this seed, if any.
+pub fn geothermal_at(seed: i64, x: i32, z: i32) -> Option<&'static str> {
+    if !geothermal_on() {
+        return None;
+    }
+    let world = continents_world(seed)?;
+    continents::geothermal::at(&world, x, z).map(|k| k.name())
+}
+
+/// The geothermal sites (middle x, y, z, kind) whose middles lie in the square x0..x1, z0..z1.
+pub fn geothermal_sites(seed: i64, x0: i32, z0: i32, x1: i32, z1: i32) -> Vec<([i32; 3], &'static str)> {
+    let Some(world) = continents_world(seed) else { return Vec::new() };
+    let c = continents::geothermal::CELL;
+    let mut v = Vec::new();
+    for cz in z0.div_euclid(c)..=z1.div_euclid(c) {
+        for cx in x0.div_euclid(c)..=x1.div_euclid(c) {
+            if let Some(s) = continents::geothermal::site(&world, cx, cz)
+                && (x0..x1).contains(&(s.x as i32))
+                && (z0..z1).contains(&(s.z as i32))
+            {
+                v.push(([s.x as i32, s.ground as i32, s.z as i32], s.kind.name()));
+            }
+        }
+    }
+    v
+}
+
+/// For the measure: the chunks a geothermal patch was built in, and how many had sulfur caves under them.
+pub static GEOTHERMAL_CHUNKS: AtomicUsize = AtomicUsize::new(0);
+pub static GEOTHERMAL_SULFUR: AtomicUsize = AtomicUsize::new(0);
+
+/// The blocks of the geothermal patches in the chunk holding `position` (in the order to set them), from `look` (what
+/// a block is); `sulfur`: sulfur caves lie under the chunk. Trees, plants and snow over a patch's ground are cleared
+/// off it. None where no patch reaches the chunk.
+pub fn geothermal_plan(
+    seed: i64,
+    position: [i32; 3],
+    sulfur: bool,
+    look: &mut dyn FnMut([i32; 3]) -> continents::species::Cell,
+) -> Option<Vec<([i32; 3], &'static str)>> {
+    use continents::species::Cell;
+    if !geothermal_on() {
+        return None;
+    }
+    let world = continents_world(seed)?;
+    let (x0, z0) = (position[0] & !15, position[2] & !15);
+    let sites = continents::geothermal::sites_near(&world, x0 + 8, z0 + 8);
+    if sites.is_empty() {
+        return None;
+    }
+    let mut out = Vec::new();
+    for lz in 0..16 {
+        for lx in 0..16 {
+            let (x, z) = (x0 + lx, z0 + lz);
+            let Some(s) = sites.iter().find(|s| continents::geothermal::reach(world.seed(), s, f64::from(x), f64::from(z)) < 1.0)
+            else {
+                continue;
+            };
+            // the ground's top block, down through what stands on it
+            let g0 = world.cached_column(x, z).ground as i32;
+            let mut y = g0 + 40;
+            let mut clear = Vec::new();
+            let mut found = None;
+            for _ in 0..90 {
+                match look([x, y, z]) {
+                    Cell::Air => {}
+                    Cell::Plant | Cell::Leaves | Cell::Log => clear.push(y),
+                    Cell::Water => break,
+                    _ => {
+                        found = Some(y);
+                        break;
+                    }
+                }
+                y -= 1;
+            }
+            let Some(g) = found else { continue };
+            for c in clear {
+                out.push(([x, c, z], "minecraft:air"));
+            }
+            for (y, b) in continents::geothermal::column(world.seed(), s, x, z, g, sulfur) {
+                out.push(([x, y, z], b));
+            }
+        }
+    }
+    if out.is_empty() {
+        return None;
+    }
+    GEOTHERMAL_CHUNKS.fetch_add(1, Ordering::Relaxed);
+    if sulfur {
+        GEOTHERMAL_SULFUR.fetch_add(1, Ordering::Relaxed);
+    }
+    Some(out)
+}
+
 /// For the measure (tools/probe/tree_probe.rs): the tree candidates the rule keeps (name, x, z), while on.
 static TALLY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static TALLIED: Mutex<Vec<(String, i32, i32)>> = Mutex::new(Vec::new());
@@ -669,12 +857,29 @@ fn with_trees(name: &str, vanilla: &str) -> Option<String> {
         steps[TOP_LAYER].as_array_mut()?.push(Value::from("ranges:ground/thaw"));
         changed = true;
     }
+    // the geothermal patches (continents::geothermal), last of all: their pools are never frozen over, nor their ground
+    // snowed on but at the rim (every overworld biome: the biome at a chunk's corner decides whether the chunk is asked)
+    if !NOT_OVERWORLD.iter().any(|n| name.contains(n)) {
+        while steps.len() <= TOP_LAYER {
+            steps.push(json!([]));
+        }
+        if !steps[TOP_LAYER].is_array() {
+            steps[TOP_LAYER] = json!([steps[TOP_LAYER].take()]);
+        }
+        steps[TOP_LAYER].as_array_mut()?.push(Value::from(GEOTHERMAL));
+        changed = true;
+    }
     changed.then(|| v.to_string())
 }
 
 /// The decoration step after the vegetation (vanilla's freeze), and the biomes that freeze (by name).
 const TOP_LAYER: usize = 10;
 const COLD: [&str; 7] = ["snowy", "frozen", "grove", "jagged", "ice_spikes", "windswept", "taiga"];
+/// The other dimensions' biomes (by name), which never take the geothermal patches.
+const NOT_OVERWORLD: [&str; 11] = [
+    "nether_wastes", "soul_sand_valley", "crimson_forest", "warped_forest", "basalt_deltas", "the_end", "end_highlands",
+    "end_midlands", "small_end_islands", "end_barrens", "the_void",
+];
 
 /// What the far terrain draws in a 4-block cell of a Continents world: the share of the biome's stock trees kept
 /// there, and each library form's expected trees a chunk there (an index into `trees::FORMS`, the count), as the near
