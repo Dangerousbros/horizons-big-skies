@@ -992,11 +992,17 @@ pub fn crag(seed: u64, px: f64, pz: f64, slope: f64, room: f64, calm: f64) -> f6
     let mut v = 0.0;
     if k > 0.0 {
         let ridged = 1.0 - 2.0 * ops::fbm(seed ^ 0xC2A6, px, pz, 16.0, 2).abs();
-        v += 7.0 * k * ((ridged * 3.0).floor() / 3.0);
+        let step = (ridged * 3.0).floor() / 3.0;
+        v += 7.0 * k * if step < 0.0 { CRAG_CUT * step } else { step };
     }
     v += ROUGH.0 * calm * ops::fbm(seed ^ 0xC2A7, px, pz, ROUGH.1, 2) * smooth(0.0, 4.0, room);
     v.clamp(-0.4 * room, 0.4 * room)
 }
+
+/// The crags' steps down cut this share as deep as their steps up (after playtest 6): where the map's cells read
+/// steep but the ground stands level, as on a bench of the strata in a glacial trough, steps down had cut closed
+/// hollows into it.
+const CRAG_CUT: f64 = 0.35;
 
 /// The fine roughness over all the land: how far it moves the ground (blocks) and its period.
 const ROUGH: (f64, f64) = (1.25, 12.0);

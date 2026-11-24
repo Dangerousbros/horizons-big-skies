@@ -36,5 +36,7 @@ fn streams_lie_in_their_valleys_and_reach_the_sea() {
     assert!(share(1) + share(2) > 0.2, "brooks {:.2}", share(1) + share(2));
     assert!(share(3) > 0.1, "streams {:.2}", share(3));
     assert!((0.01..0.1).contains(&share(4)), "small rivers {:.2}", share(4));
-    assert!(r.depth[4] >= 2.0, "rivers {:.1} deep", r.depth[4]);
+    // (after playtest 6 the fjords take the sea up the big rivers' lowest reaches, 3 deep: 4000 blocks of them at the
+    // coast became 1340, while the 1-deep widened mouths of small streams in that width grew 2170 -> 2430; 2.2 -> 1.97)
+    assert!(r.depth[4] >= 1.9, "rivers {:.2} deep", r.depth[4]);
 }

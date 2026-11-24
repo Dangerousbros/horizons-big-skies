@@ -38,6 +38,10 @@ const WEIRD_MIN: f64 = 0.06;
 /// straight down a long slope. Small, as vanilla's terrain splines (factor, jaggedness) read erosion too.
 const EROSION: f64 = 0.15;
 const EROSION_PERIOD: f64 = 400.0;
+/// The arid country's climate (after playtest 6): the map's temperature and humidity through the same warp, but with
+/// only a slow noise (DRY.2 blocks, moving them by DRY.0 and DRY.1) and not the mosaic's few-hundred-block one, so a
+/// desert is one broad country with a dry fringe about it, not a scatter of patches wherever the mosaic dips.
+const DRY: (f64, f64, f64) = (0.05, 0.08, 2400.0);
 /// Lee slopes: humidity falls by up to LEE where the map's ground falls eastward, fully at LEE_SLOPE (rise over run).
 const LEE: f64 = 0.15;
 const LEE_SLOPE: f64 = 0.15;
@@ -47,16 +51,19 @@ const HOLLOW: f64 = 0.12;
 const HOLLOW_DEPTH: f64 = 40.0;
 const HOLLOW_RING: f64 = 6.0;
 /// Temperature, humidity, weirdness and erosion at the map point (px, pz), cell (mi, mj) of `tile`: the map's zones
-/// with the mosaic laid over them, before any river.
-pub fn mosaic(seed: u64, tile: &Tile, px: f64, pz: f64, mi: f64, mj: f64) -> [f64; 4] {
+/// with the mosaic laid over them, before any river; and the arid country's temperature and humidity (DRY).
+pub fn mosaic(seed: u64, tile: &Tile, px: f64, pz: f64, mi: f64, mj: f64) -> [f64; 6] {
     let s = seed;
     let (wi, wj) = (
         mi + WARP / CELL * fbm(s ^ 0xC1A1, px, pz, WARP_PERIOD, 3),
         mj + WARP / CELL * fbm(s ^ 0xC1A2, px, pz, WARP_PERIOD, 3),
     );
     let at = |g: &[f32], i: f64, j: f64| ops::bilinear(g, N, i, j);
-    let t = at(&tile.temperature, wi, wj) + TEMPERATURE * fbm(s ^ 0xC1A3, px, pz, TEMPERATURE_PERIOD, 3);
-    let mut h = at(&tile.humidity, wi, wj) + HUMIDITY * fbm(s ^ 0xC1A4, px, pz, HUMIDITY_PERIOD, 3);
+    let (map_t, map_h) = (at(&tile.temperature, wi, wj), at(&tile.humidity, wi, wj));
+    let t = map_t + TEMPERATURE * fbm(s ^ 0xC1A3, px, pz, TEMPERATURE_PERIOD, 3);
+    let mut h = map_h + HUMIDITY * fbm(s ^ 0xC1A4, px, pz, HUMIDITY_PERIOD, 3);
+    let dry_t = map_t + DRY.0 * fbm(s ^ 0xC1A8, px, pz, DRY.2, 2);
+    let mut dry_h = map_h + DRY.1 * fbm(s ^ 0xC1A9, px, pz, DRY.2, 2);
     // the lie of the land, on land
     let ground = at(&tile.height, mi, mj);
     let land = smooth(0.0, 3.0, ground);
@@ -69,13 +76,15 @@ pub fn mosaic(seed: u64, tile: &Tile, px: f64, pz: f64, mi: f64, mj: f64) -> [f6
                 + at(&tile.height, mi + r, mj)
                 + at(&tile.height, mi, mj - r)
                 + at(&tile.height, mi, mj + r));
-        h += land * (HOLLOW * smooth(0.0, HOLLOW_DEPTH, around - ground) - LEE * smooth(0.0, LEE_SLOPE, -east));
+        let lee = LEE * smooth(0.0, LEE_SLOPE, -east);
+        h += land * (HOLLOW * smooth(0.0, HOLLOW_DEPTH, around - ground) - lee);
+        dry_h -= land * lee;
     }
     // weirdness unwarped, kept off 0 (a lake's water is brought to 0 by `lake`, where its shore is known)
     let w = at(&tile.weirdness, mi, mj) + WEIRDNESS * fbm(s ^ 0xC1A5, px, pz, WEIRDNESS_PERIOD, 3);
     let w = if w < 0.0 { w.min(-WEIRD_MIN) } else { w.max(WEIRD_MIN) };
     let e = at(&tile.erosion, mi, mj) + EROSION * fbm(s ^ 0xC1A7, px, pz, EROSION_PERIOD, 2);
-    [t.clamp(-1.0, 1.0), h.clamp(-1.0, 1.0), w.clamp(-1.0, 1.0), e.clamp(-1.0, 1.0)]
+    [t.clamp(-1.0, 1.0), h.clamp(-1.0, 1.0), w.clamp(-1.0, 1.0), e.clamp(-1.0, 1.0), dry_t.clamp(-1.0, 1.0), dry_h.clamp(-1.0, 1.0)]
 }
 
 /// Gradient noise (about -1..1) like `ops::perlin`, its gradients from a table of 16 directions rather than a cosine

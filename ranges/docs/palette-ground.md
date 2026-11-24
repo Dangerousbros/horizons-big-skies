@@ -43,10 +43,22 @@ The zone gives a palette. The column's place picks the member, in this order:
    biome around them, so streams do not cut every patch in two.
 3. **Arid country** (hot and dry, or the hottest and driest of the warm zone):
    - desert on the low ground;
-   - badlands on its hills (tier at or above 45, or the map slope over 0.22) and in "mesa country" (regional
-     noise at about 1.4 km);
+   - badlands on its hills (tier at or above 70, or the map slope over 0.32) and in "mesa country" (regional
+     noise at about 1.4 km), a stream's banks there included;
    - wooded badlands in patches;
    - eroded badlands on crags and summits.
+
+   After playtest 6, whose deserts were spotty and edged by thin strips of savanna:
+   - Aridity is read from `Column::dry`: the map's own temperature and humidity plus a noise over 2400 blocks
+     (`climate::DRY`), not the per-column mosaic (±0.15 / ±0.2 over 600–700 blocks), which broke a desert into
+     specks.
+   - The arid cut is wider (temperature 0.36, humidity −0.06; it was 0.42 and −0.12).
+   - A **dry fringe** (`ecology::dry_fringe`, aridity within 0.08 of the cut) edges the arid country before any
+     other slot: badlands or wooded badlands on hills and slopes, savanna plateau on level middle ground, windswept
+     savanna, then savanna.
+   - The lowland's desert speckle is gone.
+   - The sand's orange streaks (a noise stretched 70 by 9 along the axes, which drew parallel stripes) are now
+     drifts: a noise at 40 blocks, warped by ±30 over 80, laying red sand or terracotta.
 4. **Valley floor**: near a stream (up to 28 blocks from it), flat, and on a low tier.
 5. **Summit / upland**: by tier, with thresholds per family.
    - Uplands: 70 blocks above the sea in cold country, 95 in temperate, 110 in warm.

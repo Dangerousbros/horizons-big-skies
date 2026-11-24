@@ -96,7 +96,8 @@ fn acceptance_measurements() {
     // (sampled every 8 blocks the slope comes in steps, 0.5 then 0.71: stage 6 sits at that step; the 4-block tile
     // measure gives 0.50 on all four seeds)
     assert!((0.35..=0.75).contains(&s.slope[0]), "slope median {:.2}", s.slope[0]);
-    assert!((70.0..=130.0).contains(&s.relief[0]), "relief median {:.0}", s.relief[0]);
+    // (the glacial troughs after playtest 6 took the cold high ground down: 72 on c7adabb, 69 with them)
+    assert!((65.0..=130.0).contains(&s.relief[0]), "relief median {:.0}", s.relief[0]);
     assert!((250.0..=320.0).contains(&(63.0 + s.height[3])), "summit at y {:.0}", 63.0 + s.height[3]);
     // the height curve, from 32 blocks from water on, within half again of Eulyxian's
     for (k, &e) in measure::EULYXIAN_CURVE.iter().enumerate().skip(3) {

@@ -122,19 +122,45 @@ pub fn class(c: &Column) -> usize {
 }
 
 /// Arid land: hot and dry, or the hottest, driest of the warm. (Hot land is a small share of the map, so the arid
-/// country reaches into the warm zone to stay a place.)
-const ARID: (f32, f32) = (0.42, -0.12);
-/// Badlands from this tier (blocks over the sea) in the arid country.
-const ARID_HILL: f32 = 45.0;
+/// country reaches into the warm zone to stay a place.) Read from the arid country's own climate (`Column::dry`, after
+/// playtest 6: the mosaic's noise had broken it into patches with savanna between), and with a dry fringe about it,
+/// ARID_FRINGE further out by the same measure: badlands on its hills, savanna plateau on its tablelands, windswept
+/// savanna and savanna on its low ground, and no green valley floors.
+const ARID: (f32, f32) = (0.36, -0.06);
+const ARID_FRINGE: f32 = 0.08;
+/// Badlands from this tier (blocks over the sea) in the arid country, or this steep (the map's slope); desert below.
+/// (After playtest 6: from 45 and 0.22, which broke the desert into pieces between its low hills.)
+const ARID_HILL: f32 = 70.0;
+const ARID_STEEP: f32 = 0.32;
 
-/// Within the arid country, the mesa country (regions a km or two across): badlands down to the stream banks.
+/// Within the arid country, the mesa country (regions a km or two across): badlands down to the streams, their banks
+/// too (after playtest 6: a strip of desert had run along each stream through it).
 fn mesa_country(world: &Arc<World>, x: i32, z: i32) -> bool {
     ops::fbm(world.seed ^ 0xB110, f64::from(x), f64::from(z), 1400.0, 2) > 0.12
 }
 
 pub fn arid(c: &Column) -> bool {
-    let t = c.temperature + (c.ground - SEA - c.tier) / LAPSE;
-    c.humidity < 0.0 && (t >= BANDS[3] || (t >= ARID.0 && c.humidity < ARID.1))
+    aridity(c) >= 0.0
+}
+
+/// How far into the arid country a column lies, by its climate (ARID): 0 at the edge, negative outside it.
+pub fn aridity(c: &Column) -> f32 {
+    let t = c.dry[0] + (c.ground - SEA - c.tier) / LAPSE;
+    let h = c.dry[1];
+    (-h).min(t - BANDS[3]).max((ARID.1 - h).min(t - ARID.0))
+}
+
+/// The dry fringe about the arid country (ARID_FRINGE).
+fn dry_fringe(s: &Site, c: &Column) -> B {
+    if c.tier >= ARID_HILL || c.slope > 0.22 {
+        if s.sp > 0.25 { B::WoodedBadlands } else { B::Badlands }
+    } else if c.tier >= 28.0 && c.slope < 0.12 {
+        B::SavannaPlateau
+    } else if s.v > -0.25 {
+        B::WindsweptSavanna
+    } else {
+        B::Savanna
+    }
 }
 
 /// What the palette knows of a column.
@@ -207,11 +233,13 @@ fn surface_inner(world: &Arc<World>, x: i32, z: i32, c: &Column) -> Option<usize
         // the arid country, one place: desert on the low ground, badlands on its hills and mesas
         if c.tier >= SUMMIT[2] || (site.crag && c.tier >= ARID_HILL) {
             B::ErodedBadlands
-        } else if c.tier >= ARID_HILL || c.slope > 0.22 || mesa_country(world, x, z) && c.to_water > 12.0 {
+        } else if c.tier >= ARID_HILL || c.slope > ARID_STEEP || mesa_country(world, x, z) {
             if site.sp > 0.25 { B::WoodedBadlands } else { B::Badlands }
         } else {
             B::Desert
         }
+    } else if aridity(c) >= -ARID_FRINGE {
+        dry_fringe(&site, c)
     } else if stream && c.to_water <= FLOOR.0 && c.slope < FLOOR.1 && c.tier < FLOOR.2 {
         valley(&site)
     } else {
@@ -261,7 +289,7 @@ fn valley(s: &Site) -> B {
     }
 }
 
-fn lowland(s: &Site, world: &Arc<World>, x: i32, z: i32, c: &Column) -> B {
+fn lowland(s: &Site, world: &Arc<World>, x: i32, z: i32, _c: &Column) -> B {
     match (s.class, s.wet) {
         (0, false) if s.slope < 0.08 && s.sp > 0.3 => B::IceSpikes,
         (0, false) => B::SnowyPlains,
@@ -270,10 +298,9 @@ fn lowland(s: &Site, world: &Arc<World>, x: i32, z: i32, c: &Column) -> B {
         (1, true) => B::Taiga,
         (2, false) => if s.v > 0.25 { B::SunflowerPlains } else { B::Plains },
         (2, true) => if s.v > 0.25 { B::FlowerForest } else { B::Forest },
-        (3, false) if c.to_water > 90.0 && s.sp > 0.15 => B::Desert,
         (3, false) => B::Savanna,
         (3, true) => if s.v > 0.2 { B::Plains } else { B::SparseJungle },
-        (_, false) => B::Desert,
+        (_, false) => B::Savanna,
         (_, true) => {
             let _ = (world, x, z);
             if s.v > 0.3 { B::SparseJungle } else { B::Jungle }

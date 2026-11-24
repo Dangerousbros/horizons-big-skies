@@ -600,16 +600,18 @@ fn snowfield(world: &Arc<World>, x: i32, z: i32, c: &super::Column, s: f64, patc
     -1.0
 }
 
-/// A desert's ground: mostly sand, with rock on the slopes, gravel pans on the flats, sandstone pavement, streaks of
-/// red sand and terracotta along the wind, coarse scrub ground, and the dry washes' floors.
+/// A desert's ground: mostly sand, with rock on the slopes, gravel pans on the flats, sandstone pavement, drifts of
+/// red sand (terracotta on the slopes), coarse scrub ground, and the dry washes' floors.
+/// (After playtest 6: the red sand had come in thin streaks stretched along x, every one parallel across the whole
+/// desert; now ragged drifts, warped so no two run alike.)
 fn desert(seed: u64, x: i32, z: i32, c: &super::Column, s: f64, patch: f64, region: f64) -> f64 {
     let (fx, fz) = (x as f64, z as f64);
     if s > 0.35 && patch > 0.15 {
         return ROCK;
     }
-    // streaks: long thin bands
-    let streak = ops::perlin(seed ^ 0xC0B4, fx / 70.0, fz / 9.0);
-    if streak.abs() < 0.05 {
+    // drifts: ragged patches some tens of blocks across
+    let (wx, wz) = (fx + 30.0 * ops::fbm(seed ^ 0xC0B5, fx, fz, 80.0, 2), fz + 30.0 * ops::fbm(seed ^ 0xC0B6, fx, fz, 80.0, 2));
+    if ops::fbm(seed ^ 0xC0B4, wx, wz, 40.0, 2) > 0.45 {
         return if s > 0.15 || region > 0.2 { TERRACOTTA } else { RED_SAND };
     }
     if c.slope < 0.05 && patch < -0.45 {

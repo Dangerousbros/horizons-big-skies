@@ -152,6 +152,9 @@ pub fn report(world: &Arc<World>) -> Report {
                     r.deep_at.push((x, z, deepest, area as f64 * STEP * STEP));
                 }
                 let (x, z) = at(deep_k);
+                if std::env::var_os("RP_PITS").is_some() {
+                    eprintln!("pit {x} {z} {deepest:.0} {:.0}", area as f64 * STEP * STEP);
+                }
                 r.pits_at.push((x, z, deepest, area as f64 * STEP * STEP));
             }
         }

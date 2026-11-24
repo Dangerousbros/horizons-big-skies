@@ -461,3 +461,128 @@ wider floodplains drop some low pairs from its sample, 0.402, the climate unchan
 pieces, from 50,000; trickles over 30%, from 35%: the cut in stream heads); `ground` (a boulder shore's cobbles by the
 sea are not scree).
 
+## Valleys, deserts and coast after playtest 6 (foundation.md, palette-ground.md)
+
+James on c7adabb: "almost perfect". Four things were left:
+- the cold massifs read as one plateau going on for ever, with too few valleys cut through them;
+- the deserts were spotty, edged by thin strips of savanna, with orange stripes across the sand;
+- two oddities on the coast: a rectangular basin with sheer walls cut into a cliff coast (screenshot 12), and a
+  wall of tall white pillars with blocks offshore like debris (screenshot 13);
+- the flat pads in the dappled forest, which James says are moss carpets, placed on purpose: left as they are.
+
+Before = c7adabb; after = this build; 20261112 / 777 unless named. `ranges-preview glacial | deserts | coast` are the
+new scans (`tools/preview/src/scan.rs`). `docs/terrain/valleys.jpg` and `docs/terrain/deserts.jpg` draw both.
+
+**Glacial troughs and fjords** (foundation.md, *Glacial troughs and fjords*). Ice gathers on the cold high ground
+and runs down the drainage, melting in the warm. Where it runs, the valley is worn into a U trough up to 100 deep,
+28–80 blocks in half width, falling steadily on down to the lowland. Troughs fed by the most ice come down under the
+sea near the coast: the sea comes in as a fjord.
+
+| Measure (`glacial`: tile 0 0, cold = under −0.15 at sea level) | Before | After |
+|---|---|---|
+| Cold high ground (120+ over the sea) | 5.6 / 3.3 km² | 4.1 / 2.5 km² |
+| Largest connected piece of it | 2.4 / 0.8 km² | 1.7 / 0.6 km² |
+| Cold mountain land (60+) | 16.7 / 13.7 km² | 11.9 / 10.2 km² |
+| That land's distance from low ground (40 or under), median / p90 / max | 226 / 458 / 792, 224 / 410 / 673 | 101 / 192 / 548, 101 / 224 / 431 |
+| Sea cells between cold mountain land on two sides (fjords) | 0 / 0 | 136 / 13 |
+
+No cold mountain land is now more than 550 blocks from a valley floor 40 or less over the sea. Before, it was up to
+800, and a tenth of it was more than 410–460 away.
+
+The troughs first added dry pits: 125 → 201 on 20261112. Three things made them:
+- a trough ended in a dam where its ice melted below the threshold, because the floor stopped being passed on;
+- the floors were held at 4 over the sea far inland, where the coast's raggedness (±11 within 26 of the sea) acts;
+- the strata's beds stepped floors that lie near level for a kilometre, and the crags' steps did the same, because
+  they read the map cells as steep.
+
+The fixes:
+- the floor runs on, falling at least 0.004 a block;
+- the lowest it goes is 30, plus 0.004 a block of the way to the sea;
+- the strata fade on the floors (`Tile::trough`);
+- the crags' steps down are a third as deep as their steps up (`CRAG_CUT`);
+- the wall's straight rise eases in over a cell. Where a level floor met it with a kink, the columns' bicubic left a
+  gutter about 2 deep along the wall's foot. A channel on a narrow floor stood 2 over it (on a "crest", to the
+  foundation test), and a bank beside a hanging mouth into a fjord was raised 4.3 to its stream. Both are gone, and
+  the pits with them: 141 -> 129.
+
+A hanging mouth was also capped at 8 over the sea (`HANG_HIGH`, the least sea cliff). A fjord's wall had let one
+stand 22 over a 12-block cliff, on a fin.
+
+**Deserts** (palette-ground.md, item 3).
+- Aridity comes from the map's smooth climate plus a noise over 2400 blocks (`Column::dry`), not the per-column
+  mosaic.
+- The arid cut is wider.
+- A dry fringe (badlands on hills, savanna plateau, windswept savanna, then savanna) edges the arid country.
+- Mesa country is all badlands, its stream banks included.
+- The lowland's desert speckle is gone.
+- The sand's stripes, a noise stretched 70 by 9 along the axes, are now warped drifts of red sand and terracotta.
+
+| Measure (`deserts`: middle 14 km, every 16 blocks; patches join across river strips) | Before | After |
+|---|---|---|
+| Desert, share of land | 8.0 / 8.4% | 10.3 / 10.2% |
+| Patches | 362 / 251 | 226 / 174 |
+| Area-weighted median patch / largest | 0.49 / 1.34, 5.15 / 5.15 km² | 0.91 / 1.58, 6.69 / 6.69 km² |
+| Desert in patches under 0.25 km² | 28 / 14% | 20 / 8% |
+| Its edge meets savanna / plains | 42 / 38%, 14 / 11% | 13 / 9%, 2 / 2% |
+| Its edge meets badlands / windswept savanna | 23 / 32%, 1 / 2% | 25 / 37%, 44 / 31% |
+| Savanna / windswept savanna / badlands, share of land | 9.7 / 0.3 / 2.3%, 7.9 / 0.3 / 3.1% | 4.1 / 5.4 / 4.5%, 4.2 / 3.4 / 4.8% |
+
+**Coast** (foundation.md, column step 1 and *Mouths*).
+- The white pillars came from a boulder shore's rocks in the shallows. They lifted the ground over the sea, and the
+  cliff rule then stood each rock up to the cliff's full height (8–26). Now the cliff is raised from the ground
+  without the rocks, there are no rocks under a cliff, and in the water a rock never stands over the surface.
+- The rectangular basin was a tidal inlet. It cut a 48-block box down to y 61 past a mouth, through whatever stood
+  there. Now its banks slope up a block a block, and it cuts only through low ground (in full under y 64.5, not at
+  all over 68).
+
+| Measure (`coast`: tile 0 0, 2-block samples) | Before | After |
+|---|---|---|
+| Thin pillars out of the sea (66+ with sea 3 out on both sides) | 4216 / 4230 | 45 / 77 |
+| Inlet floor (y 61) against land 66+ within 2 blocks | 688 / 529 | 77 / 31 |
+| Sea slots between walls | 2386 / 2277 | 1072 / 1113 |
+
+Most of the slots and pillars left are narrow bays between plunging cliffs on the ragged coast, as designed (an
+enclosed pocket at y 59 at −154 4142). The pillar clusters at 40 −2404 and −60 −460 are the walls of two streams
+that fell 16–22 into a fjord, before `HANG_HIGH`.
+
+**In the engine** (`pit_probe` and `features_probe` on this build; 20261112 / 777; before is c7adabb):
+- Large openings (24+ columns or 16+ deep): 31 / 55 of 1600 chunks asked for (60 / 55), and 67 / 70 on the sample
+  twice the size (93 / 73).
+- Deep-opening columns: 0.42 / 0.49% (0.59 / 0.64%).
+- No stream stands over air.
+- Lids over water: 53 / 36 (31 / 35), and 55 / 34 on the larger sample (36 / 42). On 20261112 these are more, by
+  some 20, and are not traced yet.
+- Vanilla worlds after Continents: 24 of 24 identical.
+- Decorated chunk (`tree_probe`, 5 squares, alternating runs; the machine ran slower today than at c7adabb's 77 ms):
+  129.3 and 130.4 ms against 130.6–136.2 for c7adabb. One more run of this build gave 162.8; it was the first run
+  of the set, and the next two did not repeat it.
+
+**Earlier wins kept** (`relief`, `terrain`, `streams`: 20261112 / 777 / 42 / 1):
+
+| Measure | Before (c7adabb) | After |
+|---|---|---|
+| Flat (under 3°) | 14.6 / 14.5 / 18.1 / 15.3% | 14.7 / 14.6 / 18.2 / 15.4% |
+| Steep (30°+) | 20.2 / 20.5 / 16.5 / 17.1% | 24.5 / 24.0 / 18.7 / 19.6% |
+| 256-block windows mixing flat, rolling and hilly | 37.7 / 34.3 / 35.9 / 37.4% | 37.9 / 35.5 / 35.0 / 38.0% |
+| Dry pits in the map (3+ deep, 128+ m²) | 125 / 124 / 121 / 119 | 129 / 124 / 131 / 113 |
+| of which 8+ deep | 2 / 7 / 3 / 3 | 1 / 5 / 2 / 7 |
+| Summits with a flat top | 28 / 29 / 17 / 37% | 25 / 27 / 15 / 29% |
+| Channels over their surroundings, one side | 1.58 / 1.37 / 1.53 / 1.65% | 1.43 / 1.54 / 1.43 / 1.56% |
+| Stream heads | 1338 / 1283 / 1350 / 1328 | 1383 / 1347 / 1351 / 1374 |
+| Fins, blocked mouths (`streams`, 20261112 / 777) | 0, 0 | 0, 0 |
+| Bank columns raised over a block by the lip clamp | 0 / 0 | 0 / 0 |
+| Falls of 6+ (`landforms`, 20261112) | 683 | 468 |
+
+The pits left over c7adabb on 20261112 (+4) and 42 (+10) are small, mostly 128–300 m² and 3–6 deep. They lie on
+the trough floors where the plains ease the ground between two channels, and at fjord heads, which sit in the
+shore's band. Falls of 6+ are about a third fewer, since a trough's even floor replaces the steps of the valley it
+wears out. Tarns on 20261112 are 5 (7), its spring pools 65 (68); the other landforms are within 15% of before.
+
+Two preview test bounds moved with the troughs (`tests/foundation.rs`, `tests/streams.rs`):
+- the relief median within 256 blocks is now 69 (72 on c7adabb), under the old floor of 70; the floor is now 65;
+- the mean depth of the 7–12-wide channels is now 1.97 (2.2), under the old 2.0; it is now 1.9. The fjords take the
+  sea up the big rivers' lowest reaches: those 3 deep at the coast fell from 4000 blocks of channel to 1340. The
+  widened 1-deep mouths of small streams in that width rose from 2170 to 2430.
+
+The streams test's pairs of channels close alongside no longer count one course stepping down within a few pieces
+of the junction below it: one such step, 3 blocks, came in with the eased wall.

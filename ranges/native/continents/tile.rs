@@ -110,6 +110,8 @@ pub struct Tile {
     /// How much of a plain each cell is (0 to 1): its weight where the easing levelled the ground, 0 on a hill the
     /// plain left standing (PLAINS_DROP) and off the plains. The fine detail is damped by it (mod.rs).
     pub calm: Vec<f32>,
+    /// How much of a glacial trough's floor each cell is (0 to 1, glacial_troughs): the strata fade out there (mod.rs).
+    pub trough: Vec<f32>,
     pub temperature: Vec<f32>,
     pub humidity: Vec<f32>,
     pub continentalness: Vec<f32>,
@@ -368,6 +370,10 @@ const MOUTH_RUN: f64 = 96.0;
 /// Hanging mouths: a stream at most HANG.0 half wide, where the coast's cliff noise passes HANG.1, holds the level it
 /// has HANG.2 blocks back from the coast out to it, when that stands HANG.3 or more over the sea, and falls.
 const HANG: (f64, f64, f64, f64) = (1.6, 0.15, 24.0, 6.0);
+/// ... and no higher than HANG_HIGH, the least sea cliff (mod.rs CLIFF.0), so a cliff stands under it (after playtest
+/// 6: a fjord's wall falls steeply to the sea, and the level 24 blocks back stood up to 22 over it, over a cliff half
+/// as tall, the stream on a fin of its own; such a stream now comes down to the sea as the map does, in cascades).
+const HANG_HIGH: f64 = 8.0;
 
 /// A fall of at least NOTCH.0 blocks is set back in a notch: the wall beside its pool NOTCH.1 blocks (and the
 /// channel's half width) on downstream.
@@ -616,6 +622,102 @@ const STRATA_BENCH: (f64, f64) = (0.3, 0.6);
 const SUMMIT_BEDS: (f64, f64, (f64, f64)) = (110.0, 190.0, (-0.25, 0.15));
 const STRATA_SHORE: (f64, f64) = (3.0, 16.0);
 
+/// Glacial troughs (after playtest 6): the cold ranges' main valleys worn into broad, deep troughs by the ice that once
+/// filled them, so the high country is cut through by connected low ground every km or so and is no unbroken plateau.
+/// - ICE: the ice's source, the land whose temperature at its own height is under ICE.0 (in full by ICE.1); MELT: each
+///   cell keeps 1 - MELT.2 of the ice coming down to it where it is warmer than MELT.0 (in full by MELT.1), so a
+///   glacier ends some way into warm country and the warm ranges keep their streams' own valleys.
+/// - TROUGH: the trough's depth under the stream's valley (map blocks) as the ice coming down grows from TROUGH.1 to
+///   TROUGH.2 cells of source; its floor's half width (blocks) from TROUGH.3 to TROUGH.4 as it grows to 4 x TROUGH.2;
+///   its walls rising WALL.0 a block out from the floor and steepening by e^2 / WALL.1 (a U, not a V), up to the land
+///   as it was.
+/// - FJORD: a trough whose ice grew to FJORD.3 cells of source (in full by twice that) may come down to FJORD.0 under
+///   the sea's level within FJORD.1 blocks of the sea (in full within half that): the sea comes in, a fjord. Every
+///   other trough's floor stays FJORD.2 over the sea, a low valley floor out to the coast.
+/// - TROUGH_FALL: the floor falls at least TROUGH_FALL.0 a block downstream and keeps TROUGH_FALL.1 a block of the way to the sea over its
+///   lowest, so a trough runs on down to the lowland or the sea, past where its ice melted, with no dead-level reach
+///   (whose ground the detail would break into dry hollows) and no dam where the ice ends.
+const TROUGH_FALL: (f64, f64) = (0.004, 0.004);
+/// A trough's floor, for the strata (Tile::trough): in full within its half width, out to FLOOR_FADE blocks up its walls.
+const FLOOR_FADE: f64 = 64.0;
+const ICE: (f64, f64) = (-0.2, -0.45);
+const MELT: (f64, f64, f64) = (-0.1, 0.25, 0.06);
+const TROUGH: (f64, f64, f64, f64, f64) = (100.0, 4.0, 60.0, 28.0, 80.0);
+const WALL: (f64, f64) = (0.35, 80.0);
+const FJORD: (f64, f64, f64, f64) = (-14.0, 1400.0, 30.0, 150.0);
+
+fn glacial_troughs(hh: &mut [f64], land: &[bool], drain: &Drain, sea_t: &[f64], to_sea: &[f64]) -> Vec<f32> {
+    let n = N;
+    let (filled, order) = drain.flood(hh);
+    let (rec, _) = drain.receivers(&filled);
+    let t_at = |c: usize| sea_t[c] - filled[c].max(0.0) / LAPSE;
+    // the ice coming down to each cell, melting away in the warm
+    let mut q = vec![0.0f64; n * n];
+    for &c in order.iter().rev() {
+        let c = c as usize;
+        let t = t_at(c);
+        let source = super::smooth(ICE.0, ICE.1, t) * super::smooth(20.0, 60.0, filled[c]);
+        q[c] = (q[c] + source) * (1.0 - MELT.2 * super::smooth(MELT.0, MELT.1, t));
+        let r = rec[c] as usize;
+        if r != c && land[r] {
+            q[r] += q[c];
+        }
+    }
+    // the floor: the valley's own less the trough's depth, never rising downstream
+    let mut floor = vec![f64::INFINITY; n * n];
+    for &c in order.iter().rev() {
+        let c = c as usize;
+        if q[c] >= TROUGH.1 {
+            floor[c] = floor[c].min(filled[c] - TROUGH.0 * super::smooth(TROUGH.1, TROUGH.2, q[c]));
+        }
+        if !floor[c].is_finite() {
+            continue;
+        }
+        // a trough runs on where its ice has melted, falling all the way (no dam where it ends, no dead-level floor)
+        let fjord = super::smooth(FJORD.3, 2.0 * FJORD.3, q[c]) * (1.0 - super::smooth(0.5 * FJORD.1, FJORD.1, to_sea[c]));
+        let lowest = FJORD.2 + (FJORD.0 - FJORD.2) * fjord + TROUGH_FALL.1 * to_sea[c];
+        floor[c] = floor[c].max(lowest);
+        let r = rec[c] as usize;
+        if r != c && land[r] {
+            floor[r] = floor[r].min(floor[c] - TROUGH_FALL.0 * CELL);
+        }
+    }
+    // the U: each floor cell lowers the land about it to its walls
+    let out = hh.to_vec();
+    let mut cut = out.clone();
+    let mut on_floor = vec![0.0f32; n * n];
+    for c in 0..n * n {
+        if !floor[c].is_finite() || floor[c] >= filled[c] {
+            continue;
+        }
+        let half = TROUGH.3 + (TROUGH.4 - TROUGH.3) * super::smooth(TROUGH.1, 4.0 * TROUGH.2, q[c]);
+        let reach = ((half + 160.0) / CELL).ceil() as i64;
+        let (i, j) = ((c / n) as i64, (c % n) as i64);
+        for di in -reach..=reach {
+            for dj in -reach..=reach {
+                let (a, b) = (i + di, j + dj);
+                if a < 0 || b < 0 || a >= n as i64 || b >= n as i64 {
+                    continue;
+                }
+                let o = a as usize * n + b as usize;
+                if !land[o] {
+                    continue;
+                }
+                let e = (CELL * ((di * di + dj * dj) as f64).sqrt() - half).max(0.0);
+                // (the wall's straight rise eased in over a cell, e^2 / (e + CELL): a kink where it leaves the floor
+                // left the columns' bicubic a gutter about 2 deep along its foot, with a channel on a crest beside it)
+                let v = floor[c] + WALL.0 * e * e / (e + CELL) + e * e / WALL.1;
+                if v < cut[o] {
+                    cut[o] = v;
+                    on_floor[o] = ((1.0 - super::smooth(0.0, FLOOR_FADE, e)) * super::smooth(2.0, 10.0, out[o] - v)) as f32;
+                }
+            }
+        }
+    }
+    hh.copy_from_slice(&cut);
+    on_floor
+}
+
 pub fn generate(world_seed: u64, tx: i32, tz: i32) -> Tile {
     let mut rng = Rng::new(ops::mix(&[world_seed, tx as i64 as u64, tz as i64 as u64, 0x5EA_1A4D]));
     let n = N;
@@ -792,6 +894,21 @@ pub fn generate(world_seed: u64, tx: i32, tz: i32) -> Tile {
     let mut hh: Vec<f64> = (0..n * n)
         .map(|c| if land[c] { (h[c] - drown) / (top - drown) * peak } else { h[c] })
         .collect();
+    // the cold ranges' troughs and fjords (TROUGH), from the land's sea-level temperature (its distance inland as the
+    // land was before the sea rose over its foot)
+    let mut trough = vec![0.0f32; n * n];
+    if super::landform::on("troughs") {
+        let (x0, z0) = (tx as f64 * SIZE - SIZE / 2.0, tz as f64 * SIZE - SIZE / 2.0);
+        let inland: Vec<f64> = inland_cells.iter().map(|d| d * CELL).collect();
+        let sea_t: Vec<f64> = (0..n * n)
+            .map(|c| {
+                let (x, z) = (x0 + xc(c), z0 + zc(c));
+                let mild = 1.0 - COAST_MILD * (1.0 - super::smooth(0.0, COAST_REACH, inland[c]));
+                latitude(z) * mild + WARM_FOOT + REGION * ops::fbm(world_seed ^ 0xC11A, x, z, REGION_PERIOD, 2)
+            })
+            .collect();
+        trough = glacial_troughs(&mut hh, &land, &drain, &sea_t, &inland);
+    }
     let land: Vec<bool> = (0..n * n).map(|c| land[c] && hh[c] > 0.0).collect();
     // the sea floor: drowned valleys keep their shape, the open sea shelves down
     let ocean: Vec<bool> = land.iter().map(|l| !l).collect();
@@ -1311,7 +1428,7 @@ pub fn generate(world_seed: u64, tx: i32, tz: i32) -> Tile {
             b -= 1;
         }
         let held = run.lev[b];
-        if held < HANG.3 || back < HANG.2 {
+        if held < HANG.3 || held > HANG_HIGH || back < HANG.2 {
             continue;
         }
         for v in &mut run.lev[b..=e] {
@@ -1480,6 +1597,7 @@ pub fn generate(world_seed: u64, tx: i32, tz: i32) -> Tile {
         to_sea,
         eased,
         calm,
+        trough,
         temperature,
         humidity,
         continentalness,

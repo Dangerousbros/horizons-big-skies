@@ -66,7 +66,11 @@ tiles agree. Tiles are built in this order:
    - **Mouths:** a channel that reaches the sea runs on out into it at sea level until the sea floor is 4 blocks down
      (at most 96 blocks), and stops where, once in the sea, the floor rises again (so it never crosses a bar or an
      inlet's far shore onto land). Over its last 24 + 6·half blocks it widens by up to 1 + 1.5·half blocks each side
-     (an estuary for the larger).
+     (an estuary for the larger). In the column, a **tidal inlet** cuts a mouth's channel on out to the sea, 48
+     blocks past its last piece, down to y 61 (`INLET`). Since playtest 6 its banks rise a block a block from its
+     edge, and it cuts only through low ground: in full under y 64.5, not at all over 68 (`INLET_BANK`,
+     `INLET_LOW`). Before, it cut a sheer-walled box through whatever stood past the mouth, a headland or a cliff,
+     as a square notch in the coast.
 5. **Climate.**
    - **Temperature** is built from four fields. It is no longer the old 32 km sine, which held each family for
      5–10 km at its extremes.
@@ -119,7 +123,10 @@ The ground is built outward from the streams:
    than the land 24 and 48 blocks inland plus 1.5 (`CLIFF_BACK`), and comes down to the land behind between 14 and 40
    blocks in from the waterline (`CLIFF_DEPTH`), so a cliffed low coast is never a raised rim walling a hollow off
    behind it. Coves (where the shore's raggedness bites in) drop the cliffs for a pocket beach. A boulder shore
-   (see `shore_kind`) has rocks up to 2.5 high on the beach and in the shallows. The ragged coast and the cliffs fade
+   (see `shore_kind`) has rocks up to 2.5 high on the beach and in the shallows. After playtest 6 the rocks are
+   kept out from under a cliff, and in the water never stand above its surface. The cliff had been raised from the
+   ground with the rocks on it, so it stood each rock in the shallows up to its own height: a palisade of white
+   pillars along the coast and out in the water, with lone blocks offshore like debris. The ragged coast and the cliffs fade
    out within 4–24 blocks of a channel at sea level (`MOUTH_CLEAR`), so they never close a mouth. A stream meeting a
    cliffed coast cuts its notch down to the sea through it, except a small one (half width 1.6 or less) where the
    cliff noise is strong: that holds the level it has 24 blocks back out to the coast and falls into the sea
@@ -170,6 +177,33 @@ shore's raggedness inland are damped by up to 90% of `calm`. Within `REACH` of a
 floor falling from each piece's level (0.03 a block, plus 0.02·(out − 16)² beyond 16 blocks out), so the streams'
 levels, which come from the unchanged map, are never left over their banks. The rivers, stream heads and the cones
 are as before; only the ground between them is lowered.
+
+**Glacial troughs and fjords** (`glacial_troughs`, after playtest 6, where the cold massifs read as one plateau going
+on for ever; `RANGES_LANDFORMS=-troughs` turns them off). On the tile, after the heights are scaled and before the
+sea is drawn:
+
+- **Ice** gathers on land colder than −0.2 at its own height (in full by −0.45) and 20–60 over the sea, and runs
+  down the map's drainage like water. Each cell warmer than −0.1 keeps 94% of what comes down (all of it melts by
+  0.25), so a glacier ends some way into warm country (`ICE`, `MELT`).
+- **The floor** is the valley's own less up to 100 blocks as the ice grows from 4 to 60 cells of source (`TROUGH`).
+  It never rises downstream and falls at least 0.004 a block (`TROUGH_FALL`). It runs on past where the ice melts,
+  down to the land's own valley, so no trough ends in a dam. Its lowest is 30 over the sea plus 0.004 a block of the
+  way to the sea. That keeps it over the band where the shore's raggedness acts: at 4, the floors had held the
+  coast's ±11-block noise far inland, as hollows.
+- **Fjords:** a trough fed by 150+ cells of ice (in full by 300) comes down to 14 under the sea within 700 blocks of
+  it, fading out by 1400 (`FJORD`). The sea comes in.
+- **The U:** each floor cell lowers the land around it to a floor 28–80 blocks in half width (with the ice), then
+  walls rising 0.35 a block plus e²/80 (`WALL`), up to the land as it was. The straight rise eases in over a cell
+  (0.35 e²/(e + 32)): with a kink where it left a level floor, the columns' bicubic dug a gutter about 2 deep
+  along the wall's foot.
+- `Tile::trough` marks the floors, in full within the half width and fading over 64 blocks up the walls
+  (`FLOOR_FADE`). The strata fade out there: the beds' wandering edges across a floor near level for a kilometre
+  had closed off dry hollows.
+- The crags' steps down are a third as deep as their steps up (`CRAG_CUT`, landform.rs). The map's 32-block cells
+  read steep across a narrow trough whose floor stands level, and full-depth steps cut hollows into it.
+
+The cold high ground (120+ over the sea) stays as high, but is cut into pieces, and every part of the cold mountain
+land is within reach of a deep floor (status.md, *Valleys, deserts and coast after playtest 6*).
 
 ### The engine (`terrain.rs`)
 

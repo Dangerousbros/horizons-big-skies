@@ -7,7 +7,10 @@
 use crate::continents::{DRY, World, arch, landform, tile::SIZE};
 use std::sync::Arc;
 
-const REACH: f64 = 900.0;
+/// How far to look for a place's kind (blocks); `RP_REACH` sets it.
+fn reach() -> f64 {
+    std::env::var("RP_REACH").ok().and_then(|v| v.parse().ok()).unwrap_or(900.0)
+}
 
 fn ground(world: &World, x: f64, z: f64) -> f64 {
     let c = world.column(x.floor() as i32, z.floor() as i32);
@@ -33,7 +36,7 @@ fn nearest(at: [f64; 3], cands: impl IntoIterator<Item = [f64; 2]>) -> Option<[f
     cands
         .into_iter()
         .map(|c| ((c[0] - at[0]).hypot(c[1] - at[2]), c))
-        .filter(|(d, _)| *d <= REACH)
+        .filter(|(d, _)| *d <= reach())
         .min_by(|a, b| a.0.total_cmp(&b.0))
         .map(|(_, c)| c)
 }
@@ -41,7 +44,7 @@ fn nearest(at: [f64; 3], cands: impl IntoIterator<Item = [f64; 2]>) -> Option<[f
 fn find(world: &Arc<World>, kind: &str, at: [f64; 3]) -> Option<[f64; 2]> {
     let (mx, mz) = world.map_point(at[0] as i32, at[2] as i32);
     let box_ = |r: f64| (mx - r, mz - r, mx + r, mz + r);
-    let (x0, z0, x1, z1) = (at[0] - REACH, at[2] - REACH, at[0] + REACH, at[2] + REACH);
+    let (x0, z0, x1, z1) = (at[0] - reach(), at[2] - reach(), at[0] + reach(), at[2] + reach());
     // a grid of world columns about the target
     let grid = |step: usize, keep: &dyn Fn(i32, i32) -> bool| -> Vec<[f64; 2]> {
         let mut out = Vec::new();
@@ -139,7 +142,7 @@ fn find(world: &Arc<World>, kind: &str, at: [f64; 3]) -> Option<[f64; 2]> {
             let name = name.replace('_', " ");
             let landmark = name.ends_with(" landmark");
             let name = name.trim_end_matches(" landmark");
-            let (a, b, c, d) = box_(REACH);
+            let (a, b, c, d) = box_(reach());
             let s = landform::sites(world, a, b, c, d);
             nearest(at, s.iter().filter(|s| s.kind.name() == name && (!landmark || s.landmark)).map(|s| {
                 let (x, z) = world.unwarp(s.x, s.z);
@@ -172,7 +175,7 @@ pub fn run(seed: i64, file: &str) -> Result<(), Box<dyn std::error::Error>> {
                     let pitch = ((cy - g) / dist).atan().to_degrees();
                     println!("{name:16} {kind:14} near {:.0} {:.0} -> {:.0} {:.0} {:.0}	    \"{name}\" = \"{cx:.1} {cy:.1} {cz:.1} 135.0 {pitch:.1}\"", at[0], at[2], p[0], g, p[1]);
                 }
-                None => println!("{name:16} {kind:14} near {:.0} {:.0}: NONE within {REACH}", at[0], at[2]),
+                None => println!("{name:16} {kind:14} near {:.0} {:.0}: NONE within {}", at[0], at[2], reach()),
             }
             continue;
         }
@@ -193,7 +196,7 @@ pub fn run(seed: i64, file: &str) -> Result<(), Box<dyn std::error::Error>> {
                 };
                 println!("{name:16} {kind:14} target {:.0} {:.0} {:.0} -> {:.0} {:.0} {:.0}, moved {shift:.0}\t{line}", t[0], t[1], t[2], p[0], g, p[1]);
             }
-            None => println!("{name:16} {kind:14} target {:.0} {:.0} {:.0}: NONE within {REACH}", t[0], t[1], t[2]),
+            None => println!("{name:16} {kind:14} target {:.0} {:.0} {:.0}: NONE within {}", t[0], t[1], t[2], reach()),
         }
     }
     Ok(())

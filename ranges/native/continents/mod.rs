@@ -148,6 +148,10 @@ const UPLIFT: (f64, f64) = (0.3, 20.0);
 /// Tidal inlets: how far past a mouth's last piece its channel is cut on, how far out past its half width, and the
 /// floor it is cut to. Coves: the shore noise under which the cliffs are gone, and over which they stand in full.
 const INLET: (f64, f64, f64) = (48.0, 1.5, 61.0);
+/// An inlet's banks: rising this many blocks a block out from its edge; and the ground it cuts through, in full under
+/// the first height (y), not at all over the second.
+const INLET_BANK: f64 = 1.0;
+const INLET_LOW: (f64, f64) = (64.5, 68.0);
 const COVE: (f64, f64) = (-0.3, 0.05);
 /// Slot gorges: the least and most height of their sheer sides (blocks), the period of the noise choosing the
 /// stretches, and the noise over which a stretch is a slot.
@@ -206,6 +210,8 @@ pub struct Column {
     /// How far the ground was raised to stand level with the water beside it (the lip clamp): 0 where the land
     /// itself holds the stream; the preview's bank tests read the ground under it.
     pub raised: f32,
+    /// The arid country's temperature and humidity (climate.rs DRY): the map's, with only a slow noise.
+    pub dry: [f32; 2],
     /// An undercut in the ground (carve.rs): air from the first height to the second under the column's own ground
     /// (an alcove or shallow cave under a wall's cap, a sea cave under a cliff); none where the first isn't below
     /// the second.
@@ -234,6 +240,7 @@ impl Default for Column {
             to_sea: 0.0,
             tier: 0.0,
             hollow: [0.0; 2],
+            dry: [0.0, 1.0],
         }
     }
 }
@@ -455,13 +462,14 @@ impl World {
         let Some(tile) = cell.get() else { return edge };
         let half = (N / 2) as f64;
         let (mi, mj) = (lz / tile::CELL + half, lx / tile::CELL + half);
-        let [temperature, humidity, weirdness, erosion] = climate::mosaic(s, tile, px, pz, mi, mj);
+        let [temperature, humidity, weirdness, erosion, dry_t, dry_h] = climate::mosaic(s, tile, px, pz, mi, mj);
         let mut c = Column {
             temperature: temperature as f32,
             humidity: humidity as f32,
             continentalness: ops::bilinear(&tile.continentalness, N, mi, mj) as f32,
             erosion: erosion as f32,
             weirdness: weirdness as f32,
+            dry: [dry_t as f32, dry_h as f32],
             ..Default::default()
         };
         let map = |dx: f64, dz: f64| ops::bicubic(&tile.height, N, mi + dz / tile::CELL, mj + dx / tile::CELL);
@@ -469,6 +477,8 @@ impl World {
         // the plains (PLAINS): the ground eased down there, and how much of a plain this is (its detail damped)
         let eased = ops::bicubic(&tile.eased, N, mi, mj).min(hs);
         let plain = ops::bilinear(&tile.calm, N, mi, mj).clamp(0.0, 1.0);
+        // (and how much of a glacial trough's floor: no strata there, tile::glacial_troughs)
+        let trough_floor = ops::bilinear(&tile.trough, N, mi, mj).clamp(0.0, 1.0);
         let sea = if hs < 0.0 { 0.0 } else { ops::bilinear(&tile.to_sea, N, mi, mj) };
         // the channels near: the lowest of their cones (and its channel's level and distance), and the water here
         let mut env = f64::INFINITY;
@@ -488,8 +498,10 @@ impl World {
         // the lowest a plain's ground may be eased to near a channel: its level, falling gently away from it (PLAINS)
         let mut floor = f64::NEG_INFINITY;
         // a tidal inlet (stage 6): a mouth's channel cut on out to the open sea through any bar across it, so no
-        // mouth ends in a closed lagoon
-        let mut inlet = false;
+        // mouth ends in a closed lagoon: the floor it is cut to here (after playtest 6: its banks sloping up from
+        // its edge, and only through low ground, a bar or a beach; it had cut a sheer-walled box 48 blocks on
+        // through whatever stood past the mouth, a headland or a cliff, as a square notch in the coast)
+        let mut inlet = f64::INFINITY;
         // the water here: (prefer a piece the column lies beside rather than past an end, then the nearer)
         let mut wet: Option<(bool, f64, u32, &tile::Piece)> = None;
         // slot gorges (stage 6): in layered country, stretches of the small streams cut in sheer-sided slots, their
@@ -512,7 +524,10 @@ impl World {
                 let len = dx.hypot(dz).max(1e-6);
                 let ahead = ((lx - ax) * dx + (lz - az) * dz) / len - len;
                 let off = ((lx - ax) * dz - (lz - az) * dx).abs() / len;
-                inlet |= (0.0..INLET.0).contains(&ahead) && off < f64::from(last.half) + INLET.1;
+                if (0.0..INLET.0).contains(&ahead) {
+                    let side = (off - f64::from(last.half) - INLET.1).max(0.0);
+                    inlet = inlet.min(INLET.2 + INLET_BANK * side);
+                }
             }
             for p in pieces {
                 let (mut v, d, along) = tile::cone(p, lx, lz);
@@ -587,23 +602,28 @@ impl World {
         // (a plain: the shore's raggedness, which reaches the low ground well inland, damped with the detail; and the
         // ground never eased under a channel's floor, the raggedness included)
         let mut natural = (lift(eased) + ragged * (1.0 - PLAINS.2 * plain)).max(floor.min(lift(hs) + ragged));
-        // a boulder shore's rocks, standing out of the shallows and on the beach
-        if shore > 0.0 && natural > 58.0 && natural < 68.0 && shore_kind(s, px, pz) == Shore::Boulders {
-            natural += shore * BOULDERS.0 * (2.0 * ops::fbm(s ^ 0x5403, px, pz, BOULDERS.1, 1)).max(0.0);
-        }
         // sea cliffs: on a cliffed coast the land stands straight up out of the water (and the shore's islets are
         // stacks); beaches only where the coast isn't cliffed, as in coves
         let cliffy = smooth(CLIFFED.0, CLIFFED.1, ops::fbm(s ^ 0xC058, px, pz, 2000.0, 2)) * shore;
-        let shore_height = natural - 63.0;
         // coves (stage 6): the cliffs drop away where the shore's raggedness bites in, leaving a pocket beach at
         // the cove's head between cliffed headlands
         let cliffy = cliffy * smooth(COVE.0, COVE.1, ops::fbm(s ^ 0xC0A5, px, pz, COAST.1, 3));
+        // (the land as it stands without the boulders: what the cliff is raised from)
+        let bare = natural;
+        // a boulder shore's rocks on the beach, and awash in the shallows (after playtest 6: none under a cliff,
+        // where the cliff had stood each one up to its own height, a palisade of pillars along the coast and out in
+        // the water; and in the water none over its surface, where they had stood as lone blocks like debris)
+        if shore > 0.0 && natural > 58.0 && natural < 68.0 && cliffy < 0.5 && shore_kind(s, px, pz) == Shore::Boulders {
+            let rock = shore * (1.0 - 2.0 * cliffy) * BOULDERS.0 * (2.0 * ops::fbm(s ^ 0x5403, px, pz, BOULDERS.1, 1)).max(0.0);
+            natural = if natural < 62.5 { (natural + rock).min(62.0).max(natural) } else { natural + rock };
+        }
+        let shore_height = natural - 63.0;
         // (after playtest 5: the cliff stands up within a block or two of the waterline, with water 3 or 4 deep at
         // its foot: a plunging sea cliff, not a ramp up from a shelf; and it is laid on after the strata, which had
         // stepped the cliff-raised shore down into pits)
         let mut cliff_top = f64::NEG_INFINITY;
         if cliffy > 0.0 {
-            if natural > 63.0 {
+            if bare > 63.0 {
                 let cliff = cliffy * (CLIFF.0 + (CLIFF.1 - CLIFF.0) * (0.5 + 0.5 * ops::fbm(s ^ 0xC059, px, pz, 300.0, 2)));
                 // (never a ridge along the shore over lower land behind it: no higher than the land CLIFF_BACK.0
                 // inland, uphill, and CLIFF_BACK.1)
@@ -614,10 +634,10 @@ impl World {
                 };
                 let back = inland(0.5 * CLIFF_BACK.0).max(inland(CLIFF_BACK.0));
                 let cliff = cliff.min(back.max(0.0) + CLIFF_BACK.1);
-                cliff_top = 63.0 + cliff * smooth(0.0, CLIFF_EDGE, natural - 63.0);
+                cliff_top = 63.0 + cliff * smooth(0.0, CLIFF_EDGE, bare - 63.0);
                 // (and only along the shore: CLIFF_DEPTH blocks in from the waterline it comes down to the land behind,
                 // so a cliffed low coast is a cliff and no wide raised strip walling a hollow off behind it)
-                let d_in = (natural - 63.0) / map_slope.max(0.02);
+                let d_in = (bare - 63.0) / map_slope.max(0.02);
                 cliff_top -= (cliff_top - natural).max(0.0) * smooth(CLIFF_DEPTH.0, CLIFF_DEPTH.1, d_in);
             } else {
                 natural -= CLIFF_FOOT * cliffy.min(0.5) * 2.0 * smooth(-8.0, -0.5, natural - 63.0);
@@ -664,6 +684,10 @@ impl World {
             }
             None => (ground + detail - 63.0, ground + detail - 63.0, None),
         };
+        // (after playtest 6: a glacial trough's floor is the ice's work, worn smooth across the beds: their edges,
+        // wandering over a floor near level for a km, had closed off dry hollows on it)
+        let stepped = stepped + trough_floor * (ground + detail - 63.0 - stepped);
+        let wall = if trough_floor > 0.5 { None } else { wall };
         ground += detail;
         let stepped = 63.0 + stepped;
         if stepped < ground {
@@ -703,8 +727,8 @@ impl World {
                 None => {}
             }
         }
-        if inlet && wet.is_none() {
-            ground = ground.min(INLET.2);
+        if inlet < ground && wet.is_none() {
+            ground -= (ground - inlet) * (1.0 - smooth(INLET_LOW.0, INLET_LOW.1, ground));
         }
         if wet.is_none() {
             // its surface block level with the water beside it, at least, and a perched stream's bank tapering away

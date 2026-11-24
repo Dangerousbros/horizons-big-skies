@@ -213,6 +213,18 @@ pub fn report(world: &World, step: usize) -> Report {
                     if j <= i || link_of_piece[j] == link_of_piece[i] {
                         continue;
                     }
+                    // (one course running on into the link below its junction, stepping down within a few pieces
+                    // of it, is one channel, not two alongside)
+                    let on_course = |a: usize, b: usize| {
+                        if link_of_piece[a] == u32::MAX || link_of_piece[b] == u32::MAX {
+                            return false;
+                        }
+                        let (la, lb) = (&t.links[link_of_piece[a] as usize], &t.links[link_of_piece[b] as usize]);
+                        la.down == link_of_piece[b] && (la.last as usize - 1 - a) + (b - lb.first as usize) < 4
+                    };
+                    if on_course(i, j) || on_course(j, i) {
+                        continue;
+                    }
                     let q = &t.pieces[j];
                     let (qx, qz) = mid(q);
                     let d = f64::from((qx - x).hypot(qz - z));

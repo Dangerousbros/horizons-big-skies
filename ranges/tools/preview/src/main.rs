@@ -11,6 +11,7 @@ mod places;
 mod recheck;
 mod relief;
 mod render;
+mod scan;
 mod section;
 mod streams;
 mod terrain;
@@ -20,6 +21,7 @@ use std::{error::Error, path::Path, str::FromStr};
 const USAGE: &str = "ranges-preview view SEED X Z SIZE STEP OUT.png [--mode shade|climate|slope|relief|streams]
 ranges-preview measure SEED [SEED ...]
 ranges-preview relief SEED [SEED ...]
+ranges-preview glacial|deserts|coast SEED [SEED ...]
 ranges-preview landforms SEED [SEED ...]
 ranges-preview landforms SEED --views DIR
 ranges-preview audit SEED X Z SIZE STEP OUT.bin
@@ -188,6 +190,16 @@ fn run(args: &[String]) -> Result<(), Box<dyn Error>> {
         ["relief", seeds @ ..] if !seeds.is_empty() => {
             for seed in seeds {
                 relief::run(number(seed, "seed")?);
+            }
+        }
+        [kind @ ("glacial" | "deserts" | "coast"), seeds @ ..] if !seeds.is_empty() => {
+            for seed in seeds {
+                let seed = number(seed, "seed")?;
+                match *kind {
+                    "glacial" => scan::glacial(seed),
+                    "deserts" => scan::deserts(seed),
+                    _ => scan::coast(seed),
+                }
             }
         }
         ["recheck", seed, file] => {
