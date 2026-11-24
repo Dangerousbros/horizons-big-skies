@@ -32,6 +32,12 @@ LEAVES = (55, 110, 40)
 
 
 def colour(name, under):
+    # water by what shows through it: deep (water under it) darker, a block over a light bed paler
+    if name == "water":
+        if under == "water":
+            return (35, 75, 175)
+        if under in ("calcite", "diorite", "smooth_quartz", "white_concrete_powder"):
+            return (110, 180, 220)
     if name in COLOURS:
         return COLOURS[name]
     if name.endswith("_leaves"):

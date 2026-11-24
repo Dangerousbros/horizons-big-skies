@@ -469,8 +469,10 @@ portals and some small geothermal areas. Vanilla's `spring_water` at the sky is 
 and an eighth elsewhere (underground springs all kept); lava springs and lava lakes only well under the sky;
 `lake_lava_surface` never. On the 12 steepest squares (0.79 km², `fluid_probe`): water springs out of cliffs 24.2 →
 5.1 / km² (21%), lava springs 6.4 → 0, surface lava columns 21.6 → 0. Geothermal patches (55–95 blocks in radius, one
-per 7.1 km², vanilla blocks, a decoration patch, no new biome): Iceland (basalt, hot pools, lava fissures), Yellowstone
-(calcite, a vent, terraced rimmed pools, sulfur rims over sulfur caves), Dead Sea (salt flat, a still lake);
+per 7.1 km², vanilla blocks, a decoration patch, no new biome): Iceland (basalt lifting and falling, its edge broken
+into outcrops, moss and gravel; hot pools, lava fissures, buried campfire steam vents), Yellowstone (one prismatic
+spring with runoff fanning downslope, travertine terraces on sloping patches, a vent or two, a few smaller pools;
+sulfur over sulfur caves), Dead Sea (salt flat, a still lake with crust shelves);
 `docs/geothermal/kinds.png`. Sulfur caves lie under 3 of 61 sites (they are rare under land, 13 of 576 chunks); the
 sites are not steered onto them. Decorated chunk 122–125 ms on, 142–157 off (no measurable cost); vanilla 24 of 24;
 all preview tests pass (new: `geothermal`). Not seen in game.

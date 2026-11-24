@@ -30,8 +30,17 @@ fn patches_are_rare_and_sound() {
     }
     println!("{} sites over {km2:.0} km2 (one per {:.1} km2): {kinds:?}", sites.len(), km2 / sites.len().max(1) as f64);
     for s in sites.iter().take(40) {
-        println!("  {} {:.0} {:.0} {:.0} r {:.0}, {} pools, {} fissures", s.kind.name(), s.x, s.ground, s.z, s.r, s.pools.len(), s.fissures.len());
+        let f = |k: geothermal::Form| s.pools.iter().filter(|p| p.form == k).count();
+        println!("  {} {:.0} {:.0} {:.0} r {:.0}: prismatic {}, terrace lobes {}, vents {}, pools {}, fissures {}, steam {}", s.kind.name(), s.x, s.ground, s.z, s.r,
+            f(geothermal::Form::Prismatic), f(geothermal::Form::Terrace), f(geothermal::Form::Vent), f(geothermal::Form::Plain), s.fissures.len(), s.steam.len());
     }
+    for s in &sites {
+        if s.kind == geothermal::Kind::Yellowstone {
+            assert_eq!(s.pools.iter().filter(|p| p.form == geothermal::Form::Prismatic).count(), 1, "a Yellowstone without its spring");
+        }
+    }
+    let terraced = sites.iter().filter(|s| s.pools.iter().any(|p| p.form == geothermal::Form::Terrace)).count();
+    println!("Yellowstone patches with terraces: {terraced}");
     assert!(sites.len() as f64 > km2 / 20.0, "too few patches");
     assert!((sites.len() as f64) < km2 / 2.0, "too many patches");
     // every patch's blocks, on the map's ground (the ground's top block at the column's floor)
@@ -39,7 +48,7 @@ fn patches_are_rare_and_sound() {
     for s in &sites {
         let col = world.column(s.x as i32, s.z as i32);
         assert!(col.water <= DRY, "a patch in the water at {} {}", s.x, s.z);
-        let r = (s.r * 1.3) as i32 + 2;
+        let r = (s.r * 1.4) as i32 + 2;
         let mut blocks: HashMap<[i32; 3], &str> = HashMap::new();
         let mut ground: HashMap<(i32, i32), i32> = HashMap::new();
         for z in s.z as i32 - r..=s.z as i32 + r {

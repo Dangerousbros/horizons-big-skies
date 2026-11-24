@@ -31,17 +31,27 @@ blocks from the sea and 16 from the streams, ground between y 66 and 200, fairly
 tenths of the radius within 14f + 4 blocks of the middle's). Radius 55 to 95 blocks, its edge wobbling. Its kind by the
 climate (continents::ecology):
 
-- **Iceland** (frozen and cold classes): basalt, smooth basalt, blackstone and tuff ground, moss and gravel at the
-  edge, snow layers about the rim; 5 to 9 hot pools (water over magma, bubbling), and 2 or 3 fissures 8 to 18 blocks
-  long, lava a block under the ground with magma lips (the only lava under the sky besides ruined portals).
-- **Yellowstone** (temperate and warm): calcite, diorite and white terracotta; a geyser's vent in the middle (a cone,
-  its water over the ground, magma under it), and a chain of terraces from it down the ground's fall: pools rim to rim,
-  each a block or more under the one above, built up over the ground at the top; the rims orange, yellow and brown
-  terracotta; scattered pools besides, half of them hot.
+- **Iceland** (frozen and cold classes): basalt, smooth basalt, blackstone and tuff ground lifting and falling a block
+  or two; over its outer 15 to 25 blocks it breaks up into outcrops of that rock (some a block proud), moss and gravel,
+  and the land about it shows through, the edge wobbling more than the others'. 3 to 6 hot pools of all sizes (water
+  over magma, bubbling), 2 or 3 fissures 8 to 18 blocks long (lava a block under the ground with magma lips: the only
+  lava under the sky besides ruined portals), and 1 or 2 steam vents: a lit signal campfire over a hay bale buried
+  under a tuff block, gravel about it (its smoke is meant to rise through the block; not seen in game).
+- **Yellowstone** (temperate and warm): calcite, diorite and white terracotta about one signature **prismatic
+  spring** 9 to 15 across, a little up the slope from the middle: deep in the middle (4 blocks of water over light
+  blue terracotta), a shallow light shelf about it (1 to 2 blocks of water over diorite and calcite), a yellow rim, and
+  yellow, orange and brown runoff bands fanning out down the slope (out to 3 times its radius downhill, half its
+  radius uphill). Below it, where the ground falls 1.5 or more over 16 blocks (26 of 57 patches), **travertine
+  terraces**: 4 to 7 shelves down the slope, each 2 to 4 lobes of a block of water on calcite run together into a
+  scalloped edge, each shelf a block or more under the one above, their lips cream terracotta flecked orange, off the
+  map's streams. Besides: a geyser's vent or two (a calcite cone, its water over the ground, bubbling) and 2 to 5
+  smaller pools of all sizes, half of them hot, orange, yellow and brown rimmed.
 - **Dead Sea** (arid): a white salt flat of white concrete powder and calcite, now and then smooth quartz, about a
-  still lake with a ragged edge, crusted with quartz and calcite.
+  still lake with a ragged edge; white crust shelves (calcite and quartz, flush with the water) and a shallow block of
+  water over crust step into its edge.
 
-Every pool's water is held: its rim stands a block over the highest water it holds, wherever the ground is lower, and
+Pools keep 3.2 blocks apart edge to edge (a terrace shelf's own lobes excepted), so every pool's water is held: its
+rim stands a block over the highest water it holds, wherever the ground is lower, and
 the fissures' lava is walled in by its lips (tools/preview/tests/geothermal.rs checks every fluid block of every site
 over 576 km² on the map's ground).
 
@@ -73,7 +83,7 @@ side open to lower ground under the sky (water only on dry land, off the map's s
 | Underground lava kept (`lake_lava_underground`, `spring_lava*`) | all | 93–98% |
 | Underground water springs kept (`spring_water` asked 76800, kept 70181, 91%) | all | all under the sky's floor |
 | Geothermal sites, middle 24 km (`tests/geothermal.rs`) | | 81, one per 7.1 km²: 57 Yellowstone, 19 Iceland, 5 Dead Sea |
-| Lava under the sky in the patches (all in Iceland fissures) | | 960 blocks over 81 sites |
+| Lava under the sky in the patches (all in Iceland fissures) | | 1006 blocks over 81 sites |
 | Decorated chunk, 4 squares (2 steep, 2 over sites), alternating runs | 142.5 / 157.4 ms | 124.5 / 122.5 ms |
 | Vanilla worlds after Continents (`features_probe`) | | 24 of 24 identical |
 
@@ -82,4 +92,4 @@ Yellowstone: the temperate and warm classes cover most of the dry, level land a 
 land is mostly far from level ground at 66–200 or near the sea).
 
 Not seen in game (testing paused). Known looks: a map stream may cross a patch (it keeps its own water and banks; a
-pool beside it is held by its own rim); Iceland's snow layers lie in a pale ring about the rim.
+pool beside it is held by its own rim). The terraces show on sloping patches only; a level Yellowstone has its spring, vents and pools.
