@@ -461,3 +461,16 @@ wider floodplains drop some low pairs from its sample, 0.402, the climate unchan
 pieces, from 50,000; trickles over 30%, from 35%: the cut in stream heads); `ground` (a boulder shore's cobbles by the
 sea are not scree).
 
+
+## Falls, surface lava and geothermal areas (features-geothermal.md)
+
+James's note: vanilla's water and lava falls out of sheer cliffs spoil steep country; no surface lava outside ruined
+portals and some small geothermal areas. Vanilla's `spring_water` at the sky is kept half the time by the map's water
+and an eighth elsewhere (underground springs all kept); lava springs and lava lakes only well under the sky;
+`lake_lava_surface` never. On the 12 steepest squares (0.79 km², `fluid_probe`): water springs out of cliffs 24.2 →
+5.1 / km² (21%), lava springs 6.4 → 0, surface lava columns 21.6 → 0. Geothermal patches (55–95 blocks in radius, one
+per 7.1 km², vanilla blocks, a decoration patch, no new biome): Iceland (basalt, hot pools, lava fissures), Yellowstone
+(calcite, a vent, terraced rimmed pools, sulfur rims over sulfur caves), Dead Sea (salt flat, a still lake);
+`docs/geothermal/kinds.png`. Sulfur caves lie under 3 of 61 sites (they are rare under land, 13 of 576 chunks); the
+sites are not steered onto them. Decorated chunk 122–125 ms on, 142–157 off (no measurable cost); vanilla 24 of 24;
+all preview tests pass (new: `geothermal`). Not seen in game.
