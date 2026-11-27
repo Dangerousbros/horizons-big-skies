@@ -7,7 +7,9 @@
 //! - scree: cones at the feet of the walls (scree.rs);
 //! - forest: the forest floor's logs, stumps, root mounds, ground patches, mushrooms and glade flowers (forest.rs);
 //! - rivers: gravel bars, riffles, driftwood and margin ice (rivers.rs);
-//! - boulders: strews and erratics (boulders.rs).
+//! - boulders: strews and erratics (boulders.rs);
+//! - shafts: a vanilla cave entrance that opened as a narrow shaft far down from open ground (a block or three wide,
+//!   SHAFT.0 deep or more) is filled to the ground about it: a mouth in a hollow or a hillside stays, a trap does not.
 use super::{World, species::Cell};
 use std::sync::Arc;
 
@@ -58,6 +60,10 @@ pub fn plan(world: &Arc<World>, x0: i32, z0: i32, look: &mut dyn FnMut([i32; 3])
         Cell::Water => 1,
         _ => 2,
     };
+    if on("shafts") {
+        let mut look = |p: [i32; 3]| (*look.borrow_mut())(p);
+        plug_shafts(world, x0, z0, &mut ground, &mut look, &mut out);
+    }
     if on("glaciers") {
         super::glaciers::build(world, x0, z0, &mut ground, &mut block, &mut out);
     }
@@ -79,4 +85,84 @@ pub fn plan(world: &Arc<World>, x0: i32, z0: i32, look: &mut dyn FnMut([i32; 3])
         super::boulders::build(world, x0, z0, &mut ground, &mut open, &mut out);
     }
     out
+}
+
+/// A shaft: how deep (blocks under the ground about it) before it is filled, and how deep a fill goes at most.
+const SHAFT: (i32, i32) = (12, 140);
+
+/// Fills the chunk's narrow deep shafts: a column with no ground near the map's ground, open (no water) down SHAFT.0
+/// blocks, where at least 6 of the 8 columns two blocks round have their ground; filled from the rock under it to
+/// the ground about it, its top the country's (sand, soil or rock, by the columns about it).
+fn plug_shafts(
+    world: &Arc<World>,
+    x0: i32,
+    z0: i32,
+    ground: &mut dyn FnMut(i32, i32) -> Option<i32>,
+    look: &mut dyn FnMut([i32; 3]) -> Cell,
+    out: &mut Vec<([i32; 3], &'static str)>,
+) {
+    for lz in 0..16 {
+        for lx in 0..16 {
+            let (x, z) = (x0 + lx, z0 + lz);
+            if ground(x, z).is_some() {
+                continue;
+            }
+            let c = world.cached_column(x, z);
+            if c.water > super::DRY {
+                continue;
+            }
+            // the ground about it (in the chunk: a shaft on its edge is judged by the side it has)
+            let mut tops = Vec::new();
+            let mut seen = 0;
+            let mut wet = 0;
+            for (dx, dz) in [(2, 0), (-2, 0), (0, 2), (0, -2), (2, 2), (-2, 2), (2, -2), (-2, -2)] {
+                if !(0..16).contains(&(lx + dx)) || !(0..16).contains(&(lz + dz)) {
+                    continue;
+                }
+                seen += 1;
+                if let Some(g) = ground(x + dx, z + dz) {
+                    tops.push((g, look([x + dx, g, z + dz])));
+                } else if world.cached_column(x + dx, z + dz).water > super::DRY {
+                    // (a stream or the sea beside it: its surface is there, at the water)
+                    wet += 1;
+                }
+            }
+            if seen < 4 || tops.is_empty() || (tops.len() + wet) * 4 < seen * 3 {
+                continue;
+            }
+            tops.sort_by_key(|t| t.0);
+            let level = tops[tops.len() / 2].0;
+            // down the shaft to its floor (rock), open all the way
+            let mut y = level;
+            let floor = loop {
+                match look([x, y, z]) {
+                    Cell::Air | Cell::Plant | Cell::Leaves | Cell::Log => {}
+                    Cell::Water => break None,
+                    _ => break Some(y),
+                }
+                y -= 1;
+                if y < level - SHAFT.1 || y < -60 {
+                    break None;
+                }
+            };
+            let Some(floor) = floor else { continue };
+            if level - floor < SHAFT.0 {
+                continue;
+            }
+            let sandy = tops.iter().filter(|t| t.1 == Cell::Sand).count() * 2 > tops.len();
+            let soil = tops.iter().filter(|t| t.1 == Cell::Soil).count() * 2 > tops.len();
+            for y in floor + 1..=level {
+                let b = if y == level {
+                    if sandy { "minecraft:sand" } else if soil { "minecraft:grass_block" } else { "minecraft:stone" }
+                } else if y >= level - 3 {
+                    if sandy { "minecraft:sandstone" } else if soil { "minecraft:dirt" } else { "minecraft:stone" }
+                } else if y < 0 {
+                    "minecraft:deepslate"
+                } else {
+                    "minecraft:stone"
+                };
+                out.push(([x, y, z], b));
+            }
+        }
+    }
 }

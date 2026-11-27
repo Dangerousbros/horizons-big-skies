@@ -1,6 +1,6 @@
 """Draw a square of generated blocks obliquely, at walking scale (the small-scale features' contact sheets).
 
-python ranges/tools/scene.py SCENE.txt OUT.png [--px 4] [--from se|sw|ne|nw] [--title TEXT] [--bare]
+python ranges/tools/scene.py SCENE.txt OUT.png [--px 4] [--from se|sw|ne|nw] [--title TEXT] [--bare] [--floor] [--clear]
 
 SCENE.txt: the output of `scene_probe RES SEED X0 Z0 SIZE` (every column's blocks, top first, down to its ground).
 Each block is a cube seen from above one corner (isometric, the sun from the north-west); plants are small tufts,
@@ -17,7 +17,7 @@ C = {
     "grass_block": (98, 148, 58), "dirt": (128, 92, 62), "coarse_dirt": (112, 84, 60), "podzol": (104, 76, 42),
     "rooted_dirt": (125, 90, 65), "mud": (70, 60, 55), "moss_block": (88, 122, 44), "moss_carpet": (92, 128, 48),
     "sand": (222, 208, 160), "red_sand": (190, 102, 48), "sandstone": (214, 200, 150), "red_sandstone": (180, 98, 40),
-    "gravel": (132, 126, 122), "stone": (124, 124, 124), "cobblestone": (112, 112, 112),
+    "gravel": (140, 129, 121), "stone": (124, 124, 124), "cobblestone": (112, 112, 112),
     "mossy_cobblestone": (100, 118, 92), "mossy_stone_bricks": (104, 118, 96), "andesite": (136, 136, 138),
     "polished_andesite": (140, 142, 142), "granite": (152, 106, 90), "diorite": (192, 192, 192), "tuff": (108, 110, 100),
     "calcite": (230, 230, 224), "deepslate": (80, 80, 84), "cobbled_deepslate": (76, 76, 80), "basalt": (82, 82, 88),
@@ -27,7 +27,7 @@ C = {
     "red_terracotta": (143, 61, 46), "light_gray_terracotta": (135, 107, 98),
     "water": (52, 96, 196), "ice": (150, 182, 232), "packed_ice": (132, 164, 218), "blue_ice": (104, 150, 230),
     "snow": (244, 248, 252), "snow_block": (236, 242, 246), "powder_snow": (246, 250, 252),
-    "oak_log": (108, 84, 52), "spruce_log": (60, 44, 28), "birch_log": (210, 206, 196), "jungle_log": (88, 70, 30),
+    "oak_log": (108, 84, 52), "spruce_log": (60, 44, 28), "poplar_log": (196, 192, 170), "shelf_mushroom": (150, 110, 70), "birch_log": (210, 206, 196), "jungle_log": (88, 70, 30),
     "acacia_log": (100, 94, 86), "dark_oak_log": (60, 46, 28), "mangrove_log": (90, 54, 44), "cherry_log": (56, 34, 40),
     "pale_oak_log": (90, 82, 78), "stripped_oak_log": (176, 140, 86),
     "oak_leaves": (60, 118, 40), "spruce_leaves": (44, 84, 52), "birch_leaves": (96, 140, 64),
@@ -75,7 +75,7 @@ def shade(c, k, jit=0):
     return tuple(max(0, min(255, int(v * k + jit))) for v in c)
 
 
-def load(path, bare=False):
+def load(path, bare=False, floor=False):
     with open(path) as f:
         pal = f.readline().split()[1:]
         cols = {}
@@ -84,7 +84,15 @@ def load(path, bare=False):
             if len(p) < 2:
                 continue
             x, z = int(p[0]), int(p[1])
-            cols[(x, z)] = [(int(a), pal[int(b)]) for a, b in (q.split(":") for q in p[2:]) if not (bare and pal[int(b)].endswith("leaves"))]
+            col = [(int(a), pal[int(b)]) for a, b in (q.split(":") for q in p[2:]) if not (bare and pal[int(b)].endswith("leaves"))]
+            # --floor: a standing trunk (a run of 4 or more logs from the top) left out, to see the forest floor
+            if floor:
+                n = 0
+                while n < len(col) and col[n][1].endswith(("_log", "_stem")):
+                    n += 1
+                if n < len(col) and col[0][0] - col[n][0] >= 4:
+                    col = col[n:]
+            cols[(x, z)] = col
     return cols
 
 
@@ -105,7 +113,7 @@ def rotate(cols, frm):
     return out
 
 
-def draw(cols, px, title):
+def draw(cols, px, title, marks=(), clear=False):
     blocks = {}
     for (x, z), v in cols.items():
         for y, b in v:
@@ -137,6 +145,9 @@ def draw(cols, px, title):
         b = blocks[(x, y, z)]
         c = base(b) if not plant(b) else FLOWER.get(b, PLANT)
         jit = (hash((x, y, z)) % 13) - 6
+        if b == "gravel":
+            # (gravel is speckled: drawn warmer and rougher than the stone about it, as it reads in the game)
+            jit = (hash((x, y, z)) % 23) - 11
         if plant(b):
             if (x + 1, y, z) in solid and (x, y, z + 1) in solid:
                 continue
@@ -148,11 +159,24 @@ def draw(cols, px, title):
         y1 = y + top_h
         if (x, y + 1, z) not in solid or top_h < 1:
             k = 1.0 if b != "water" else 1.05
+            if clear and b == "water":
+                # --clear: shallow water (2 blocks or less) shows its bed through it, tinted
+                for dy in (1, 2):
+                    bed = blocks.get((x, y - dy, z))
+                    if bed is not None and bed != "water":
+                        c = tuple(int(0.55 * u + 0.45 * w) for u, w in zip(base(bed), c))
+                        break
             d.polygon([P(x, y1, z), P(x + 1, y1, z), P(x + 1, y1, z + 1), P(x, y1, z + 1)], fill=shade(c, k, jit))
         if (x + 1, y, z) not in solid and b != "water":
             d.polygon([P(x + 1, y, z), P(x + 1, y1, z), P(x + 1, y1, z + 1), P(x + 1, y, z + 1)], fill=shade(c, 0.78, jit))
         if (x, y, z + 1) not in solid and b != "water":
             d.polygon([P(x, y, z + 1), P(x + 1, y, z + 1), P(x + 1, y1, z + 1), P(x, y1, z + 1)], fill=shade(c, 0.6, jit))
+    # rings round the marked columns' tops (what a close-up is of)
+    for (x, z) in marks:
+        if (x, z) in cols and cols[(x, z)]:
+            cx, cy = P(x + 0.5, cols[(x, z)][0][0] + 1, z + 0.5)
+            r = 1.8 * px
+            d.ellipse([cx - r, cy - r / 2, cx + r, cy + r / 2], outline=(220, 30, 30), width=max(2, px // 4))
     if title:
         try:
             f = ImageFont.truetype("C:/Windows/Fonts/arial.ttf", 16)
@@ -170,9 +194,18 @@ def main():
     ap.add_argument("--from", dest="frm", default="se")
     ap.add_argument("--title", default="")
     ap.add_argument("--bare", action="store_true")
+    ap.add_argument("--clear", action="store_true", help="shallow water shows its bed (tinted)")
+    ap.add_argument("--floor", action="store_true", help="leave standing trunks out (4+ logs), to see the forest floor")
+    ap.add_argument("--mark", default="", help="columns to ring, x,z;x,z (the dump's own coordinates)")
     a = ap.parse_args()
-    cols = rotate(load(a.scene, a.bare), a.frm)
-    img = draw(cols, a.px, a.title)
+    raw = load(a.scene, a.bare, a.floor)
+    cols = rotate(raw, a.frm)
+    marks = []
+    if a.mark:
+        pts = [tuple(int(v) for v in m.split(",")) for m in a.mark.split(";") if m]
+        turned = rotate({**{k: None for k in raw}, **{p: "mark" for p in pts}}, a.frm)
+        marks = [k for k, v in turned.items() if v == "mark"]
+    img = draw(cols, a.px, a.title, marks, a.clear)
     bbox = Image.eval(img, lambda v: 255 - v if v < 230 else 0).getbbox()
     if bbox:
         img = img.crop((max(0, bbox[0] - 6), 0, min(img.width, bbox[2] + 6), min(img.height, bbox[3] + 6)))

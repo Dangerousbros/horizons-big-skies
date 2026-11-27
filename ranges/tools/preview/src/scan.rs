@@ -751,15 +751,50 @@ pub fn glaciers(seed: i64) {
     const HALF: i32 = 6000;
     let n = (2 * HALF / STEP) as usize;
     let rows: Vec<(i32, i32)> = (0..n as i32).map(|j| (cx - HALF, cz - HALF + j * STEP)).collect();
-    // per sample: 0 none, 1 valley ice, 2 cirque ice
-    let grid: Vec<Vec<u8>> = sample(&rows, |x0, z| {
+    // per sample: 0 none, 1 valley ice, 2 cirque ice; and 4 a trough's stream in the cold high country (within 6
+    // blocks of it: its length), 8 cold high ground (the cold country within 40 blocks under the snow line or over)
+    let both: Vec<Vec<(u8, u8)>> = sample(&rows, |x0, z| {
         (0..n as i32)
             .map(|i| {
-                let (t, v) = glaciers::ice(&world, x0 + i * STEP, z);
-                if t <= 0.0 { 0 } else if v { 1 } else { 2 }
+                let x = x0 + i * STEP;
+                let (t, v) = glaciers::ice(&world, x, z);
+                let c = world.cached_column(x, z);
+                let cold = c.ground >= 100.0
+                    && continents::ecology::class(&c) <= 1
+                    && f64::from(c.ground) > continents::surface::snow_line(f64::from(c.temperature)) - 40.0;
+                let trough = c.to_sea > 64.0 && continents::ecology::class(&c) <= 1 && c.trough >= 0.8 && c.ground > 64.0;
+                let floor = trough && c.to_water < 6.0;
+                let k = if t <= 0.0 { 0 } else if v { 1 } else { 2 };
+                (k, u8::from(floor) * 4 + u8::from(cold) * 8 + u8::from(trough) * 16)
             })
             .collect()
     });
+    let grid: Vec<Vec<u8>> = both.iter().map(|r| r.iter().map(|p| p.0).collect()).collect();
+    let (mut cold, mut iced, mut floor, mut floor_iced) = (0usize, 0usize, 0usize, 0usize);
+    let (mut troughs, mut troughs_iced) = (0usize, 0usize);
+    for r in &both {
+        for &(k, f) in r {
+            troughs += usize::from(f & 16 != 0);
+            troughs_iced += usize::from(f & 16 != 0 && k == 1);
+            cold += usize::from(f & 8 != 0);
+            iced += usize::from(k != 0);
+            floor += usize::from(f & 4 != 0);
+            floor_iced += usize::from(f & 4 != 0 && k == 1);
+        }
+    }
+    let a = f64::from(STEP * STEP);
+    // (a stream's band 12 blocks wide: its length is the band's area over 12)
+    println!(
+        "seed {seed}: cold high ground {:.2} km2, under ice {:.2} km2 ({:.0}%); the cold troughs' streams {:.1} km long, {:.1} km of them under ice ({:.0}%); their floors {:.2} km2, {:.0}% under ice",
+        cold as f64 * a / 1e6,
+        iced as f64 * a / 1e6,
+        100.0 * iced as f64 / cold.max(1) as f64,
+        floor as f64 * a / 12.0 / 1e3,
+        floor_iced as f64 * a / 12.0 / 1e3,
+        100.0 * floor_iced as f64 / floor.max(1) as f64,
+        troughs as f64 * a / 1e6,
+        100.0 * troughs_iced as f64 / troughs.max(1) as f64
+    );
     let mut seen = vec![false; n * n];
     let mut patches: Vec<(u8, usize, i32, i32)> = Vec::new();
     for j in 0..n {
@@ -884,7 +919,13 @@ pub fn detail_sites(seed: i64) {
                 v.push((x, z));
             }
         };
-        if c.water <= DRY && st.grove > 0.9 && c.slope < 0.3 {
+        // (a level grove all about: the same wood 24 blocks round, away from the water)
+        let level = [(16, 0), (-16, 0), (0, 16), (0, -16)].iter().filter(|&&(dx, dz)| {
+            let e = world.cached_column(x + dx, z + dz);
+            let s = ecology::stand(&world, x + dx, z + dz);
+            e.water <= DRY && e.slope < 0.35 && s.grove > 0.5 && (e.ground - c.ground).abs() < 5.0
+        }).count() >= 3;
+        if c.water <= DRY && st.grove > 0.8 && c.slope < 0.3 && c.to_water > 16.0 && level {
             if n.contains("dark_forest") {
                 put("dark forest");
             } else if n.contains("taiga") {
@@ -901,11 +942,55 @@ pub fn detail_sites(seed: i64) {
         }
     }
     let mut cones = scree::cones_in(&world, cx - 6000, cz - 6000, cx + 6000, cz - 2000);
+    // (cones with open level ground past their toe, to be seen from there)
+    cones.retain(|c| {
+        let (tx, tz) = ((c.0 + c.4 * c.3 * 1.3) as i32, (c.1 + c.5 * c.3 * 1.3) as i32);
+        let e = world.cached_column(tx, tz);
+        e.slope < 0.3 && e.water <= DRY && c.2 >= 7.0
+    });
     cones.sort_by(|a, b| b.2.total_cmp(&a.2));
     let mut names: Vec<_> = found.into_iter().collect();
     names.sort();
     for (k, v) in names {
         println!("  {k}: {v:?}");
     }
-    println!("  scree cones (highest): {:?}", cones.iter().take(4).map(|c| (c.0 as i32, c.1 as i32, c.2.round() as i32)).collect::<Vec<_>>());
+    println!(
+        "  scree cones (high, open toes; seen from): {:?}",
+        cones
+            .iter()
+            .take(6)
+            .map(|c| (
+                (c.0 + c.4 * c.3 * 0.5) as i32,
+                (c.1 + c.5 * c.3 * 0.5) as i32,
+                c.2.round() as i32,
+                match (c.4 > 0.0, c.5 > 0.0) { (true, true) => "se", (false, true) => "sw", (true, false) => "ne", _ => "nw" }
+            ))
+            .collect::<Vec<_>>()
+    );
+    // the river detail: windows about the coarse points near a stream
+    let mut river: HashMap<&str, Vec<(i32, i32)>> = HashMap::new();
+    for k in 0..4096 {
+        let (x, z) = (cx - 6000 + (k % 64) * 190 + 37, cz - 6000 + (k / 64) * 190 + 53);
+        if world.cached_column(x, z).to_water > 40.0 {
+            continue;
+        }
+        for dz in (-32..32).step_by(2) {
+            for dx in (-32..32).step_by(2) {
+                if let Some(kind) = continents::rivers::site(&world, x + dx, z + dz) {
+                    let v = river.entry(kind).or_default();
+                    if v.len() < 6 && v.iter().all(|p| (p.0 - x - dx).abs() + (p.1 - z - dz).abs() > 400) {
+                        v.push((x + dx, z + dz));
+                    }
+                }
+            }
+        }
+        if river.len() == 4 && river.values().all(|v| v.len() >= 6) {
+            break;
+        }
+    }
+    let mut names: Vec<_> = river.into_iter().collect();
+    names.sort();
+    for (k, v) in names {
+        println!("  river {k}: {v:?}");
+    }
 }

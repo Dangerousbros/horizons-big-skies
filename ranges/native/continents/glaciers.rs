@@ -1,36 +1,52 @@
 //! Glaciers (docs/small-scale.md item 2), built at decoration (detail.rs) on the generated ground: the map's 4-block
 //! lattice can't hold a crevasse or a moraine's crest, and the ice is a body over the ground, not the ground.
 //!
-//! - Valley glaciers fill the upper ends of the cold ranges' glacial troughs (tile::glacial_troughs): where a trough's
-//!   floor (Column::trough) lies over the glacier's line (ELA under the snow line, wavering by a slow noise), ice
-//!   stands on it, thickening up the valley to VALLEY.0 blocks (in full VALLEY.1 blocks of height over the line),
-//!   thinning up the trough's walls, with a front VALLEY.2 high at least (a snout, not a feather edge). Packed ice
-//!   with blue ice deep in it (seen in the crevasses), snow on it over the snow line, grit on its tongue near the
-//!   snout. The trough's stream runs under it: the ice takes the water's place, and the stream comes out of the snout.
+//! - Valley glaciers lie in the heads and upper reaches of the cold ranges' glacial troughs (tile::glacial_troughs):
+//!   where a trough's floor (Column::trough) lies over the glacier's line (ELA, about the snow line, wavering by a slow
+//!   noise), a tongue of ice over the floor, its margin a little way up the walls (where the floor share falls to
+//!   WIDTH.0, wobbling), convex across (it thins faster than the walls rise), VALLEY.0 thick at the snout to VALLEY.2 at VALLEY.3 blocks of height
+//!   up the valley, its surface falling down the valley with the floor, well under the trough's shoulders. The snout
+//!   is lobed (LOBE: the line's own small wobble, in blocks along the floor) and steep. The lower trough stays open,
+//!   with its stream, moraines and lake. Packed ice with blue ice deep in it (seen in the crevasses), snow on it over
+//!   the snow line, grit on its tongue near the snout. The trough's stream runs under it: the ice takes the water's
+//!   place, and the stream comes out of the snout's foot.
 //! - Crevasses: slots across the flow, a block wide, CREVASSE.0 apart, down to CREVASSE.1 deep, where the ice is thick
 //!   and the floor falls (it stretches there).
 //! - Moraines: a bank of gravel, cobble and andesite along the ice's edge, MORAINE blocks out from it (laterals on the
 //!   walls, a terminal across the floor in front of the snout), never on the stream.
 //! - A proglacial lake below each snout: on the stream at its level there (so the stream runs into it and out of it
 //!   with no fall), its bed pale clay, a bank of moraine gravel raised wherever its rim stands lower than its water.
-//! - Cirque glaciers: ice in the shaded (north-facing) high hollows over the glacier line, off the troughs.
+//! - Cirque glaciers: in each CIRQUE_CELL cell, the deepest shaded (north-facing) bowl over the glacier line, off the
+//!   troughs, holds a small glacier CIRQUE.2 blocks round, tucked into the bowl.
 use super::{Column, DRY, World, ops, surface};
 use std::{cell::RefCell, collections::HashMap, sync::Arc};
 
 /// The glacier's line under the snow line (blocks), and its noise (blocks, period).
-const ELA: (f64, f64, f64) = (34.0, 14.0, 700.0);
-/// A valley glacier: its thickness at most, the height over the line it reaches that in, its front's least height.
-const VALLEY: (f64, f64, f64) = (16.0, 40.0, 3.0);
-/// The ground under a valley glacier's surface is smoothed over this radius (blocks).
-const SMOOTH: f64 = 8.0;
-/// The trough floor share where the ice begins and where it is in full.
-const FLOOR: (f64, f64) = (0.2, 0.75);
+const ELA: (f64, f64, f64) = (10.0, 10.0, 700.0);
+/// A valley glacier: its snout's thickness (and how much that varies), its thickness at most, the height over the line
+/// it reaches that in.
+const VALLEY: (f64, f64, f64, f64) = (7.0, 3.0, 16.0, 45.0);
+/// A valley glacier across its trough: the floor share (Column::trough) at its margin, and how much a noise moves that.
+const WIDTH: (f64, f64) = (0.72, 0.1);
+/// The snout's lobes: how far (blocks along the floor) a small noise moves the glacier's line.
+const LOBE: f64 = 10.0;
+/// The ice's surface is the mean of the ground plus its depth over this radius (blocks).
+const SMOOTH: f64 = 4.0;
+/// The trough floor share under which there is no valley ice.
+const FLOOR: (f64, f64) = (0.45, 0.8);
+/// The ring (blocks) a trough's floor level is found on, for the glacier's line.
+const FLOOR_RING: f64 = 24.0;
+/// The floor share is read up to WARP blocks off (a noise), so the ice's margin wanders.
+const WARP: f64 = 14.0;
 /// Crevasses: their spacing along the flow, their depth at most.
 const CREVASSE: (f64, f64) = (8.0, 7.0);
 /// A moraine's crest: how far out from the ice, its half width, its height.
 const MORAINE: (f64, f64, f64) = (4.0, 2.5, 2.6);
-/// A cirque glacier: the hollow's depth it needs (blocks under its ring's mean), its thickness at most.
-const CIRQUE: (f64, f64) = (1.5, 7.0);
+/// A cirque glacier: the bowl's depth it needs (blocks under its 26-block ring's mean), its thickness at most, its
+/// radius (least and most), how far its ice climbs the bowl's back (blocks over the bowl's floor).
+const CIRQUE: (f64, f64, (f64, f64), f64) = (5.0, 7.0, (15.0, 38.0), 9.0);
+/// The cells a cirque is looked for in (blocks).
+const CIRQUE_CELL: i32 = 112;
 /// A proglacial lake: its radius, how far below the snout its middle lies, how deep.
 const LAKE: (f64, f64, f64) = (11.0, 13.0, 3.0);
 /// The cells a snout is looked for in (blocks).
@@ -54,22 +70,11 @@ fn ice_at(world: &Arc<World>, x: i32, z: i32, c: &Column) -> (f64, bool) {
     if t > 0.0 {
         return (t, true);
     }
-    // a cirque glacier in a shaded high hollow, off the troughs
-    // (its shade from the ring's fall to the north, not the column's own aspect, which flickers on the strata's steps)
-    if over > 4.0 && c.trough < 0.15 && c.slope < 1.2 {
-        // (a bowl: low against the near ring and the far one, not the foot of a strata step)
-        let (far, north) = ring(world, x, z, 26.0);
-        let shade = super::smooth(0.08, 0.35, north);
-        let bowl = far - f64::from(c.ground);
-        if bowl < 2.5 * CIRQUE.0 || shade <= 0.0 {
-            return (0.0, false);
-        }
-        let hollow = ring(world, x, z, 12.0).0 - f64::from(c.ground);
-        if hollow > CIRQUE.0 {
-            let t = (2.0 + 1.6 * (hollow - CIRQUE.0)).min(CIRQUE.1) * shade * super::smooth(4.0, 14.0, over);
-            if t >= 2.0 {
-                return (t, false);
-            }
+    // a cirque glacier, tucked into its bowl
+    if over > 0.0 && c.trough < 0.15 {
+        let t = cirque_ice(world, x, z, c);
+        if t > 0.0 {
+            return (t, false);
         }
     }
     (0.0, false)
@@ -82,40 +87,83 @@ fn over_line(world: &World, x: i32, z: i32, c: &Column) -> Option<f64> {
         return None;
     }
     let over = f64::from(c.ground) - ela(world, x, z, c);
-    (over >= -4.0).then_some(over)
+    (over >= -12.0).then_some(over)
 }
 
-/// The valley ice's depth a column would have on its own (0 off a trough's floor, under the line, in the warm).
-fn depth_at(world: &World, x: i32, z: i32, c: &Column) -> f64 {
+/// The valley ice's depth a column would have on its own (0 off a trough's floor, under the line, in the warm, or
+/// out past the tongue's margin).
+fn depth_at(world: &Arc<World>, x: i32, z: i32, c: &Column) -> f64 {
     if c.ground < 100.0 || c.to_sea < 64.0 || super::ecology::class(c) > 1 {
         return 0.0;
     }
-    let floor = super::smooth(FLOOR.0, FLOOR.1, f64::from(c.trough));
-    if floor <= 0.0 {
+    let (s, fx, fz) = (world.seed(), f64::from(x), f64::from(z));
+    // the floor share read a little way off (a warp), so the margin wanders and never follows the map's cells
+    let (wx, wz) = (
+        WARP * ops::perlin(s ^ 0x1CE5, fx / 23.0, fz / 23.0),
+        WARP * ops::perlin(s ^ 0x1CE6, fx / 23.0, fz / 23.0),
+    );
+    let trough = f64::from(world.cached_column(x + wx.round() as i32, z + wz.round() as i32).trough);
+    if trough < FLOOR.0 {
         return 0.0;
     }
-    let over = f64::from(c.ground) - ela(world, x, z, c);
-    let wobble = 1.0 + 0.15 * ops::perlin(world.seed() ^ 0x1CE, f64::from(x) / 23.0, f64::from(z) / 23.0);
-    VALLEY.0 * super::smooth(-4.0, VALLEY.1, over) * floor * wobble
+    // the line, its lobes a small noise moving it along the floor (by the floor's fall)
+    let fall = f64::from(c.slope).clamp(0.03, 0.4);
+    let line = ela(world, x, z, c) - LOBE * fall * ops::perlin(s ^ 0x1CE3, fx / 13.0, fz / 13.0);
+    if f64::from(c.ground) < line {
+        return 0.0;
+    }
+    // (the floor's height, not the column's: the ice up a trough's walls or a head's bowl is the floor's glacier's, so
+    // none where the floor is under the line; the floor the mean of the lowest three of the column and a ring
+    // FLOOR_RING round)
+    let mut g = [0.0f64; 9];
+    g[0] = f64::from(c.ground);
+    for k in 0..8 {
+        let a = k as f64 * std::f64::consts::FRAC_PI_4;
+        g[k + 1] = f64::from(world.cached_column(x + (FLOOR_RING * a.cos()).round() as i32, z + (FLOOR_RING * a.sin()).round() as i32).ground);
+    }
+    g.sort_by(f64::total_cmp);
+    let over = (g[0] + g[1] + g[2]) / 3.0 - line;
+    if over < 0.0 {
+        return 0.0;
+    }
+    let snout = VALLEY.0 + VALLEY.1 * ops::perlin(s ^ 0x1CE4, fx / 19.0, fz / 19.0);
+    let core = snout + (VALLEY.2 - snout) * super::smooth(0.0, VALLEY.3, over);
+    // across the trough: in full over its floor, thinning up its walls (the floor share falling) faster than they rise,
+    // so its surface falls to its margins (convex across); the margin wobbling by a noise
+    let edge = WIDTH.0
+        + WIDTH.1 * ops::perlin(s ^ 0x1CE1, fx / 41.0, fz / 41.0)
+        + 1.5 * WIDTH.1 * ops::perlin(s ^ 0x1CE2, fx / 10.0, fz / 10.0);
+    let across = super::smooth(edge, edge + 0.2, trough).sqrt();
+    if across <= 0.0 {
+        return 0.0;
+    }
+    core * across
 }
 
 /// A valley glacier's thickness on a trough's floor (0 for none): its surface the mean over SMOOTH blocks round of
 /// the ground plus the ice's depth there (none off the glacier), so the ice lies level over the ground's steps and
 /// thins out toward its every edge, never standing as a wall over a drop.
 fn valley_at(world: &Arc<World>, x: i32, z: i32, c: &Column, _over: f64) -> f64 {
+    // (iced where it is itself or where most of its ring is: the stream's slot through the ice is roofed over)
     let d0 = depth_at(world, x, z, c);
-    if d0 < 0.5 * VALLEY.2 {
-        return 0.0;
-    }
     let mut sum = f64::from(c.ground) + d0;
+    let mut iced = u32::from(d0 >= 1.5);
     for k in 0..8 {
         let a = f64::from(k) * std::f64::consts::FRAC_PI_4;
         let (ex, ez) = (x + (SMOOTH * a.cos()).round() as i32, z + (SMOOTH * a.sin()).round() as i32);
         let e = world.cached_column(ex, ez);
-        sum += f64::from(e.ground) + depth_at(world, ex, ez, &e);
+        let d = depth_at(world, ex, ez, &e);
+        iced += u32::from(d >= 1.5);
+        sum += f64::from(e.ground) + d;
+        if k == 3 && iced == 0 {
+            return 0.0;
+        }
+    }
+    if d0 < 1.5 && iced < 6 {
+        return 0.0;
     }
     let t = sum / 9.0 - f64::from(c.ground);
-    if t >= VALLEY.2 { t.min(VALLEY.0 + 6.0) } else { 0.0 }
+    if t >= 2.0 { t.min(VALLEY.2 + 2.0) } else { 0.0 }
 }
 
 /// A valley glacier's thickness at a column (0 for none).
@@ -136,6 +184,96 @@ fn ring(world: &Arc<World>, x: i32, z: i32, r: f64) -> (f64, f64) {
         tilt += g * a.sin();
     }
     (sum / 8.0, tilt / (2.0 * r))
+}
+
+/// A cirque: its bowl's middle, floor, radius.
+#[derive(Clone, Copy, Debug)]
+struct Cirque {
+    x: i32,
+    z: i32,
+    floor: f64,
+    r: f64,
+}
+
+thread_local! {
+    static CIRQUES: RefCell<HashMap<(u64, i32, i32), Option<Cirque>>> = RefCell::new(HashMap::new());
+}
+
+/// The cirque in cell i j: its deepest shaded bowl over the line, off the troughs, if any.
+fn cirque(world: &Arc<World>, i: i32, j: i32) -> Option<Cirque> {
+    let key = (world.seed(), i, j);
+    if let Some(q) = CIRQUES.with_borrow(|m| m.get(&key).copied()) {
+        return q;
+    }
+    let found = find_cirque(world, i, j);
+    CIRQUES.with_borrow_mut(|m| {
+        if m.len() > 20_000 {
+            m.clear();
+        }
+        m.insert(key, found);
+    });
+    found
+}
+
+fn find_cirque(world: &Arc<World>, i: i32, j: i32) -> Option<Cirque> {
+    let (x0, z0) = (i * CIRQUE_CELL, j * CIRQUE_CELL);
+    let mid = world.cached_column(x0 + CIRQUE_CELL / 2, z0 + CIRQUE_CELL / 2);
+    if mid.ground < 100.0 || f64::from(mid.ground) < ela(world, x0, z0, &mid) - 80.0 {
+        return None;
+    }
+    let mut best: Option<(f64, Cirque)> = None;
+    for z in (z0 + 4..z0 + CIRQUE_CELL).step_by(8) {
+        for x in (x0 + 4..x0 + CIRQUE_CELL).step_by(8) {
+            let c = world.cached_column(x, z);
+            let Some(over) = over_line(world, x, z, &c) else { continue };
+            if over < 4.0 || c.trough > 0.1 || c.slope > 0.8 || c.water > DRY {
+                continue;
+            }
+            // (a bowl: low against the near ring and the far one, its ring falling to the north: shaded)
+            let (far, north) = ring(world, x, z, 26.0);
+            let bowl = far - f64::from(c.ground);
+            let shade = super::smooth(0.08, 0.35, north);
+            if bowl < CIRQUE.0 || shade <= 0.0 || ring(world, x, z, 12.0).0 - f64::from(c.ground) < 2.0 {
+                continue;
+            }
+            let score = bowl * shade;
+            if best.is_none_or(|(b, _)| score > b) {
+                let u = (ops::mix(&[world.seed() ^ 0xC12E, x as u64, z as u64]) >> 11) as f64 / (1u64 << 53) as f64;
+                let big = super::smooth(CIRQUE.0, 3.0 * CIRQUE.0, bowl).max(0.3);
+                let r = CIRQUE.2.0 + (CIRQUE.2.1 - CIRQUE.2.0) * u * big;
+                best = Some((score, Cirque { x, z, floor: f64::from(c.ground), r }));
+            }
+        }
+    }
+    best.map(|(_, q)| q)
+}
+
+/// A cirque glacier's thickness at a column (0 for none): within its bowl's wobbling outline, not far up its back.
+fn cirque_ice(world: &Arc<World>, x: i32, z: i32, c: &Column) -> f64 {
+    let reach = CIRQUE.2.1 as i32 * 2;
+    let (i0, j0) = ((x - reach).div_euclid(CIRQUE_CELL), (z - reach).div_euclid(CIRQUE_CELL));
+    let (i1, j1) = ((x + reach).div_euclid(CIRQUE_CELL), (z + reach).div_euclid(CIRQUE_CELL));
+    let mut best: f64 = 0.0;
+    for j in j0..=j1 {
+        for i in i0..=i1 {
+            let Some(q) = cirque(world, i, j) else { continue };
+            let (dx, dz) = (f64::from(x - q.x), f64::from(z - q.z));
+            if dx.abs() > 1.4 * q.r || dz.abs() > 1.4 * q.r {
+                continue;
+            }
+            let a = dz.atan2(dx);
+            let wob = 1.0
+                + 0.3 * ops::perlin(world.seed() ^ 0xC12F, 2.5 * a.cos() + f64::from(q.x) / 31.0, 2.5 * a.sin() + f64::from(q.z) / 31.0);
+            let d = dx.hypot(dz) / (q.r * wob);
+            let rise = f64::from(c.ground) - q.floor;
+            if d >= 1.0 || rise.abs() > CIRQUE.3 || c.slope > 1.3 {
+                continue;
+            }
+            let t = (2.0 + (CIRQUE.1 - 2.0) * (1.0 - d * d)) * (1.0 - super::smooth(0.5 * CIRQUE.3, CIRQUE.3, rise));
+            best = best.max(t);
+        }
+    }
+    if best >= 2.0 { best } else { 0.0 }
 }
 
 /// A proglacial lake: its middle, radius, level (its water fills the blocks under it), and the stream's direction.
@@ -408,8 +546,9 @@ fn ice_column(
             y
         }
     };
-    let surface = f64::from(g) + 1.0 + t;
-    let hi = surface.floor() as i32 - 1;
+    // (its surface a smooth height over the map's ground, not the blocks' own small roughness under it)
+    let surface = f64::from(c.ground) + 1.0 + t;
+    let hi = (surface.floor() as i32 - 1).max(g + 1);
     let line = ela(world, x, z, c);
     let snowy = f64::from(c.ground) + t > surface::snow_line(f64::from(c.temperature)) - 6.0
         + 6.0 * ops::perlin(seed ^ 0x5A0E, fx / 31.0, fz / 31.0);

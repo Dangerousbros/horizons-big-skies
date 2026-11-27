@@ -659,3 +659,31 @@ it is not cheap.
 **A geothermal fix.** One of the Dead Sea sites moved to 3441 5410 with the new dry edges. There its lake's water
 stepped past the rim at 3435 96 5445. The lake's edge wobbles 0.3 over about 24 blocks, which can thin the
 1.6-block rim band under a block. The Dead Sea's band is now 3.2 blocks wide, and the geothermal test passes.
+
+## Small-scale detail after the af98e45 playtest (small-scale.md)
+
+James: more small-scale features, boulders in the plains, glaciers in the mountains, and attention to detail at
+walking scale. Batch 1 of the brainstorm (`ranges-playtest-5/small-scale-ideas.md`), all built at decoration by one
+placed feature (`ranges:ground/detail`) that the feature hook builds from the map: the terrain's shape, every map
+measure and the far terrain are unchanged.
+
+**The survey first** (close-up renders of plains, forest, a cold range, a river and a coast): boulder fields were
+3-a-chunk cobble blobs inside the landforms' rare field sites, so the plains had almost none; erratics were grassy
+lattice humps; the ice tongues flat paint; scree and scoured ridges paint with no body; the forest floor vanilla's.
+Tors and outcrops read.
+
+| item | file | measure |
+|---|---|---|
+| 1. Boulders | `boulders.rs` | open ground with a 2+ block boulder within 40: 63% / 61% (20261112 / 777); a plain square's real blocks 17% to 100% |
+| 2. Glaciers | `glaciers.rs` | (reworked) ice on 12% / 9% of the cold high ground; the cold troughs' streams 4% / 3% under ice; valley 311 (1.42 km2) / 257 (0.84 km2); cirques 159 / 182, under 80 across; snout, moraine and lake together 3 / 3 |
+| 3. Shattered summits | `summits.rs` | flat-topped summits counting the detail 25% to 2% / 27% to 10% |
+| 4. Scree cones | `scree.rs` | (reworked) one a 24-block cell at the best cliff foot on level ground, 8-13 high, 6-20 out |
+| 5. Forest floor | `forest.rs` | (denser) lying-log columns in a 48 square: dark 6 to 91, taiga 31 to 67; mushrooms dark 1 to 72 |
+| 6. River detail | `rivers.rs` | gravel bars, riffles, log jams (new), driftwood, margin ice; the water's surface untouched |
+| 7. Shafts | `detail.rs` | vanilla cave-entrance shafts dropping from open ground to y -10 (the "log columns" under the river bend) filled |
+
+Reworked after the first sheets' review: glaciers only in the troughs' heads and upper reaches, 6-20 thick with a lobed
+snout, cirques 30-80 across; scree cones that show, only at cliff feet on level ground; a denser forest floor; log jams
+added; the vanilla cave-entrance shafts under the river bend filled. Vanilla worlds 24/24; water no worse (channels not
+full 28 to 26, wood in streams 9 to 5); dry openings unchanged (the detail is decoration). Cost +3% against af98e45
+(-3% / +9% on the two sets of squares).

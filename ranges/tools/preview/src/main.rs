@@ -192,6 +192,54 @@ fn run(args: &[String]) -> Result<(), Box<dyn Error>> {
                 relief::run(number(seed, "seed")?);
             }
         }
+        ["cones", seed, x0, z0, x1, z1] => {
+            let world = continents::world(number(seed, "seed")?);
+            world.home();
+            let (x0, z0, x1, z1): (i32, i32, i32, i32) = (number(x0, "x0")?, number(z0, "z0")?, number(x1, "x1")?, number(z1, "z1")?);
+            for (x, z, h, r, dx, dz) in continents::scree::cones_in(&world, x0, z0, x1, z1) {
+                let c = world.cached_column(x as i32, z as i32);
+                println!("cone {x:.0} {z:.0}: h {h:.1} r {r:.1} dir {dx:.2} {dz:.2}; ground at apex {:.1} slope {:.2}", c.ground, c.slope);
+            }
+        }
+        [kind, seed] if *kind == "jam-stats" => {
+            let world = continents::world(number(seed, "seed")?);
+            let mut n = [0usize; 5];
+            for k in 0..1024 {
+                let (x, z) = (-6000 + (k % 32) * 380 + 37, -6000 + (k / 32) * 380 + 53);
+                if world.cached_column(x, z).to_water > 40.0 {
+                    continue;
+                }
+                for dz in (-32..32).step_by(2) {
+                    for dx in (-32..32).step_by(2) {
+                        continents::rivers::jam_stats(&world, x + dx, z + dz, &mut n);
+                    }
+                }
+            }
+            println!("streams {} too wide {} no grove {} wet bank {} high bank {}", n[0], n[1], n[2], n[3], n[4]);
+            let v = continents::rivers::jams_in(&world, -40, -120, 40, -40);
+            println!("jams in -1920..1920 x -5760..-1920: {} {:?}", v.len(), &v[..v.len().min(8)]);
+        }
+        [kind, seed, x0, z0, x1, z1, n] if *kind == "glacier-line" => {
+            let world = continents::world(number(seed, "seed")?);
+            let (x0, z0, x1, z1, n): (f64, f64, f64, f64, i32) =
+                (number(x0, "x0")?, number(z0, "z0")?, number(x1, "x1")?, number(z1, "z1")?, number(n, "n")?);
+            for k in 0..=n {
+                let f = f64::from(k) / f64::from(n);
+                let (x, z) = ((x0 + f * (x1 - x0)) as i32, (z0 + f * (z1 - z0)) as i32);
+                let c = world.cached_column(x, z);
+                let (t, v) = continents::glaciers::ice(&world, x, z);
+                println!(
+                    "{x} {z}: ground {:.1} ela {:.1} trough {:.2} slope {:.2} to_water {:.1} water {} ice {t:.1}{}",
+                    c.ground,
+                    continents::glaciers::ela(&world, x, z, &c),
+                    c.trough,
+                    c.slope,
+                    c.to_water,
+                    if c.water > -1000.0 { format!("{:.1}", c.water) } else { "-".into() },
+                    if v { " valley" } else { "" }
+                );
+            }
+        }
         [kind, seed, x, z, size, out] if *kind == "glacier-map" => {
             scan::glacier_map(seed.parse().unwrap(), x.parse().unwrap(), z.parse().unwrap(), size.parse().unwrap(), out);
         }

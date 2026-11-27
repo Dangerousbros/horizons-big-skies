@@ -3,16 +3,16 @@
 //! own species (its biome's log).
 //!
 //! - Fallen logs: in a LOG_CELL cell in a grove (more in old growth), a log LOG.0 to LOG.1 long lying along x or z on
-//!   level ground, moss carpet on it where it is wet or old, its root end a mound of rooted dirt, a few mushrooms by it
-//!   in the shade.
+//!   near-level ground, moss carpet on it where it is wet or old, its root end a torn-up root plate of rooted dirt, a
+//!   few mushrooms by it in the shade.
 //! - Stumps: a log a block or two high, here and there in the groves.
 //! - The ground: patches of podzol (the conifer and old woods), coarse dirt and moss (the wet) on the grass.
-//! - Mushroom clusters in the dark woods.
+//! - Mushroom clusters in the dark woods, and fewer in the conifers.
 //! - Glades (ecology's holes in the groves): flowers of the wood's kind on their grass.
 use super::{DRY, World, ecology, ops};
 use std::sync::Arc;
 
-const LOG_CELL: i32 = 18;
+const LOG_CELL: i32 = 12;
 const LOG: (i32, i32) = (4, 7);
 const MUSHROOM_CELL: i32 = 12;
 /// The stand is sampled every STAND blocks (its fields are smooth): a chunk and 8 blocks about it.
@@ -142,7 +142,7 @@ pub fn build(
                     out.push(([x, g, z], "minecraft:coarse_dirt"));
                 }
                 // a stump
-                if unit(seed, x, z, 1) < 0.006 * f64::from(s.grove) && open([x, g + 1, z]) {
+                if unit(seed, x, z, 1) < 0.015 * f64::from(s.grove) && open([x, g + 1, z]) {
                     out.push(([x, g + 1, z], axis(log, 'y')));
                     if unit(seed, x, z, 2) < 0.35 && open([x, g + 2, z]) {
                         out.push(([x, g + 2, z], axis(log, 'y')));
@@ -178,7 +178,7 @@ pub fn build(
             let z = j * LOG_CELL + (f64::from(LOG_CELL) * unit(seed, i, j, 11)) as i32;
             let s = stand(world, x, z);
             let Some((log, kind)) = s.wood else { continue };
-            if s.grove < 0.5 || unit(seed, i, j, 12) > 0.4 + 0.4 * f64::from(s.old) {
+            if s.grove < 0.45 || unit(seed, i, j, 12) > 0.5 + 0.4 * f64::from(s.old) {
                 continue;
             }
             let len = LOG.0 + ((LOG.1 - LOG.0 + 1) as f64 * unit(seed, i, j, 13)) as i32;
@@ -187,7 +187,7 @@ pub fn build(
             let cols: Vec<_> = (-1..=len).map(|k| world.cached_column(x + k * dx, z + k * dz)).collect();
             let lo = cols.iter().map(|c| c.ground).fold(f32::INFINITY, f32::min);
             let hi = cols.iter().map(|c| c.ground).fold(f32::NEG_INFINITY, f32::max);
-            if hi - lo > 1.2 || cols.iter().any(|c| c.water > DRY || c.to_water < 2.0 || c.slope > 0.4) {
+            if hi - lo > 2.0 || cols.iter().any(|c| c.water > DRY || c.to_water < 2.0 || c.slope > 0.5) {
                 continue;
             }
             let moss = f64::from(s.wet.max(s.old)) > 0.25 || kind == Kind::Dark;
@@ -217,9 +217,9 @@ pub fn build(
                     }
                 }
             }
-            // the root end: a mound of rooted dirt, two high in the middle
+            // the root end: the torn-up root plate, a mound of rooted dirt three high in the middle, and its pit
             let (rx, rz) = (x - dx, z - dz);
-            for (ox, oz, h) in [(0, 0, 2), (dz, dx, 1), (-dz, -dx, 1)] {
+            for (ox, oz, h) in [(0, 0, 3), (dz, dx, 2), (-dz, -dx, 2), (-dx, -dz, 1), (dz - dx, dx - dz, 1), (-dz - dx, -dx - dz, 1)] {
                 let (px, pz) = (rx + ox, rz + oz);
                 if !inside(px, pz) {
                     continue;
@@ -241,8 +241,11 @@ pub fn build(
             }
             let x = i * MUSHROOM_CELL + (f64::from(MUSHROOM_CELL) * unit(seed, i, j, 31)) as i32;
             let z = j * MUSHROOM_CELL + (f64::from(MUSHROOM_CELL) * unit(seed, i, j, 32)) as i32;
-            if !matches!(stand(world, x, z).wood, Some((_, Kind::Dark))) {
-                continue;
+            // (the dark woods' clusters, and fewer in the conifers)
+            match stand(world, x, z).wood {
+                Some((_, Kind::Dark)) => {}
+                Some((_, Kind::Conifer)) if unit(seed, i, j, 34) < 0.45 => {}
+                _ => continue,
             }
             let red = unit(seed, i, j, 33) < 0.3;
             for k in 0..8u64 {

@@ -4,6 +4,9 @@ Ranges adds the Continents world generator to Horizon. It makes large continents
 benches, cliffed coasts, lakes and rivers that run downstream to the sea. Continents is a native mod for new
 worlds.
 
+At walking scale it adds boulders and erratics, valley and cirque glaciers with moraines and meltwater lakes,
+shattered summits, scree cones, forest floors and river bars, all from vanilla blocks ([docs/small-scale.md](docs/small-scale.md)).
+
 ![Hillshade preview of mountains and plateaus on seed 20261112](continents/native-preview.png)
 
 ## Install and play
