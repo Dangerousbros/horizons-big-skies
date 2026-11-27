@@ -606,3 +606,56 @@ sulfur over sulfur caves), Dead Sea (salt flat, a still lake with crust shelves)
 `docs/geothermal/kinds.png`. Sulfur caves lie under 3 of 61 sites (they are rare under land, 13 of 576 chunks); the
 sites are not steered onto them. Decorated chunk 122–125 ms on, 142–157 off (no measurable cost); vanilla 24 of 24;
 all preview tests pass (new: `geothermal`). Not seen in game.
+
+## Dry edges after the deserts.jpg review (palette-ground.md, item 3)
+
+The deserts.jpg review raised two faults and asked about a third.
+- The green country ended in a perfect arc near 3500 5300 on 20261112, with a pale band tracing it.
+- The dry fringe was a band of even width around almost every desert.
+- Round sea basins, near 2500 4500 on 20261112, looked stamped.
+
+**The arc.** The rain field is smoothed round about a lone massif, and its dry contour drew the circle. The dry
+humidity is now read through its own warp (`climate::DRY_WARP`), with a 650-block noise. A scan for such edges is
+now in the preview (`arcs`: circle fits to connected biome edges). It found the arc, mesa country's smooth ovals,
+and badlands on hill and slope contours. Each of these now wanders.
+
+| `arcs` (600-block windows, rms 8, 45°+) | 20261112 | 777 |
+|---|---|---|
+| Before | 11 places (the green disc's edge, desert and badlands ovals) | 6, all green pairs |
+| After | 2, both cold forest pairs (grove / windswept forest, forest / taiga) | 6, all green pairs |
+
+The 8 that remain have radius 200–330 over 58–118°. They are pieces of the mosaic's smooth patch edges and hillside
+contours, as smooth as every other green edge. They are left as they are: roughening them would change every biome
+edge.
+
+**The fringe.** Its reach is now 0.08 × (1 + 4.5 × noise at 420 blocks), clamped to 0–3× (`ecology::fringe_reach`).
+Measured with the `deserts` scan (width where the arid country meets other land):
+
+| | 20261112 | 777 |
+|---|---|---|
+| p10 / p50 / p90 before | 0 / 96 / 256 blocks | 0 / 96 / 336 |
+| p10 / p50 / p90 after | 0 / 80 / 336 | 0 / 96 / 448 |
+| None, before → after | 13 → 25% | 14 → 24% |
+
+Desert stays at 10.2 / 10.5% of land.
+
+**The round sea basins are left as they are.** The tile sets uplift by the exact distance to the sea (a 20–380-block
+ramp), and the sea then drowns the low ring. So a drowned shore is the sea hole's outline grown by a few hundred
+blocks, and growing any small hole that far makes it round. Two things were tried:
+- Warping the holes' outline in the land mask. The basins came out round again, and the whole tile changed, since
+  the mask feeds the sounds' random draws and everything after them.
+- The sounds' heads. They are not at the basins.
+
+A real fix varies the coastal ramp in every tile. That re-erodes all terrain and re-opens every terrain measure, so
+it is not cheap.
+
+**Kept.**
+- The terrain is unchanged: the column golden passes as it was. Pits, lids and openings are as in the merged
+  build.
+- Vanilla is 24 of 24 identical.
+- Cost was measured on the fixed squares, 3 runs each interleaved. Set A: 133.3 ms before, 134.1 after. Set B:
+  136.8 before, 135.9 after. No measurable cost.
+
+**A geothermal fix.** One of the Dead Sea sites moved to 3441 5410 with the new dry edges. There its lake's water
+stepped past the rim at 3435 96 5445. The lake's edge wobbles 0.3 over about 24 blocks, which can thin the
+1.6-block rim band under a block. The Dead Sea's band is now 3.2 blocks wide, and the geothermal test passes.

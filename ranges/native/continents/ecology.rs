@@ -128,16 +128,32 @@ pub fn class(c: &Column) -> usize {
 /// savanna and savanna on its low ground, and no green valley floors.
 const ARID: (f32, f32) = (0.36, -0.06);
 const ARID_FRINGE: f32 = 0.08;
+const FRINGE_GAIN: f32 = 4.5;
+const FRINGE_WIDE: f32 = 3.0;
+const FRINGE_PERIOD: f64 = 420.0;
 /// Badlands from this tier (blocks over the sea) in the arid country, or this steep (the map's slope); desert below.
 /// (After playtest 6: from 45 and 0.22, which broke the desert into pieces between its low hills.)
 const ARID_HILL: f32 = 70.0;
+const ARID_HILL_WOBBLE: (f32, f32) = (26.0, 14.0);
+const HILL_PERIOD: (f64, f64) = (260.0, 70.0);
 const ARID_STEEP: f32 = 0.32;
+/// Both steepness tests (ARID_STEEP, and the fringe's 0.22) wander by this much at STEEP_PERIOD: at one slope
+/// everywhere they drew a smooth hillside's badlands as an oval.
+const STEEP_WOBBLE: f32 = 0.20;
+const STEEP_PERIOD: f64 = 90.0;
 
 /// Within the arid country, the mesa country (regions a km or two across): badlands down to the streams, their banks
 /// too (after playtest 6: a strip of desert had run along each stream through it).
+/// (Its edge warped by MESA_WARP blocks and broken by a finer noise: the two slow octaves alone drew each region as a
+/// smooth oval of badlands in the desert.)
 fn mesa_country(world: &Arc<World>, x: i32, z: i32) -> bool {
-    ops::fbm(world.seed ^ 0xB110, f64::from(x), f64::from(z), 1400.0, 2) > 0.12
+    let (fx, fz) = (f64::from(x), f64::from(z));
+    let s = world.seed;
+    let (wx, wz) = (fx + MESA_WARP * ops::fbm(s ^ 0xB112, fx, fz, 900.0, 3), fz + MESA_WARP * ops::fbm(s ^ 0xB113, fx, fz, 900.0, 3));
+    ops::fbm(s ^ 0xB110, wx, wz, 1400.0, 2) + 0.16 * ops::fbm(s ^ 0xB114, fx, fz, 260.0, 3)
+        + 0.07 * ops::fbm(s ^ 0xB116, fx, fz, 90.0, 2) > 0.12
 }
+const MESA_WARP: f64 = 320.0;
 
 pub fn arid(c: &Column) -> bool {
     aridity(c) >= 0.0
@@ -150,9 +166,38 @@ pub fn aridity(c: &Column) -> f32 {
     (-h).min(t - BANDS[3]).max((ARID.1 - h).min(t - ARID.0))
 }
 
+/// How far out the dry fringe reaches at x z, by aridity (ARID_FRINGE).
+/// (After playtest 6, the fringe had stood as an even band about every desert and along every dry coast: its reach
+/// now runs from nothing, the arid country meeting the land beyond directly, to FRINGE_WIDE times ARID_FRINGE in wide
+/// tongues, by a noise at FRINGE_PERIOD blocks.)
+pub fn fringe_reach(seed: u64, x: i32, z: i32) -> f32 {
+    let n = ops::fbm(seed ^ 0xF41D, f64::from(x), f64::from(z), FRINGE_PERIOD, 3) as f32;
+    ARID_FRINGE * (1.0 + FRINGE_GAIN * n).clamp(0.0, FRINGE_WIDE)
+}
+
+/// The wander of the steepness tests (STEEP_WOBBLE).
+fn steep_wobble(seed: u64, x: i32, z: i32) -> f32 {
+    STEEP_WOBBLE * ops::fbm(seed ^ 0xB117, f64::from(x), f64::from(z), STEEP_PERIOD, 3) as f32
+}
+
+/// The tier from which the arid country's hills are badlands (ARID_HILL), wandering by ARID_HILL_WOBBLE blocks at
+/// HILL_PERIOD (a broad and a fine wander): at one height everywhere it drew each lone hill's badlands as the
+/// hill's contour, a smooth oval.
+fn arid_hill(seed: u64, x: i32, z: i32) -> f32 {
+    let (fx, fz) = (f64::from(x), f64::from(z));
+    ARID_HILL + ARID_HILL_WOBBLE.0 * ops::fbm(seed ^ 0xB111, fx, fz, HILL_PERIOD.0, 3) as f32
+        + ARID_HILL_WOBBLE.1 * ops::fbm(seed ^ 0xB115, fx, fz, HILL_PERIOD.1, 2) as f32
+}
+
+/// Whether a column's climate puts it in the dry fringe (not arid, within its reach), for the scans.
+pub fn in_fringe(world: &Arc<World>, x: i32, z: i32, c: &Column) -> bool {
+    let a = aridity(c);
+    a < 0.0 && a >= -fringe_reach(world.seed, x, z)
+}
+
 /// The dry fringe about the arid country (ARID_FRINGE).
-fn dry_fringe(s: &Site, c: &Column) -> B {
-    if c.tier >= ARID_HILL || c.slope > 0.22 {
+fn dry_fringe(s: &Site, c: &Column, hill: f32, steep: f32) -> B {
+    if c.tier >= hill || c.slope > 0.22 + steep {
         if s.sp > 0.25 { B::WoodedBadlands } else { B::Badlands }
     } else if c.tier >= 28.0 && c.slope < 0.12 {
         B::SavannaPlateau
@@ -231,15 +276,17 @@ fn surface_inner(world: &Arc<World>, x: i32, z: i32, c: &Column) -> Option<usize
         if site.class == 0 { B::FrozenRiver } else { B::River }
     } else if arid(c) {
         // the arid country, one place: desert on the low ground, badlands on its hills and mesas
-        if c.tier >= SUMMIT[2] || (site.crag && c.tier >= ARID_HILL) {
+        let hill = arid_hill(world.seed, x, z);
+        let steep = steep_wobble(world.seed, x, z);
+        if c.tier >= SUMMIT[2] || (site.crag && c.tier >= hill) {
             B::ErodedBadlands
-        } else if c.tier >= ARID_HILL || c.slope > ARID_STEEP || mesa_country(world, x, z) {
+        } else if c.tier >= hill || c.slope > ARID_STEEP + steep || mesa_country(world, x, z) {
             if site.sp > 0.25 { B::WoodedBadlands } else { B::Badlands }
         } else {
             B::Desert
         }
-    } else if aridity(c) >= -ARID_FRINGE {
-        dry_fringe(&site, c)
+    } else if aridity(c) >= -fringe_reach(world.seed, x, z) {
+        dry_fringe(&site, c, arid_hill(world.seed, x, z), steep_wobble(world.seed, x, z))
     } else if stream && c.to_water <= FLOOR.0 && c.slope < FLOOR.1 && c.tier < FLOOR.2 {
         valley(&site)
     } else {

@@ -51,8 +51,10 @@ climate (continents::ecology):
   water over crust step into its edge.
 
 Pools keep 3.2 blocks apart edge to edge (a terrace shelf's own lobes excepted), so every pool's water is held: its
-rim stands a block over the highest water it holds, wherever the ground is lower, and
-the fissures' lava is walled in by its lips (tools/preview/tests/geothermal.rs checks every fluid block of every site
+rim stands a block over the highest water it holds, wherever the ground is lower. The rim band is 1.6 blocks wide,
+and 3.2 about the Dead Sea's lake: that lake's wobbly edge could thin a 1.6-block band under a block, and its water
+then stepped past (one site, after the dry edges moved it). The
+fissures' lava is walled in by its lips (tools/preview/tests/geothermal.rs checks every fluid block of every site
 over 576 km² on the map's ground).
 
 **Sulfur.** This version has sulfur caves (`minecraft:sulfur_caves`, underground). The ask was to put the areas over

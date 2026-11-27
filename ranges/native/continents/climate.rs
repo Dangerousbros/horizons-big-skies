@@ -42,6 +42,12 @@ const EROSION_PERIOD: f64 = 400.0;
 /// only a slow noise (DRY.2 blocks, moving them by DRY.0 and DRY.1) and not the mosaic's few-hundred-block one, so a
 /// desert is one broad country with a dry fringe about it, not a scatter of patches wherever the mosaic dips.
 const DRY: (f64, f64, f64) = (0.05, 0.08, 2400.0);
+/// The arid country's humidity read through a warp of its own (DRY_WARP blocks, its largest features DRY_WARP.1) and
+/// moved by a middle noise (DRY_MID.0 at DRY_MID.1 blocks): the map's humidity is its rain smoothed over a few hundred
+/// blocks, round about each range, and its contour around a lone massif had drawn the arid country's edge as a near
+/// perfect circle (after playtest 6). Broad enough still to keep a desert one country.
+const DRY_WARP: (f64, f64) = (420.0, 1500.0);
+const DRY_MID: (f64, f64) = (0.07, 650.0);
 /// Lee slopes: humidity falls by up to LEE where the map's ground falls eastward, fully at LEE_SLOPE (rise over run).
 const LEE: f64 = 0.15;
 const LEE_SLOPE: f64 = 0.15;
@@ -63,7 +69,12 @@ pub fn mosaic(seed: u64, tile: &Tile, px: f64, pz: f64, mi: f64, mj: f64) -> [f6
     let t = map_t + TEMPERATURE * fbm(s ^ 0xC1A3, px, pz, TEMPERATURE_PERIOD, 3);
     let mut h = map_h + HUMIDITY * fbm(s ^ 0xC1A4, px, pz, HUMIDITY_PERIOD, 3);
     let dry_t = map_t + DRY.0 * fbm(s ^ 0xC1A8, px, pz, DRY.2, 2);
-    let mut dry_h = map_h + DRY.1 * fbm(s ^ 0xC1A9, px, pz, DRY.2, 2);
+    let (hi, hj) = (
+        wi + DRY_WARP.0 / CELL * fbm(s ^ 0xC1AD, px, pz, DRY_WARP.1, 3),
+        wj + DRY_WARP.0 / CELL * fbm(s ^ 0xC1AE, px, pz, DRY_WARP.1, 3),
+    );
+    let mut dry_h = at(&tile.humidity, hi, hj) + DRY.1 * fbm(s ^ 0xC1A9, px, pz, DRY.2, 2)
+        + DRY_MID.0 * fbm(s ^ 0xC1AC, px, pz, DRY_MID.1, 3);
     // the lie of the land, on land
     let ground = at(&tile.height, mi, mj);
     let land = smooth(0.0, 3.0, ground);

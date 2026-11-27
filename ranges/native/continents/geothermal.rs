@@ -475,7 +475,9 @@ pub fn column(seed: u64, s: &Site, x: i32, z: i32, g: i32, sulfur: bool) -> Vec<
     let mut low = i32::MAX;
     for p in &s.pools {
         let e = dp(p);
-        let rim = 1.0 + 1.6 / p.r;
+        // (the Dead Sea's lake wobbles by 0.3 over about 0.7 of its radius, which can thin a 1.6-block band under a
+        // block where the wobble falls fast: its water then stepped past the rim, at 3435 96 5445 on 20261112)
+        let rim = 1.0 + if s.kind == Kind::DeadSea { 3.2 } else { 1.6 } / p.r;
         if e < rim {
             low = low.min(p.level);
             if held.is_none_or(|(h, _)| p.level > h.level) {

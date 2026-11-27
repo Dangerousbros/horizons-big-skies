@@ -175,10 +175,23 @@ pub fn deserts(seed: i64) {
     const STEP: i32 = 16;
     let n = (2 * R / STEP) as usize;
     let points: Vec<(i32, i32)> = (0..n * n).map(|k| (cx - R + (k % n) as i32 * STEP, cz - R + (k / n) as i32 * STEP)).collect();
-    let ids: Vec<Option<usize>> = sample(&points, |x, z| {
+    // each sample's biome, and its climate's place: 0 sea, 1 arid, 2 the dry fringe, 3 other land
+    let both: Vec<(Option<usize>, u8)> = sample(&points, |x, z| {
         let c = world.column(x, z);
-        ecology::surface(&world, x, z, &c)
+        let b = ecology::surface(&world, x, z, &c);
+        let state = if b.is_none() {
+            0
+        } else if ecology::arid(&c) {
+            1
+        } else if ecology::in_fringe(&world, x, z, &c) {
+            2
+        } else {
+            3
+        };
+        (b, state)
     });
+    let ids: Vec<Option<usize>> = both.iter().map(|p| p.0).collect();
+    let state: Vec<u8> = both.iter().map(|p| p.1).collect();
     let name = |b: usize| ecology::NAMES[b].trim_start_matches("minecraft:");
     let desert = ecology::B::Desert as usize;
     let land = ids.iter().filter(|b| b.is_some()).count();
@@ -285,6 +298,58 @@ pub fn deserts(seed: i64) {
     e.sort_by(|a, b| b.1.cmp(&a.1));
     let list: Vec<String> = e.iter().take(8).map(|(k, v)| format!("{k} {:.0}%", 100.0 * *v as f64 / edges.max(1) as f64)).collect();
     println!("  its edge meets: {}", list.join(", "));
+    // the dry fringe's width: from the arid country out through the fringe (4-connected steps of STEP blocks), read
+    // where the fringe ends against other land (0 where the arid country meets it directly) and against the sea
+    let mut dist = vec![u32::MAX; n * n];
+    let mut queue = std::collections::VecDeque::new();
+    for c in 0..n * n {
+        if state[c] == 1 {
+            dist[c] = 0;
+            queue.push_back(c);
+        }
+    }
+    let near = |c: usize| {
+        let (i, j) = ((c / n) as i64, (c % n) as i64);
+        [(-1, 0), (1, 0), (0, -1), (0, 1)].into_iter().filter_map(move |(di, dj)| {
+            let (a, b) = (i + di, j + dj);
+            (a >= 0 && b >= 0 && a < n as i64 && b < n as i64).then(|| a as usize * n + b as usize)
+        })
+    };
+    while let Some(c) = queue.pop_front() {
+        for o in near(c) {
+            if state[o] == 2 && dist[o] == u32::MAX {
+                dist[o] = dist[c] + 1;
+                queue.push_back(o);
+            }
+        }
+    }
+    let (mut green, mut sea) = (Vec::new(), Vec::new());
+    for c in 0..n * n {
+        match state[c] {
+            3 => {
+                if let Some(d) = near(c).filter(|&o| state[o] == 1 || state[o] == 2).map(|o| dist[o]).filter(|&d| d != u32::MAX).min() {
+                    green.push(d as f64 * STEP as f64);
+                }
+            }
+            1 | 2 if dist[c] != u32::MAX && near(c).any(|o| state[o] == 0) => sea.push(dist[c] as f64 * STEP as f64),
+            _ => {}
+        }
+    }
+    let spread = |v: &mut Vec<f64>| {
+        v.sort_by(f64::total_cmp);
+        let q = |p: f64| v.get(((v.len() as f64 - 1.0) * p).round() as usize).copied().unwrap_or(f64::NAN);
+        let none = v.iter().filter(|&&d| d == 0.0).count();
+        format!(
+            "p10 {:.0}, p50 {:.0}, p90 {:.0} blocks, none {:.0}% (of {})",
+            q(0.1),
+            q(0.5),
+            q(0.9),
+            100.0 * none as f64 / v.len().max(1) as f64,
+            v.len()
+        )
+    };
+    println!("  dry fringe width where the arid country meets other land: {}", spread(&mut green));
+    println!("  dry fringe width where the arid country reaches the sea: {}", spread(&mut sea));
     // the dry country's biomes, their share of the land
     let mut count: HashMap<&str, usize> = HashMap::new();
     for b in ids.iter().flatten() {
@@ -393,4 +458,181 @@ pub fn coast(seed: i64) {
     }
     groups.sort_by(|a, b| b.1.cmp(&a.1));
     println!("  slot clusters {}: {:?}", groups.len(), &groups[..groups.len().min(12)]);
+}
+
+/// `ranges-preview arcs SEED`: biome edges that run as near-perfect arcs of a circle (a radial field or a distance's
+/// contour showing through). Every 16 blocks over the middle 14 km: at each 4th point on the edge between two biomes,
+/// a circle is fitted to the same edge within ARC_WINDOW blocks (900); an arc is a fit within ARC_RMS blocks (5) over
+/// ARC_DEG degrees (60) or more of it, its radius 150 to 3000 (a straight edge is no arc).
+pub fn arcs(seed: i64) {
+    const R: i32 = 7000;
+    const STEP: i32 = 16;
+    let env = |k: &str, d: f64| std::env::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(d);
+    #[allow(non_snake_case)]
+    let (WINDOW, ARC_RMS, ARC_DEG) = (env("ARC_WINDOW", 900.0), env("ARC_RMS", 5.0), env("ARC_DEG", 60.0));
+    let world: Arc<World> = continents::world(seed);
+    let (cx, cz) = centre(&world);
+    let n = (2 * R / STEP) as usize;
+    let points: Vec<(i32, i32)> = (0..n * n).map(|k| (cx - R + (k % n) as i32 * STEP, cz - R + (k / n) as i32 * STEP)).collect();
+    // each sample's biome, and its climate's place (1 arid, 2 the dry fringe, 3 other land)
+    let both: Vec<(Option<usize>, u8)> = sample(&points, |x, z| {
+        let c = world.column(x, z);
+        let b = ecology::surface(&world, x, z, &c);
+        let state = if b.is_none() {
+            0
+        } else if ecology::arid(&c) {
+            1
+        } else if ecology::in_fringe(&world, x, z, &c) {
+            2
+        } else {
+            3
+        };
+        (b, state)
+    });
+    let name = |b: usize| ecology::NAMES[b].trim_start_matches("minecraft:").to_string();
+    // edge points: between a sample and its right or lower neighbour, both land, of different biomes; and the
+    // climate's own edges (the dry country against other land, the arid country against its fringe), whatever the
+    // biomes either side
+    let mut edge: HashMap<String, Vec<(f64, f64)>> = HashMap::new();
+    for c in 0..n * n {
+        let (i, j) = (c / n, c % n);
+        for o in [(i + 1 < n).then(|| c + n), (j + 1 < n).then(|| c + 1)].into_iter().flatten() {
+            let ((Some(a), sa), (Some(b), sb)) = (both[c], both[o]) else { continue };
+            let (pa, pb) = (points[c], points[o]);
+            let at = (f64::from(pa.0 + pb.0) / 2.0, f64::from(pa.1 + pb.1) / 2.0);
+            if a != b {
+                let (a, b) = (a.min(b), a.max(b));
+                edge.entry(format!("{} | {}", name(a), name(b))).or_default().push(at);
+            }
+            if (sa == 3) != (sb == 3) {
+                edge.entry("dry country | other land".into()).or_default().push(at);
+            }
+            if (sa == 1) != (sb == 1) && sa != 3 && sb != 3 {
+                edge.entry("arid | dry fringe".into()).or_default().push(at);
+            }
+        }
+    }
+    let mut found: Vec<(f64, f64, f64, f64, f64, String)> = Vec::new();
+    for (label, pts) in &edge {
+        if pts.len() < 40 {
+            continue;
+        }
+        let mut grid: HashMap<(i32, i32), Vec<usize>> = HashMap::new();
+        let key = |x: f64, z: f64| ((x / WINDOW).floor() as i32, (z / WINDOW).floor() as i32);
+        for (k, &(x, z)) in pts.iter().enumerate() {
+            grid.entry(key(x, z)).or_default().push(k);
+        }
+        // (ARC_AT="x,z": the fit at the edge point of each kind nearest there, printed)
+        let probe: Option<(f64, f64)> = std::env::var("ARC_AT").ok().and_then(|v| {
+            let p: Vec<f64> = v.split(',').filter_map(|t| t.trim().parse().ok()).collect();
+            (p.len() == 2).then(|| (p[0], p[1]))
+        });
+        let probe_k = probe.and_then(|(qx, qz)| {
+            pts.iter().enumerate().min_by(|a, b| (a.1.0 - qx).hypot(a.1.1 - qz).total_cmp(&(b.1.0 - qx).hypot(b.1.1 - qz))).filter(|(_, p)| (p.0 - qx).hypot(p.1 - qz) < 100.0).map(|(k, _)| k)
+        });
+        for (k, &(x, z)) in pts.iter().enumerate().filter(|(k, _)| k % 4 == 0 || Some(*k) == probe_k) {
+            let (gx, gz) = key(x, z);
+            // the edge's points within the window joined to this one along the edge (each within 1.6 samples of the
+            // next): one curve, not every stretch of the same kind of edge nearby
+            let mut cand: Vec<usize> = Vec::new();
+            for dz in -1..=1 {
+                for dx in -1..=1 {
+                    for &m in grid.get(&(gx + dx, gz + dz)).map_or(&[][..], |v| &v[..]) {
+                        let (px, pz) = pts[m];
+                        if (px - x).hypot(pz - z) <= WINDOW {
+                            cand.push(m);
+                        }
+                    }
+                }
+            }
+            let link = 1.6 * f64::from(STEP);
+            let mut joined = vec![false; cand.len()];
+            let Some(start) = cand.iter().position(|&m| m == k) else { continue };
+            joined[start] = true;
+            let mut stack = vec![start];
+            while let Some(a) = stack.pop() {
+                let (ax, az) = pts[cand[a]];
+                for b in 0..cand.len() {
+                    if !joined[b] && (pts[cand[b]].0 - ax).hypot(pts[cand[b]].1 - az) <= link {
+                        joined[b] = true;
+                        stack.push(b);
+                    }
+                }
+            }
+            let near: Vec<(f64, f64)> =
+                cand.iter().zip(&joined).filter(|(_, j)| **j).map(|(&m, _)| (pts[m].0 - x, pts[m].1 - z)).collect();
+            if near.len() < 30 {
+                continue;
+            }
+            // Kasa's fit: x^2 + z^2 + D x + E z + F = 0, least squares
+            let (mut m, mut v) = ([[0.0f64; 3]; 3], [0.0f64; 3]);
+            for &(px, pz) in &near {
+                let row = [px, pz, 1.0];
+                let rhs = -(px * px + pz * pz);
+                for r in 0..3 {
+                    for c in 0..3 {
+                        m[r][c] += row[r] * row[c];
+                    }
+                    v[r] += row[r] * rhs;
+                }
+            }
+            let Some([d, e, f]) = solve3(m, v) else { continue };
+            let (ox, oz) = (-d / 2.0, -e / 2.0);
+            let r2 = ox * ox + oz * oz - f;
+            if r2 <= 0.0 {
+                continue;
+            }
+            let radius = r2.sqrt();
+            if !(150.0..=3000.0).contains(&radius) {
+                continue;
+            }
+            let rms = (near.iter().map(|&(px, pz)| ((px - ox).hypot(pz - oz) - radius).powi(2)).sum::<f64>() / near.len() as f64).sqrt();
+            // the angle the window's points cover about the centre
+            let mut ang: Vec<f64> = near.iter().map(|&(px, pz)| (pz - oz).atan2(px - ox)).collect();
+            ang.sort_by(f64::total_cmp);
+            let gap = ang.windows(2).map(|w| w[1] - w[0]).fold(ang[0] + std::f64::consts::TAU - ang[ang.len() - 1], f64::max);
+            let covered = (std::f64::consts::TAU - gap).to_degrees();
+            if Some(k) == probe_k {
+                println!("  at {x:.0} {z:.0} ({label}): radius {radius:.0}, rms {rms:.1}, {covered:.0} degrees, {} points", near.len());
+            }
+            if rms <= ARC_RMS && covered >= ARC_DEG {
+                let _ = k;
+                found.push((x, z, radius, rms, covered, label.clone()));
+            }
+        }
+    }
+    // one line per place (within 600 blocks of an earlier one, the same arc)
+    found.sort_by(|p, q| p.3.total_cmp(&q.3));
+    let mut places: Vec<(f64, f64, f64, f64, f64, String, usize)> = Vec::new();
+    for f in found {
+        if let Some(p) = places.iter_mut().find(|p| (p.0 - f.0).hypot(p.1 - f.1) < 600.0) {
+            p.6 += 1;
+        } else {
+            places.push((f.0, f.1, f.2, f.3, f.4, f.5, 1));
+        }
+    }
+    println!("seed {seed}: biome edges fitting a circle within {ARC_RMS} blocks over {ARC_DEG}+ degrees ({WINDOW}-block windows): {} places", places.len());
+    for p in places.iter().take(20) {
+        println!("  {:.0} {:.0}: radius {:.0}, rms {:.1}, {:.0} degrees, {} ({} windows)", p.0, p.1, p.2, p.3, p.4, p.5, p.6);
+    }
+}
+
+fn solve3(m: [[f64; 3]; 3], v: [f64; 3]) -> Option<[f64; 3]> {
+    let det = |a: [[f64; 3]; 3]| {
+        a[0][0] * (a[1][1] * a[2][2] - a[1][2] * a[2][1]) - a[0][1] * (a[1][0] * a[2][2] - a[1][2] * a[2][0])
+            + a[0][2] * (a[1][0] * a[2][1] - a[1][1] * a[2][0])
+    };
+    let d = det(m);
+    if d.abs() < 1e-9 {
+        return None;
+    }
+    let mut out = [0.0; 3];
+    for k in 0..3 {
+        let mut a = m;
+        for r in 0..3 {
+            a[r][k] = v[r];
+        }
+        out[k] = det(a) / d;
+    }
+    Some(out)
 }

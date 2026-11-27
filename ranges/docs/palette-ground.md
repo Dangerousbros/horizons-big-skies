@@ -57,6 +57,24 @@ The zone gives a palette. The column's place picks the member, in this order:
      other slot: badlands or wooded badlands on hills and slopes, savanna plateau on level middle ground, windswept
      savanna, then savanna.
    - The lowland's desert speckle is gone.
+   - No dry edge is a circle (after the deserts.jpg review). The rain field is smoothed round about a lone massif,
+     so the dry humidity drew a green country with a perfect arc for an edge (near 3500 5300 on 20261112). The
+     dry humidity is now read through its own warp (`climate::DRY_WARP`, 420 blocks at 1500), plus a noise at
+     650 blocks (`DRY_MID`).
+     - Mesa country is warped by 320 blocks at 900, with a finer noise at 260 and 90 blocks (it drew smooth
+       ovals).
+     - The hill tier wanders by ±26 at 260 blocks and ±14 at 70 (`ARID_HILL_WOBBLE`).
+     - Both steepness tests (0.32 in the arid country, 0.22 in the fringe) wander by ±0.2 at 90 blocks
+       (`STEEP_WOBBLE`).
+     - The preview's `arcs` scan fits circles to connected biome edges. On 20261112 it went from 11 places to 2,
+       and none of the 2 is a dry edge; 777 has 6. All 8 that remain are green pairs (forest, taiga, plains,
+       birch, swamp, riverwood) with radius 200–330 over 58–118°: pieces of the mosaic's smooth patch edges and
+       hillside contours.
+   - The fringe's reach varies (`ecology::fringe_reach`): 0.08 × (1 + 4.5 × noise at 420 blocks), clamped to
+     0–3×. So the fringe is absent in places and widens into tongues elsewhere.
+     - Width where the arid country meets other land (`deserts` scan), p10 / p50 / p90:
+       - 20261112: 0 / 96 / 256 became 0 / 80 / 336 blocks; "none" went from 13% to 25%.
+       - 777: 0 / 96 / 336 became 0 / 96 / 448; "none" went from 14% to 24%.
    - The sand's orange streaks (a noise stretched 70 by 9 along the axes, which drew parallel stripes) are now
      drifts: a noise at 40 blocks, warped by ±30 over 80, laying red sand or terracotta.
 4. **Valley floor**: near a stream (up to 28 blocks from it), flat, and on a low tier.
