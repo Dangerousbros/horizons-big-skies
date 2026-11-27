@@ -471,7 +471,9 @@ James on c7adabb: "almost perfect". Four things were left:
 - the flat pads in the dappled forest, which James says are moss carpets, placed on purpose: left as they are.
 
 Before = c7adabb; after = this build; 20261112 / 777 unless named. `ranges-preview glacial | deserts | coast` are the
-new scans (`tools/preview/src/scan.rs`). `docs/terrain/valleys.jpg` and `docs/terrain/deserts.jpg` draw both.
+new scans (`tools/preview/src/scan.rs`). `docs/terrain/valleys.jpg` and `docs/terrain/deserts.jpg` draw both. (The
+sheets were drawn before the trough wall was eased in from the floor; that changes the first 32 blocks of each wall,
+too little to show at their scale.)
 
 **Glacial troughs and fjords** (foundation.md, *Glacial troughs and fjords*). Ice gathers on the cold high ground
 and runs down the drainage, melting in the warm. Where it runs, the valley is worn into a U trough up to 100 deep,
@@ -545,17 +547,20 @@ Most of the slots and pillars left are narrow bays between plunging cliffs on th
 enclosed pocket at y 59 at −154 4142). The pillar clusters at 40 −2404 and −60 −460 are the walls of two streams
 that fell 16–22 into a fjord, before `HANG_HIGH`.
 
-**In the engine** (`pit_probe` and `features_probe` on this build; 20261112 / 777; before is c7adabb):
-- Large openings (24+ columns or 16+ deep): 31 / 55 of 1600 chunks asked for (60 / 55), and 67 / 70 on the sample
+**In the engine** (`pit_probe`, `features_probe` and `tree_probe` on this work merged with the falls and geothermal
+work, 82c514b; 20261112 / 777; before is c7adabb):
+- Large openings (24+ columns or 16+ deep): 33 / 47 of 1600 chunks asked for (60 / 55), and 72 / 65 on the sample
   twice the size (93 / 73).
-- Deep-opening columns: 0.42 / 0.49% (0.59 / 0.64%).
+- Deep-opening columns: 0.34 / 0.70% (0.59 / 0.64%).
 - No stream stands over air.
-- Lids over water: 53 / 36 (31 / 35), and 55 / 34 on the larger sample (36 / 42). On 20261112 these are more, by
-  some 20, and are not traced yet.
+- Lids over water: 38 / 30 (31 / 35), and 43 / 21 on the larger sample (36 / 42). Before the trough wall was eased
+  they were 53 / 36.
 - Vanilla worlds after Continents: 24 of 24 identical.
-- Decorated chunk (`tree_probe`, 5 squares, alternating runs; the machine ran slower today than at c7adabb's 77 ms):
-  129.3 and 130.4 ms against 130.6–136.2 for c7adabb. One more run of this build gave 162.8; it was the first run
-  of the set, and the next two did not repeat it.
+- Decorated chunk (`tree_probe`, 5 squares, three rounds in turn, `TREE_SQUARES` set so every build decorates the
+  same land): on c7adabb's squares 127.6 ms for c7adabb, 129.7 for this work alone (+1.6%) and 131.6 merged
+  (+3.1%); on the squares this build picks, 131.6, 135.5 (+3.0%) and 137.2 (+4.3%). Left to pick its squares,
+  `tree_probe` puts its fifth on a desert where c7adabb's was a jungle (the troughs and the wider deserts change the
+  land it looks for), and the two then differ by 8–10% for that alone.
 
 **Earlier wins kept** (`relief`, `terrain`, `streams`: 20261112 / 777 / 42 / 1):
 
