@@ -4,7 +4,7 @@
 //! - loose water: a water block with air (or a plant, or anything else neither solid nor water) beside or under it,
 //!   sea and streams apart; a stream's water over a lower stream column beside it (a fall's lip) is left out;
 //! - water standing over dry ground: the top water block with an open block level with it in a dry column beside it;
-//! - channels not full: a stream column whose water's surface lies 2 or more blocks under the top of the dry ground
+//! - channels not full: a stream column whose water's surface (ice on it counted as its surface) lies 2 or more blocks under the top of the dry ground
 //!   beside it (columns at a step in the stream left out);
 //! - wood, leaves and plants in a stream's water or on its bed (water plants left out);
 //! - stream beds out at sea: sea columns on a stream's line with a gravel, sand, clay or mud floor; and water over the
@@ -292,6 +292,11 @@ fn main() -> Result<(), Error> {
                 let mut water_top: Option<i32> = None;
                 for y in (-63..=hi).rev() {
                     let b = block(x, y, z);
+                    // ice on a stream (vanilla's freeze, the margin ice of continents::rivers) is its water's surface
+                    if stream && water_top.is_none() && name_of(b) == "minecraft:ice" {
+                        water_top = Some(y);
+                        continue;
+                    }
                     if kind(name_of(b)) != K::Water {
                         // the surface water only: the first run of water down from the top (not flooded caves deep
                         // under it, which are the aquifer's)

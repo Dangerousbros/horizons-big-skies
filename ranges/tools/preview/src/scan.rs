@@ -866,3 +866,46 @@ pub fn glacier_map(seed: i64, x0: i32, z0: i32, size: i32, out: &str) {
     std::fs::write(out, s).unwrap();
 }
 
+/// Places to look at the small-scale detail (docs/small-scale.md): woods' groves by kind, wide streams in the temperate
+/// and cold country, scree cones, high cirques.
+pub fn detail_sites(seed: i64) {
+    use continents::{glaciers, scree};
+    let world: Arc<World> = continents::world(seed);
+    let (cx, cz) = centre(&world);
+    let mut found: HashMap<&str, Vec<(i32, i32)>> = HashMap::new();
+    for k in 0..4096 {
+        let (x, z) = (cx - 6000 + (k % 64) * 190 + 37, cz - 6000 + (k / 64) * 190 + 53);
+        let c = world.cached_column(x, z);
+        let st = ecology::stand(&world, x, z);
+        let n = st.biome.map_or("", |b| ecology::NAMES[b]);
+        let mut put = |name: &'static str| {
+            let v = found.entry(name).or_default();
+            if v.len() < 4 && v.iter().all(|p| (p.0 - x).abs() + (p.1 - z).abs() > 1500) {
+                v.push((x, z));
+            }
+        };
+        if c.water <= DRY && st.grove > 0.9 && c.slope < 0.3 {
+            if n.contains("dark_forest") {
+                put("dark forest");
+            } else if n.contains("taiga") {
+                put("taiga");
+            } else if n.contains("birch") || n.ends_with("forest") {
+                put("forest");
+            }
+        }
+        if c.water > DRY && c.channel != u32::MAX && c.to_sea > 200.0 && c.current[0].hypot(c.current[1]) > 0.05 {
+            put(if ecology::class(&c) <= 1 { "cold stream" } else if ecology::arid(&c) { "dry-country stream" } else { "stream" });
+        }
+        if glaciers::ice(&world, x, z).0 > 0.0 && !glaciers::ice(&world, x, z).1 {
+            put("cirque");
+        }
+    }
+    let mut cones = scree::cones_in(&world, cx - 6000, cz - 6000, cx + 6000, cz - 2000);
+    cones.sort_by(|a, b| b.2.total_cmp(&a.2));
+    let mut names: Vec<_> = found.into_iter().collect();
+    names.sort();
+    for (k, v) in names {
+        println!("  {k}: {v:?}");
+    }
+    println!("  scree cones (highest): {:?}", cones.iter().take(4).map(|c| (c.0 as i32, c.1 as i32, c.2.round() as i32)).collect::<Vec<_>>());
+}

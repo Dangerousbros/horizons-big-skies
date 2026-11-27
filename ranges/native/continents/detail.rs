@@ -5,6 +5,8 @@
 //! - glaciers: valley and cirque glaciers, their crevasses, moraines and proglacial lakes (glaciers.rs);
 //! - summits: blockfields, small tors and snow patches on the flattish high tops (summits.rs);
 //! - scree: cones at the feet of the walls (scree.rs);
+//! - forest: the forest floor's logs, stumps, root mounds, ground patches, mushrooms and glade flowers (forest.rs);
+//! - rivers: gravel bars, riffles, driftwood and margin ice (rivers.rs);
 //! - boulders: strews and erratics (boulders.rs).
 use super::{World, species::Cell};
 use std::sync::Arc;
@@ -59,12 +61,19 @@ pub fn plan(world: &Arc<World>, x0: i32, z0: i32, look: &mut dyn FnMut([i32; 3])
     if on("glaciers") {
         super::glaciers::build(world, x0, z0, &mut ground, &mut block, &mut out);
     }
+    if on("rivers") {
+        super::rivers::build(world, x0, z0, &mut ground, &mut block, &mut out);
+    }
     let mut open = |p: [i32; 3]| matches!((*look.borrow_mut())(p), Cell::Air | Cell::Plant);
     if on("summits") {
         super::summits::build(world, x0, z0, &mut ground, &mut open, &mut out);
     }
     if on("scree") {
         super::scree::build(world, x0, z0, &mut ground, &mut open, &mut out);
+    }
+    if on("forest") {
+        let mut soil = |p: [i32; 3]| matches!((*look.borrow_mut())(p), Cell::Soil);
+        super::forest::build(world, x0, z0, &mut ground, &mut soil, &mut open, &mut out);
     }
     if on("boulders") {
         super::boulders::build(world, x0, z0, &mut ground, &mut open, &mut out);

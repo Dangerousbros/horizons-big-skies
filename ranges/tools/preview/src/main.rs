@@ -195,7 +195,7 @@ fn run(args: &[String]) -> Result<(), Box<dyn Error>> {
         [kind, seed, x, z, size, out] if *kind == "glacier-map" => {
             scan::glacier_map(seed.parse().unwrap(), x.parse().unwrap(), z.parse().unwrap(), size.parse().unwrap(), out);
         }
-        [kind @ ("glacial" | "deserts" | "coast" | "arcs" | "boulders" | "glaciers"), seeds @ ..] if !seeds.is_empty() => {
+        [kind @ ("glacial" | "deserts" | "coast" | "arcs" | "boulders" | "glaciers" | "sites"), seeds @ ..] if !seeds.is_empty() => {
             for seed in seeds {
                 let seed = number(seed, "seed")?;
                 match *kind {
@@ -204,6 +204,7 @@ fn run(args: &[String]) -> Result<(), Box<dyn Error>> {
                     "arcs" => scan::arcs(seed),
                     "boulders" => scan::boulders(seed),
                     "glaciers" => scan::glaciers(seed),
+                    "sites" => scan::detail_sites(seed),
                     _ => scan::coast(seed),
                 }
             }

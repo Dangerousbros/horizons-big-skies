@@ -32,6 +32,8 @@ pub mod detail;
 pub mod glaciers;
 pub mod scree;
 pub mod summits;
+pub mod forest;
+pub mod rivers;
 
 use std::{
     cell::RefCell,
