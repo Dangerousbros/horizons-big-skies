@@ -30,6 +30,8 @@ pub mod geothermal;
 pub mod boulders;
 pub mod detail;
 pub mod glaciers;
+pub mod scree;
+pub mod summits;
 
 use std::{
     cell::RefCell,

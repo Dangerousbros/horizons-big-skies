@@ -37,6 +37,8 @@ pub struct Report {
     pub raised_at: Vec<(i32, i32, f64)>,
     pub summits: usize,
     pub flat_tops: usize,
+    /// The same, counting what the shattered summits (continents::summits) stand on the tops.
+    pub flat_tops_detail: usize,
     pub capped: usize,
     pub flat_at: Vec<(i32, i32, f64, f64)>,
     pub summit_area: [f64; 3],
@@ -70,7 +72,7 @@ pub fn report(world: &Arc<World>) -> Report {
     let surf: Vec<f64> = cols.iter().zip(&wet).map(|(c, &w)| if !w { f64::from(c.ground) } else if c.water != DRY { f64::from(c.water) } else { 63.0 }).collect();
     let mut r = Report {
         pits: 0, pit_area: 0.0, pit_sheer: 0, links: 0, sea_falls: 0, sea_falls_at: vec![], heads: 0, mouths: [0.0; 3], pit_deep: 0, deep_at: vec![], pits_at: vec![], streams: 0, raised_one: 0, raised_both: 0, raised_at: vec![],
-        summits: 0, flat_tops: 0, capped: 0, flat_at: vec![], summit_area: [0.0; 3], relief_classes: [0.0; 4],
+        summits: 0, flat_tops: 0, flat_tops_detail: 0, capped: 0, flat_at: vec![], summit_area: [0.0; 3], relief_classes: [0.0; 4],
         region_relief: [0.0; 3], region_mix: 0.0, coast: [0; 4], coast_cover: [0; 4], cliffs_at: vec![],
     };
 
@@ -247,6 +249,61 @@ pub fn report(world: &Arc<World>) -> Report {
             }
         }
         r.summit_area = [pct(&mut areas, 0.5), pct(&mut areas, 0.9), areas.iter().cloned().fold(0.0, f64::max)];
+        // the same, over the ground with the summits' tors and frost-split blocks on it
+        let g2: Vec<f64> = {
+            let rows: Vec<usize> = (0..n).collect();
+            let per: Vec<Vec<f64>> = std::thread::scope(|s| {
+                let chunks: Vec<_> = rows
+                    .chunks(n.div_ceil(16))
+                    .map(|rs| {
+                        let g = &g;
+                        let wet = &wet;
+                        s.spawn(move || {
+                            rs.iter()
+                                .flat_map(|&j| (0..n).map(move |i| j * n + i))
+                                .map(|k| {
+                                    if wet[k] || g[k] - 63.0 < 57.0 {
+                                        return g[k];
+                                    }
+                                    let (x, z) = at(k);
+                                    g[k] + continents::summits::height(world, x, z)
+                                })
+                                .collect::<Vec<f64>>()
+                        })
+                    })
+                    .collect();
+                chunks.into_iter().map(|h| h.join().unwrap()).collect()
+            });
+            per.into_iter().flatten().collect()
+        };
+        let mx2 = box_max(&g2, n, 2 * w + 1);
+        let mut taken = vec![false; n * n];
+        for k in 0..n * n {
+            if wet[k] || g2[k] - 63.0 < 60.0 || g2[k] < mx2[k] || taken[k] {
+                continue;
+            }
+            let top = g2[k];
+            let (mut stack, mut area) = (vec![k], 0usize);
+            taken[k] = true;
+            while let Some(q) = stack.pop() {
+                area += 1;
+                let (i, j) = ((q / n) as i64, (q % n) as i64);
+                for (di, dj) in [(-1, 0), (1, 0), (0, -1), (0, 1)] {
+                    let (a, b) = (i + di, j + dj);
+                    if a < 0 || b < 0 || a >= n as i64 || b >= n as i64 {
+                        continue;
+                    }
+                    let o = a as usize * n + b as usize;
+                    if !taken[o] && !wet[o] && g2[o] >= top - 3.0 && g2[o] <= top + 0.01 {
+                        taken[o] = true;
+                        stack.push(o);
+                    }
+                }
+            }
+            if area as f64 * STEP * STEP >= 1600.0 {
+                r.flat_tops_detail += 1;
+            }
+        }
     }
 
     // ---- relief variety: within 64 blocks; regions of 512
@@ -435,8 +492,8 @@ pub fn print(seed: i64, r: &Report) {
     println!("  channels over their surroundings (water > median ground 8-24 out, by 1+): one side {} ({:.2}%), both {} ({:.2}%) of {} stream samples   e.g. {:?}",
         r.raised_one, 100.0 * r.raised_one as f64 / r.streams.max(1) as f64, r.raised_both, 100.0 * r.raised_both as f64 / r.streams.max(1) as f64, r.streams,
         r.raised_at.iter().map(|p| format!("{} {} w{:.0}", p.0, p.1, p.2)).collect::<Vec<_>>());
-    println!("  summits (60+ over the sea, highest within 64): {}; flat-topped (1600+ m2 within 3 of the top): {} ({:.0}%); at the cap (245+): {}; top area median / p90 / max {:.0} / {:.0} / {:.0} m2   e.g. {:?}",
-        r.summits, r.flat_tops, 100.0 * r.flat_tops as f64 / r.summits.max(1) as f64, r.capped, r.summit_area[0], r.summit_area[1], r.summit_area[2],
+    println!("  summits (60+ over the sea, highest within 64): {}; flat-topped (1600+ m2 within 3 of the top): {} ({:.0}%; counting the shattered summits' tors and blocks {:.0}%); at the cap (245+): {}; top area median / p90 / max {:.0} / {:.0} / {:.0} m2   e.g. {:?}",
+        r.summits, r.flat_tops, 100.0 * r.flat_tops as f64 / r.summits.max(1) as f64, 100.0 * r.flat_tops_detail as f64 / r.summits.max(1) as f64, r.capped, r.summit_area[0], r.summit_area[1], r.summit_area[2],
         r.flat_at.iter().map(|p| format!("{} {} y{:.0} {:.0}m2", p.0, p.1, p.2, p.3)).collect::<Vec<_>>());
     println!("  relief within 64: flat <4 {:.1}%, rolling 4-12 {:.1}%, hilly 12-32 {:.1}%, steep 32+ {:.1}%; 512-block regions' median p10 / p50 / p90 {:.0} / {:.0} / {:.0}; classes over 10% a region {:.2}",
         100.0 * r.relief_classes[0], 100.0 * r.relief_classes[1], 100.0 * r.relief_classes[2], 100.0 * r.relief_classes[3],
