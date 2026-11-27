@@ -21,7 +21,7 @@ use std::{error::Error, path::Path, str::FromStr};
 const USAGE: &str = "ranges-preview view SEED X Z SIZE STEP OUT.png [--mode shade|climate|slope|relief|streams]
 ranges-preview measure SEED [SEED ...]
 ranges-preview relief SEED [SEED ...]
-ranges-preview glacial|deserts|coast|arcs SEED [SEED ...]
+ranges-preview glacial|deserts|coast|arcs|boulders|glaciers SEED [SEED ...]
 ranges-preview landforms SEED [SEED ...]
 ranges-preview landforms SEED --views DIR
 ranges-preview audit SEED X Z SIZE STEP OUT.bin
@@ -192,13 +192,18 @@ fn run(args: &[String]) -> Result<(), Box<dyn Error>> {
                 relief::run(number(seed, "seed")?);
             }
         }
-        [kind @ ("glacial" | "deserts" | "coast" | "arcs"), seeds @ ..] if !seeds.is_empty() => {
+        [kind, seed, x, z, size, out] if *kind == "glacier-map" => {
+            scan::glacier_map(seed.parse().unwrap(), x.parse().unwrap(), z.parse().unwrap(), size.parse().unwrap(), out);
+        }
+        [kind @ ("glacial" | "deserts" | "coast" | "arcs" | "boulders" | "glaciers"), seeds @ ..] if !seeds.is_empty() => {
             for seed in seeds {
                 let seed = number(seed, "seed")?;
                 match *kind {
                     "glacial" => scan::glacial(seed),
                     "deserts" => scan::deserts(seed),
                     "arcs" => scan::arcs(seed),
+                    "boulders" => scan::boulders(seed),
+                    "glaciers" => scan::glaciers(seed),
                     _ => scan::coast(seed),
                 }
             }

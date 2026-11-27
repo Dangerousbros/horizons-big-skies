@@ -618,6 +618,26 @@ pub fn fluid_tally(on: bool) -> BTreeMap<String, (usize, usize)> {
     FLUID_TALLIED.lock().map(|mut t| std::mem::take(&mut *t)).unwrap_or_default()
 }
 
+/// The small-scale detail (continents::detail: boulders and the rest; a no_op placed once a chunk at the local step,
+/// before the trees; Ranges builds its blocks there).
+pub const DETAIL: &str = "ranges:ground/detail";
+
+/// For the measure: the detail blocks set.
+pub static DETAIL_BLOCKS: AtomicUsize = AtomicUsize::new(0);
+
+/// The small-scale detail's blocks in the chunk holding `position` (in the order to set them), from `look` (what a
+/// block is). None in a world that isn't a Continents world.
+pub fn detail_plan(
+    seed: i64,
+    position: [i32; 3],
+    look: &mut dyn FnMut([i32; 3]) -> continents::species::Cell,
+) -> Option<Vec<([i32; 3], &'static str)>> {
+    let world = continents_world(seed)?;
+    let plan = continents::detail::plan(&world, position[0] & !15, position[2] & !15, look);
+    DETAIL_BLOCKS.fetch_add(plan.len(), Ordering::Relaxed);
+    Some(plan)
+}
+
 /// The geothermal feature (a no_op placed once a chunk; Ranges builds the patch's blocks there).
 pub const GEOTHERMAL: &str = "ranges:ground/geothermal";
 
@@ -833,8 +853,10 @@ fn with_trees(name: &str, vanilla: &str) -> Option<String> {
         step.extend(sorted.into_iter().map(|i| Value::from(continents::plants::PLANTS[i as usize].0)));
         changed = true;
     }
-    // the landforms' boulders (continents::landform `scatter`), with vanilla's forest rocks, before the trees
-    if continents::plants::BIOMES.iter().any(|(n, _)| *n == name) && continents::landform::on("rock") && continents::landform::on("all") {
+    // the small-scale detail (continents::detail: the boulders, which replace the landforms' old cobble blobs), with
+    // vanilla's forest rocks, before the trees (every overworld biome: the biome at a chunk's corner decides whether
+    // the chunk is asked)
+    if !NOT_OVERWORLD.iter().any(|n| name.contains(n)) {
         const LOCAL: usize = 3;
         while steps.len() <= LOCAL {
             steps.push(json!([]));
@@ -842,7 +864,7 @@ fn with_trees(name: &str, vanilla: &str) -> Option<String> {
         if !steps[LOCAL].is_array() {
             steps[LOCAL] = json!([steps[LOCAL].take()]);
         }
-        steps[LOCAL].as_array_mut()?.extend(continents::ecology::ROCKS.iter().map(|r| Value::from(*r)));
+        steps[LOCAL].as_array_mut()?.push(Value::from(DETAIL));
         changed = true;
     }
     // wind-scoured ground in the cold: after vanilla's freeze has laid its snow layer over everything, the layer is
@@ -875,7 +897,7 @@ fn with_trees(name: &str, vanilla: &str) -> Option<String> {
 /// The decoration step after the vegetation (vanilla's freeze), and the biomes that freeze (by name).
 const TOP_LAYER: usize = 10;
 const COLD: [&str; 7] = ["snowy", "frozen", "grove", "jagged", "ice_spikes", "windswept", "taiga"];
-/// The other dimensions' biomes (by name), which never take the geothermal patches.
+/// The other dimensions' biomes (by name), which never take the geothermal patches nor the detail.
 const NOT_OVERWORLD: [&str; 11] = [
     "nether_wastes", "soul_sand_valley", "crimson_forest", "warped_forest", "basalt_deltas", "the_end", "end_highlands",
     "end_midlands", "small_end_islands", "end_barrens", "the_void",

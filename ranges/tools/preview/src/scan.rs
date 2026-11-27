@@ -636,3 +636,233 @@ fn solve3(m: [[f64; 3]; 3], v: [f64; 3]) -> Option<[f64; 3]> {
     }
     Some(out)
 }
+
+/// Boulders (continents::boulders, docs/small-scale.md item 1): on 64 squares of 192 blocks on a 1600-block grid over
+/// the middle 12 km, the share of open ground (dry land out of the groves, not steep, off the shore) with a boulder
+/// standing 2+ blocks out of the ground within 40 blocks, by country; and the boulders a km² by height.
+pub fn boulders(seed: i64) {
+    use continents::boulders;
+    let world: Arc<World> = continents::world(seed);
+    let (cx, cz) = centre(&world);
+    const SQ: i32 = 192;
+    const NEAR: f64 = 40.0;
+    let squares: Vec<(i32, i32)> =
+        (0..64).map(|k| (cx - 6000 + (k % 8) * 1600 + 700, cz - 6000 + (k / 8) * 1600 + 700)).collect();
+    // per square: open columns by country [grass, cold, woods' edges, dry] (all, near), boulders by height, erratics
+    type Tally = ([(u32, u32); 4], [u32; 5], u32, u32);
+    let tallies: Vec<Tally> = sample(&squares, |x0, z0| {
+        let bs = boulders::near(&world, x0 - 48, z0 - 48, x0 + SQ + 48, z0 + SQ + 48);
+        let mut t: Tally = ([(0, 0); 4], [0; 5], 0, 0);
+        for b in &bs {
+            if b.x >= f64::from(x0) && b.x < f64::from(x0 + SQ) && b.z >= f64::from(z0) && b.z < f64::from(z0 + SQ) {
+                let h = b.height();
+                let k = if h < 2.0 { 0 } else if h < 3.0 { 1 } else if h < 4.0 { 2 } else if h < 5.0 { 3 } else { 4 };
+                t.1[k] += 1;
+                t.2 += u32::from(b.erratic);
+            }
+        }
+        let big: Vec<&boulders::Boulder> = bs.iter().filter(|b| b.height() >= 2.0).collect();
+        for z in (z0..z0 + SQ).step_by(4) {
+            for x in (x0..x0 + SQ).step_by(4) {
+                let c = world.cached_column(x, z);
+                if c.water > DRY || c.ground < ecology::SEA + 1.0 || c.slope > 0.7 || c.to_sea < 8.0 {
+                    continue;
+                }
+                let st = ecology::stand(&world, x, z);
+                if st.grove > 0.5 {
+                    continue;
+                }
+                t.3 += 1;
+                let Some(bi) = st.biome else { continue };
+                let n = ecology::NAMES[bi];
+                let k = if ecology::arid(&c) || n.contains("savanna") || n.contains("badlands") || n.contains("desert") {
+                    3
+                } else if st.snowy || ecology::class(&c) <= 1 {
+                    1
+                } else if n.contains("plains") || n.contains("meadow") {
+                    0
+                } else {
+                    2
+                };
+                let (fx, fz) = (f64::from(x), f64::from(z));
+                let near = big.iter().any(|b| (b.x - fx).hypot(b.z - fz) <= NEAR);
+                t.0[k].0 += 1;
+                t.0[k].1 += u32::from(near);
+            }
+        }
+        t
+    });
+    let mut open = [(0u32, 0u32); 4];
+    let mut by_h = [0u32; 5];
+    let (mut erratics, mut land) = (0u32, 0u32);
+    for t in &tallies {
+        for k in 0..4 {
+            open[k].0 += t.0[k].0;
+            open[k].1 += t.0[k].1;
+        }
+        for k in 0..5 {
+            by_h[k] += t.1[k];
+        }
+        erratics += t.2;
+        land += t.3;
+    }
+    let all: (u32, u32) = open.iter().fold((0, 0), |a, b| (a.0 + b.0, a.1 + b.1));
+    let pc = |p: (u32, u32)| 100.0 * f64::from(p.1) / f64::from(p.0.max(1));
+    println!(
+        "seed {seed}: open ground with a boulder 2+ high within {NEAR:.0} blocks: {:.0}% (grass {:.0}%, cold {:.0}%, woods' open ground {:.0}%, dry {:.0}%; of {} samples)",
+        pc(all), pc(open[0]), pc(open[1]), pc(open[2]), pc(open[3]), all.0
+    );
+    let km2 = 64.0 * f64::from(SQ * SQ) / 1e6;
+    let total: u32 = by_h.iter().sum();
+    println!(
+        "  boulders a km2 (all ground): {:.0}; standing under 2 / 2-3 / 3-4 / 4-5 / 5+ blocks: {:.0} / {:.0} / {:.0} / {:.0} / {:.0}; erratics {:.1}",
+        f64::from(total) / km2,
+        f64::from(by_h[0]) / km2, f64::from(by_h[1]) / km2, f64::from(by_h[2]) / km2, f64::from(by_h[3]) / km2, f64::from(by_h[4]) / km2,
+        f64::from(erratics) / km2
+    );
+    let _ = land;
+    // a few erratics and big strew boulders to look at
+    let mut shown = 0;
+    for (i, &(x0, z0)) in squares.iter().enumerate().step_by(3) {
+        let bs = boulders::near(&world, x0, z0, x0 + SQ, z0 + SQ);
+        let open = |b: &&boulders::Boulder| {
+            let st = ecology::stand(&world, b.x as i32, b.z as i32);
+            let n = st.biome.map_or("", |i| ecology::NAMES[i]);
+            world.cached_column(b.x as i32, b.z as i32).slope < 0.25 && ["plains", "meadow", "taiga", "tundra", "snowy_plains"].iter().any(|w| n.contains(w))
+        };
+        if let Some(b) = bs.iter().filter(open).find(|b| b.erratic).or_else(|| bs.iter().filter(open).max_by(|a, b| a.height().total_cmp(&b.height()))) {
+            print!("{} [{:.0} {:.0} h{:.1}{}]", if shown == 0 { "  to look at:" } else { "" }, b.x, b.z, b.height(), if b.erratic { " erratic" } else { "" });
+            shown += 1;
+        }
+        if shown >= 8 || i > 60 {
+            break;
+        }
+    }
+    println!();
+}
+
+/// Glaciers (continents::glaciers, docs/small-scale.md item 2): over the middle 12 km on an 8-block grid, the valley
+/// and cirque glaciers (8-connected patches of ice), their area, the proglacial lakes; and a few of each to look at.
+pub fn glaciers(seed: i64) {
+    use continents::glaciers;
+    let world: Arc<World> = continents::world(seed);
+    let (cx, cz) = centre(&world);
+    const STEP: i32 = 8;
+    const HALF: i32 = 6000;
+    let n = (2 * HALF / STEP) as usize;
+    let rows: Vec<(i32, i32)> = (0..n as i32).map(|j| (cx - HALF, cz - HALF + j * STEP)).collect();
+    // per sample: 0 none, 1 valley ice, 2 cirque ice
+    let grid: Vec<Vec<u8>> = sample(&rows, |x0, z| {
+        (0..n as i32)
+            .map(|i| {
+                let (t, v) = glaciers::ice(&world, x0 + i * STEP, z);
+                if t <= 0.0 { 0 } else if v { 1 } else { 2 }
+            })
+            .collect()
+    });
+    let mut seen = vec![false; n * n];
+    let mut patches: Vec<(u8, usize, i32, i32)> = Vec::new();
+    for j in 0..n {
+        for i in 0..n {
+            let k = grid[j][i];
+            if k == 0 || seen[j * n + i] {
+                continue;
+            }
+            let mut stack = vec![(i, j)];
+            seen[j * n + i] = true;
+            let mut size = 0;
+            while let Some((a, b)) = stack.pop() {
+                size += 1;
+                for db in -1i64..=1 {
+                    for da in -1i64..=1 {
+                        let (p, q) = (a as i64 + da, b as i64 + db);
+                        if p < 0 || q < 0 || p >= n as i64 || q >= n as i64 {
+                            continue;
+                        }
+                        let (p, q) = (p as usize, q as usize);
+                        if grid[q][p] == k && !seen[q * n + p] {
+                            seen[q * n + p] = true;
+                            stack.push((p, q));
+                        }
+                    }
+                }
+            }
+            patches.push((k, size, cx - HALF + i as i32 * STEP, cz - HALF + j as i32 * STEP));
+        }
+    }
+    let cell = f64::from(STEP * STEP);
+    for (k, name) in [(1u8, "valley"), (2, "cirque")] {
+        let mut ps: Vec<&(u8, usize, i32, i32)> = patches.iter().filter(|p| p.0 == k && p.1 >= 2).collect();
+        ps.sort_by_key(|p| std::cmp::Reverse(p.1));
+        let area: f64 = ps.iter().map(|p| p.1 as f64 * cell).sum();
+        println!(
+            "seed {seed}: {name} glaciers {} ({:.2} km2; largest {:.3} km2){}",
+            ps.len(),
+            area / 1e6,
+            ps.first().map_or(0.0, |p| p.1 as f64 * cell / 1e6),
+            ps.iter().take(4).map(|p| format!(" [{} {}]", p.2, p.3)).collect::<String>()
+        );
+    }
+    let lakes = glaciers::lakes_near(&world, cx - HALF, cz - HALF, cx + HALF, cz + HALF);
+    let cells: Vec<usize> = lakes
+        .iter()
+        .map(|l| {
+            let r = l.r as i32 + 4;
+            let mut k = 0;
+            for z in (l.z as i32 - r)..=(l.z as i32 + r) {
+                for x in (l.x as i32 - r)..=(l.x as i32 + r) {
+                    k += usize::from(glaciers::in_lake(&world, x, z));
+                }
+            }
+            k
+        })
+        .collect();
+    println!(
+        "  proglacial lakes {} (of 40+ blocks: {}; median {} blocks){}",
+        lakes.len(),
+        cells.iter().filter(|&&k| k >= 40).count(),
+        { let mut c = cells.clone(); c.sort(); c.get(c.len() / 2).copied().unwrap_or(0) },
+        lakes.iter().take(5).map(|l| format!(" [{:.0} {:.0} r{:.0} L{}]", l.x, l.z, l.r, l.level)).collect::<String>()
+    );
+}
+
+/// A map of the glaciers about x z (size blocks, a pixel each 2 blocks) to a PPM: ground shaded by height, the trough's
+/// floor greened, streams dark blue, valley ice white-blue, cirque ice cyan, lakes light blue; and the profile.
+pub fn glacier_map(seed: i64, x0: i32, z0: i32, size: i32, out: &str) {
+    use continents::glaciers;
+    let world: Arc<World> = continents::world(seed);
+    let px = size / 2;
+    let rows: Vec<(i32, i32)> = (0..px).map(|j| (x0, z0 + 2 * j)).collect();
+    let img: Vec<Vec<[u8; 3]>> = sample(&rows, |x0, z| {
+        (0..px)
+            .map(|i| {
+                let x = x0 + 2 * i;
+                let c = world.cached_column(x, z);
+                let (t, v) = glaciers::ice(&world, x, z);
+                if glaciers::in_lake(&world, x, z) {
+                    return [150, 200, 255];
+                }
+                if t > 0.0 {
+                    let k = (200.0 + 3.0 * t).min(255.0) as u8;
+                    return if v { [k, k, 255] } else { [80, 230, 230] };
+                }
+                if c.water > DRY {
+                    return if c.to_sea <= 0.0 { [20, 40, 120] } else { [20, 60, 200] };
+                }
+                let g = ((c.ground - 60.0) * 0.8).clamp(0.0, 200.0) as u8;
+                let tr = (c.trough * 60.0) as u8;
+                let e = glaciers::ela(&world, x, z, &c);
+                let red = if f64::from(c.ground) > e { 40 } else { 0 };
+                [g.saturating_add(red), g.saturating_add(tr), g]
+            })
+            .collect()
+    });
+    let mut s = format!("P6 {px} {px} 255\n").into_bytes();
+    for r in &img {
+        for p in r {
+            s.extend_from_slice(p);
+        }
+    }
+    std::fs::write(out, s).unwrap();
+}
+

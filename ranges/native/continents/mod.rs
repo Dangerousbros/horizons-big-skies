@@ -27,6 +27,9 @@ pub mod plants;
 pub mod landform;
 pub mod species;
 pub mod geothermal;
+pub mod boulders;
+pub mod detail;
+pub mod glaciers;
 
 use std::{
     cell::RefCell,
@@ -217,6 +220,8 @@ pub struct Column {
     /// (an alcove or shallow cave under a wall's cap, a sea cave under a cliff); none where the first isn't below
     /// the second.
     pub hollow: [f32; 2],
+    /// How much of a glacial trough's floor this is (0 to 1, tile::glacial_troughs), for the glaciers (glaciers.rs).
+    pub trough: f32,
 }
 
 impl Default for Column {
@@ -242,6 +247,7 @@ impl Default for Column {
             tier: 0.0,
             hollow: [0.0; 2],
             dry: [0.0, 1.0],
+            trough: 0.0,
         }
     }
 }
@@ -480,6 +486,7 @@ impl World {
         let plain = ops::bilinear(&tile.calm, N, mi, mj).clamp(0.0, 1.0);
         // (and how much of a glacial trough's floor: no strata there, tile::glacial_troughs)
         let trough_floor = ops::bilinear(&tile.trough, N, mi, mj).clamp(0.0, 1.0);
+        c.trough = trough_floor as f32;
         let sea = if hs < 0.0 { 0.0 } else { ops::bilinear(&tile.to_sea, N, mi, mj) };
         // the channels near: the lowest of their cones (and its channel's level and distance), and the water here
         let mut env = f64::INFINITY;
