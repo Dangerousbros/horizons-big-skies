@@ -46,7 +46,14 @@ fn main() -> Result<(), Error> {
     if let Ok(v) = std::env::var("FLUID_SITES") {
         let b: Vec<i32> = v.split(',').filter_map(|p| p.trim().parse().ok()).collect();
         for (p, k) in ranges_terrain::geothermal_sites(seed, b[0], b[1], b[2], b[3]) {
-            println!("site {} {} {} {k}", p[0], p[1], p[2]);
+            let (kit, pools) = ranges_terrain::geothermal_kit(seed, p[0], p[2]);
+            println!("site {} {} {} {k}: {kit:?}", p[0], p[1], p[2]);
+            for (form, q) in pools {
+                println!("  {form} {} {} {}", q[0], q[1], q[2]);
+            }
+        }
+        for (p, k) in ranges_terrain::geothermal_lone(seed, b[0], b[1], b[2], b[3]) {
+            println!("lone {} {} {} {k}", p[0], p[1], p[2]);
         }
         return Ok(());
     }
@@ -87,6 +94,42 @@ fn main() -> Result<(), Error> {
             }
         }
         println!("sites with sulfur under them {with} of {sites}; grid chunks with sulfur {cwith} of {chunks}");
+        return Ok(());
+    }
+    // `fluid_probe RES SEED stack X Z [X Z ...]`: each column's blocks (with their properties) from 4 over its top down
+    // 10, decorated: a geyser's vent as the engine holds it
+    if args.get(3).map(String::as_str) == Some("stack") {
+        let xs: Vec<i32> = args[4..].iter().filter_map(|a| a.parse().ok()).collect();
+        for p in xs.chunks(2) {
+            let (x, z) = (p[0], p[1]);
+            let centre = ChunkPos::new(x >> 4, z >> 4);
+            let mut region: Vec<ProtoChunk> = Vec::new();
+            for dz in -1..=1 {
+                for dx in -1..=1 {
+                    region.push(worker.generate_proto(ChunkPos::new(centre.x + dx, centre.z + dz))?);
+                }
+            }
+            let mut region: [ProtoChunk; 9] = region.try_into().map_err(|_| "region")?;
+            worker.decorate(&mut region)?;
+            let c = &region[4];
+            let (lx, lz) = (x & 15, z & 15);
+            let top = (-63..320).rev().find(|&y| {
+                let b = name_of(c.terrain.block(lx, y, lz));
+                b != "minecraft:air" && b != "minecraft:cave_air" && b != "minecraft:void_air"
+            });
+            println!("column {x} {z}:");
+            if let Some(t) = top {
+                for y in (t - 10..=t + 4).rev() {
+                    let id = c.terrain.block(lx, y, lz);
+                    let props = registry.state(id).map(|s| {
+                        let mut v: Vec<String> = s.properties.iter().map(|(k, v)| format!("{k}={v}")).collect();
+                        v.sort();
+                        v.join(",")
+                    });
+                    println!("  y {y}: {} [{}]", name_of(id), props.unwrap_or_default());
+                }
+            }
+        }
         return Ok(());
     }
     // `fluid_probe RES SEED dump X Z R`: the top block of every column within R of x z (decorated), as JSON on stdout

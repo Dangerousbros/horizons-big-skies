@@ -27,6 +27,9 @@ them out, for the measures):
 
 Vanilla blocks only, and nothing that gives anything away: rock, gravel, ice, logs, mushrooms, flowers.
 
+None of it (but the shafts' fill) is built in a geothermal area or within 3 blocks of one (`detail.rs` GEO_CLEAR,
+`geothermal::at`): the areas' kits are built there. Boulders and scree cones also keep their own distance.
+
 ## The survey (walking scale, 20261112, before this batch)
 
 Close-up oblique renders of plains, forest, a cold range, a river and a coast (`tools/probe/scene_probe.rs` dumps a
