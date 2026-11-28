@@ -1,7 +1,7 @@
 """Build the pack's combined game: Ranges (terrain), Big Skies (weather) and Horizon Wilds (ambience) on official
 Horizon Nightly fdc87ae, as the Horizon launcher would build it from the three bundles (docs/modpack-synergy.md).
 
-    python tools/build_modpack.py [--without wilds,big_skies,ranges] [--probe] [--install DIR] [--session NAME]
+    python tools/build_modpack.py [--without wilds,big_skies,ranges] [--probe] [--test] [--frames DIR] [--install DIR] [--session NAME]
 
 Steps, the launcher's own (launcher/src/native_mods.rs and native_mods/api.rs of the pinned source):
 1. each mod's bundle (its tools/build*.py) into a scratch folder;
@@ -17,6 +17,10 @@ with the session's name and the time) and waits if another session holds a lock 
 deletes a lock it doesn't hold. The pinned source is only read.
 
 --probe also builds and runs Ranges' features_probe (vanilla worlds unchanged: 24 of 24) in the same stage.
+--test runs the pack's own tests (tools/modpack/tests, staged into crates/native-game/tests) in the same crates the game
+links: the land, the weather and a geyser's eruption are one for all three mods.
+--frames DIR draws Big Skies' pass offscreen over stand-in scenes of Ranges' ground (tools/modpack/examples/skies_frames.rs):
+valley fog in a trough, with Ranges and without, a geyser's steam and the desert's haze, as PNGs into DIR.
 --install DIR copies the game into DIR/bin, or DIR/pending while that folder's game is running.
 """
 import argparse, datetime, os, re, shutil, subprocess, sys, tempfile, time, tomllib
@@ -48,6 +52,8 @@ MODS = [
 ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
 ap.add_argument("--without", default="", help="mods to leave out, by id (comma-separated)")
 ap.add_argument("--probe", action="store_true", help="also run Ranges' features_probe (vanilla unchanged)")
+ap.add_argument("--test", action="store_true", help="also run the pack's tests (tools/modpack/tests) in the combined build")
+ap.add_argument("--frames", metavar="DIR", help="also draw Big Skies' pass offscreen into DIR (PNGs)")
 ap.add_argument("--install", metavar="DIR", help="copy the game into DIR/bin (DIR/pending while its game runs)")
 ap.add_argument("--session", default="modpack-synergy (combined client)", help="the name written in stage.lock")
 ap.add_argument("--wait", type=float, default=0.0, help="minutes to wait for another session's lock (default: none)")
@@ -184,7 +190,11 @@ def stage_api(bundles, staged):
         'horizon-threads = { path = "../horizon-threads" }\nhorizon-mods = { path = "../horizon-mods" }\n'
         + "".join(e + "\n" for e in entries)
         + '\n[features]\ndefault = ["horizon-client/default"]\n\n[build-dependencies]\n' + build_deps
-        + '\n[target."cfg(windows)".build-dependencies]\nwinresource = "0.1"\n',
+        + '\n[target."cfg(windows)".build-dependencies]\nwinresource = "0.1"\n'
+        # (the pack's tests and frames, tools/modpack: crates the game already builds, with the features it builds them with)
+        + '\n[dev-dependencies]\nhorizon-client-render = { path = "../horizon-client-render" }\n'
+        + ('horizon-skies = { path = "../../native-crates/big_skies/engine" }\n' if "big_skies" in order else "")
+        + 'glam = "0.30"\npng = "0.18"\npollster = "0.4"\nbytemuck = "1"\n',
         encoding="utf-8", newline="\n")
     named = "pub fn name_mods(" in (STAGE / "crates" / "horizon-client" / "src" / "mod_api.rs").read_text(encoding="utf-8")
     hooks = "".join(f"        mod_{i}::hooks(),\n" for i in range(len(order)))
@@ -289,6 +299,23 @@ def main():
                 shutil.copy(HERE / "ranges" / "tools" / "probe" / f, examples / f)
             cargo("build", "--offline", "--profile", "fast", "-p", "horizon-world", "--example", "features_probe")
             run([TARGET / "fast" / "examples" / "features_probe.exe", RESOURCES], cwd=STAGE)
+        if args.test and order:
+            tests = STAGE / "crates" / "native-game" / "tests"
+            tests.mkdir(exist_ok=True)
+            names = []
+            for f in sorted((HERE / "tools" / "modpack" / "tests").glob("*.rs")):
+                shutil.copy(f, tests / f.name)
+                names += ["--test", f.stem]
+            # (with the build's own packages, so cargo unifies the same features and reuses what it built)
+            cargo("test", "--offline", "--profile", "fast", "-p", "horizon-native-game", "-p", "horizon-client-lib", *names,
+                  "--", "--nocapture")
+        if args.frames and {"ranges", "big_skies"} <= set(order):
+            examples = STAGE / "crates" / "native-game" / "examples"
+            examples.mkdir(exist_ok=True)
+            shutil.copy(HERE / "tools" / "modpack" / "examples" / "skies_frames.rs", examples / "skies_frames.rs")
+            cargo("build", "--offline", "--profile", "fast", "-p", "horizon-native-game", "-p", "horizon-client-lib",
+                  "--example", "skies_frames")
+            run([TARGET / "fast" / "examples" / "skies_frames.exe", Path(args.frames).resolve()], cwd=STAGE)
         if args.install:
             folder = Path(args.install)
             dest = folder / ("pending" if game_running(folder) else "bin")
