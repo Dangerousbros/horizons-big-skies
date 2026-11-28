@@ -11,7 +11,7 @@ fork, nothing of the game's source changed. A companion to [Big Skies](https://g
 and Natural Lighting, and fine without them.
 
 > **Status: 0.1, built and tested off the game, not yet played.** The mod compiles against the Nightly's source and
-> its own tests pass (the land scan, the motes, the synth, and a frame drawn through its real passes on a GPU over
+> its own tests pass (the land scan, the motes, the soundscape on its recordings, and a frame drawn through its real passes on a GPU over
 > a stand-in world, below), but it has not been run in the game yet. Expect the first session to be for tuning:
 > loudness, densities, how the undergrowth sits in the light. See [What hasn't been checked](#what-hasnt-been-checked).
 
@@ -23,19 +23,21 @@ ground and hidden by the wall, taking the light of the ground they stand on, and
 
 ## What you get
 
-**A soundscape made as it plays.** Nothing is recorded. The sound is synthesised while you listen, from the place
-you stand in, so it never loops and never cuts:
+**A soundscape of real recordings, following the place you stand in.** Every sound is a field recording (77 CC0
+files, cut and credited in `mod/api/data/sounds/NOTICE.md`), looped without a seam and mixed from moment to moment:
 
-- *Wind* that swells with the gusts: a low body in the open, a hiss in leaves when there are trees round you, a moan
-  over high, bare ground. The same gusts bend the grass, so you hear a gust as you see it cross the field.
-- *Water*: a brook is hundreds of little bubbles (more where the water runs), a fall is a roar, a shore is slow
-  washes. It comes from where the water is, and turns as you turn.
-- *Crickets* from dusk through the night, chirping faster where it is warm; *cicadas* in the heat of the day.
-- *Birds* by day, loudest at dawn, each phrase put together note by note: tits, warblers and thrushes in the woods
-  (and now and then a cuckoo), sparrows in the open, crows in the north, whoops and long trills in the jungle, gulls
-  on the coast. *Owls* in the woods at night; *frogs* near water at night and in the rain.
-- *Caves*: the open-air layers fall away as rock closes overhead, a low breath takes their place, drops fall, and
-  what is left echoes. Under water everything goes dull.
+- *Wind* that swells with the gusts and moans over high, bare ground; leaves rustling when there are trees round
+  you, and gusts roaring through them. The same gusts bend the grass, so you hear a gust as you see it cross the
+  field. Driving snow in a blizzard.
+- *Water*: a brook (a mountain stream up high), a waterfall's roar near or far, a shore lapping. It comes from where
+  the water is, and turns as you turn.
+- *Crickets* from dusk through the night, quicker where it is warm; *cicadas* in the heat of the day; *frogs* near
+  water at night and in the rain.
+- *Birds* by day, with a dawn chorus at dawn: songbirds and woodpeckers in the woods, a chorus over the steppe's
+  quiet in the open, crows in the north, the jungle's own day, gulls and egrets on the coast, ducks on still water.
+  *Owls* at night.
+- *Caves*: the open-air layers fall away as rock closes overhead, the cave's own air takes their place, drops fall,
+  and what is left echoes. Under water everything goes dull.
 - Rain hushes the birds and the crickets; a pause silences it all.
 
 **Undergrowth.** Grass tufts, ferns, bushes, dry grass, mushrooms and patches of wildflowers on ground vanilla
@@ -105,9 +107,10 @@ world_drawn ── heat shimmer ──► undergrowth ──► motes        (af
 - `habitat.rs`: what lives where, by the biome's name (a data pack's biomes fall back on the words in their names).
 - `scan.rs`: the land scan, on a worker thread over a snapshot of the client's chunks. The undergrowth is the same
   for every player of a world and from one day to the next (it is hashed from the position).
-- `synth.rs`, `soundscape.rs`, `audio.rs`: the soundscape. It plays on an output stream of its own beside the
-  game's (the game's mixer plays recorded events; a soundscape that follows you from moment to moment has to be made
-  as it is heard).
+- `synth.rs`, `sampler.rs`, `bank.rs`, `soundscape.rs`, `audio.rs`: the soundscape. It plays on an output stream of
+  its own beside the game's (the game's mixer plays recorded events; a soundscape that follows you from moment to
+  moment has to be mixed as it is heard). `bank.rs` decodes the recordings, `sampler.rs` loops and places them,
+  `synth.rs` mixes them. `tools/sounds.py` cuts them from the sources (docs/wilds-sample-playback-plan.md).
 - `motes.rs`, `sprites.rs`: the motes and their sprite sheet (drawn in code, not shipped).
 - `render.rs`, `mod/api/data/*.wgsl`: the three passes.
 
@@ -119,7 +122,8 @@ Everything below needs the game, and the game hasn't been run with the mod yet.
   vanilla lighting and under a shader pack, but it is the part most likely to need tuning (plants too bright or dull
   against their ground, flicker at a distance).
 - **How it sounds.** The levels were balanced by measurement (each place's loudness, the spectrum of each layer),
-  not by ear. The voices are synthetic: the birds are whistles shaped like birdsong, not birds.
+  not by ear, and nobody has listened to the recordings yet (they're CC0 previews from Freesound and OpenGameArt,
+  chosen from their descriptions).
 - **The soundscape's device.** It plays on the system's default output. If the game's Options pick another sound
   device, the soundscape doesn't follow it yet.
 - **Performance.** Nothing has been measured in the game. The design is light (one instanced draw for the plants,
@@ -142,7 +146,7 @@ Needs Rust (stable, 1.95 or newer, MSVC), the Visual Studio C++ build tools and 
   ```
   The preview writes the sprite sheet as a picture and, for eleven places (a forest at dawn, a swamp at night, a
   cave...), twenty seconds of the soundscape as a WAV with a picture of its spectrum, and prints how loud each is.
-  Listen to those before changing the synth.
+  Listen to those before changing the mix.
 - **The whole mod against Horizon's source**, without the launcher: `dev\Cargo.toml` points at a Horizon checkout
   (`..\horizon-native-work\src-fdc87ae`; change the paths there for yours).
   ```

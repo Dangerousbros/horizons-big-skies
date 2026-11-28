@@ -6,35 +6,38 @@ side. James approved it on 2026-11-28, and it is built. The plan follows as writ
 
 ## As built
 
-- **Files.** 41 OGG Vorbis files (q4, mono, 44.1 kHz), **7.7 MB** in `mod/api/data/sounds` with `NOTICE.md` (every
-  shipped file, its source and the sources' CC0 notice). Decoded they are about 72 MB of 16-bit samples.
-  `tools/sounds.py` cuts them from `horizon-wilds/sounds/src` (never shipped), high-passes at 25 Hz, normalises beds
-  to RMS −24 dBFS (peaks under −1 dBFS) and one-shots to a −1 dBFS peak, and writes the table the mod builds them in
-  with (`src/bank_files.rs`, `include_bytes!`). There's no separate manifest: the cut list is in the script.
-- **Code.** `bank.rs` decodes everything on a thread of its own when the stream opens (a second or so; the sampled
-  layers fade in over 2 s once it's done). `sampler.rs` has the beds (two read heads, equal-power crossfade loops,
-  a wide bed's ears on independent heads, the air's low-pass by level) and a 32-voice one-shot pool (pitch ±7%,
-  gain ±3 dB, a direction in the world kept as the head turns, distance as gain and low-pass). `synth.rs` mixes
-  them (`Sampled`, its `gain` table) beside what's still generated, through the same echo, muffle and master.
-- **Recorded:** wind and its moan on a ridge (one bed, pitch riding the gusts), a blizzard (new `Scene::blizzard`,
-  from Big Skies' snow), falls near and far (crossfaded by level), the big river, surf on rock, hot springs (hiss,
-  bubbles, mud), the geyser's roar with a burst (the blowhole recording) as each eruption's column goes up, glacier
-  ice with distant calving, rain on leaves and on rock, crickets (pitch and pace by warmth; the jungle's night in a
-  jungle), frogs, and the birds by cast: woodland chorus and woodpeckers, open country's chorus over a steppe's
-  quiet, the taiga's quiet and crows, the jungle's day, and gulls and egrets on the coast.
-- **Still generated** (no recording on disk for them): the leaves' hiss in the wind, a cave's breath, a brook,
-  a shore's washes, cicadas, owls and drips. BigSoundBank's files (rain on concrete, cicadas, owls, wind in trees)
-  weren't downloadable by script; when they're fetched by hand they go in the same way.
-- **Rain on rock** is a heavy rain on open country (Freesound 200272): there's no CC0 rain-on-stone recording, and
-  BigSoundBank's rain on concrete, the shortlist's pick, wasn't downloaded.
+- **Files.** 77 OGG Vorbis files (q4, mono, 44.1 kHz), **13.1 MB** in `mod/api/data/sounds` with `NOTICE.md` (every
+  shipped file, its source and the sources' CC0 notice). Decoded they are about 122 MB of 16-bit samples.
+  `tools/sounds.py` cuts them from `horizon-wilds/sounds/src` (never shipped), high-passes them (25 Hz; the leaves
+  120 Hz and the tree gusts 60 Hz), brings beds to RMS −24 dBFS with their rare loud moments (a wave's slap, a bird
+  close by) held under −1 dBFS by a limiter doing at most 12 dB (the shore lapping, whose slaps are 40 dB over its
+  quiet, comes out at −30 dBFS and the mix makes up the rest), peak-normalises one-shots to −1 dBFS, and writes the
+  table the mod builds them in with (`src/bank_files.rs`, `include_bytes!`). There's no separate manifest: the cut
+  list is in the script.
+- **Code.** `bank.rs` decodes everything on a thread of its own when the stream opens (a second or two; the layers
+  fade in over 2 s once it's done). `sampler.rs` has the beds (two read heads, equal-power crossfade loops, a wide
+  bed's ears on independent heads, the air's low-pass by level) and a 32-voice one-shot pool (pitch ±7%, gain
+  ±3 dB, a direction in the world kept as the head turns, distance as gain and low-pass). `synth.rs` is now only the
+  mix: the layers' levels (`gain`), the cave's echo, the muffle under water, the master. It keeps its name.
+- **Everything is recorded; nothing is synthesised any more.** Beds: wind and its moan on a ridge (pitch riding the
+  gusts), leaves in a breeze and gusts through trees (by the gust), a blizzard (from Big Skies' snow), a cave's air,
+  a brook (a mountain stream on high open ground), falls near and far, a shore lapping, the big river, surf on
+  rock, hot springs (hiss, bubbles, mud), the geyser's roar, glacier ice, rain on leaves and on a stone floor,
+  crickets (pitch by warmth; the jungle's night in a jungle), cicadas, frogs, and the birds by cast (woodland
+  songbirds with a dawn chorus at dawn, open country's chorus over a steppe's quiet, the taiga's quiet, the jungle's
+  day, gulls over a harbour). One-shots: woodpeckers, crows, gulls and egrets, ducks on still water inland, owls,
+  drips in a cave, ice cracking near and calving far off, and a geyser's burst as each column goes up.
+- **Sources not used** (on disk, not shipped): the second picks where the first was used (leaves 574553, brook
+  583754, shore 819703, cicadas 320113, rain on stone 454133, mountain stream 401129, dawn chorus 692113, songbirds
+  853112, crows 577265, ducks 175273, cricket 583811), the earlier heavy rain 200272 and the OpenGameArt crickets loop
+  (both replaced), and the mosquito 662970.
 - **The jungle by day** has distant voices now and then in the source; its 80–130 s window was picked as the
-  quietest in the speech band by a scan. Nobody has listened to it yet.
+  quietest in the speech band by a scan. Nobody has listened to any of the files yet.
 - **Loudness** (`the_pack_layers_are_balanced_with_the_rest`, `--nocapture`): each recorded layer that replaced a
-  generated one is held within 4 dB of the level that one had, and is within 1 dB as tuned; the pack's layers stay
-  within 0.05× to 2× a near waterfall; everything at once peaks at 0.6.
-- Not built: the `/wilds sound samples|synth` switch (layers moved in one change, tested together), streaming (the
-  bank fits in memory), the counting-allocator test (the render path allocates nothing by construction: fixed
-  arrays, no `Vec` growth).
+  generated one is held within 4 dB of the level that one had (as tuned, all within 2.1 dB, most within 1); the
+  pack's layers stay within 0.05× to 2× a near waterfall; everything at once peaks at 0.6.
+- Not built: the `/wilds sound samples|synth` switch, streaming (the bank fits in memory), the counting-allocator
+  test (the render path allocates nothing by construction: fixed arrays, no `Vec` growth).
 
 ## The plan (2026-11-28, before the files)
 

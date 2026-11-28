@@ -6,24 +6,34 @@ to 44.1 kHz, filtered (a 25 Hz high-pass), normalised and encoded as OGG Vorbis 
 | Shipped file | Kind | Seconds | From (source file) |
 |---|---|---|---|
 | `wind_alpine.ogg` | bed | 45.0 | `wind/454092_612689-hq.ogg` |
+| `leaves_wind.ogg` | bed | 50.0 | `wind/523389_2010973-hq.ogg` |
+| `gusts_trees.ogg` | bed | 50.0 | `wind/573207_97550-hq.ogg` |
+| `cave_air.ogg` | bed | 50.0 | `room-tones/164785_2104797-hq.ogg` |
+| `brook.ogg` | bed | 48.0 | `water/345104_1256155-hq.ogg` |
+| `mountain_stream.ogg` | bed | 39.0 | `water/376192_3874114-hq.ogg` |
+| `shore_lapping.ogg` | bed | 50.0 | `water/484489_10119507-hq.ogg` |
 | `snow_blizzard.ogg` | bed | 35.0 | `ice-snow/720876_15615043-hq.ogg` |
 | `river_big.ogg` | bed | 44.0 | `water/516298_8992398-hq.ogg` |
 | `falls_near.ogg` | bed | 25.0 | `water/690224_9250976-hq.ogg` |
 | `falls_far.ogg` | bed | 33.0 | `water/507710_7207544-hq.ogg` |
 | `surf_rocky.ogg` | bed | 50.0 | `water/510896_4539960-hq.ogg` |
 | `rain_leaves.ogg` | bed | 50.0 | `rain/454147_612689-hq.ogg` |
-| `rain_rock.ogg` | bed | 45.0 | `rain/200272_2322692-hq.ogg` |
+| `rain_rock.ogg` | bed | 50.0 | `rain/399279_3958938-hq.ogg` |
 | `spring_hiss.ogg` | bed | 30.0 | `geothermal/829623_9250976-hq.ogg` |
 | `spring_bubbles.ogg` | bed | 32.0 | `geothermal/343744_2978883-hq.ogg` |
 | `mud_bubbles.ogg` | bed | 12.8 | `geothermal/456806_9159316-hq.ogg` |
 | `geyser_roar.ogg` | bed | 22.0 | `geothermal/441152_7522579-hq.ogg` |
-| `crickets.ogg` | bed | 11.5 | `insects/crickets.mp3` |
+| `crickets.ogg` | bed | 50.0 | `insects/571206_97550-hq.ogg` |
+| `cicadas.ogg` | bed | 43.0 | `insects/272169_3186672-hq.ogg` |
 | `frogs_marsh.ogg` | bed | 50.0 | `insects/447819_1224849-hq.ogg` |
 | `jungle_day.ogg` | bed | 50.0 | `room-tones/450535_612689-hq.ogg` |
 | `jungle_night.ogg` | bed | 50.0 | `room-tones/450537_612689-hq.ogg` |
 | `taiga_quiet.ogg` | bed | 36.0 | `room-tones/776095_10924423-hq.ogg` |
 | `steppe_quiet.ogg` | bed | 50.0 | `room-tones/718301_1315742-hq.ogg` |
 | `birds_ambient.ogg` | bed | 30.7 | `birds/birds-isaiah658.ogg` |
+| `songbirds.ogg` | bed | 60.0 | `birds/794578_15082088-hq.ogg` |
+| `dawn_chorus.ogg` | bed | 60.0 | `birds/611453_13531950-hq.ogg` |
+| `harbour_gulls.ogg` | bed | 24.5 | `birds/748894_12852457-hq.ogg` |
 | `ice_fractures.ogg` | bed | 58.1 | `ice-snow/737896_13973196-hq.ogg` |
 | `calving_1.ogg` | shot | 2.9 | `ice-snow/271008_4119059-hq.ogg` |
 | `calving_2.ogg` | shot | 2.9 | `ice-snow/271008_4119059-hq.ogg` |
@@ -35,6 +45,32 @@ to 44.1 kHz, filtered (a 25 Hz high-pass), normalised and encoded as OGG Vorbis 
 | `woodpecker_a.ogg` | shot | 8.2 | `birds/187861_93137-hq.ogg` |
 | `woodpecker_b.ogg` | shot | 3.3 | `birds/187862_93137-hq.ogg` |
 | `crow.ogg` | shot | 4.5 | `birds/250095_2708556-hq.ogg` |
+| `crow_call_1.ogg` | shot | 1.8 | `birds/181088_3373128-hq.ogg` |
+| `crow_call_2.ogg` | shot | 1.8 | `birds/181088_3373128-hq.ogg` |
+| `crow_call_3.ogg` | shot | 1.8 | `birds/181088_3373128-hq.ogg` |
+| `duck_1.ogg` | shot | 1.7 | `birds/179344_544580-hq.ogg` |
+| `duck_2.ogg` | shot | 1.7 | `birds/179344_544580-hq.ogg` |
+| `duck_3.ogg` | shot | 1.7 | `birds/179344_544580-hq.ogg` |
+| `owl_a.ogg` | shot | 8.8 | `birds/450214_9336600-hq.ogg` |
+| `owl_b.ogg` | shot | 4.4 | `birds/558397_556505-hq.ogg` |
+| `drip_a_1.ogg` | shot | 0.9 | `water/876690_14047045-hq.ogg` |
+| `drip_a_2.ogg` | shot | 0.9 | `water/876690_14047045-hq.ogg` |
+| `drip_a_3.ogg` | shot | 0.9 | `water/876690_14047045-hq.ogg` |
+| `drip_a_4.ogg` | shot | 0.9 | `water/876690_14047045-hq.ogg` |
+| `drip_a_5.ogg` | shot | 0.9 | `water/876690_14047045-hq.ogg` |
+| `drip_a_6.ogg` | shot | 0.9 | `water/876690_14047045-hq.ogg` |
+| `drip_a_7.ogg` | shot | 0.9 | `water/876690_14047045-hq.ogg` |
+| `drip_a_8.ogg` | shot | 0.9 | `water/876690_14047045-hq.ogg` |
+| `drip_b_1.ogg` | shot | 0.9 | `water/402929_270868-hq.ogg` |
+| `drip_b_2.ogg` | shot | 0.9 | `water/402929_270868-hq.ogg` |
+| `drip_b_3.ogg` | shot | 0.9 | `water/402929_270868-hq.ogg` |
+| `drip_b_4.ogg` | shot | 0.9 | `water/402929_270868-hq.ogg` |
+| `drip_b_5.ogg` | shot | 0.9 | `water/402929_270868-hq.ogg` |
+| `drip_b_6.ogg` | shot | 0.9 | `water/402929_270868-hq.ogg` |
+| `crack_a.ogg` | shot | 2.4 | `ice-snow/262633_3175560-hq.ogg` |
+| `crack_b_1.ogg` | shot | 1.5 | `ice-snow/342546_3562222-hq.ogg` |
+| `crack_b_2.ogg` | shot | 1.5 | `ice-snow/342546_3562222-hq.ogg` |
+| `crack_b_3.ogg` | shot | 1.5 | `ice-snow/342546_3562222-hq.ogg` |
 | `egret_1.ogg` | shot | 2.5 | `birds/541377_12021741-hq.ogg` |
 | `egret_2.ogg` | shot | 0.3 | `birds/541377_12021741-hq.ogg` |
 | `gull_1.ogg` | shot | 3.9 | `birds/Seagull Ambient 1.wav` |
@@ -103,9 +139,47 @@ Files marked **preview** are Freesound's public lossy HQ preview (Ogg Vorbis, ab
 
 The OpenGameArt licence is the submitter's own declaration on each page (CC0). The Crickets MP3 is credited on its page to "Ted Kerr" in the optional copyright field; the page itself shows CC0.
 
-## BigSoundBank (not yet downloaded)
+## Freesound previews: swaps for the BigSoundBank slots
 
-BigSoundBank (Joseph Sardin, CC0, <https://bigsoundbank.com/licenses.html>) puts its downloads behind a countdown page with a hidden anti-bot form, and its server returned HTTP 403 to a plain `curl` request. I did not script around that. Its files still need to be fetched by hand: use each page's own Download button and pick **OGG**. A BigSoundBank account is not needed. The planned files are listed in `docs/wilds-sounds-shortlist.md`.
+Added 2026-11-28 after the BigSoundBank downloads were blocked. Same rules as the Freesound table above: **CC0**, checked on each page at download time, and each file is the public lossy HQ preview (Ogg Vorbis), not the original upload.
+
+| Folder | File | Title (as listed on Freesound) | Author | Source page | Licence |
+|---|---|---|---|---|---|
+| wind | `574553_97550-hq.ogg` | Wind in trees autumn leaves rustle weird howls med 77mel 191122.mp3 | TRP | <https://freesound.org/people/TRP/sounds/574553/> | CC0 (preview) |
+| wind | `523389_2010973-hq.ogg` | Forest, close up of trees rustling in the wind.wav | Anya_Media | <https://freesound.org/people/Anya_Media/sounds/523389/> | CC0 (preview) |
+| wind | `573207_97550-hq.ogg` | Wind storm gusts trees leaves 180504.wav | TRP | <https://freesound.org/people/TRP/sounds/573207/> | CC0 (preview) |
+| room-tones | `164785_2104797-hq.ogg` | INT Cave Room tone.wav | deleted_user_2104797 | <https://freesound.org/people/deleted_user_2104797/sounds/164785/> | CC0 (preview) |
+| water | `345104_1256155-hq.ogg` | RUNNING BROOK WATER 50 SECONDS.wav | metrostock99 | <https://freesound.org/people/metrostock99/sounds/345104/> | CC0 (preview) |
+| water | `583754_4614795-hq.ogg` | brook.mp3 | Bia12 | <https://freesound.org/people/Bia12/sounds/583754/> | CC0 (preview) |
+| water | `484489_10119507-hq.ogg` | Dangar Island - Shoreline lapping water.wav | ChrisHancock | <https://freesound.org/people/ChrisHancock/sounds/484489/> | CC0 (preview) |
+| water | `819703_9295512-hq.ogg` | lake_shore-day 1 | pablo.gonnet | <https://freesound.org/people/pablo.gonnet/sounds/819703/> | CC0 (preview) |
+| water | `376192_3874114-hq.ogg` | Mountain stream.mp3 | piermic | <https://freesound.org/people/piermic/sounds/376192/> | CC0 (preview) |
+| water | `401129_1643758-hq.ogg` | atm_mountain_stream_mono_4824.wav | Mystikuum | <https://freesound.org/people/Mystikuum/sounds/401129/> | CC0 (preview) |
+| water | `876690_14047045-hq.ogg` | A cave in Laos 2 | barryshamir | <https://freesound.org/people/barryshamir/sounds/876690/> | CC0 (preview) |
+| water | `402929_270868-hq.ogg` | Drops in the small cave | Selector | <https://freesound.org/people/Selector/sounds/402929/> | CC0 (preview) |
+| rain | `399279_3958938-hq.ogg` | Rain on stone floor | Mjeno | <https://freesound.org/people/Mjeno/sounds/399279/> | CC0 (preview) |
+| rain | `454133_612689-hq.ogg` | rain light on ground, stone with close splats3.flac | kyles | <https://freesound.org/people/kyles/sounds/454133/> | CC0 (preview) |
+| ice-snow | `262633_3175560-hq.ogg` | Ice Crack 3 | j_p_higgins | <https://freesound.org/people/j_p_higgins/sounds/262633/> | CC0 (preview) |
+| ice-snow | `342546_3562222-hq.ogg` | Ice cracking | timbreknight | <https://freesound.org/people/timbreknight/sounds/342546/> | CC0 (preview) |
+| insects | `272169_3186672-hq.ogg` | Cicadas  | dethrok | <https://freesound.org/people/dethrok/sounds/272169/> | CC0 (preview) |
+| insects | `320113_3713344-hq.ogg` | cicadas.wav | laughatlantic | <https://freesound.org/people/laughatlantic/sounds/320113/> | CC0 (preview) |
+| insects | `571206_97550-hq.ogg` | 180903 Summer cricket heavy field hot clean PEC.mp3 | TRP | <https://freesound.org/people/TRP/sounds/571206/> | CC0 (preview) |
+| insects | `583811_7841129-hq.ogg` | Cricket cales de mallorca.wav | banasz | <https://freesound.org/people/banasz/sounds/583811/> | CC0 (preview) |
+| birds | `450214_9336600-hq.ogg` | Tawny Owl in Molkom, Sweden. | Marcuspepsi | <https://freesound.org/people/Marcuspepsi/sounds/450214/> | CC0 (preview) |
+| birds | `558397_556505-hq.ogg` | owl_hooting_000102_0145S3 002-070 000-002 037-044.wav | Gerent | <https://freesound.org/people/Gerent/sounds/558397/> | CC0 (preview) |
+| birds | `611453_13531950-hq.ogg` | Dawn chorus.wav | Synge101 | <https://freesound.org/people/Synge101/sounds/611453/> | CC0 (preview) |
+| birds | `692113_13563349-hq.ogg` | dawn_chorus_CH.wav | noisymichael | <https://freesound.org/people/noisymichael/sounds/692113/> | CC0 (preview) |
+| birds | `794578_15082088-hq.ogg` | Spring forest birdsong - 2025.03 2 | rubindaniel | <https://freesound.org/people/rubindaniel/sounds/794578/> | CC0 (preview) |
+| birds | `853112_17756109-hq.ogg` | Birdsong with Blackcap, Nightingale, Robin, Chaffinch and Woodland Birds Ambience | hoshisato | <https://freesound.org/people/hoshisato/sounds/853112/> | CC0 (preview) |
+| birds | `181088_3373128-hq.ogg` | Kraehenruf.mp3 | cfrooos | <https://freesound.org/people/cfrooos/sounds/181088/> | CC0 (preview) |
+| birds | `577265_9827221-hq.ogg` | Mountain Soundscape  with Carrion Crows.wav | BotanicalVan | <https://freesound.org/people/BotanicalVan/sounds/577265/> | CC0 (preview) |
+| birds | `748894_12852457-hq.ogg` | Whitby Harbour | gingernuts73 | <https://freesound.org/people/gingernuts73/sounds/748894/> | CC0 (preview) |
+| birds | `179344_544580-hq.ogg` | Duck Pond Sounds 2.wav | lolamadeus | <https://freesound.org/people/lolamadeus/sounds/179344/> | CC0 (preview) |
+| birds | `175273_1647825-hq.ogg` | city pond ducks yell.wav | mdsn | <https://freesound.org/people/mdsn/sounds/175273/> | CC0 (preview) |
+
+## BigSoundBank (not downloaded; replaced by the swaps above)
+
+BigSoundBank (Joseph Sardin, CC0, <https://bigsoundbank.com/licenses.html>) puts its downloads behind a countdown page with a hidden anti-bot form, and its server returned HTTP 403 to a plain `curl` request. I did not script around that. Its files were replaced by the Freesound swaps above, so none is in the pack. If you later fetch any by hand: use each page's own Download button and pick **OGG**. A BigSoundBank account is not needed. The planned files are listed in `docs/wilds-sounds-shortlist.md`.
 
 Courtesy line (optional, from the BigSoundBank licence page, which says nothing is mandatory):
 

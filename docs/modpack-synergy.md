@@ -30,7 +30,7 @@ workspace, runs `cargo metadata --offline` to put the path packages in the lock,
 | Mod messages | `ranges:hello`/`ranges:map` | `skies:work`/`skies:answer` | none | every mod hears every message; each checks its channel |
 | Render passes | none | `world_drawn`: the sky, clouds, fog, rain (a post pass over the world) | `world_drawn`: shimmer, undergrowth, motes | **order matters**: catalog mixins (Skies) run before trait render hooks (Wilds), so Wilds' plants and motes draw over Skies' fog and haze. Wilds' passes read the scene depth, not Skies' fog, so distant motes would sit in front of fog. Fixed: with Skies' fog round the player, Wilds fades its far motes and draws its undergrowth less far (see 4). |
 | `frame.mods` | – | `[0..2]` | `[4..5]` | disjoint |
-| Sound | none | thunder as vanilla's `entity.lightning_bolt.thunder` events at the strike, delayed by distance | its own cpal stream: recorded beds and one-shots (`data/sounds`, CC0), a few layers still synthesised | Wilds must not add thunder (it would double Skies'). Vanilla's rain sounds play under both (Skies syncs vanilla's weather). |
+| Sound | none | thunder as vanilla's `entity.lightning_bolt.thunder` events at the strike, delayed by distance | its own cpal stream: recorded beds and one-shots (`data/sounds`, CC0), nothing synthesised | Wilds must not add thunder (it would double Skies'). Vanilla's rain sounds play under both (Skies syncs vanilla's weather). |
 | Sky and fog | none | its own sky and fog: the game's Clouds, Fog and Weather options off | none | Natural Lighting fogs by the game's fog colours when Skies is absent; with Skies it reads `mods[1].w == 1`. |
 | Vanilla thunderstorms | – | `weather thunder` when a storm is overhead | – | vanilla then strikes its own random lightning with its own thunder too: noted, not changed (it is gameplay: fires, charged creepers). |
 
@@ -101,7 +101,7 @@ without either, Wilds is as it was.
 | Wind on ridges and glaciers, ice | `exposure`, `ice`, `on_ice` | Wilds' wind moaning on crests, ice fracturing and calving far off, spindrift | Wilds `env.rs`, `synth.rs`, `motes.rs` |
 | Wilds' wind from Skies' | `weather().wind`, `wind_speed` | Wilds' plants, motes and wind sound bend to the clouds' wind | Wilds `env::sky_wind` |
 | Thunder | `weather().thunder` | Skies plays every clap (vanilla's sound); Wilds plays none and hushes its birds after a near one | Wilds `read_sky` |
-| Rain on leaves vs rock | `weather().rain`, `snow`; Wilds' canopy scan | rain on the canopy, rain on bare rock (a heavy rain: no CC0 rain on stone yet), vanilla's rain under both; Big Skies' snow drives a blizzard | Wilds `synth.rs` `Sampled`, `soundscape.rs` |
+| Rain on leaves vs rock | `weather().rain`, `snow`; Wilds' canopy scan | rain on the canopy, rain on bare rock (rain on a stone floor), vanilla's rain under both; Big Skies' snow drives a blizzard | Wilds `synth.rs` `Sampled`, `soundscape.rs` |
 | Fog fades the near detail | `weather().fog`, `sea_fog` | Wilds' far motes fade, its undergrowth draws less far | Wilds `lib.rs` `frame` |
 
 Loudness: Wilds' preview test `the_pack_layers_are_balanced_with_the_rest` renders each new layer at full and

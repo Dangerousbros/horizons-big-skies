@@ -37,6 +37,7 @@ pub fn scene(env: &Env, volume: f32, yaw: f32) -> Scene {
         owls: env.owls(),
         drips: env.drips(),
         temp: env.habitat.temp,
+        dawn: env.dawn,
         birdsong: match env.habitat.kind {
             Kind::Jungle => Birdsong::Jungle,
             Kind::Taiga | Kind::Snowy | Kind::Peaks => Birdsong::Northern,

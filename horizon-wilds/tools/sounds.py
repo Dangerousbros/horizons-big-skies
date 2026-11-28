@@ -7,7 +7,8 @@ mod ships (mod/api/data/sounds), with NOTICE.md beside them, and the table the m
 
 Needs ffmpeg (with libvorbis) on the PATH, numpy and scipy.
 
-Beds are normalised to one loudness (RMS -24 dBFS, peaks kept under -1 dBFS); one-shots to a peak of -1 dBFS. The mix's
+Beds are normalised to one loudness (RMS -24 dBFS, peaks limited under -1 dBFS by at most 12 dB; a file with rarer,
+louder moments than that comes out quieter); one-shots to a peak of -1 dBFS. The mix's
 balance is the mod's (synth.rs `GAIN`), checked by the preview's loudness test.
 """
 import argparse, json, shutil, subprocess, sys, tempfile
@@ -29,23 +30,30 @@ def find_src():
     return None
 
 
-# name, source (under src), start s, length s (None: to the end), crossfade s. A bed loops by crossfading its ends.
+# name, source (under src), start s, length s (None: to the end), crossfade s, [high-pass Hz, default 25]. A bed loops
+# by crossfading its ends.
 BEDS = [
     ("wind_alpine", "wind/454092_612689-hq.ogg", 30.0, 45.0, 3.0),
+    # (leaves in a breeze, and the gusts through them; the high-pass keeps the leaves off the wind's own roar)
+    ("leaves_wind", "wind/523389_2010973-hq.ogg", 10.0, 50.0, 3.0, 120.0),
+    ("gusts_trees", "wind/573207_97550-hq.ogg", 20.0, 50.0, 3.0, 60.0),
+    ("cave_air", "room-tones/164785_2104797-hq.ogg", 5.0, 50.0, 4.0),
+    ("brook", "water/345104_1256155-hq.ogg", 1.0, 48.0, 3.0),
+    ("mountain_stream", "water/376192_3874114-hq.ogg", 1.0, 39.0, 3.0),
+    ("shore_lapping", "water/484489_10119507-hq.ogg", 2.0, 50.0, 4.0),
     ("snow_blizzard", "ice-snow/720876_15615043-hq.ogg", 2.0, 35.0, 3.0),
     ("river_big", "water/516298_8992398-hq.ogg", 2.0, 44.0, 3.0),
     ("falls_near", "water/690224_9250976-hq.ogg", 0.0, None, 1.5),
     ("falls_far", "water/507710_7207544-hq.ogg", 1.0, 33.0, 3.0),
     ("surf_rocky", "water/510896_4539960-hq.ogg", 60.0, 50.0, 4.0),
     ("rain_leaves", "rain/454147_612689-hq.ogg", 3.0, 50.0, 3.0),
-    # (rain on bare rock: no CC0 recording of it; BigSoundBank's rain on concrete wasn't downloadable by script, so a
-    # heavy rain on open country stands in)
-    ("rain_rock", "rain/200272_2322692-hq.ogg", 5.0, 45.0, 3.0),
+    ("rain_rock", "rain/399279_3958938-hq.ogg", 3.0, 50.0, 3.0),
     ("spring_hiss", "geothermal/829623_9250976-hq.ogg", 0.0, None, 2.0),
     ("spring_bubbles", "geothermal/343744_2978883-hq.ogg", 2.0, 32.0, 3.0),
     ("mud_bubbles", "geothermal/456806_9159316-hq.ogg", 0.0, None, 2.0),
     ("geyser_roar", "geothermal/441152_7522579-hq.ogg", 30.0, 22.0, 3.0),
-    ("crickets", "insects/crickets.mp3", 0.0, None, 0.8),
+    ("crickets", "insects/571206_97550-hq.ogg", 10.0, 50.0, 3.0),
+    ("cicadas", "insects/272169_3186672-hq.ogg", 1.0, 43.0, 3.0),
     ("frogs_marsh", "insects/447819_1224849-hq.ogg", 20.0, 50.0, 4.0),
     # (the recording has distant voices now and then: 80-130 s has the least in the speech band, by a scan, unheard)
     ("jungle_day", "room-tones/450535_612689-hq.ogg", 80.0, 50.0, 4.0),
@@ -53,6 +61,9 @@ BEDS = [
     ("taiga_quiet", "room-tones/776095_10924423-hq.ogg", 2.0, 36.0, 4.0),
     ("steppe_quiet", "room-tones/718301_1315742-hq.ogg", 20.0, 50.0, 4.0),
     ("birds_ambient", "birds/birds-isaiah658.ogg", 0.0, None, 2.0),
+    ("songbirds", "birds/794578_15082088-hq.ogg", 5.0, 60.0, 4.0),
+    ("dawn_chorus", "birds/611453_13531950-hq.ogg", 5.0, 60.0, 4.0),
+    ("harbour_gulls", "birds/748894_12852457-hq.ogg", 0.0, None, 2.0),
     ("ice_fractures", "ice-snow/737896_13973196-hq.ogg", 0.0, None, 3.0),
 ]
 
@@ -63,6 +74,15 @@ SHOTS = [
     ("woodpecker_a", "birds/187861_93137-hq.ogg", ("whole",)),
     ("woodpecker_b", "birds/187862_93137-hq.ogg", ("whole",)),
     ("crow", "birds/250095_2708556-hq.ogg", ("whole",)),
+    ("crow_call", "birds/181088_3373128-hq.ogg", ("peaks", 3, 0.2, 1.6)),
+    ("duck", "birds/179344_544580-hq.ogg", ("peaks", 3, 0.2, 1.5)),
+    ("owl_a", "birds/450214_9336600-hq.ogg", ("whole",)),
+    ("owl_b", "birds/558397_556505-hq.ogg", ("whole",)),
+    # (single drops cut from a cave's drips, and ice cracking close by)
+    ("drip_a", "water/876690_14047045-hq.ogg", ("peaks", 8, 0.03, 0.9)),
+    ("drip_b", "water/402929_270868-hq.ogg", ("peaks", 6, 0.03, 0.9)),
+    ("crack_a", "ice-snow/262633_3175560-hq.ogg", ("whole",)),
+    ("crack_b", "ice-snow/342546_3562222-hq.ogg", ("peaks", 3, 0.1, 1.4)),
     ("egret", "birds/541377_12021741-hq.ogg", ("peaks", 2, 0.3, 2.2)),
     *[(f"gull_{i}", f"birds/Seagull Ambient {i}.wav", ("whole",)) for i in range(1, 8)],
     ("gull_big_1", "birds/Seagull Big Ambient.wav", ("whole",)),
@@ -93,6 +113,25 @@ def edges(x, ms=8.0):
         x[:n] *= ramp
         x[-n:] *= ramp[::-1]
     return x
+
+
+def limit(x, ceiling=0.89, most_db=12.0):
+    """Brings a bed to RMS -24 dBFS, its rare loud moments (a wave's slap, a bird close by, a drop) held under
+    `ceiling` by a limiter (5 ms look-ahead, 150 ms release) doing at most `most_db` of reduction; a file that would
+    need more is left quieter (the mix's gain makes up the rest)."""
+    from scipy.ndimage import maximum_filter1d, minimum_filter1d
+    from scipy.signal import lfilter
+    rms = np.sqrt(np.mean(x * x))
+    x = x * 10 ** (-24 / 20) / max(rms, 1e-9)
+    most = 10 ** (most_db / 20)
+    if np.max(np.abs(x)) > ceiling * most:
+        x *= ceiling * most / np.max(np.abs(x))
+    env = maximum_filter1d(np.abs(x), size=int(0.005 * RATE) * 2 + 1)
+    g = np.minimum(1.0, ceiling / np.maximum(env, 1e-9))
+    held = minimum_filter1d(g, size=int(0.15 * RATE))
+    a = np.exp(-1.0 / (0.02 * RATE))
+    smooth = lfilter([1 - a], [1.0, -a], held, zi=[held[0] * a])[0]
+    return np.clip(x * np.minimum(g, smooth), -ceiling, ceiling)
 
 
 def peaks(x, n, before, after):
@@ -130,16 +169,13 @@ def main():
         sys.exit("no sources: give --src (horizon-wilds/sounds/src)")
     if shutil.which("ffmpeg") is None:
         sys.exit("ffmpeg is needed")
-    if OUT.exists():
-        shutil.rmtree(OUT)
-    OUT.mkdir(parents=True)
+    # (emptied, not removed: a shell or player may have the folder open)
+    OUT.mkdir(parents=True, exist_ok=True)
+    for old in OUT.iterdir():
+        old.unlink()
     rows = []  # (name, kind, fade, seconds, size, source)
-    for name, path, start, length, fade in BEDS:
-        x = highpass(decode(src / path, start, length))
-        rms = np.sqrt(np.mean(x * x))
-        x *= 10 ** (-24 / 20) / max(rms, 1e-9)
-        if np.max(np.abs(x)) > 0.89:
-            x *= 0.89 / np.max(np.abs(x))
+    for name, path, start, length, fade, *hp in BEDS:
+        x = limit(highpass(decode(src / path, start, length), *hp))
         out = OUT / f"{name}.ogg"
         encode(x, out)
         rows.append((name, "bed", fade, len(x) / RATE, out.stat().st_size, path))
