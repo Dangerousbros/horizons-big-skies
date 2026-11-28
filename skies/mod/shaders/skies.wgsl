@@ -1,7 +1,8 @@
 // Big Skies: the weather over the world and Horizon's distant terrain, drawn at the real world's scale (a block
 // is a metre): a physically based sky, volumetric clouds from fair-weather cumulus to ten-kilometre thunderstorms,
 // distant rain shafts, cloud shadows, rainbows, lightning, valley fog, the sun, the moon and the stars, and the mist
-// and spray rainbows of waterfalls.
+// and spray rainbows of waterfalls; with the pack's terrain mod, fog and mist lying on the land's own valley floors, sea
+// fog on cold coasts, and the steam of hot springs, vents and geysers.
 //
 // mod_data, from the mod (src/sim.rs):
 //   a grid of 128 x 128 cells, 512 m each, centred on the player, three words a cell: [cloud cover, high cloud cover,
@@ -11,7 +12,16 @@
 //   humidity) and the tallest cloud top in the grid;
 //   then a 32^3 cloud-noise volume that repeats in every direction (Perlin-Worley, and Worley at three frequencies);
 //   then the waterfalls round the player (src/falls.rs): a count, three spare words, and for each of up to eight, eight
-//   floats: the plunge point x, the pool's surface y, z; the drop; the width in columns; the mist's strength; a seed.
+//   floats: the plunge point x, the pool's surface y, z; the drop; the width in columns; the mist's strength; a seed;
+//   then the cover tops (COVER_AT);
+//   then the land's valley floors (src/land.rs, empty without the terrain mod): a head (corner x, z, cell size, cells a
+//   side, the sea fog's and the low mist's amounts, the highest fog top and the lowest floor), and a word for each of
+//   64 x 64 cells: its floor + 64 (12 bits), how deep the fog over it may lie (8), its mist and sea-fog weights (6, 6);
+//   then the geothermal vents near the player: a count, three spare words, and for each of up to sixteen, eight
+//   floats: x, y, z, size across, kind (0 hot spring, 1 geyser, 2 steam vent, 3 fissure), how hard it plays now (a
+//   geyser's eruption), a seed, and the site's kind (0 Yellowstone, 1 Iceland, 2 the Dead Sea).
+// The grid's fourth word also carries the air's warmth (vanilla's biome temperature / 2) in its third byte, for the
+// dust of hot dry country.
 // mod_params:
 //   [0] grid corner x, z; how far the wind has carried the air since the grid was drawn, x, z
 //   [1] the wind's total drift x, z (for the clouds' noise); weather seconds (repeating every 20000); the moon's phase
@@ -41,6 +51,10 @@ const TAIL_AT: u32 = 65536u;
 const NOISE_AT: u32 = 65552u;
 const FALLS_AT: u32 = 98320u;
 const MAX_FALLS: u32 = 8u;
+const FLOORS_AT: u32 = 102488u;
+const FLOOR_N: i32 = 64;
+const VENTS_AT: u32 = 106592u;
+const MAX_VENTS: u32 = 16u;
 const VOL: i32 = 32;
 const SKY_LD: f32 = 1.0e7;
 
@@ -172,6 +186,8 @@ struct Cell {
     hum: f32,
     // the freezing level (y): above it what falls is snow
     freeze: f32,
+    // the air's warmth (vanilla's biome temperature / 2: desert 1)
+    warm: f32,
 }
 struct Raw {
     a: vec4<f32>,
@@ -187,7 +203,7 @@ fn tailf(k: u32) -> f32 {
 }
 // The sky past the grid's edge: how its outer ring was, on average.
 fn far_raw() -> Raw {
-    return Raw(vec4<f32>(tailf(0u), tailf(5u), tailf(4u), 0.0), vec4<f32>(tailf(1u), tailf(2u), tailf(12u), 0.0),
+    return Raw(vec4<f32>(tailf(0u), tailf(5u), tailf(4u), 0.0), vec4<f32>(tailf(1u), tailf(2u), tailf(12u), tailf(13u) * 0.5),
         vec4<f32>(0.0, tailf(3u), tailf(6u), tailf(7u)));
 }
 fn raw(i: i32, j: i32) -> Raw {
@@ -200,8 +216,10 @@ fn raw(i: i32, j: i32) -> Raw {
     }
     let w1 = mod_data[k + 1u];
     let c = unpack4(mod_data[k + 2u]) / 255.0;
-    let freeze = f32(mod_data[k + 3u] & 0xffffu) - 64.0;
-    return Raw(unpack4(mod_data[k]) / 255.0, vec4<f32>(f32(w1 & 0xffffu), f32(w1 >> 16u), freeze, 0.0),
+    let w3 = mod_data[k + 3u];
+    let freeze = f32(w3 & 0xffffu) - 64.0;
+    let warm = f32((w3 >> 16u) & 0xffu) / 255.0;
+    return Raw(unpack4(mod_data[k]) / 255.0, vec4<f32>(f32(w1 & 0xffffu), f32(w1 >> 16u), freeze, warm),
         vec4<f32>(c.x, c.y, c.z * 16000.0, c.w));
 }
 // The weather over a point of the world, now: the grid was drawn a moment ago, and the air has moved on since.
@@ -226,7 +244,7 @@ fn grid(xz: vec2<f32>) -> Cell {
         b = mix(b, r.b, fade);
         c = mix(c, r.c, fade);
     }
-    return Cell(a.x, a.y, a.z, a.w, b.x, b.y, c.x, c.y, c.z, c.w, b.z);
+    return Cell(a.x, a.y, a.z, a.w, b.x, b.y, c.x, c.y, c.z, c.w, b.z, b.w);
 }
 
 // ---- the atmosphere ----
@@ -399,7 +417,7 @@ fn lights(ro: vec3<f32>, here: Cell) -> Lights {
     var lt: Lights;
     let sun = sun_vec();
     lt.sun = sun;
-    lt.haze = 1.0 + 2.5 * here.hum + 12.0 * here.precip;
+    lt.haze = 1.0 + 2.5 * here.hum + 12.0 * here.precip + 6.0 * dust(here);
     let by_sun = sun.y > -0.07;
     lt.dir = select(-sun, sun, by_sun);
     let e = select(moon_e(), 1.0, by_sun);
@@ -416,6 +434,11 @@ fn lights(ro: vec3<f32>, here: Cell) -> Lights {
     // through dusk and by night the eye opens up, part of the way: the night stays darker than the day
     lt.adapt = clamp(sqrt(ZENITH_REF / max(luminance(zen), 1.0e-7)), 1.0, ADAPT_MAX);
     return lt;
+}
+// The dust in the air of hot dry country: the desert's pale haze, thicker in a wind, laid by rain.
+fn dust(c: Cell) -> f32 {
+    let blow = 0.45 + 0.55 * smoothstep(3.0, 12.0, P(3u).y);
+    return smoothstep(0.72, 0.95, c.warm) * (1.0 - smoothstep(0.3, 0.55, c.hum)) * (1.0 - smoothstep(0.02, 0.15, c.precip)) * blow;
 }
 fn light_at(lt: Lights, alt: f32) -> vec3<f32> {
     return mix(lt.lo, lt.hi, smoothstep(1500.0, 9000.0, alt));
@@ -724,16 +747,89 @@ fn shadow(g: vec3<f32>, lt: Lights) -> f32 {
     return mix(1.0, 0.5 + 0.5 * sun_through(g, lt), day) * wet;
 }
 
-// Morning fog lying in the valleys: a layer whose top sits above the valley floors and below the hills, gathering
-// in the small hours, then rising off the ground and thinning away after sunrise.
+// The land's valley floors (src/land.rs): present only with the pack's terrain mod.
+fn floors_live() -> bool {
+    return FLOORS_AT + 8u + u32(FLOOR_N * FLOOR_N) <= arrayLength(&mod_data) && mod_data[FLOORS_AT + 3u] == u32(FLOOR_N);
+}
+fn floorf(k: u32) -> f32 {
+    return bitcast<f32>(mod_data[FLOORS_AT + k]);
+}
+struct Floor {
+    // the floor (y), how deep the fog over it may lie, its mist and sea-fog weights, and whether the land is known here
+    y: f32,
+    depth: f32,
+    mist: f32,
+    sea: f32,
+    known: f32,
+}
+fn floor_cell(i: i32, j: i32) -> vec4<f32> {
+    if (i < 0 || j < 0 || i >= FLOOR_N || j >= FLOOR_N) {
+        return vec4<f32>(0.0);
+    }
+    return unpack_floor(mod_data[FLOORS_AT + 8u + u32(j * FLOOR_N + i)]);
+}
+fn unpack_floor(w: u32) -> vec4<f32> {
+    return vec4<f32>(f32(w & 0xfffu) - 64.0, f32((w >> 12u) & 0xffu), f32((w >> 20u) & 63u) / 63.0, f32(w >> 26u) / 63.0);
+}
+fn floor_known(i: i32, j: i32) -> f32 {
+    if (i < 0 || j < 0 || i >= FLOOR_N || j >= FLOOR_N) {
+        return 0.0;
+    }
+    return select(0.0, 1.0, mod_data[FLOORS_AT + 8u + u32(j * FLOOR_N + i)] != 0u);
+}
+fn floor_at(xz: vec2<f32>) -> Floor {
+    let corner = vec2<f32>(f32(bitcast<i32>(mod_data[FLOORS_AT])), f32(bitcast<i32>(mod_data[FLOORS_AT + 1u])));
+    let g = (xz - corner) / f32(mod_data[FLOORS_AT + 2u]) - 0.5;
+    let fl = floor(g);
+    let f = g - fl;
+    let i = vec2<i32>(fl);
+    let w = vec4<f32>((1.0 - f.x) * (1.0 - f.y) * floor_known(i.x, i.y), f.x * (1.0 - f.y) * floor_known(i.x + 1, i.y),
+        (1.0 - f.x) * f.y * floor_known(i.x, i.y + 1), f.x * f.y * floor_known(i.x + 1, i.y + 1));
+    let sum = w.x + w.y + w.z + w.w;
+    var o: Floor;
+    if (sum < 0.05) {
+        return o;
+    }
+    let v = (floor_cell(i.x, i.y) * w.x + floor_cell(i.x + 1, i.y) * w.y + floor_cell(i.x, i.y + 1) * w.z
+        + floor_cell(i.x + 1, i.y + 1) * w.w) / sum;
+    o.y = v.x;
+    o.depth = v.y;
+    o.mist = v.z;
+    o.sea = v.w;
+    o.known = smoothstep(0.05, 0.4, sum);
+    return o;
+}
+// How a layer from `bot` to `top` fills height y: soft at its top and its foot.
+fn layer(y: f32, bot: f32, top: f32) -> f32 {
+    let h = max(top - bot, 1.0);
+    return (1.0 - smoothstep(top - min(12.0, 0.45 * h), top, y)) * smoothstep(bot, bot + min(8.0, 0.3 * h), y);
+}
+
+// Fog lying in the valleys: morning fog whose top sits above the valley floors and below the hills, gathering in the
+// small hours, then rising off the ground and thinning away after sunrise. With the terrain mod's land it lies on the
+// land's own floors: level across each valley, deep in the troughs and fjords, a thin ground fog on a plain; low mist
+// hangs in the deep troughs and over their water whenever the air is damp, and sea fog rolls in over a cold sea and its
+// shore. Without it, a layer at a fixed height.
 fn valley_fog(ro: vec3<f32>, rd: vec3<f32>, tscene: f32, jit: f32, lt: Lights) -> vec4<f32> {
     let amt = fog_amount();
-    if (amt < 0.004) {
+    let land = floors_live();
+    var sea_amt = 0.0;
+    var mist_amt = 0.0;
+    var top = 0.0;
+    var bot = 0.0;
+    let lift = P(3u).x;
+    if (land) {
+        sea_amt = floorf(4u);
+        mist_amt = floorf(5u);
+        top = max(floorf(6u) + lift * 16.0, select(0.0, 100.0, sea_amt > 0.004));
+        bot = min(floorf(7u), select(1.0e4, 57.0, sea_amt > 0.004));
+    } else {
+        top = 80.0 + lift * 16.0;
+        bot = 20.0 + lift * lift * 72.0;
+    }
+    if (amt + sea_amt + mist_amt < 0.004 || top <= bot) {
         return vec4<f32>(0.0, 0.0, 0.0, 1.0);
     }
-    let lift = P(3u).x;
-    let top = 80.0 + lift * 16.0;
-    let bot = 20.0 + lift * lift * 72.0;
     var t0 = 0.0;
     var t1 = min(tscene, 3600.0);
     if (abs(rd.y) > 1.0e-4) {
@@ -747,27 +843,60 @@ fn valley_fog(ro: vec3<f32>, rd: vec3<f32>, tscene: f32, jit: f32, lt: Lights) -
     if (t1 <= t0) {
         return vec4<f32>(0.0, 0.0, 0.0, 1.0);
     }
-    let n = 14;
+    let n = select(select(14, 20, quality() == 2u && land), 10, quality() == 0u);
     let dt = (t1 - t0) / f32(n);
     let mu = dot(rd, lt.dir);
     let light = lt.amb * 1.1 + lt.gnd_light * (0.03 + hg(mu, 0.55) * 0.6) * 0.8;
+    // (sea fog is whiter, lit from above by a sky it barely hides)
+    let sea_light = lt.amb * 1.3 + lt.gnd_light * (0.05 + hg(mu, 0.6) * 0.55) * 0.85;
     let dr = drift3() * 0.375;
     let tm = wtime();
+    let thin = pow(1.0 - lift, 1.6);
     var col = vec3<f32>(0.0);
     var tr = 1.0;
     for (var i = 0; i < n; i += 1) {
         let t = t0 + (f32(i) + jit) * dt;
         let p = ro + rd * t;
-        let c = grid(p.xz);
-        if (c.fog < 0.01) {
-            continue;
-        }
-        let v = (1.0 - smoothstep(top - 12.0, top, p.y)) * smoothstep(bot, bot + 8.0, p.y);
         let air = p - dr;
         let w = vol(vec3<f32>(air.x / 8.0, p.y / 3.0 + tm * 0.0128, air.z / 8.0)).y;
-        let dens = amt * c.fog * v * (0.35 + 1.3 * w) * 0.028 * pow(1.0 - lift, 1.6);
-        let a = 1.0 - exp(-dens * dt);
-        col += tr * a * light;
+        var dens = 0.0;
+        var sea_d = 0.0;
+        if (land) {
+            let f = floor_at(p.xz);
+            if (f.known <= 0.0) {
+                continue;
+            }
+            if (amt > 0.004) {
+                let c = grid(p.xz);
+                let ftop = f.y + max(f.depth, 4.0) + lift * 16.0;
+                let fbot = f.y - 3.0 + lift * lift * f.depth * 0.9;
+                dens += amt * c.fog * layer(p.y, fbot, ftop) * (0.35 + 1.3 * w) * 0.028 * thin;
+            }
+            if (mist_amt > 0.004 && f.mist > 0.0) {
+                let mtop = f.y + 4.0 + 0.5 * min(f.depth, 40.0);
+                dens += mist_amt * f.mist * layer(p.y, f.y - 4.0, mtop) * (0.3 + 1.2 * w) * 0.014;
+            }
+            if (sea_amt > 0.004 && f.sea > 0.0) {
+                // rolling banks, some tens of blocks across
+                let b = vol(vec3<f32>(air.x / 36.0, p.y / 9.0 + tm * 0.006, air.z / 36.0)).x;
+                let stop = 92.0 + 8.0 * b;
+                sea_d = sea_amt * f.sea * layer(p.y, 57.0, stop) * (0.25 + 1.4 * b * b) * (0.6 + 0.6 * w) * 0.03;
+            }
+            dens *= f.known;
+            sea_d *= f.known;
+        } else {
+            let c = grid(p.xz);
+            if (c.fog < 0.01) {
+                continue;
+            }
+            dens = amt * c.fog * layer(p.y, bot, top) * (0.35 + 1.3 * w) * 0.028 * thin;
+        }
+        let all = dens + sea_d;
+        if (all < 1.0e-5) {
+            continue;
+        }
+        let a = 1.0 - exp(-all * dt);
+        col += tr * a * mix(light, sea_light, sea_d / all);
         tr *= 1.0 - a;
         if (tr < 0.02) {
             break;
@@ -936,6 +1065,146 @@ fn falls_mist(ro: vec3<f32>, rd: vec3<f32>, tscene: f32, jit: f32, lt: Lights) -
     return vec4<f32>(col, tr);
 }
 
+// ---- the steam of hot ground (with the terrain mod: its geothermal sites) ----
+
+struct Vent {
+    p: vec3<f32>,
+    size: f32,
+    kind: u32,
+    power: f32,
+    seed: f32,
+    site: u32,
+}
+fn vent_count() -> u32 {
+    if (VENTS_AT + 4u + MAX_VENTS * 8u > arrayLength(&mod_data)) {
+        return 0u;
+    }
+    return min(mod_data[VENTS_AT], MAX_VENTS);
+}
+fn vent_at(i: u32) -> Vent {
+    let k = VENTS_AT + 4u + i * 8u;
+    var v: Vent;
+    v.p = vec3<f32>(bitcast<f32>(mod_data[k]), bitcast<f32>(mod_data[k + 1u]), bitcast<f32>(mod_data[k + 2u]));
+    v.size = bitcast<f32>(mod_data[k + 3u]);
+    v.kind = u32(bitcast<f32>(mod_data[k + 4u]));
+    v.power = bitcast<f32>(mod_data[k + 5u]);
+    v.seed = bitcast<f32>(mod_data[k + 6u]);
+    v.site = u32(bitcast<f32>(mod_data[k + 7u]));
+    return v;
+}
+// A plume's shape: how high it climbs, how wide it starts, how thick it is. A spring's pool smokes; a steam vent
+// roars a column; a fissure breathes a wall of it; a geyser steams between its eruptions and shoots a tall white
+// column in them. The Dead Sea's salt pans hardly steam at all.
+fn plume_form(v: Vent) -> vec3<f32> {
+    var h = 10.0 + 0.6 * min(v.size, 30.0);
+    var r0 = clamp(0.35 * v.size, 1.0, 9.0);
+    var thick = 0.6;
+    if (v.kind == 1u) {
+        h = 14.0 + v.power * (45.0 + 0.8 * min(v.size, 20.0));
+        r0 = clamp(0.25 * v.size, 1.0, 4.0) * (1.0 + 0.4 * v.power);
+        thick = 0.5 + 1.6 * v.power;
+    } else if (v.kind == 2u) {
+        h = 26.0 + 1.5 * min(v.size, 20.0);
+        r0 = clamp(0.5 * v.size, 1.2, 10.0);
+        thick = 0.9;
+    } else if (v.kind == 3u) {
+        h = 14.0;
+        r0 = clamp(0.2 * v.size, 2.0, 12.0);
+        thick = 0.55;
+    }
+    if (v.site == 2u) {
+        thick *= 0.2;
+    }
+    return vec3<f32>(h, r0, thick);
+}
+// The steam at `q` (from the vent), bent downwind as it climbs and spreading, its billows rolling upwards.
+fn plume(v: Vent, form: vec3<f32>, q: vec3<f32>, wind: vec2<f32>, lean: f32, tm: f32) -> f32 {
+    let H = form.x;
+    let h = q.y;
+    if (h < -2.0 || h > H * 1.4) {
+        return 0.0;
+    }
+    let hn = max(h, 0.0) / H;
+    let off = wind * lean * max(h, 0.0) * (0.35 + 0.65 * hn);
+    let r = form.y + 0.28 * max(h, 0.0) * (1.0 + 0.5 * lean);
+    let dxz = q.xz - off;
+    let rr = length(dxz) / r;
+    let reach = exp(-rr * rr * 1.6) * (1.0 - smoothstep(0.55, 1.35, hn)) * smoothstep(-2.0, 0.5, h);
+    if (reach < 0.02) {
+        return 0.0;
+    }
+    let rise = tm * (1.4 + 0.08 * H * select(0.4, 1.0, v.kind == 1u));
+    let sc = 1.6 + 0.06 * H;
+    let pn = vec3<f32>(dxz.x, h - rise, dxz.y) / sc + vec3<f32>(v.seed * 3.1, 0.0, v.seed * 1.9);
+    let sh = vol(pn);
+    let base = clamp(remap(sh.x, sh.y - 1.0, 1.0, 0.0, 1.0), 0.0, 1.0);
+    let thr = 1.0 - 1.1 * sqrt(min(reach, 1.0));
+    let d = clamp(remap(base, thr, 1.0, 0.0, 1.0), 0.0, 1.0);
+    return (d + 0.1 * reach) * form.z;
+}
+// The steam of the vents near enough to see (to some kilometres off: the plumes tell where a site is from far away),
+// as light over the world (rgb) and what shows through (a). Cold damp air shows more of it.
+fn steam_plumes(ro: vec3<f32>, rd: vec3<f32>, tscene: f32, jit: f32, lt: Lights, here: Cell) -> vec4<f32> {
+    let nv = vent_count();
+    if (nv == 0u) {
+        return vec4<f32>(0.0, 0.0, 0.0, 1.0);
+    }
+    let tm = frame.time.x;
+    let mu = dot(rd, lt.dir);
+    let lit = lt.gnd_light * lt.sun_cam;
+    let light = lt.amb * 1.25 + lt.bounce + lit * (hg(mu, 0.6) * 0.5 + hg(mu, -0.2) * 0.25 + 0.1);
+    let wv = wind_vec();
+    let ws = length(wv);
+    let wind = select(vec2<f32>(1.0, 0.0), wv / max(ws, 1.0e-3), ws > 1.0e-3);
+    let lean = clamp(ws / 3.0, 0.12, 3.0);
+    let shows = (0.55 + 0.6 * (1.0 - smoothstep(0.35, 0.9, here.warm))) * (0.8 + 0.4 * here.hum);
+    let q = quality();
+    let steps = select(select(14, 20, q == 2u), 9, q == 0u);
+    var col = vec3<f32>(0.0);
+    var tr = 1.0;
+    for (var i = 0u; i < nv; i += 1u) {
+        let v = vent_at(i);
+        let form = plume_form(v);
+        if (form.z < 0.01) {
+            continue;
+        }
+        // a sphere round the plume, bent over in the wind
+        let H = form.x * 1.4;
+        let c = v.p + vec3<f32>(wind * lean * H * 0.4, H * 0.5).xzy;
+        let rad = H * 0.55 + form.y + 0.28 * H * (1.0 + 0.5 * lean) + lean * H * 0.4;
+        let oc = ro - c;
+        if (dot(oc, oc) > 4500.0 * 4500.0) {
+            continue;
+        }
+        let b = dot(oc, rd);
+        let disc = b * b - (dot(oc, oc) - rad * rad);
+        if (disc <= 0.0) {
+            continue;
+        }
+        let sq = sqrt(disc);
+        let t0 = max(-b - sq, 0.0);
+        let t1 = min(-b + sq, tscene);
+        if (t1 <= t0) {
+            continue;
+        }
+        let dt = (t1 - t0) / f32(steps);
+        for (var s = 0; s < steps; s += 1) {
+            let t = t0 + (f32(s) + jit) * dt;
+            let d = plume(v, form, ro + rd * t - v.p, wind, lean, tm) * shows;
+            if (d < 1.0e-3) {
+                continue;
+            }
+            let a = 1.0 - exp(-d * 0.22 * dt);
+            col += tr * a * light;
+            tr *= 1.0 - a;
+        }
+        if (tr < 0.02) {
+            break;
+        }
+    }
+    return vec4<f32>(col, tr);
+}
+
 fn ray_dir(uv: vec2<f32>) -> vec3<f32> {
     return normalize(world_offset(uv, 0.5));
 }
@@ -985,7 +1254,10 @@ fn shade(uv: vec2<f32>, depth: f32, jit: f32) -> Half {
     add = fg.rgb + fg.a * add;
     through *= fg.a;
     add += rainbow(rd, lt, cl.rain, lt.sun_cam, ts) * fg.a;
-    // the mist of waterfalls, close by and so in front of the rest
+    // the steam of hot ground, then the mist of waterfalls, close by and so in front of the rest
+    let st = steam_plumes(ro, rd, ts, jit, lt, here);
+    add = st.rgb + st.a * add;
+    through *= st.a;
     let ms = falls_mist(ro, rd, ts, jit, lt);
     add = ms.rgb + ms.a * add;
     through *= ms.a;
@@ -993,7 +1265,7 @@ fn shade(uv: vec2<f32>, depth: f32, jit: f32) -> Half {
     let col = aces(add * exposure);
     var shows = 0.0;
     if (sky && air.ground < 0.0) {
-        shows = cl.tr * fg.a * ms.a * luminance(air.t);
+        shows = cl.tr * fg.a * st.a * ms.a * luminance(air.t);
     }
     if (sky) {
         through = vec3<f32>(0.0);
