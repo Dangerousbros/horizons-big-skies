@@ -28,7 +28,7 @@ workspace, runs `cargo metadata --offline` to put the path packages in the lock,
 | Raw mixin targets | worldgen, far terrain, mesher | `Renderer::render` HEAD | none | no overlap |
 | Catalog hooks | tick, mods, commands, net, level hooks | the same, plus frame, world_drawn, render_needs, shader_params | trait: tick, frame, render, shader_params, settings | catalog hooks call every mod (mixins first, then trait mods): no clash |
 | Mod messages | `ranges:hello`/`ranges:map` | `skies:work`/`skies:answer` | none | every mod hears every message; each checks its channel |
-| Render passes | none | `world_drawn`: the sky, clouds, fog, rain (a post pass over the world) | `world_drawn`: shimmer, undergrowth, motes | **order matters**: catalog mixins (Skies) run before trait render hooks (Wilds), so Wilds' plants and motes draw over Skies' fog and haze. Wilds' passes read the scene depth, not Skies' fog, so distant motes would sit in front of fog. Fixed: Wilds now fades its motes and plants with Skies' fog (see 4). |
+| Render passes | none | `world_drawn`: the sky, clouds, fog, rain (a post pass over the world) | `world_drawn`: shimmer, undergrowth, motes | **order matters**: catalog mixins (Skies) run before trait render hooks (Wilds), so Wilds' plants and motes draw over Skies' fog and haze. Wilds' passes read the scene depth, not Skies' fog, so distant motes would sit in front of fog. Fixed: with Skies' fog round the player, Wilds fades its far motes and draws its undergrowth less far (see 4). |
 | `frame.mods` | – | `[0..2]` | `[4..5]` | disjoint |
 | Sound | none | thunder as vanilla's `entity.lightning_bolt.thunder` events at the strike, delayed by distance | its own cpal stream, synthesised | Wilds must not add thunder (it would double Skies'). Vanilla's rain sounds play under both (Skies syncs vanilla's weather). |
 | Sky and fog | none | its own sky and fog: the game's Clouds, Fog and Weather options off | none | Natural Lighting fogs by the game's fog colours when Skies is absent; with Skies it reads `mods[1].w == 1`. |
@@ -49,14 +49,17 @@ naming `horizon_core` directly (not a dependency it may declare; reached through
 **The bridge** (the smallest that works both alone and together):
 
 - **Ranges** gains a thin `[api]` package (`ranges/native/api`, crate `mod-ranges`). Its `hooks()` does nothing; it
-  publishes `ranges::senses(x, z)` and `ranges::climate(...)`: what the map says round a place, answered by a
-  worker thread of its own (a tile can take seconds to build the first time; nothing waits on it). The work is in
+  publishes `ranges::senses(x, z)` (what the map says round a place), `ranges::cells(key, grid)` (a grid of land
+  summed up cell by cell) and `ranges::geyser(seconds, x, z)` (a geyser's eruption on the world's clock), answered
+  by a worker thread of its own (a tile can take seconds to build the first time; nothing waits on it). The work is in
   `continents/senses.rs` (in `horizon-core`, testable in the preview), reached through `pub use` in Ranges'
   glue, whose module is now `pub`.
 - **Big Skies** gains a thin `[api]` package (`skies/native/api`, crate `mod-big-skies`) with an optional
-  dependency on `ranges`. Under `cfg(feature = "ranges")` it hands the glue a terrain provider (a slot the glue
-  owns, `skies_glue::TERRAIN`), and it publishes `big_skies::weather()`: the wind, rain, snow, cloud, fog and the
-  latest strikes round the player, for Wilds.
+  dependency on `ranges`. Under `cfg(feature = "ranges")` its window tick reads the grids the mod asks for (its
+  climate cells and the valley floors round the player), the vents and the falls, and puts them into the mod's
+  native SDK (`world::put_land`; the glue module is `pub` and re-exports the SDK as `skies_glue::sdk`). It
+  publishes `big_skies::weather()`: the wind, rain, snow, storm, cloud, fog and the thunder lately played round the
+  player, for Wilds.
 - **Wilds** declares optional dependencies on `ranges` and `big_skies` and reads both behind their features.
 
 Without Ranges, Skies reads the biomes as before; without Skies, Wilds runs its own wind and reads vanilla's weather;
@@ -64,4 +67,25 @@ without either, Wilds is as it was.
 
 ## 4. What each synergy uses
 
-See the sections below as they land, and `ranges-playtest-5/CHECKLIST.txt` (MODPACK) for where to see each in game.
+| Synergy | From | Into | Where |
+|---|---|---|---|
+| Clear skies and dust haze over deserts and salt flats | `Cell.arid`, `Senses.aridity` | Skies' background cloud cut by aridity; the shader's haze from hot dry air; Wilds' dust and shimmer | `skies/mod/src/sim.rs`, `skies.wgsl` `dust()`, Wilds `env.rs` |
+| Orographic cloud and rain, rain shadows | `Cell.mean/high` (the climate grid, 14 km round) | Skies' lift upwind 3 km: more cloud, lower bases and a cap cloud on the windward side, drier in the lee | `sim.rs` `Climate::lift`, raster |
+| Snow where the land's snow lies | `Cell.snow_line` | Skies' freezing level | `sim.rs` `freeze_over` |
+| Valley fog and mist in troughs and fjords | the floors grid (128-block cells, 8 km) | the shader's fog on each valley's own floor, level across it; low mist in the deep troughs on damp days | `land.rs` `write_floors`, `skies.wgsl` `valley_fog` |
+| Sea fog on cold coasts | `Cell.sea`, `temperature` | sea fog on about one fair morning in three | `land.rs` `sea_fog_amount` |
+| Steam plumes, geysers | `Senses.vents`, `ranges::geyser` | the shader's plumes to 4.5 km, leaning downwind, a geyser's column as it erupts; Wilds' hiss, bubbles, roar and steam motes on the same clock | `skies.wgsl` `steam_plumes`, Wilds `lib.rs` `read_land` |
+| Waterfall spray and rainbows | `Senses.falls` | Skies' falls mist beyond the blocks it reads; Wilds' falls roar from out of sight | `falls.rs` `write_with`, Wilds `soundscape.rs` |
+| Rivers by size, surf on cliffs | `Senses.streams` (drained area, width), `cliffs`, `sea_dir` | Wilds' river roar and surf boom, panned | Wilds `synth.rs` `Pack` |
+| Wind on ridges and glaciers, ice | `exposure`, `ice`, `on_ice` | Wilds' moan on crests, ice creaks, spindrift | Wilds `env.rs`, `synth.rs`, `motes.rs` |
+| Wilds' wind from Skies' | `weather().wind`, `wind_speed` | Wilds' plants, motes and wind sound bend to the clouds' wind | Wilds `env::sky_wind` |
+| Thunder | `weather().thunder` | Skies plays every clap (vanilla's sound); Wilds plays none and hushes its birds after a near one | Wilds `read_sky` |
+| Rain on leaves vs rock | `weather().rain`, `snow`; Wilds' canopy scan | patter on the canopy, ticks on bare rock (vanilla's rain plays the rest) | Wilds `synth.rs` |
+| Fog fades the near detail | `weather().fog`, `sea_fog` | Wilds' far motes fade, its undergrowth draws less far | Wilds `lib.rs` `frame` |
+
+Loudness: Wilds' preview test `the_pack_layers_are_balanced_with_the_rest` renders each new layer at full and
+checks it against a waterfall up close (the loudest layer before), and everything at once under full scale.
+
+`tools/build_modpack.py` builds the three together as the launcher would (`--probe` adds Ranges' features_probe,
+`--install DIR` copies the game into a playtest folder). See `ranges-playtest-5/CHECKLIST.txt` (MODPACK) for where
+to see each in game.

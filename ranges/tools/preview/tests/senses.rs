@@ -147,3 +147,79 @@ fn a_geyser_keeps_its_beat() {
     let other: Vec<f32> = (0..7200).map(|i| senses::geyser(f64::from(i) * 0.25, -4000.0, 2500.0)).collect();
     assert!(samples.iter().zip(&other).any(|(a, b)| (a - b).abs() > 0.5));
 }
+
+/// The pack's checklist places (playtest MODPACK section): a geyser, a big waterfall, a deep trough with water, the
+/// driest open desert, a range across the westerlies. `cargo test --test senses modpack_places -- --ignored --nocapture`
+#[test]
+#[ignore]
+fn modpack_places() {
+    let world = continents::world(SEED);
+    let ground = |x: i32, z: i32| {
+        let c = world.cached_column(x, z);
+        c.ground.max(c.water)
+    };
+    // the nearest geyser (by distance from the spawn), and the steadiest spring site
+    let mut geysers = Vec::new();
+    for j in -12..12 {
+        for i in -12..12 {
+            if let Some(site) = geothermal::site(&world, i, j) {
+                for v in senses::vents_near(&world, site.x as i32, site.z as i32, 600.0) {
+                    if v.vent == senses::Vent::Geyser {
+                        geysers.push((f64::from(v.x).hypot(f64::from(v.z)), v));
+                    }
+                }
+            }
+        }
+    }
+    geysers.sort_by(|a, b| a.0.total_cmp(&b.0));
+    geysers.dedup_by(|a, b| (a.1.x - b.1.x).abs() < 1.0 && (a.1.z - b.1.z).abs() < 1.0);
+    for (_, g) in geysers.iter().take(3) {
+        println!("geyser {:.0} {:.0} {:.0} steady {} site {}", g.x, g.y, g.z, g.steady, g.site);
+    }
+    // the biggest fall within 6 km
+    let mut best = None::<senses::Fall>;
+    for j in -4..4 {
+        for i in -4..4 {
+            for f in senses::falls_near(&world, i * 1500, j * 1500, 1500.0) {
+                if best.is_none_or(|b| f.drop * f.width > b.drop * b.width) {
+                    best = Some(f);
+                }
+            }
+        }
+    }
+    if let Some(f) = best {
+        println!("fall {:.0} {:.0} {:.0} drop {:.0} width {:.1}", f.x, f.y, f.z, f.drop, f.width);
+    }
+    // a deep trough with water (fjord or U-valley) and the driest desert, on a 200-block lattice
+    let (mut trough, mut desert) = (None::<(f32, i32, i32)>, None::<(f32, i32, i32)>);
+    for j in -30..30 {
+        for i in -30..30 {
+            let (x, z) = (i * 200, j * 200);
+            let s = senses::senses(&world, x, z);
+            if s.trough > 0.5 && s.water > continents::DRY && trough.is_none_or(|t| s.trough > t.0) {
+                trough = Some((s.trough, x, z));
+            }
+            if s.aridity > 0.0 && s.water <= continents::DRY && desert.is_none_or(|d| s.aridity > d.0) {
+                desert = Some((s.aridity, x, z));
+            }
+        }
+    }
+    if let Some((t, x, z)) = trough {
+        println!("trough {x} {} {z} ({t:.2})", ground(x, z));
+    }
+    if let Some((a, x, z)) = desert {
+        println!("desert {x} {} {z} (aridity {a:.2})", ground(x, z));
+    }
+    // a range across the westerlies: the highest ground within 6 km, and the ground 3 km west of it
+    let mut peak = (f32::MIN, 0, 0);
+    for j in -30..30 {
+        for i in -30..30 {
+            let (x, z) = (i * 200, j * 200);
+            let g = ground(x, z);
+            if g > peak.0 {
+                peak = (g, x, z);
+            }
+        }
+    }
+    println!("range {} {} {}: windward {} {} {}", peak.1, peak.0, peak.2, peak.1 - 3000, ground(peak.1 - 3000, peak.2), peak.2);
+}

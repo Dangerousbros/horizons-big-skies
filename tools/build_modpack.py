@@ -272,12 +272,10 @@ def main():
         order = stage_api(bundles, [m for m, _ in mods])
         if order:
             # (cargo adds the new members to Cargo.lock itself, offline; anything else it changed is said below)
-            before = set(re.findall(r'(?m)^name = "([^"]+)"
-version = "([^"]+)"', (STAGE / "Cargo.lock").read_text(encoding="utf-8")))
+            before = set(re.findall(r'(?m)^name = "([^"]+)"\nversion = "([^"]+)"', (STAGE / "Cargo.lock").read_text(encoding="utf-8")))
             cargo("build", "--offline", "--profile", "fast", "-p", "horizon-native-game", "-p", "horizon-client-lib",
                   "--bin", "horizon-client", "--bin", "horizon-ctl")
-            after = set(re.findall(r'(?m)^name = "([^"]+)"
-version = "([^"]+)"', (STAGE / "Cargo.lock").read_text(encoding="utf-8")))
+            after = set(re.findall(r'(?m)^name = "([^"]+)"\nversion = "([^"]+)"', (STAGE / "Cargo.lock").read_text(encoding="utf-8")))
             say(f"Cargo.lock: added {sorted(after - before)}, removed {sorted(before - after)}")
         else:
             cargo("build", "--offline", "--locked", "--profile", "fast", "-p", "horizon-client", "-p", "horizon-client-lib",
