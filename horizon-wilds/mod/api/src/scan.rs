@@ -1,0 +1,515 @@
+//! Reading the land: one pass down every column of a chunk finds where the undergrowth stands, where leaves hang
+//! over open air, where water meets a bank, and how high the ground and the canopy are. It runs on a worker thread
+//! over a snapshot of the client's chunks, so the game's own thread never waits for it.
+//!
+//! Nothing here touches the game: the world is a trait and the blocks are classes, so it is tested without it.
+use crate::habitat::{self, Ground, Habitat, Tint};
+
+/// What a block is, as far as the wilds care.
+pub mod class {
+    pub const AIR: u8 = 0;
+    pub const WATER: u8 = 1;
+    /// Water that runs (a brook, a fall).
+    pub const FLOWING: u8 = 2;
+    pub const LAVA: u8 = 3;
+    /// Leaves tinted with the biome's foliage colour.
+    pub const LEAVES: u8 = 4;
+    pub const LEAVES_SPRUCE: u8 = 5;
+    pub const LEAVES_BIRCH: u8 = 6;
+    /// Leaves with a colour or particles of their own (cherry, azalea, pale oak).
+    pub const LEAVES_OTHER: u8 = 7;
+    pub const LOG: u8 = 8;
+    /// Anything without collision that isn't a flower: grass, ferns, a layer of snow, torches.
+    pub const PLANT: u8 = 9;
+    pub const FLOWER: u8 = 10;
+    pub const SOLID: u8 = 11;
+    /// A ground a plant can stand on: `GROUND + Ground as u8`.
+    pub const GROUND: u8 = 16;
+
+    pub fn is_leaves(c: u8) -> bool {
+        (LEAVES..=LEAVES_OTHER).contains(&c)
+    }
+    pub fn is_water(c: u8) -> bool {
+        c == WATER || c == FLOWING
+    }
+    /// It holds the sky off: neither air nor something growing.
+    pub fn is_ground(c: u8) -> bool {
+        c >= SOLID || is_water(c) || c == LAVA
+    }
+}
+
+/// The class of a block state from what the game says of it: its name (`minecraft:oak_leaves`), whether it is air,
+/// the water in it (`Some(true)` for a source), whether it is lava, and whether anything can collide with it.
+pub fn classify(name: &str, air: bool, water: Option<bool>, lava: bool, collides: bool) -> u8 {
+    use class::*;
+    if air {
+        return AIR;
+    }
+    let path = name.rsplit(':').next().unwrap_or(name);
+    if lava {
+        return LAVA;
+    }
+    if let Some(source) = water
+        && !collides
+    {
+        // (seagrass and kelp are their water)
+        return if source { WATER } else { FLOWING };
+    }
+    if path.ends_with("_leaves") {
+        return match path {
+            "spruce_leaves" => LEAVES_SPRUCE,
+            "birch_leaves" => LEAVES_BIRCH,
+            "cherry_leaves" | "azalea_leaves" | "flowering_azalea_leaves" | "pale_oak_leaves" => LEAVES_OTHER,
+            _ => LEAVES,
+        };
+    }
+    if path.ends_with("_log") || path.ends_with("_wood") || path.ends_with("_stem") || path == "mangrove_roots" {
+        return LOG;
+    }
+    if !collides {
+        const FLOWERS: [&str; 17] = [
+            "dandelion",
+            "poppy",
+            "blue_orchid",
+            "allium",
+            "azure_bluet",
+            "oxeye_daisy",
+            "cornflower",
+            "lily_of_the_valley",
+            "sunflower",
+            "lilac",
+            "rose_bush",
+            "peony",
+            "torchflower",
+            "pink_petals",
+            "wildflowers",
+            "open_eyeblossom",
+            "cactus_flower",
+        ];
+        return if FLOWERS.contains(&path) || path.ends_with("_tulip") { FLOWER } else { PLANT };
+    }
+    let ground = match path {
+        "grass_block" => Ground::Grass,
+        "dirt" | "coarse_dirt" | "rooted_dirt" => Ground::Dirt,
+        "podzol" => Ground::Podzol,
+        "sand" => Ground::Sand,
+        "red_sand" => Ground::RedSand,
+        "moss_block" => Ground::Moss,
+        "mud" => Ground::Mud,
+        "mycelium" => Ground::Mycelium,
+        "snow_block" | "powder_snow" => Ground::Snow,
+        "stone" | "andesite" | "diorite" | "granite" | "deepslate" | "tuff" | "calcite" => Ground::Stone,
+        "gravel" => Ground::Gravel,
+        _ => return SOLID,
+    };
+    GROUND + ground as u8
+}
+
+/// The world a scan reads: a snapshot of the client's chunks.
+pub trait World {
+    /// The block state at `pos`, as an index into the classes.
+    fn block(&self, pos: [i32; 3]) -> u32;
+    fn biome(&self, pos: [i32; 3]) -> Option<u16>;
+    /// One above the highest block of the column's chunk that may not be air.
+    fn top(&self, column: [i32; 2]) -> i32;
+    /// The world's lowest y.
+    fn bottom(&self) -> i32;
+}
+
+/// A biome as a scan needs it.
+#[derive(Clone, Copy, Debug)]
+pub struct BiomeFacts {
+    pub habitat: Habitat,
+    /// 0xRRGGBB, as the terrain is tinted there.
+    pub grass: u32,
+    pub foliage: u32,
+}
+
+/// A plant of the undergrowth, where the scan put it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Flora {
+    /// The block it stands in (the air above its ground).
+    pub pos: [i32; 3],
+    pub species: u8,
+    pub ground: u8,
+    /// Under a cave's roof.
+    pub roofed: bool,
+    /// The plant's own tint, and its ground's (white for ground that takes none), 0xRRGGBB.
+    pub tint: u32,
+    pub ground_tint: u32,
+    /// Kept when `roll` is under the cover's density times the player's setting.
+    pub roll: f32,
+    pub density: f32,
+    pub seed: u32,
+}
+
+pub const NO_Y: i16 = i16::MIN;
+/// The column's ground is water.
+pub const COLUMN_WATER: u8 = 1;
+/// Leaves or branches hang over the column's ground.
+pub const COLUMN_CANOPY: u8 = 2;
+
+/// What one chunk holds for the wilds.
+#[derive(Clone, Debug)]
+pub struct ChunkInfo {
+    pub pos: [i32; 2],
+    /// Each column's highest block that isn't air (`NO_Y` for none), row by row (z then x).
+    pub sky_top: [i16; 256],
+    /// Each column's highest block that holds the sky off (not leaves, logs or plants): the ground, or water.
+    pub ground_top: [i16; 256],
+    /// The class of each column's ground.
+    pub ground: [u8; 256],
+    pub flags: [u8; 256],
+    pub flora: Vec<Flora>,
+    /// Open air under leaves, with the leaves' colour: where a leaf lets go or a drop falls.
+    pub leaves: Vec<([i32; 3], u32)>,
+    /// Water against a bank, and whether it runs.
+    pub water_edges: Vec<([i32; 3], bool)>,
+    pub flowers: Vec<[i32; 3]>,
+    pub leaf_count: u32,
+    /// Columns whose surface is water; of them, those where it runs; and water falling through the air.
+    pub water_count: u32,
+    pub flowing_count: u32,
+    pub falling_count: u32,
+    /// The mean position of the open water's surface, for where its sound comes from.
+    pub water_center: [f32; 3],
+}
+
+impl ChunkInfo {
+    pub fn column(&self, x: i32, z: i32) -> usize {
+        ((z & 15) * 16 + (x & 15)) as usize
+    }
+}
+
+/// The most the density setting multiplies a cover's density by: plants past it aren't kept by the scan.
+pub const MAX_DENSITY: f32 = 2.0;
+const MAX_LEAVES: usize = 32;
+const MAX_EDGES: usize = 24;
+const MAX_FLOWERS: usize = 16;
+/// Open ground a column may have, one above another (the surface, then cave floors).
+const MAX_SURFACES: u32 = 4;
+
+pub fn hash3(x: i32, y: i32, z: i32, seed: u32) -> u32 {
+    let mut h = seed ^ 0x9E37_79B9;
+    for v in [x as u32, y as u32, z as u32] {
+        h ^= v.wrapping_mul(0x85EB_CA6B);
+        h = h.rotate_left(13).wrapping_mul(0xC2B2_AE35);
+    }
+    h ^= h >> 16;
+    h = h.wrapping_mul(0x7FEB_352D);
+    h ^= h >> 15;
+    h = h.wrapping_mul(0x846C_A68B);
+    h ^ (h >> 16)
+}
+
+fn unit(h: u32) -> f32 {
+    (h >> 8) as f32 / (1u32 << 24) as f32
+}
+
+/// Smooth noise over the plane, 0 to 1, one feature every `scale` blocks.
+pub fn field(x: i32, z: i32, scale: f32, seed: u32) -> f32 {
+    let (fx, fz) = (x as f32 / scale, z as f32 / scale);
+    let (x0, z0) = (fx.floor(), fz.floor());
+    let (tx, tz) = (fx - x0, fz - z0);
+    let (sx, sz) = (tx * tx * (3.0 - 2.0 * tx), tz * tz * (3.0 - 2.0 * tz));
+    let at = |dx: i32, dz: i32| unit(hash3(x0 as i32 + dx, 0, z0 as i32 + dz, seed));
+    let a = at(0, 0) + (at(1, 0) - at(0, 0)) * sx;
+    let b = at(0, 1) + (at(1, 1) - at(0, 1)) * sx;
+    a + (b - a) * sz
+}
+
+/// Scans chunk `chunk` of `world`. `classes` gives each block state's class and `biome` each biome's facts.
+pub fn scan_chunk<W: World>(
+    world: &W,
+    classes: &[u8],
+    chunk: [i32; 2],
+    biome: &mut dyn FnMut(u16, [i32; 2]) -> BiomeFacts,
+    seed: u32,
+) -> ChunkInfo {
+    use class::*;
+    let class_at = |pos: [i32; 3]| classes.get(world.block(pos) as usize).copied().unwrap_or(SOLID);
+    let mut info = ChunkInfo {
+        pos: chunk,
+        sky_top: [NO_Y; 256],
+        ground_top: [NO_Y; 256],
+        ground: [AIR; 256],
+        flags: [0; 256],
+        flora: Vec::new(),
+        leaves: Vec::new(),
+        water_edges: Vec::new(),
+        flowers: Vec::new(),
+        leaf_count: 0,
+        water_count: 0,
+        flowing_count: 0,
+        falling_count: 0,
+        water_center: [0.0; 3],
+    };
+    let (x0, z0) = (chunk[0] * 16, chunk[1] * 16);
+    let bottom = world.bottom();
+    let top = world.top([x0, z0]);
+    let (mut leaves_seen, mut edges_seen, mut flowers_seen) = (0u32, 0u32, 0u32);
+    let mut water_sum = [0.0f64; 3];
+    for dz in 0..16 {
+        for dx in 0..16 {
+            let (x, z) = (x0 + dx, z0 + dz);
+            let column = (dz * 16 + dx) as usize;
+            // what is over the block being read: 0 open sky, 1 leaves or branches, 2 a roof
+            let mut over = 0u8;
+            let (mut above1, mut above2) = (AIR, AIR);
+            let mut surfaces = 0u32;
+            for y in (bottom..top).rev() {
+                let c = class_at([x, y, z]);
+                if c == AIR {
+                    if is_leaves(above1) && above1 != LEAVES_OTHER {
+                        // (two more blocks of air under it: room to fall)
+                        if class_at([x, y - 1, z]) == AIR && class_at([x, y - 2, z]) == AIR {
+                            leaves_seen += 1;
+                            let h = hash3(x, y, z, seed ^ 0x1EAF);
+                            let slot = if info.leaves.len() < MAX_LEAVES {
+                                info.leaves.push(([0; 3], 0));
+                                Some(info.leaves.len() - 1)
+                            } else {
+                                // (a fair sample of all of them)
+                                let k = (h % leaves_seen) as usize;
+                                (k < MAX_LEAVES).then_some(k)
+                            };
+                            if let Some(slot) = slot {
+                                let tint = match above1 {
+                                    LEAVES_SPRUCE => 0x61_99_61,
+                                    LEAVES_BIRCH => 0x80_A7_55,
+                                    _ => world.biome([x, y, z]).map_or(0x48_B5_18, |b| biome(b, [x, z]).foliage),
+                                };
+                                info.leaves[slot] = ([x, y, z], tint);
+                            }
+                        }
+                    }
+                    (above2, above1) = (above1, c);
+                    continue;
+                }
+                if info.sky_top[column] == NO_Y {
+                    info.sky_top[column] = y as i16;
+                }
+                if is_leaves(c) {
+                    info.leaf_count += 1;
+                }
+                if c == FLOWER {
+                    flowers_seen += 1;
+                    if info.flowers.len() < MAX_FLOWERS {
+                        info.flowers.push([x, y, z]);
+                    } else {
+                        let k = (hash3(x, y, z, seed ^ 0xF10) % flowers_seen) as usize;
+                        if k < MAX_FLOWERS {
+                            info.flowers[k] = [x, y, z];
+                        }
+                    }
+                }
+                if is_ground(c) && info.ground_top[column] == NO_Y {
+                    info.ground_top[column] = y as i16;
+                    info.ground[column] = c;
+                    if is_water(c) {
+                        info.flags[column] |= COLUMN_WATER;
+                    }
+                    if over >= 1 {
+                        info.flags[column] |= COLUMN_CANOPY;
+                    }
+                }
+                if is_water(c) {
+                    if above1 == AIR {
+                        if over < 2 {
+                            info.water_count += 1;
+                            info.flowing_count += u32::from(c == FLOWING);
+                            water_sum[0] += f64::from(x) + 0.5;
+                            water_sum[1] += f64::from(y) + 1.0;
+                            water_sum[2] += f64::from(z) + 0.5;
+                        }
+                        let bank = [[1, 0], [-1, 0], [0, 1], [0, -1]]
+                            .iter()
+                            .any(|d| class_at([x + d[0], y, z + d[1]]) >= SOLID);
+                        if bank {
+                            edges_seen += 1;
+                            let edge = ([x, y, z], c == FLOWING);
+                            if info.water_edges.len() < MAX_EDGES {
+                                info.water_edges.push(edge);
+                            } else {
+                                let k = (hash3(x, y, z, seed ^ 0xED6E) % edges_seen) as usize;
+                                if k < MAX_EDGES {
+                                    info.water_edges[k] = edge;
+                                }
+                            }
+                        }
+                    } else if c == FLOWING && above1 == FLOWING && over < 2 {
+                        // (running water with running water over it and air beside it: a fall)
+                        info.falling_count += 1;
+                    }
+                }
+                if c >= GROUND && above1 == AIR && above2 == AIR && surfaces < MAX_SURFACES {
+                    surfaces += 1;
+                    let ground = Ground::from_index(c - GROUND);
+                    if let Some(b) = world.biome([x, y + 1, z]) {
+                        let facts = biome(b, [x, z]);
+                        if let Some(flora) = grow(x, y + 1, z, ground, over == 2, &facts, seed) {
+                            info.flora.push(flora);
+                        }
+                    }
+                }
+                over = over.max(if is_leaves(c) || c == LOG {
+                    1
+                } else if c == PLANT || c == FLOWER {
+                    0
+                } else {
+                    2
+                });
+                (above2, above1) = (above1, c);
+            }
+        }
+    }
+    if info.water_count > 0 {
+        let n = f64::from(info.water_count);
+        info.water_center = [(water_sum[0] / n) as f32, (water_sum[1] / n) as f32, (water_sum[2] / n) as f32];
+    }
+    info
+}
+
+/// The plant, if any, of the open ground under block `x, y, z`.
+fn grow(x: i32, y: i32, z: i32, ground: Ground, roofed: bool, facts: &BiomeFacts, seed: u32) -> Option<Flora> {
+    let cover = habitat::cover(facts.habitat.kind, ground, roofed);
+    if cover.density <= 0.0 {
+        return None;
+    }
+    // thick here and thin there, over a few dozen blocks
+    let density = (cover.density * (0.45 + 1.1 * field(x, z, 23.0, seed ^ 0xD3))).min(0.95);
+    let h = hash3(x, y, z, seed);
+    let roll = unit(h);
+    if roll >= density * MAX_DENSITY {
+        return None;
+    }
+    let pick = unit(hash3(x, y, z, seed ^ 0x51EC));
+    // flowers come in patches, each of one kind, with green between them
+    let patch = field(x, z, 9.0, seed ^ 0xF107);
+    let species = if !cover.patch.is_empty() && patch > 1.0 - cover.flowers * 0.9 && pick < 0.4 {
+        let which = hash3(x.div_euclid(18), 0, z.div_euclid(18), seed ^ 0xBEE);
+        cover.patch[which as usize % cover.patch.len()]
+    } else {
+        let total: f32 = cover.green.iter().map(|g| g.1).sum();
+        let mut at = unit(hash3(x, y, z, seed ^ 0x6EE)) * total;
+        let mut chosen = cover.green[0].0;
+        for &(s, share) in cover.green {
+            chosen = s;
+            if at < share {
+                break;
+            }
+            at -= share;
+        }
+        chosen
+    };
+    let grass_ground = ground == Ground::Grass;
+    Some(Flora {
+        pos: [x, y, z],
+        species,
+        ground: ground as u8,
+        roofed,
+        tint: match habitat::SPECIES[species as usize].tint {
+            Tint::Grass => facts.grass,
+            Tint::None => 0xFF_FF_FF,
+        },
+        ground_tint: if grass_ground { facts.grass } else { 0xFF_FF_FF },
+        roll,
+        density,
+        seed: h,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashMap;
+
+    /// A world of a few blocks over a flat floor.
+    struct Flat {
+        floor: u32,
+        blocks: HashMap<[i32; 3], u32>,
+    }
+    impl World for Flat {
+        fn block(&self, pos: [i32; 3]) -> u32 {
+            if let Some(&b) = self.blocks.get(&pos) {
+                return b;
+            }
+            if pos[1] <= 63 { self.floor } else { 0 }
+        }
+        fn biome(&self, _pos: [i32; 3]) -> Option<u16> {
+            Some(0)
+        }
+        fn top(&self, _column: [i32; 2]) -> i32 {
+            96
+        }
+        fn bottom(&self) -> i32 {
+            48
+        }
+    }
+    // block states: 0 air, 1 grass block, 2 water, 3 oak leaves, 4 stone, 5 poppy
+    fn classes() -> Vec<u8> {
+        vec![
+            class::AIR,
+            class::GROUND + Ground::Grass as u8,
+            class::WATER,
+            class::LEAVES,
+            class::GROUND + Ground::Stone as u8,
+            class::FLOWER,
+        ]
+    }
+    fn plains(_: u16, _: [i32; 2]) -> BiomeFacts {
+        BiomeFacts { habitat: habitat::habitat("minecraft:plains"), grass: 0x91_BD_59, foliage: 0x77_AB_2F }
+    }
+
+    #[test]
+    fn open_grass_grows_and_covered_grass_does_not() {
+        let mut world = Flat { floor: 1, blocks: HashMap::new() };
+        // a stone slab over the chunk's western half, right on the ground
+        for x in 0..8 {
+            for z in 0..16 {
+                world.blocks.insert([x, 64, z], 4);
+            }
+        }
+        let info = scan_chunk(&world, &classes(), [0, 0], &mut plains, 7);
+        assert!(!info.flora.is_empty());
+        assert!(info.flora.iter().all(|f| f.pos[0] >= 8 && f.pos[1] == 64), "only on the open half");
+        assert!(info.flora.iter().all(|f| f.ground == Ground::Grass as u8 && !f.roofed));
+        assert_eq!(info.sky_top[info.column(0, 0)], 64);
+        assert_eq!(info.sky_top[info.column(12, 3)], 63);
+        // the same scan gives the same plants
+        assert_eq!(info.flora, scan_chunk(&world, &classes(), [0, 0], &mut plains, 7).flora);
+    }
+
+    #[test]
+    fn leaves_water_and_flowers_are_found() {
+        let mut world = Flat { floor: 1, blocks: HashMap::new() };
+        world.blocks.insert([3, 70, 3], 3);
+        world.blocks.insert([5, 63, 5], 2);
+        world.blocks.insert([9, 64, 9], 5);
+        let info = scan_chunk(&world, &classes(), [0, 0], &mut plains, 7);
+        assert_eq!(info.leaf_count, 1);
+        assert_eq!(info.leaves, vec![([3, 69, 3], 0x77_AB_2F)]);
+        assert_eq!(info.water_count, 1);
+        assert_eq!(info.water_edges, vec![([5, 63, 5], false)]);
+        assert_eq!(info.flowers, vec![[9, 64, 9]]);
+        let c = info.column(3, 3);
+        assert_eq!((info.sky_top[c], info.ground_top[c]), (70, 63));
+        assert_eq!(info.flags[c] & COLUMN_CANOPY, COLUMN_CANOPY);
+        assert_eq!(info.flags[info.column(5, 5)] & COLUMN_WATER, COLUMN_WATER);
+        assert!(info.flora.iter().all(|f| f.pos != [5, 64, 5] && f.pos != [9, 64, 9]));
+    }
+
+    #[test]
+    fn names_classify() {
+        assert_eq!(classify("minecraft:air", true, None, false, false), class::AIR);
+        assert_eq!(classify("minecraft:water", false, Some(true), false, false), class::WATER);
+        assert_eq!(classify("minecraft:seagrass", false, Some(true), false, false), class::WATER);
+        assert_eq!(classify("minecraft:water", false, Some(false), false, false), class::FLOWING);
+        assert_eq!(classify("minecraft:oak_stairs", false, Some(true), false, true), class::SOLID);
+        assert_eq!(classify("minecraft:spruce_leaves", false, None, false, true), class::LEAVES_SPRUCE);
+        assert_eq!(classify("minecraft:short_grass", false, None, false, false), class::PLANT);
+        assert_eq!(classify("minecraft:red_tulip", false, None, false, false), class::FLOWER);
+        assert_eq!(classify("minecraft:grass_block", false, None, false, true), class::GROUND);
+        assert_eq!(classify("minecraft:farmland", false, None, false, true), class::SOLID);
+    }
+}

@@ -1,0 +1,833 @@
+//! Horizon Wilds: the life between the landmarks. A soundscape made as it plays, undergrowth that fills the bare
+//! ground and bends in the wind, and the small things in the air, all following one reading of the place the player
+//! stands in. No blocks, items or rules are added: everything is seen and heard on this client only.
+//!
+//! A trait mod (docs/native-mods.md, "Trait mods") on Horizon's hook points alone, so it builds on any Horizon
+//! that has them:
+//!
+//! - `tick` reads the place (the biome, the hour, the weather, the land round the player from a worker's scan of
+//!   the client's chunks) into an [`env::Env`], gives the soundscape its scene, and lets leaves and drops fall;
+//! - `frame` moves the motes and hands the renderer the frame;
+//! - the renderer's `world_drawn` draws the undergrowth, the motes and the heat shimmer (render.rs).
+mod audio;
+mod env;
+mod habitat;
+mod motes;
+mod render;
+mod scan;
+mod soundscape;
+mod sprites;
+mod synth;
+
+use env::Env;
+use habitat::{Ground, SPECIES};
+use horizon_client::mod_api::{
+    ClientLevelUnloadEvent, ClientStoppingEvent, CommandEvent, CommandsEvent, Flow, FluidKind, FrameEvent,
+    Hooks, Host, ModsEvent, NativeBiomeId, NativeClientBiomes, NativeClientChunks, NativeMod, NativeScreenKind,
+    ParticleOptions, ParticleType, RenderHooks, SettingsClickEvent, SettingsEvent, ShaderParamsEvent, Text, TickEvent,
+};
+use scan::{BiomeFacts, ChunkInfo, class};
+use std::collections::{HashMap, HashSet};
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::{Arc, Mutex};
+
+const ID: &str = "wilds";
+const NAME: &str = "Horizon Wilds";
+const VERSION: &str = env!("CARGO_PKG_VERSION");
+const COMMAND: &str = "wilds";
+/// The undergrowth is the same for everyone in a world, and from one day to the next.
+const SEED: u32 = 0x5749_4C44;
+/// Ticks between looks at the land.
+const LOOK_EVERY: u64 = 10;
+/// Chunks handed to the worker at a time.
+const SCAN_AT_ONCE: usize = 12;
+const MAX_PLANTS: usize = 24_000;
+
+pub fn hooks() -> Box<dyn Hooks> {
+    Box::new(Wilds { state: Mutex::new(State::default()), renderer: render::Renderer::default() })
+}
+
+struct Wilds {
+    state: Mutex<State>,
+    renderer: render::Renderer,
+}
+
+// ---- the player's settings ------------------------------------------------------------------------------------------
+
+#[derive(Clone, Copy, PartialEq)]
+struct Settings {
+    on: bool,
+    /// The soundscape's loudness, 0 to 1.
+    volume: f32,
+    /// How many motes, and how thick the undergrowth: 0 none, 1 as made, 2 twice that.
+    motes: f32,
+    flora: f32,
+    shimmer: bool,
+    /// How far the undergrowth reaches, in blocks.
+    reach: f32,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self { on: true, volume: 0.7, motes: 1.0, flora: 1.0, shimmer: true, reach: 48.0 }
+    }
+}
+
+impl Settings {
+    fn load(host: &dyn Host) -> Self {
+        let d = Self::default();
+        let number = |key: &str, default: f32, max: f32| {
+            host.setting(ID, key).and_then(|v| v.trim().parse::<f32>().ok()).filter(|v| v.is_finite()).map_or(default, |v| v.clamp(0.0, max))
+        };
+        let flag = |key: &str, default: bool| host.setting(ID, key).map_or(default, |v| v.trim() != "off");
+        Self {
+            on: flag("on", d.on),
+            volume: number("volume", d.volume, 1.0),
+            motes: number("motes", d.motes, 2.0),
+            flora: number("flora", d.flora, scan::MAX_DENSITY),
+            shimmer: flag("shimmer", d.shimmer),
+            reach: number("reach", d.reach, 96.0).max(16.0),
+        }
+    }
+    fn save(&self, host: &dyn Host) {
+        let flag = |on: bool| if on { "on" } else { "off" };
+        host.set_setting(ID, "on", flag(self.on));
+        host.set_setting(ID, "volume", &self.volume.to_string());
+        host.set_setting(ID, "motes", &self.motes.to_string());
+        host.set_setting(ID, "flora", &self.flora.to_string());
+        host.set_setting(ID, "shimmer", flag(self.shimmer));
+        host.set_setting(ID, "reach", &self.reach.to_string());
+    }
+}
+
+fn amount(v: f32) -> &'static str {
+    match v {
+        v if v <= 0.0 => "None",
+        v if v < 0.75 => "Sparse",
+        v if v < 1.25 => "Normal",
+        _ => "Lush",
+    }
+}
+fn next_amount(v: f32) -> f32 {
+    match v {
+        v if v <= 0.0 => 0.5,
+        v if v < 0.75 => 1.0,
+        v if v < 1.25 => 1.75,
+        _ => 0.0,
+    }
+}
+
+// ---- the worker that reads the land ---------------------------------------------------------------------------------
+
+struct Job {
+    chunks: Vec<[i32; 2]>,
+    world: NativeClientChunks,
+    biomes: NativeClientBiomes,
+    classes: Arc<Vec<u8>>,
+    /// The level the job is of: an answer for another is dropped.
+    level: u64,
+}
+
+struct Snapshot<'a>(&'a NativeClientChunks);
+impl scan::World for Snapshot<'_> {
+    fn block(&self, pos: [i32; 3]) -> u32 {
+        self.0.block(pos).0
+    }
+    fn biome(&self, pos: [i32; 3]) -> Option<u16> {
+        self.0.biome(pos).map(|b| b.0)
+    }
+    fn top(&self, column: [i32; 2]) -> i32 {
+        self.0.section_top(column)
+    }
+    fn bottom(&self) -> i32 {
+        self.0.height().start
+    }
+}
+
+fn worker(jobs: Receiver<Job>, done: Sender<(u64, ChunkInfo)>) {
+    for job in jobs {
+        let mut habitats: HashMap<u16, habitat::Habitat> = HashMap::new();
+        let mut facts = |biome: u16, column: [i32; 2]| {
+            let id = NativeBiomeId(biome);
+            let colors = job.biomes.colors(id, column);
+            BiomeFacts {
+                habitat: *habitats.entry(biome).or_insert_with(|| habitat::habitat(job.biomes.name(id))),
+                grass: colors.grass,
+                foliage: colors.foliage,
+            }
+        };
+        for chunk in &job.chunks {
+            let info = scan::scan_chunk(&Snapshot(&job.world), &job.classes, *chunk, &mut facts, SEED);
+            if done.send((job.level, info)).is_err() {
+                return;
+            }
+        }
+    }
+}
+
+// ---- the mod's state ------------------------------------------------------------------------------------------------
+
+struct Land<'a>(&'a HashMap<[i32; 2], Arc<ChunkInfo>>);
+impl motes::Terrain for Land<'_> {
+    fn column(&self, x: i32, z: i32) -> Option<motes::Column> {
+        let info = self.0.get(&[x >> 4, z >> 4])?;
+        let c = info.column(x, z);
+        (info.ground_top[c] != scan::NO_Y).then(|| motes::Column {
+            ground_top: i32::from(info.ground_top[c]),
+            ground: info.ground[c],
+            water: info.flags[c] & scan::COLUMN_WATER != 0,
+        })
+    }
+}
+
+struct State {
+    settings: Option<Settings>,
+    env: Env,
+    /// Whether the wilds are running: the mod is on and a world is shown.
+    running: bool,
+    ticks: u64,
+    /// The world's clock at the last tick, and how many ticks it has stood still (a paused game).
+    game_time: i64,
+    stopped: u32,
+    /// Counts the levels joined, so a scan of the last one isn't taken for this one's.
+    level: u64,
+    // what the game's resources say, read again when they load
+    resources: Option<u64>,
+    classes: Arc<Vec<u8>>,
+    layers: [Option<u32>; SPECIES.len()],
+    albedo: [[f32; 3]; Ground::COUNT],
+    // the land
+    chunks: HashMap<[i32; 2], Arc<ChunkInfo>>,
+    pending: HashSet<[i32; 2]>,
+    snapshot: Option<NativeClientChunks>,
+    jobs: Option<Sender<Job>>,
+    done: Option<Receiver<(u64, ChunkInfo)>>,
+    // the undergrowth as last given to the renderer
+    plants_stale: bool,
+    plants_anchor: [i32; 3],
+    plants_version: u64,
+    plants_count: usize,
+    motes: motes::Motes,
+    drawn: Vec<motes::Drawn>,
+    seconds: f32,
+    audio: Option<audio::Audio>,
+    /// The game's Master times Ambient volume, read from its options now and then.
+    game_volume: f32,
+    rng: u64,
+}
+
+impl Default for State {
+    fn default() -> Self {
+        Self {
+            settings: None,
+            env: Env::default(),
+            running: false,
+            ticks: 0,
+            game_time: 0,
+            stopped: 0,
+            level: 0,
+            resources: None,
+            classes: Arc::new(Vec::new()),
+            layers: [None; SPECIES.len()],
+            albedo: [[0.5; 3]; Ground::COUNT],
+            chunks: HashMap::new(),
+            pending: HashSet::new(),
+            snapshot: None,
+            jobs: None,
+            done: None,
+            plants_stale: true,
+            plants_anchor: [0; 3],
+            plants_version: 0,
+            plants_count: 0,
+            motes: motes::Motes::new(),
+            drawn: Vec::new(),
+            seconds: 0.0,
+            audio: None,
+            game_volume: 1.0,
+            rng: 0x853C_49E6_748F_EA9B,
+        }
+    }
+}
+
+fn rgb(c: u32) -> [f32; 3] {
+    [((c >> 16) & 255) as f32 / 255.0, ((c >> 8) & 255) as f32 / 255.0, (c & 255) as f32 / 255.0]
+}
+
+/// The game's Master and Ambient volumes multiplied (`options.txt` in the game's folder), 1 where they aren't said.
+fn game_volume(host: &dyn Host) -> f32 {
+    let Ok(text) = std::fs::read_to_string(host.instance_dir().join("options.txt")) else {
+        return 1.0;
+    };
+    let value = |key: &str| {
+        text.lines()
+            .find_map(|l| l.strip_prefix(key)?.strip_prefix(':')?.trim().parse::<f32>().ok())
+            .filter(|v| v.is_finite())
+            .map_or(1.0, |v| v.clamp(0.0, 1.0))
+    };
+    value("soundCategory_master") * value("soundCategory_ambient")
+}
+
+impl State {
+    fn settings(&mut self, host: &dyn Host) -> Settings {
+        *self.settings.get_or_insert_with(|| Settings::load(host))
+    }
+
+    fn unit(&mut self) -> f32 {
+        self.rng ^= self.rng << 13;
+        self.rng ^= self.rng >> 7;
+        self.rng ^= self.rng << 17;
+        ((self.rng >> 40) as f32) / 16_777_216.0
+    }
+
+    /// Stops everything seen and heard (the mod turned off, the world left).
+    fn rest(&mut self) {
+        if !self.running {
+            return;
+        }
+        self.running = false;
+        if let Some(audio) = &self.audio {
+            audio.set(synth::Scene::default());
+        }
+        if let Ok(mut frame) = render::FRAME.lock() {
+            frame.on = false;
+            frame.motes.clear();
+        }
+    }
+
+    /// Forgets the land (another level, another world).
+    fn forget(&mut self) {
+        self.level += 1;
+        self.chunks.clear();
+        self.pending.clear();
+        self.snapshot = None;
+        self.motes.clear();
+        self.plants_stale = true;
+        self.env = Env::default();
+    }
+
+    /// What the game's resources say of blocks and textures: each block state's class, each plant's texture layer,
+    /// each ground's colour in plain light. Read when they load (a resource pack turned on moves the layers).
+    fn read_resources(&mut self, host: &dyn Host) {
+        let version = host.block_sprites_version();
+        if self.resources == Some(version) {
+            return;
+        }
+        self.resources = Some(version);
+        let states = host.block_states();
+        let mut classes = vec![class::SOLID; states.len()];
+        for (id, facts) in states.iter() {
+            let kind = facts.fluid.kind();
+            let water = matches!(kind, FluidKind::Water | FluidKind::FlowingWater).then(|| facts.fluid.is_source());
+            let lava = matches!(kind, FluidKind::Lava | FluidKind::FlowingLava);
+            if let Some(slot) = classes.get_mut(id.0 as usize) {
+                *slot = scan::classify(&facts.name, facts.air, water, lava, facts.collides);
+            }
+        }
+        self.classes = Arc::new(classes);
+        let names: Vec<&str> = SPECIES.iter().map(|s| s.texture).collect();
+        for (layer, sprite) in self.layers.iter_mut().zip(host.texture_sprites(&names)) {
+            // (every vanilla texture is in the first array; one past it is left out rather than drawn wrong)
+            *layer = sprite.filter(|s| s.array == 0).map(|s| s.layer);
+        }
+        let resources = host.client_resources();
+        for g in 0..Ground::COUNT {
+            let Some(pixels) = resources.texture(Ground::from_index(g as u8).texture()) else {
+                continue;
+            };
+            // (an animated texture is its frames one under another: the first will do)
+            let frame = (pixels.width * pixels.width.min(pixels.height)) as usize * 4;
+            let (mut sum, mut n) = ([0.0f32; 3], 0.0f32);
+            for p in pixels.rgba[..frame.min(pixels.rgba.len())].chunks_exact(4).filter(|p| p[3] > 127) {
+                for c in 0..3 {
+                    sum[c] += f32::from(p[c]) / 255.0;
+                }
+                n += 1.0;
+            }
+            if n > 0.0 {
+                self.albedo[g] = sum.map(|s| s / n);
+            }
+        }
+        // (the layers moved: every plant is placed again, and the land read again with the new classes)
+        self.forget();
+    }
+
+    /// Takes the worker's answers, and gives it the chunks round `at` (a block) that are new or have changed.
+    fn look_at_the_land(&mut self, host: &dyn Host, at: [i32; 3], reach: f32) {
+        if let Some(done) = &self.done {
+            while let Ok((level, info)) = done.try_recv() {
+                self.pending.remove(&info.pos);
+                if level == self.level {
+                    self.chunks.insert(info.pos, Arc::new(info));
+                    self.plants_stale = true;
+                }
+            }
+        }
+        let centre = [at[0] >> 4, at[2] >> 4];
+        let radius = (reach / 16.0).ceil() as i32 + 1;
+        let Ok(world) = host.client_chunks([centre[0] - radius, centre[1] - radius], [centre[0] + radius, centre[1] + radius]) else {
+            return;
+        };
+        // what was written to since the last look, and what has come into reach since
+        let mut wanted: Vec<[i32; 2]> = self.snapshot.as_ref().map(|old| host.client_chunks_changed(old)).unwrap_or_default();
+        for dz in -radius..=radius {
+            for dx in -radius..=radius {
+                let chunk = [centre[0] + dx, centre[1] + dz];
+                if !self.chunks.contains_key(&chunk) && !wanted.contains(&chunk) {
+                    wanted.push(chunk);
+                }
+            }
+        }
+        let near = |c: &[i32; 2]| (c[0] - centre[0]).abs().max((c[1] - centre[1]).abs());
+        wanted.retain(|c| near(c) <= radius && !self.pending.contains(c));
+        // (a chunk no longer there takes its plants with it)
+        wanted.retain(|c| {
+            let loaded = world.loaded([c[0] * 16, c[1] * 16]);
+            if !loaded && self.chunks.remove(c).is_some() {
+                self.plants_stale = true;
+            }
+            loaded
+        });
+        self.chunks.retain(|c, _| near(c) <= radius + 2);
+        wanted.sort_by_key(near);
+        wanted.truncate(SCAN_AT_ONCE);
+        if !wanted.is_empty() && self.pending.len() < SCAN_AT_ONCE * 2 {
+            if self.jobs.is_none() {
+                let (jobs, for_worker) = channel();
+                let (from_worker, done) = channel();
+                match std::thread::Builder::new().name("wilds-land".to_owned()).spawn(move || worker(for_worker, from_worker)) {
+                    Ok(_) => (self.jobs, self.done) = (Some(jobs), Some(done)),
+                    Err(e) => log::warn!("[mod wilds] no worker to read the land: {e}"),
+                }
+            }
+            if let (Some(jobs), Some(biomes)) = (&self.jobs, host.client_biomes()) {
+                self.pending.extend(wanted.iter().copied());
+                let job = Job { chunks: wanted, world: world.clone(), biomes, classes: self.classes.clone(), level: self.level };
+                if jobs.send(job).is_err() {
+                    (self.jobs, self.done) = (None, None);
+                    self.pending.clear();
+                }
+            }
+        }
+        self.snapshot = Some(world);
+    }
+
+    /// Reads what is round the player's head at `eye` into the env's slower parts: the canopy and the rock overhead,
+    /// the leaves and the water within earshot.
+    fn sense(&mut self, eye: [f64; 3]) {
+        let Some(world) = &self.snapshot else { return };
+        let classes = &self.classes;
+        let class_at = |pos: [i32; 3]| classes.get(world.block(pos).0 as usize).copied().unwrap_or(class::SOLID);
+        let head = [eye[0].floor() as i32, eye[1].floor() as i32, eye[2].floor() as i32];
+        // straight up from nine points round the head: leaves, rock, or sky?
+        let (mut canopy, mut roof, mut weight) = (0.0f32, 0.0f32, 0.0f32);
+        for dz in [-3, 0, 3] {
+            for dx in [-3, 0, 3] {
+                let (x, z) = (head[0] + dx, head[2] + dz);
+                let top = world.section_top([x, z]).min(head[1] + 48);
+                let w = if dx == 0 && dz == 0 { 3.0 } else { 1.0 };
+                weight += w;
+                for y in head[1] + 1..top {
+                    let c = class_at([x, y, z]);
+                    if class::is_leaves(c) || c == class::LOG {
+                        canopy += w;
+                        break;
+                    }
+                    if c >= class::SOLID {
+                        roof += w;
+                        break;
+                    }
+                }
+            }
+        }
+        let (mut leaves, mut water, mut flowing, mut falling) = (0.0f32, 0.0f32, 0.0f32, 0.0f32);
+        let mut toward = [0.0f32; 2];
+        let centre = [head[0] >> 4, head[2] >> 4];
+        for dz in -2..=2 {
+            for dx in -2..=2 {
+                let Some(info) = self.chunks.get(&[centre[0] + dx, centre[1] + dz]) else { continue };
+                // (the middle of the chunk for its leaves, the middle of its water for its water)
+                let middle = [(info.pos[0] * 16 + 8) as f32 - eye[0] as f32, (info.pos[1] * 16 + 8) as f32 - eye[2] as f32];
+                let d = (middle[0] * middle[0] + middle[1] * middle[1]).sqrt();
+                leaves += info.leaf_count as f32 / (1.0 + (d / 18.0) * (d / 18.0));
+                if info.water_count + info.falling_count > 0 {
+                    let from = [info.water_center[0] - eye[0] as f32, info.water_center[1] - eye[1] as f32, info.water_center[2] - eye[2] as f32];
+                    let d = (from[0] * from[0] + from[1] * from[1] + from[2] * from[2]).sqrt();
+                    let heard = 1.0 / (1.0 + (d / 10.0) * (d / 10.0));
+                    let amount = info.water_count as f32 * heard;
+                    water += amount;
+                    flowing += info.flowing_count as f32 * heard;
+                    falling += info.falling_count as f32 * heard;
+                    let flat = (from[0] * from[0] + from[2] * from[2]).sqrt().max(0.001);
+                    toward[0] += from[0] / flat * amount;
+                    toward[1] += from[2] / flat * amount;
+                }
+            }
+        }
+        let k = 0.2;
+        let e = &mut self.env;
+        e.canopy += (canopy / weight - e.canopy) * k;
+        e.enclosed += (roof / weight - e.enclosed) * k;
+        e.trees += ((leaves / 1500.0).min(1.0) - e.trees) * k;
+        e.water += ((water / 45.0).min(1.0) - e.water) * k;
+        e.flowing += ((if water > 0.5 { (flowing / water).min(1.0) } else { 0.0 }) - e.flowing) * k;
+        e.falls += ((falling / 30.0).min(1.0) - e.falls) * k;
+        // (water all round is in no one direction: the pull toward it is how one-sided it is)
+        let pull = (toward[0] * toward[0] + toward[1] * toward[1]).sqrt();
+        let target = if water > 0.5 { [toward[0] / water.max(pull), toward[1] / water.max(pull)] } else { [0.0, 0.0] };
+        e.water_dir[0] += (target[0] - e.water_dir[0]) * k;
+        e.water_dir[1] += (target[1] - e.water_dir[1]) * k;
+        e.submerged = class::is_water(class_at(head));
+    }
+
+    /// The undergrowth within reach of `feet`, for the renderer, when the land or the player has moved enough.
+    fn plant(&mut self, feet: [f64; 3], settings: &Settings) {
+        let here = [feet[0].floor() as i32, feet[1].floor() as i32, feet[2].floor() as i32];
+        let moved = (0..3).map(|i| (here[i] - self.plants_anchor[i]).abs()).max().unwrap_or(0);
+        if !self.plants_stale && moved < 6 {
+            return;
+        }
+        self.plants_stale = false;
+        self.plants_anchor = here;
+        // (a little past where they are drawn, so a few steps don't show the edge before the next planting)
+        let reach = settings.reach + 8.0;
+        let mut plants = Vec::new();
+        if settings.flora > 0.0 {
+            for info in self.chunks.values() {
+                // (chunks wholly out of reach)
+                let middle = [(info.pos[0] * 16 + 8 - here[0]) as f32, (info.pos[1] * 16 + 8 - here[2]) as f32];
+                if middle[0].abs() > reach + 12.0 || middle[1].abs() > reach + 12.0 {
+                    continue;
+                }
+                for f in &info.flora {
+                    let Some(layer) = self.layers[f.species as usize] else { continue };
+                    if f.roll >= f.density * settings.flora {
+                        continue;
+                    }
+                    let d = [(f.pos[0] - here[0]) as f32, (f.pos[1] - here[1]) as f32, (f.pos[2] - here[2]) as f32];
+                    if d[0] * d[0] + d[1] * d[1] + d[2] * d[2] > reach * reach {
+                        continue;
+                    }
+                    let species = &SPECIES[f.species as usize];
+                    // four numbers of its own, 0 to 1, from the plant's seed
+                    let n = |shift: u32| ((f.seed >> shift) & 255) as f32 / 255.0;
+                    let tint = rgb(f.tint);
+                    let ground = rgb(f.ground_tint);
+                    let albedo = self.albedo[(f.ground as usize).min(Ground::COUNT - 1)];
+                    let byte = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+                    plants.push(render::Plant {
+                        at: [d[0] + 0.5 + (n(0) - 0.5) * 0.56, d[1], d[2] + 0.5 + (n(8) - 0.5) * 0.56, species.height * (1.0 + species.vary * (n(16) * 2.0 - 1.0))],
+                        tint: [byte(tint[0]), byte(tint[1]), byte(tint[2]), byte(species.sway)],
+                        ground: [byte(albedo[0] * ground[0]), byte(albedo[1] * ground[1]), byte(albedo[2] * ground[2]), 255],
+                        more: [layer as f32, n(24) * std::f32::consts::PI, n(4), 0.0],
+                    });
+                }
+            }
+        }
+        plants.truncate(MAX_PLANTS);
+        self.plants_count = plants.len();
+        self.plants_version += 1;
+        if let Ok(mut frame) = render::FRAME.lock() {
+            frame.plants = plants;
+            frame.plants_version = self.plants_version;
+            frame.anchor = here;
+        }
+    }
+
+    /// Leaves let go in a gust, and drops fall from wet leaves after rain: vanilla's own particles, where the
+    /// scan found leaves over open air.
+    fn shed(&mut self, host: &mut dyn Host, eye: [f64; 3], amount: f32) {
+        let env = self.env;
+        let gusts = env.wind_speed * env.gust * 1.4 * amount;
+        let drops = if env.rain < 0.5 { env.wetness * 0.5 * amount } else { 0.0 };
+        for (chance, drop) in [(gusts, false), (drops, true)] {
+            if chance <= 0.0 || self.unit() >= chance {
+                continue;
+            }
+            // one of the chunks round the player, then one of its leaves
+            let pick = [(eye[0].floor() as i32 >> 4) + (self.unit() * 3.0) as i32 - 1, (eye[2].floor() as i32 >> 4) + (self.unit() * 3.0) as i32 - 1];
+            let Some(info) = self.chunks.get(&pick).cloned() else { continue };
+            if info.leaves.is_empty() {
+                continue;
+            }
+            let (pos, tint) = info.leaves[(self.unit() * info.leaves.len() as f32) as usize % info.leaves.len()];
+            let at = [f64::from(pos[0]) + f64::from(self.unit()), f64::from(pos[1]) + 0.92, f64::from(pos[2]) + f64::from(self.unit())];
+            if (0..3).map(|i| (at[i] - eye[i]) * (at[i] - eye[i])).sum::<f64>() > 30.0 * 30.0 {
+                continue;
+            }
+            if drop {
+                host.add_particle(&ParticleOptions::simple(ParticleType::DrippingWater), at, [0.0; 3]);
+            } else {
+                let c = rgb(tint);
+                let leaf = ParticleOptions { color: [c[0], c[1], c[2], 1.0], ..ParticleOptions::simple(ParticleType::TintedLeaves) };
+                host.add_particle(&leaf, at, [0.0; 3]);
+            }
+        }
+    }
+
+    fn status(&self, settings: &Settings) -> String {
+        let e = &self.env;
+        format!(
+            "{:?}: wind {:.0}%, {} plants, {} motes, canopy {:.0}%, roof {:.0}%, water {:.0}%; sound {:.0}%, motes {}, undergrowth {}",
+            e.habitat.kind,
+            e.wind_speed * 100.0,
+            self.plants_count,
+            self.motes.len(),
+            e.canopy * 100.0,
+            e.enclosed * 100.0,
+            e.water * 100.0,
+            settings.volume * 100.0,
+            amount(settings.motes).to_lowercase(),
+            amount(settings.flora).to_lowercase(),
+        )
+    }
+}
+
+// ---- the hooks ------------------------------------------------------------------------------------------------------
+
+impl Hooks for Wilds {
+    fn render(&self) -> Option<&dyn RenderHooks> {
+        Some(&self.renderer)
+    }
+
+    fn mods(&self, _host: &mut dyn Host, event: &mut ModsEvent<'_>) {
+        event.mods.push(NativeMod {
+            id: ID.to_owned(),
+            title: format!("{NAME} {VERSION}"),
+            description: "Living ambience: a soundscape made as it plays, undergrowth in the wind, and the small things in the air."
+                .to_owned(),
+            keys: Vec::new(),
+        });
+    }
+
+    fn settings(&self, host: &mut dyn Host, event: &mut SettingsEvent<'_>) {
+        if event.mod_id != ID {
+            return;
+        }
+        let Ok(mut state) = self.state.lock() else { return };
+        let s = state.settings(host);
+        event.buttons.extend([
+            format!("Sound: {:.0}%", s.volume * 100.0),
+            format!("Motes: {}", amount(s.motes)),
+            format!("Undergrowth: {}", amount(s.flora)),
+            format!("Undergrowth reach: {:.0} blocks", s.reach),
+            format!("Heat shimmer: {}", if s.shimmer { "On" } else { "Off" }),
+        ]);
+    }
+
+    fn settings_click(&self, host: &mut dyn Host, event: &mut SettingsClickEvent<'_>) {
+        if event.mod_id != ID {
+            return;
+        }
+        let Ok(mut state) = self.state.lock() else { return };
+        let mut s = state.settings(host);
+        match event.button {
+            0 => s.volume = if s.volume >= 0.99 { 0.0 } else { ((s.volume * 10.0).round() + 1.0) / 10.0 },
+            1 => s.motes = next_amount(s.motes),
+            2 => s.flora = next_amount(s.flora),
+            3 => s.reach = if s.reach >= 80.0 { 32.0 } else { s.reach + 16.0 },
+            4 => s.shimmer = !s.shimmer,
+            _ => return,
+        }
+        s.save(host);
+        state.settings = Some(s);
+        state.plants_stale = true;
+    }
+
+    fn commands(&self, _host: &mut dyn Host, event: &mut CommandsEvent<'_>) {
+        event.commands.push(COMMAND);
+    }
+
+    /// `/wilds`, `/wilds on|off`, `/wilds sound|motes|undergrowth <0-200>`, `/wilds shimmer on|off`.
+    fn command(&self, host: &mut dyn Host, event: &mut CommandEvent<'_>) -> Flow {
+        let mut words = event.command.trim_start_matches('/').split_whitespace();
+        if words.next() != Some(COMMAND) || !host.window() {
+            return Flow::Continue;
+        }
+        let Ok(mut state) = self.state.lock() else { return Flow::Continue };
+        let mut s = state.settings(host);
+        let (what, value) = (words.next(), words.next());
+        let percent = value.and_then(|v| v.trim_end_matches('%').parse::<f32>().ok()).filter(|v| v.is_finite());
+        let switch = match value {
+            Some("on") => Some(true),
+            Some("off") => Some(false),
+            _ => None,
+        };
+        let answer = match (what, percent, switch) {
+            (None | Some("status"), _, _) => state.status(&s),
+            (Some("on"), _, _) => {
+                s.on = true;
+                "Wilds on".to_owned()
+            }
+            (Some("off"), _, _) => {
+                s.on = false;
+                "Wilds off".to_owned()
+            }
+            (Some("sound" | "volume"), Some(p), _) => {
+                s.volume = (p / 100.0).clamp(0.0, 1.0);
+                format!("Wilds sound {:.0}%", s.volume * 100.0)
+            }
+            (Some("motes"), Some(p), _) => {
+                s.motes = (p / 100.0).clamp(0.0, 2.0);
+                format!("Wilds motes {:.0}%", s.motes * 100.0)
+            }
+            (Some("undergrowth" | "flora"), Some(p), _) => {
+                s.flora = (p / 100.0).clamp(0.0, scan::MAX_DENSITY);
+                format!("Wilds undergrowth {:.0}%", s.flora * 100.0)
+            }
+            (Some("reach"), Some(p), _) => {
+                s.reach = p.clamp(16.0, 96.0);
+                format!("Wilds undergrowth reach {:.0} blocks", s.reach)
+            }
+            (Some("shimmer"), _, Some(on)) => {
+                s.shimmer = on;
+                format!("Wilds heat shimmer {}", if on { "on" } else { "off" })
+            }
+            _ => "/wilds [on|off|status] | sound|motes|undergrowth <0-200> | reach <16-96> | shimmer on|off".to_owned(),
+        };
+        if Some(s) != state.settings {
+            s.save(host);
+            state.settings = Some(s);
+            state.plants_stale = true;
+        }
+        host.client_action_bar(Text::literal(answer), false);
+        Flow::Cancel
+    }
+
+    fn tick(&self, host: &mut dyn Host, _event: &mut TickEvent) {
+        if !host.window() {
+            return;
+        }
+        let Ok(mut guard) = self.state.lock() else { return };
+        let state = &mut *guard;
+        let settings = state.settings(host);
+        let (Some(player), true) = (host.player(), host.on(ID) && settings.on) else {
+            state.rest();
+            return;
+        };
+        if !state.running {
+            state.running = true;
+            state.plants_stale = true;
+        }
+        state.ticks += 1;
+        state.read_resources(host);
+
+        // the hour and the weather
+        let clock = host.clock();
+        let game_time = clock.map_or(0, |c| c.game_time);
+        state.stopped = if game_time == state.game_time { state.stopped + 1 } else { 0 };
+        state.game_time = game_time;
+        let feet = [player.x, player.y, player.z];
+        let eye = host.camera().map_or([feet[0], feet[1] + 1.62, feet[2]], |c| c.position);
+        let block = [feet[0].floor() as i32, eye[1].floor() as i32, feet[2].floor() as i32];
+        if let Some(biome) = host.biome(block) {
+            state.env.habitat = habitat::habitat(&biome);
+        }
+        let sky = state.env.habitat.overworld();
+        let (sun, dawn, dusk) = if sky { env::day_parts(clock.map_or(6000, |c| c.day_time)) } else { (0.0, 0.0, 0.0) };
+        let (rain, thunder) = host.weather();
+        // (it doesn't rain on a desert, and what falls on the cold country is snow, which only hushes)
+        let rain = match state.env.habitat.kind {
+            habitat::Kind::Desert | habitat::Kind::Badlands | habitat::Kind::Savanna => 0.0,
+            _ if state.env.habitat.temp < 0.15 => rain * 0.5,
+            _ => rain,
+        };
+        let altitude = ((feet[1] as f32 - 90.0) / 130.0).clamp(0.0, 1.0);
+        let (wind, speed, gust) = env::wind(game_time as f64 / 20.0, rain, thunder, altitude);
+        let e = &mut state.env;
+        (e.sun, e.dawn, e.dusk) = (sun, dawn, dusk);
+        e.rain += (rain - e.rain) * 0.05;
+        e.thunder += (thunder - e.thunder) * 0.05;
+        // wet at once in the rain, dry three minutes after it
+        e.wetness = if e.rain > e.wetness { e.rain } else { (e.wetness - 1.0 / 3600.0).max(e.rain) };
+        (e.wind, e.gust, e.altitude) = (wind, gust, altitude);
+        e.wind_speed = if sky { speed } else { 0.0 };
+
+        // the land
+        if state.ticks % LOOK_EVERY == 1 {
+            state.look_at_the_land(host, block, settings.reach);
+            state.sense(eye);
+        }
+        state.plant(feet, &settings);
+        if state.stopped == 0 {
+            state.shed(host, eye, settings.motes.min(1.5));
+        }
+
+        // the sound
+        if state.ticks % 100 == 1 {
+            state.game_volume = game_volume(host);
+        }
+        let screen = host.client_state().map_or(NativeScreenKind::Playing, |c| c.screen);
+        // (a paused game is silent; a screen over a running one only turns it down)
+        let heard = match screen {
+            _ if state.stopped > 10 => 0.0,
+            NativeScreenKind::Playing | NativeScreenKind::Chat => 1.0,
+            _ => 0.6,
+        };
+        let volume = settings.volume * state.game_volume * heard;
+        if volume > 0.0 && state.audio.is_none() {
+            state.audio = Some(audio::Audio::start());
+        }
+        if let Some(audio) = &state.audio {
+            audio.set(soundscape::scene(&state.env, volume, player.yaw));
+        }
+    }
+
+    fn frame(&self, host: &mut dyn Host, event: &mut FrameEvent) {
+        if !host.window() {
+            return;
+        }
+        let Ok(mut guard) = self.state.lock() else { return };
+        let state = &mut *guard;
+        if !state.running {
+            return;
+        }
+        let (Some(camera), Some(player), Some(settings)) = (host.camera(), host.player(), state.settings) else {
+            state.rest();
+            return;
+        };
+        // (a paused game holds still)
+        let dt = if state.stopped > 10 { 0.0 } else { event.elapsed.as_secs_f32().min(0.1) };
+        state.seconds = (state.seconds + dt) % 3600.0;
+        let (yaw, pitch) = (camera.yaw.to_radians(), camera.pitch.to_radians());
+        let look = [-yaw.sin() * pitch.cos(), -pitch.sin(), yaw.cos() * pitch.cos()];
+        state.motes.step(dt, camera.position, look, &state.env, settings.motes, &Land(&state.chunks));
+        state.motes.draw(camera.position, &state.env, &mut state.drawn);
+        let env = &state.env;
+        if let Ok(mut frame) = render::FRAME.lock() {
+            frame.on = true;
+            std::mem::swap(&mut frame.motes, &mut state.drawn);
+            frame.seconds = state.seconds;
+            frame.wind = [env.wind[0], env.wind[1], env.wind_speed, env.gust];
+            frame.player = [player.x, player.y, player.z];
+            frame.reach = settings.reach;
+            frame.shimmer = if settings.shimmer { env.shimmer() } else { 0.0 };
+        }
+    }
+
+    /// For a shader pack that wants them (`frame.mods[4]` and `[5]`; Big Skies writes 0 to 2): the wind (the way it
+    /// blows x and z, how hard, the gust of the moment), and how wet the ground is, how much canopy and rock is
+    /// overhead, and 1 (the wilds are here).
+    fn shader_params(&self, _host: &dyn Host, event: &mut ShaderParamsEvent<'_>) {
+        let Ok(state) = self.state.lock() else { return };
+        if !state.running {
+            return;
+        }
+        let e = &state.env;
+        event.params[4] = [e.wind[0], e.wind[1], e.wind_speed, e.gust];
+        event.params[5] = [e.wetness, e.canopy, e.enclosed, 1.0];
+    }
+
+    fn client_level_unload(&self, _host: &mut dyn Host, _event: &mut ClientLevelUnloadEvent<'_>) {
+        if let Ok(mut state) = self.state.lock() {
+            state.rest();
+            state.forget();
+        }
+    }
+
+    fn client_stopping(&self, _host: &dyn Host, _event: &mut ClientStoppingEvent) {
+        if let Ok(mut state) = self.state.lock() {
+            state.rest();
+            state.audio = None;
+        }
+    }
+}

@@ -1,0 +1,886 @@
+//! Drawing the wilds, on the renderer's own hook (`world_drawn`): after the world and its post pass, before the
+//! hand and the HUD. Three small passes over the world's picture:
+//!
+//! 1. heat shimmer, when the air calls for it (the picture read back a little out of place);
+//! 2. the undergrowth, every plant an instance of two crossed quads sampling the game's own block textures (the
+//!    player's resource packs included), lit by the ground it stands on;
+//! 3. the motes, every one a quad facing the camera, from the sheet sprites.rs draws.
+//!
+//! The world's depth is read rather than attached (it may be smaller than the picture, when the world draws at a
+//! lower resolution), and a depth buffer of the passes' own sorts the plants among themselves.
+use crate::motes::Drawn;
+use bytemuck::{Pod, Zeroable};
+use horizon_client::mod_api::{RenderHooks, RenderNeedsEvent, WorldDrawnEvent, wgpu};
+use std::sync::Mutex;
+
+/// A plant as the undergrowth's shader takes it (flora.wgsl's `Plant`).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
+pub struct Plant {
+    /// The middle of its foot from the anchor, and its height in blocks.
+    pub at: [f32; 4],
+    /// Its tint, and how far it bends in the wind.
+    pub tint: [u8; 4],
+    /// Its ground in plain light.
+    pub ground: [u8; 4],
+    /// Its texture's layer, its turn about the vertical in radians, a number of its own (0 to 1), nothing.
+    pub more: [f32; 4],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct Mote {
+    at: [f32; 4],
+    color: [f32; 4],
+    more: [f32; 4],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct Globals {
+    view_proj: [[f32; 4]; 4],
+    inv_view_proj: [[f32; 4]; 4],
+    anchor: [f32; 4],
+    wind: [f32; 4],
+    player: [f32; 4],
+    screen: [f32; 4],
+    right: [f32; 4],
+    up: [f32; 4],
+}
+
+/// What the game's thread gives the renderer's: the latest of everything to draw.
+pub struct Frame {
+    /// Nothing is drawn while this is false (the mod is off, no world is shown).
+    pub on: bool,
+    /// The undergrowth, placed from `anchor` (a block): uploaded again when `plants_version` changes.
+    pub plants: Vec<Plant>,
+    pub plants_version: u64,
+    pub anchor: [i32; 3],
+    pub motes: Vec<Drawn>,
+    pub seconds: f32,
+    /// The way the wind blows (x, z), how hard, and the gust of the moment.
+    pub wind: [f32; 4],
+    /// The player's feet.
+    pub player: [f64; 3],
+    /// How far the undergrowth reaches, in blocks.
+    pub reach: f32,
+    pub shimmer: f32,
+}
+
+pub static FRAME: Mutex<Frame> = Mutex::new(Frame {
+    on: false,
+    plants: Vec::new(),
+    plants_version: 0,
+    anchor: [0; 3],
+    motes: Vec::new(),
+    seconds: 0.0,
+    wind: [1.0, 0.0, 0.0, 0.0],
+    player: [0.0; 3],
+    reach: 48.0,
+    shimmer: 0.0,
+});
+
+pub const COMMON: &str = include_str!("../data/common.wgsl");
+pub const FLORA: &str = include_str!("../data/flora.wgsl");
+pub const MOTES: &str = include_str!("../data/motes.wgsl");
+pub const SHIMMER: &str = include_str!("../data/shimmer.wgsl");
+
+const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
+
+struct Gpu {
+    format: wgpu::TextureFormat,
+    /// The bindings every pass has (common.wgsl), then with the block textures, then with the motes' sheet.
+    base_layout: wgpu::BindGroupLayout,
+    flora_layout: wgpu::BindGroupLayout,
+    motes_layout: wgpu::BindGroupLayout,
+    shimmer: wgpu::RenderPipeline,
+    flora: wgpu::RenderPipeline,
+    motes: wgpu::RenderPipeline,
+    globals: wgpu::Buffer,
+    smooth: wgpu::Sampler,
+    sharp: wgpu::Sampler,
+    sheet: wgpu::TextureView,
+    plants: wgpu::Buffer,
+    plants_room: u64,
+    plants_count: u32,
+    plants_version: u64,
+    motes_buffer: wgpu::Buffer,
+    motes_room: u64,
+    /// The copy of the world's picture the passes read, and the passes' own depth, at the picture's size.
+    targets: Option<([u32; 2], wgpu::Texture, wgpu::TextureView, wgpu::TextureView)>,
+}
+
+fn instances(device: &wgpu::Device, label: &str, bytes: u64) -> wgpu::Buffer {
+    device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some(label),
+        size: bytes.max(64),
+        usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    })
+}
+
+impl Gpu {
+    /// The pipelines for a picture of `format`; an error is the shaders' or the driver's, in words.
+    fn new(device: &wgpu::Device, queue: &wgpu::Queue, format: wgpu::TextureFormat) -> Result<Self, String> {
+        let stages = wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT;
+        let entry = |binding, ty| wgpu::BindGroupLayoutEntry { binding, visibility: stages, ty, count: None };
+        let texture = |binding, sample_type, view_dimension| {
+            entry(binding, wgpu::BindingType::Texture { sample_type, view_dimension, multisampled: false })
+        };
+        let sampler = |binding| entry(binding, wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering));
+        let float = wgpu::TextureSampleType::Float { filterable: true };
+        let base = [
+            entry(
+                0,
+                wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+            ),
+            texture(1, float, wgpu::TextureViewDimension::D2),
+            sampler(2),
+            texture(3, wgpu::TextureSampleType::Depth, wgpu::TextureViewDimension::D2),
+        ];
+        let with = |more: [wgpu::BindGroupLayoutEntry; 2]| -> Vec<wgpu::BindGroupLayoutEntry> {
+            base.iter().copied().chain(more).collect()
+        };
+        let layout = |label, entries: &[wgpu::BindGroupLayoutEntry]| {
+            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some(label), entries })
+        };
+        // popped in the reverse order
+        let out_of_memory = device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
+        let internal = device.push_error_scope(wgpu::ErrorFilter::Internal);
+        let validation = device.push_error_scope(wgpu::ErrorFilter::Validation);
+
+        let base_layout = layout("Wilds", &base);
+        let flora_layout = layout("Wilds undergrowth", &with([texture(4, float, wgpu::TextureViewDimension::D2Array), sampler(5)]));
+        let motes_layout = layout("Wilds motes", &with([texture(4, float, wgpu::TextureViewDimension::D2), sampler(5)]));
+        let module = |label: &'static str, source: &str| {
+            device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some(label),
+                source: wgpu::ShaderSource::Wgsl(format!("{COMMON}\n{source}").into()),
+            })
+        };
+        let plant_attributes = wgpu::vertex_attr_array![0 => Float32x4, 1 => Unorm8x4, 2 => Unorm8x4, 3 => Float32x4];
+        let mote_attributes = wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x4, 2 => Float32x4];
+        let pipeline = |label: &'static str,
+                        group: &wgpu::BindGroupLayout,
+                        source: &str,
+                        attributes: Option<(u64, &[wgpu::VertexAttribute])>,
+                        blend: Option<wgpu::BlendState>,
+                        depth: Option<bool>| {
+            let module = module(label, source);
+            let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some(label),
+                bind_group_layouts: &[Some(group)],
+                ..Default::default()
+            });
+            let buffers: Vec<Option<wgpu::VertexBufferLayout>> = attributes
+                .iter()
+                .map(|&(array_stride, attributes)| {
+                    Some(wgpu::VertexBufferLayout { array_stride, step_mode: wgpu::VertexStepMode::Instance, attributes })
+                })
+                .collect();
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some(label),
+                layout: Some(&pipeline_layout),
+                vertex: wgpu::VertexState {
+                    module: &module,
+                    entry_point: Some("vs_main"),
+                    compilation_options: Default::default(),
+                    buffers: &buffers,
+                },
+                primitive: Default::default(),
+                depth_stencil: depth.map(|write| wgpu::DepthStencilState {
+                    format: DEPTH,
+                    depth_write_enabled: Some(write),
+                    // (reversed, as the world's is: nearer is greater)
+                    depth_compare: Some(wgpu::CompareFunction::GreaterEqual),
+                    stencil: Default::default(),
+                    bias: Default::default(),
+                }),
+                multisample: Default::default(),
+                fragment: Some(wgpu::FragmentState {
+                    module: &module,
+                    entry_point: Some("fs_main"),
+                    compilation_options: Default::default(),
+                    targets: &[Some(wgpu::ColorTargetState { format, blend, write_mask: wgpu::ColorWrites::COLOR })],
+                }),
+                multiview_mask: None,
+                cache: None,
+            })
+        };
+        let shimmer = pipeline("Wilds shimmer", &base_layout, SHIMMER, None, None, None);
+        let flora = pipeline(
+            "Wilds undergrowth",
+            &flora_layout,
+            FLORA,
+            Some((size_of::<Plant>() as u64, &plant_attributes)),
+            None,
+            Some(true),
+        );
+        let motes = pipeline(
+            "Wilds motes",
+            &motes_layout,
+            MOTES,
+            Some((size_of::<Mote>() as u64, &mote_attributes)),
+            Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+            Some(false),
+        );
+
+        let filter = |label, filter| {
+            device.create_sampler(&wgpu::SamplerDescriptor {
+                label: Some(label),
+                mag_filter: filter,
+                min_filter: filter,
+                address_mode_u: wgpu::AddressMode::ClampToEdge,
+                address_mode_v: wgpu::AddressMode::ClampToEdge,
+                ..Default::default()
+            })
+        };
+        let size = wgpu::Extent3d {
+            width: crate::sprites::WIDTH as u32,
+            height: crate::sprites::HEIGHT as u32,
+            depth_or_array_layers: 1,
+        };
+        let sheet = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("Wilds motes"),
+            size,
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        queue.write_texture(
+            sheet.as_image_copy(),
+            &crate::sprites::sheet(),
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(crate::sprites::WIDTH as u32 * 4),
+                rows_per_image: None,
+            },
+            size,
+        );
+        let gpu = Self {
+            format,
+            shimmer,
+            flora,
+            motes,
+            globals: device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("Wilds frame"),
+                size: size_of::<Globals>() as u64,
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            }),
+            smooth: filter("Wilds smooth", wgpu::FilterMode::Linear),
+            sharp: filter("Wilds sharp", wgpu::FilterMode::Nearest),
+            sheet: sheet.create_view(&Default::default()),
+            plants: instances(device, "Wilds undergrowth", 0),
+            plants_room: 64,
+            plants_count: 0,
+            plants_version: u64::MAX,
+            motes_buffer: instances(device, "Wilds motes", 0),
+            motes_room: 64,
+            targets: None,
+            base_layout,
+            flora_layout,
+            motes_layout,
+        };
+        let validation = pollster::block_on(validation.pop());
+        let internal = pollster::block_on(internal.pop());
+        let out_of_memory = pollster::block_on(out_of_memory.pop());
+        match validation.or(internal).or(out_of_memory) {
+            Some(error) => Err(error.to_string()),
+            None => Ok(gpu),
+        }
+    }
+}
+
+/// The renderer's side of the mod: its pipelines, made the first time a world is drawn (and again if the picture's
+/// format changes), or why it has none.
+#[derive(Default)]
+pub struct Renderer {
+    gpu: Mutex<Option<Result<Gpu, wgpu::TextureFormat>>>,
+}
+
+impl RenderHooks for Renderer {
+    fn render_needs(&self, event: &mut RenderNeedsEvent<'_>) {
+        if FRAME.lock().is_ok_and(|f| f.on) {
+            event.needs.world_depth = true;
+        }
+    }
+
+    fn world_drawn(&self, event: &mut WorldDrawnEvent<'_, '_>) {
+        let world = &mut *event.world;
+        let (Ok(frame), Ok(mut slot)) = (FRAME.lock(), self.gpu.lock()) else {
+            return;
+        };
+        if !frame.on || world.size[0] == 0 || world.size[1] == 0 {
+            return;
+        }
+        let format = world.color_format;
+        let stale = match &*slot {
+            Some(Ok(gpu)) => gpu.format != format,
+            // (it failed for this format: not again every frame)
+            Some(Err(failed)) => *failed != format,
+            None => true,
+        };
+        if stale {
+            *slot = Some(Gpu::new(world.device, world.queue, format).map_err(|error| {
+                log::warn!("[mod wilds] nothing will be drawn: {error}");
+                format
+            }));
+        }
+        let Some(Ok(gpu)) = slot.as_mut() else {
+            return;
+        };
+        let sprites = &world.block_sprites;
+        gpu.draw(
+            &frame,
+            Target {
+                device: world.device,
+                queue: world.queue,
+                encoder: &mut *world.encoder,
+                color: world.color,
+                color_view: world.color_view,
+                size: world.size,
+                depth: world.depth,
+                depth_size: world.depth_size,
+                view_proj: world.view_proj,
+                camera: world.camera,
+                sprites: sprites.views.first().map(|view| (view, sprites.nearest)),
+            },
+        );
+    }
+}
+
+/// What a frame is drawn into and with: the world's picture and depth, its camera, and the block textures.
+struct Target<'a> {
+    device: &'a wgpu::Device,
+    queue: &'a wgpu::Queue,
+    encoder: &'a mut wgpu::CommandEncoder,
+    color: &'a wgpu::Texture,
+    color_view: &'a wgpu::TextureView,
+    size: [u32; 2],
+    depth: &'a wgpu::TextureView,
+    depth_size: [u32; 2],
+    view_proj: glam::Mat4,
+    camera: glam::DVec3,
+    /// The first block sprite array and its sampler; without them no undergrowth is drawn.
+    sprites: Option<(&'a wgpu::TextureView, &'a wgpu::Sampler)>,
+}
+
+impl Gpu {
+    /// Draws `frame` over `world`.
+    fn draw(&mut self, frame: &Frame, world: Target<'_>) {
+        let gpu = self;
+        let format = gpu.format;
+        let (device, queue) = (world.device, world.queue);
+
+        // the latest undergrowth and motes
+        if gpu.plants_version != frame.plants_version {
+            let bytes: &[u8] = bytemuck::cast_slice(&frame.plants);
+            if bytes.len() as u64 > gpu.plants_room {
+                gpu.plants_room = (bytes.len() as u64).next_power_of_two();
+                gpu.plants = instances(device, "Wilds undergrowth", gpu.plants_room);
+            }
+            queue.write_buffer(&gpu.plants, 0, bytes);
+            gpu.plants_count = frame.plants.len() as u32;
+            gpu.plants_version = frame.plants_version;
+        }
+        let camera = world.camera;
+        let motes: Vec<Mote> = frame
+            .motes
+            .iter()
+            .map(|m| Mote {
+                at: [(m.pos[0] - camera.x) as f32, (m.pos[1] - camera.y) as f32, (m.pos[2] - camera.z) as f32, m.size],
+                color: m.color,
+                more: [m.sprite, m.glow, m.spin, 0.0],
+            })
+            .collect();
+        if !motes.is_empty() {
+            let bytes: &[u8] = bytemuck::cast_slice(&motes);
+            if bytes.len() as u64 > gpu.motes_room {
+                gpu.motes_room = (bytes.len() as u64).next_power_of_two();
+                gpu.motes_buffer = instances(device, "Wilds motes", gpu.motes_room);
+            }
+            queue.write_buffer(&gpu.motes_buffer, 0, bytes);
+        }
+        let shimmer = frame.shimmer;
+        if gpu.plants_count == 0 && motes.is_empty() && shimmer < 0.01 {
+            return;
+        }
+
+        // the frame
+        let inverse = world.view_proj.inverse();
+        let at = |x: f32, y: f32| {
+            let p = inverse * glam::Vec4::new(x, y, 0.5, 1.0);
+            p.truncate() / p.w
+        };
+        let right = (at(1.0, 0.0) - at(-1.0, 0.0)).normalize_or_zero();
+        let up = (at(0.0, 1.0) - at(0.0, -1.0)).normalize_or_zero();
+        let from_camera = |p: [f64; 3]| [(p[0] - camera.x) as f32, (p[1] - camera.y) as f32, (p[2] - camera.z) as f32];
+        let anchor = from_camera(frame.anchor.map(f64::from));
+        let player = from_camera(frame.player);
+        let globals = Globals {
+            view_proj: world.view_proj.to_cols_array_2d(),
+            inv_view_proj: inverse.to_cols_array_2d(),
+            anchor: [anchor[0], anchor[1], anchor[2], frame.seconds],
+            wind: frame.wind,
+            player: [player[0], player[1], player[2], frame.reach],
+            screen: [world.size[0] as f32, world.size[1] as f32, world.depth_size[0] as f32, world.depth_size[1] as f32],
+            right: [right.x, right.y, right.z, shimmer],
+            up: [up.x, up.y, up.z, 0.0],
+        };
+        queue.write_buffer(&gpu.globals, 0, bytemuck::bytes_of(&globals));
+
+        // the picture as it is now, to read, and a depth of the passes' own
+        let size = world.size;
+        if gpu.targets.as_ref().is_none_or(|t| t.0 != size) {
+            let extent = wgpu::Extent3d { width: size[0], height: size[1], depth_or_array_layers: 1 };
+            let copy = device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("Wilds picture"),
+                size: extent,
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: world.color.format(),
+                usage: wgpu::TextureUsages::COPY_DST | wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[format],
+            });
+            let copy_view = copy.create_view(&wgpu::TextureViewDescriptor { format: Some(format), ..Default::default() });
+            let depth = device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("Wilds depth"),
+                size: extent,
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: DEPTH,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+                view_formats: &[],
+            });
+            gpu.targets = Some((size, copy, copy_view, depth.create_view(&Default::default())));
+        }
+        let (_, copy, copy_view, depth_view) = gpu.targets.as_ref().expect("made above");
+        world.encoder.copy_texture_to_texture(
+            world.color.as_image_copy(),
+            copy.as_image_copy(),
+            wgpu::Extent3d { width: size[0], height: size[1], depth_or_array_layers: 1 },
+        );
+
+        let base = [
+            wgpu::BindGroupEntry { binding: 0, resource: gpu.globals.as_entire_binding() },
+            wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(copy_view) },
+            wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::Sampler(&gpu.smooth) },
+            wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(world.depth) },
+        ];
+        let group = |label, layout: &wgpu::BindGroupLayout, more: Option<(&wgpu::TextureView, &wgpu::Sampler)>| {
+            let mut entries = base.to_vec();
+            if let Some((view, sampler)) = more {
+                entries.push(wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(view) });
+                entries.push(wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::Sampler(sampler) });
+            }
+            device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some(label), layout, entries: &entries })
+        };
+        let color = |view| {
+            [Some(wgpu::RenderPassColorAttachment {
+                view,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store },
+            })]
+        };
+
+        if shimmer >= 0.01 {
+            let group = group("Wilds shimmer", &gpu.base_layout, None);
+            let attachments = color(world.color_view);
+            let mut pass = world.encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("Wilds shimmer"),
+                color_attachments: &attachments,
+                ..Default::default()
+            });
+            pass.set_pipeline(&gpu.shimmer);
+            pass.set_bind_group(0, &group, &[]);
+            pass.draw(0..3, 0..1);
+        }
+        let plants = if world.sprites.is_none() { 0 } else { gpu.plants_count };
+        if plants == 0 && motes.is_empty() {
+            return;
+        }
+        let flora_group = world.sprites.filter(|_| plants > 0).map(|sprites| group("Wilds undergrowth", &gpu.flora_layout, Some(sprites)));
+        let motes_group = (!motes.is_empty()).then(|| group("Wilds motes", &gpu.motes_layout, Some((&gpu.sheet, &gpu.sharp))));
+        let attachments = color(world.color_view);
+        let mut pass = world.encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("Wilds"),
+            color_attachments: &attachments,
+            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                view: depth_view,
+                depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(0.0), store: wgpu::StoreOp::Discard }),
+                stencil_ops: None,
+            }),
+            ..Default::default()
+        });
+        if let Some(group) = &flora_group {
+            pass.set_pipeline(&gpu.flora);
+            pass.set_bind_group(0, group, &[]);
+            pass.set_vertex_buffer(0, gpu.plants.slice(..));
+            pass.draw(0..12, 0..plants);
+        }
+        if let Some(group) = &motes_group {
+            pass.set_pipeline(&gpu.motes);
+            pass.set_bind_group(0, group, &[]);
+            pass.set_vertex_buffer(0, gpu.motes_buffer.slice(..));
+            pass.draw(0..6, 0..motes.len() as u32);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use wgpu::naga;
+
+    /// Every shader parses and validates as wgpu would have it, so a mistake in one is a failed test rather than a
+    /// world with nothing drawn.
+    #[test]
+    fn the_shaders_validate() {
+        for (name, source) in [("flora", FLORA), ("motes", MOTES), ("shimmer", SHIMMER)] {
+            let module = naga::front::wgsl::parse_str(&format!("{COMMON}\n{source}"))
+                .unwrap_or_else(|e| panic!("{name}.wgsl: {}", e.emit_to_string(&format!("{COMMON}\n{source}"))));
+            naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::empty())
+                .validate(&module)
+                .unwrap_or_else(|e| panic!("{name}.wgsl: {e:?}"));
+            for stage in ["vs_main", "fs_main"] {
+                assert!(module.entry_points.iter().any(|e| e.name == stage), "{name}.wgsl has no {stage}");
+            }
+        }
+    }
+
+    // ---- a frame drawn for real, on this machine's GPU ----------------------------------------------------------
+
+    /// A stand-in for the world, drawn the way the game draws its own (reversed depth): a lawn, sunlit to the east
+    /// and in shadow to the west, with a wall standing on it.
+    const WORLD: &str = r#"
+        struct U { view_proj: mat4x4<f32> }
+        @group(0) @binding(0) var<uniform> u: U;
+        struct V { @builtin(position) p: vec4<f32>, @location(0) at: vec3<f32>, @location(1) kind: f32 }
+        @vertex fn vs(@location(0) pos: vec4<f32>) -> V {
+            var o: V;
+            o.p = u.view_proj * vec4<f32>(pos.xyz, 1.0);
+            o.at = pos.xyz;
+            o.kind = pos.w;
+            return o;
+        }
+        @fragment fn fs(i: V) -> @location(0) vec4<f32> {
+            if i.kind > 0.5 { return vec4<f32>(0.42, 0.36, 0.33, 1.0); }
+            let texel = floor(i.at.xz * 16.0);
+            let grain = 0.9 + 0.2 * fract(sin(dot(texel, vec2<f32>(12.9898, 78.233))) * 43758.5453);
+            let light = select(0.28, 1.0, i.at.x > 0.0);
+            return vec4<f32>(vec3<f32>(0.45, 0.62, 0.25) * grain * light, 1.0);
+        }
+    "#;
+    const SIZE: [u32; 2] = [1280, 720];
+    const EYE: f64 = 1.62;
+
+    fn png(name: &str, rgba: &[u8]) {
+        fn crc32(bytes: &[u8]) -> u32 {
+            let mut crc = !0u32;
+            for &b in bytes {
+                crc ^= u32::from(b);
+                for _ in 0..8 {
+                    crc = (crc >> 1) ^ (0xEDB8_8320 & 0u32.wrapping_sub(crc & 1));
+                }
+            }
+            !crc
+        }
+        let (width, height) = (SIZE[0] as usize, SIZE[1] as usize);
+        let mut raw = Vec::new();
+        for row in rgba.chunks(width * 4) {
+            raw.push(0);
+            raw.extend_from_slice(row);
+        }
+        let mut zlib = vec![0x78, 0x01];
+        let mut blocks = raw.chunks(65_535).peekable();
+        while let Some(block) = blocks.next() {
+            zlib.push(u8::from(blocks.peek().is_none()));
+            zlib.extend_from_slice(&(block.len() as u16).to_le_bytes());
+            zlib.extend_from_slice(&(!(block.len() as u16)).to_le_bytes());
+            zlib.extend_from_slice(block);
+        }
+        let (mut a, mut b) = (1u32, 0u32);
+        for &byte in &raw {
+            a = (a + u32::from(byte)) % 65_521;
+            b = (b + a) % 65_521;
+        }
+        zlib.extend_from_slice(&((b << 16) | a).to_be_bytes());
+        let mut out = vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
+        let mut header = Vec::new();
+        header.extend_from_slice(&(width as u32).to_be_bytes());
+        header.extend_from_slice(&(height as u32).to_be_bytes());
+        header.extend_from_slice(&[8, 6, 0, 0, 0]);
+        for (kind, data) in [(b"IHDR", &header[..]), (b"IDAT", &zlib[..]), (b"IEND", &[][..])] {
+            out.extend_from_slice(&(data.len() as u32).to_be_bytes());
+            let body: Vec<u8> = kind.iter().chain(data).copied().collect();
+            out.extend_from_slice(&body);
+            out.extend_from_slice(&crc32(&body).to_be_bytes());
+        }
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(name), out).unwrap();
+    }
+
+    /// Draws the stand-in world, then `frame` over it with the mod's own passes, and gives back the picture.
+    fn draw(device: &wgpu::Device, queue: &wgpu::Queue, gpu: &mut Gpu, frame: &Frame) -> Vec<u8> {
+        let format = wgpu::TextureFormat::Rgba8Unorm;
+        let extent = wgpu::Extent3d { width: SIZE[0], height: SIZE[1], depth_or_array_layers: 1 };
+        let texture = |label, format, usage| {
+            device.create_texture(&wgpu::TextureDescriptor {
+                label: Some(label),
+                size: extent,
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format,
+                usage,
+                view_formats: &[],
+            })
+        };
+        let color = texture("world", format, wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC);
+        let depth = texture("world depth", DEPTH, wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING);
+        let (color_view, depth_view) = (color.create_view(&Default::default()), depth.create_view(&Default::default()));
+
+        // the camera: at eye height, looking north-ish and a little down; near and far swapped for reversed depth
+        let view = glam::Mat4::look_to_rh(glam::Vec3::ZERO, glam::Vec3::new(0.0, -0.2, 1.0).normalize(), glam::Vec3::Y);
+        let view_proj = glam::Mat4::perspective_rh(70f32.to_radians(), SIZE[0] as f32 / SIZE[1] as f32, 1000.0, 0.05) * view;
+        let ground = -EYE as f32;
+        let quad = |a: [f32; 3], b: [f32; 3], c: [f32; 3], d: [f32; 3], kind: f32| {
+            [a, b, c, a, c, d].map(|p| [p[0], p[1], p[2], kind])
+        };
+        let vertices: Vec<[f32; 4]> = quad([-60.0, ground, 0.2], [60.0, ground, 0.2], [60.0, ground, 120.0], [-60.0, ground, 120.0], 0.0)
+            .into_iter()
+            .chain(quad([2.0, ground, 9.0], [7.0, ground, 9.0], [7.0, ground + 3.0, 9.0], [2.0, ground + 3.0, 9.0], 1.0))
+            .collect();
+        let buffer = |label, usage, bytes: &[u8]| {
+            let buffer = device.create_buffer(&wgpu::BufferDescriptor { label: Some(label), size: bytes.len() as u64, usage, mapped_at_creation: false });
+            queue.write_buffer(&buffer, 0, bytes);
+            buffer
+        };
+        let vertex_buffer = buffer("world", wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST, bytemuck::cast_slice(&vertices));
+        let uniform = buffer("world", wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, bytemuck::cast_slice(&view_proj.to_cols_array()));
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: None, source: wgpu::ShaderSource::Wgsl(WORLD.into()) });
+        let attributes = wgpu::vertex_attr_array![0 => Float32x4];
+        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: None,
+            layout: None,
+            vertex: wgpu::VertexState {
+                module: &module,
+                entry_point: Some("vs"),
+                compilation_options: Default::default(),
+                buffers: &[Some(wgpu::VertexBufferLayout { array_stride: 16, step_mode: wgpu::VertexStepMode::Vertex, attributes: &attributes })],
+            },
+            primitive: Default::default(),
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: DEPTH,
+                depth_write_enabled: Some(true),
+                depth_compare: Some(wgpu::CompareFunction::Greater),
+                stencil: Default::default(),
+                bias: Default::default(),
+            }),
+            multisample: Default::default(),
+            fragment: Some(wgpu::FragmentState {
+                module: &module,
+                entry_point: Some("fs"),
+                compilation_options: Default::default(),
+                targets: &[Some(format.into())],
+            }),
+            multiview_mask: None,
+            cache: None,
+        });
+        let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: None,
+            layout: &pipeline.get_bind_group_layout(0),
+            entries: &[wgpu::BindGroupEntry { binding: 0, resource: uniform.as_entire_binding() }],
+        });
+        let mut encoder = device.create_command_encoder(&Default::default());
+        {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: None,
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &color_view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color { r: 0.5, g: 0.69, b: 0.95, a: 1.0 }), store: wgpu::StoreOp::Store },
+                })],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: &depth_view,
+                    depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(0.0), store: wgpu::StoreOp::Store }),
+                    stencil_ops: None,
+                }),
+                ..Default::default()
+            });
+            pass.set_pipeline(&pipeline);
+            pass.set_bind_group(0, &group, &[]);
+            pass.set_vertex_buffer(0, vertex_buffer.slice(..));
+            pass.draw(0..vertices.len() as u32, 0..1);
+        }
+
+        // one block texture, as the game's sprite arrays hold them: a tuft of grass, grey for the tint
+        let tuft_size = wgpu::Extent3d { width: 16, height: 16, depth_or_array_layers: 1 };
+        let tuft = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("tuft"),
+            size: tuft_size,
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let mut texels = vec![0u8; 16 * 16 * 4];
+        for x in 0..16usize {
+            let tall = [5, 11, 8, 13, 3, 9, 14, 7, 12, 4, 10, 15, 6, 12, 9, 5][x];
+            if x % 2 == 1 && x % 5 != 0 {
+                continue;
+            }
+            for y in 16 - tall..16 {
+                let shade = 150 + ((x * 37 + y * 11) % 90) as u8;
+                texels[(y * 16 + x) * 4..][..4].copy_from_slice(&[shade, shade, shade, 255]);
+            }
+        }
+        queue.write_texture(
+            tuft.as_image_copy(),
+            &texels,
+            wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(64), rows_per_image: None },
+            tuft_size,
+        );
+        let tuft_view = tuft.create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::D2Array), ..Default::default() });
+        let nearest = device.create_sampler(&wgpu::SamplerDescriptor { address_mode_u: wgpu::AddressMode::Repeat, address_mode_v: wgpu::AddressMode::Repeat, ..Default::default() });
+
+        let validation = device.push_error_scope(wgpu::ErrorFilter::Validation);
+        gpu.draw(
+            frame,
+            Target {
+                device,
+                queue,
+                encoder: &mut encoder,
+                color: &color,
+                color_view: &color_view,
+                size: SIZE,
+                depth: &depth_view,
+                depth_size: SIZE,
+                view_proj,
+                camera: glam::DVec3::new(0.0, EYE, 0.0),
+                sprites: Some((&tuft_view, &nearest)),
+            },
+        );
+        let read = device.create_buffer(&wgpu::BufferDescriptor {
+            label: None,
+            size: u64::from(SIZE[0] * SIZE[1] * 4),
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        encoder.copy_texture_to_buffer(
+            color.as_image_copy(),
+            wgpu::TexelCopyBufferInfo {
+                buffer: &read,
+                layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(SIZE[0] * 4), rows_per_image: None },
+            },
+            extent,
+        );
+        queue.submit([encoder.finish()]);
+        if let Some(error) = pollster::block_on(validation.pop()) {
+            panic!("the passes are refused: {error}");
+        }
+        read.slice(..).map_async(wgpu::MapMode::Read, |r| r.unwrap());
+        device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+        let pixels = read.slice(..).get_mapped_range().unwrap().to_vec();
+        pixels
+    }
+
+    fn meadow(shimmer: f32) -> Frame {
+        // a field of tufts on the lawn, thinning with distance, and one of each kind of mote
+        let mut plants = Vec::new();
+        for z in 1..70 {
+            for x in -30..30 {
+                let h = crate::scan::hash3(x, 0, z, 7);
+                if h % 100 >= 55 {
+                    continue;
+                }
+                let n = |shift: u32| ((h >> shift) & 255) as f32 / 255.0;
+                plants.push(Plant {
+                    at: [x as f32 + 0.5 + (n(0) - 0.5) * 0.5, 0.0, z as f32 + 0.5 + (n(8) - 0.5) * 0.5, 0.6 + 0.5 * n(16)],
+                    tint: [115, 158, 64, 255],
+                    ground: [115, 158, 64, 255],
+                    more: [0.0, n(24) * 3.14, n(4), 0.0],
+                });
+            }
+        }
+        let mote = |pos: [f64; 3], size: f32, sprite: f32, color: [f32; 4], glow: f32| Drawn { pos, size, sprite, color, glow, spin: 0.0 };
+        use crate::motes::sprite;
+        let mut motes = vec![
+            mote([-1.5, 1.4, 4.0], 0.3, sprite::WINGS_OPEN, [1.0, 0.62, 0.12, 1.0], 0.0),
+            mote([-0.6, 1.6, 4.0], 0.3, sprite::WINGS_HALF, [0.45, 0.68, 1.0, 1.0], 0.0),
+            mote([0.3, 1.3, 4.0], 0.3, sprite::WINGS_SHUT, [0.98, 0.98, 0.95, 1.0], 0.0),
+            mote([1.3, 1.5, 4.0], 0.13, sprite::FLUFF, [1.0, 1.0, 0.97, 0.85], 0.0),
+            mote([-2.5, 1.0, 5.0], 0.5, sprite::SOFT, [0.78, 1.0, 0.3, 0.5], 1.0),
+            mote([-2.5, 1.0, 5.0], 0.08, sprite::SOLID, [0.93, 1.0, 0.6, 1.0], 1.0),
+            mote([2.2, 0.9, 5.0], 0.14, sprite::SPARKLE, [1.0, 1.0, 1.0, 1.0], 1.0),
+            mote([-4.0, 0.5, 9.0], 4.0, sprite::MIST, [0.86, 0.9, 0.94, 0.35], 0.0),
+            // (behind the wall: not to be seen)
+            mote([4.5, 1.2, 11.0], 0.6, sprite::WINGS_OPEN, [1.0, 0.0, 1.0, 1.0], 0.0),
+        ];
+        for i in 0..160 {
+            let h = crate::scan::hash3(i, 1, 0, 3);
+            let n = |shift: u32| ((h >> shift) & 255) as f32 / 255.0;
+            motes.push(mote([f64::from(n(0)) * 16.0 - 8.0, 0.2 + f64::from(n(8)) * 2.0, 4.0 + f64::from(n(16)) * 10.0], 0.045, sprite::SOLID, [1.0, 0.95, 0.72, 0.6], 0.0));
+        }
+        Frame {
+            on: true,
+            plants,
+            plants_version: 1,
+            anchor: [0, 0, 0],
+            motes,
+            seconds: 12.0,
+            wind: [1.0, 0.0, 0.5, 0.7],
+            player: [-0.5, 0.0, 3.2],
+            reach: 48.0,
+            shimmer,
+        }
+    }
+
+    /// The whole of the drawing, on a real device: the pipelines are made, a frame is drawn over a stand-in world
+    /// without one complaint from wgpu, and the picture is kept (`dev/target/frame*.png`) to be looked at.
+    #[test]
+    fn a_frame_draws_on_this_gpu() {
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        let Ok(adapter) = pollster::block_on(instance.request_adapter(&Default::default())) else {
+            eprintln!("no GPU here: the frame was not drawn");
+            return;
+        };
+        eprintln!("drawn on {}", adapter.get_info().name);
+        let (device, queue) = pollster::block_on(adapter.request_device(&Default::default())).unwrap();
+        let mut gpu = Gpu::new(&device, &queue, wgpu::TextureFormat::Rgba8Unorm).expect("the pipelines");
+        let nothing = Frame { plants: Vec::new(), motes: Vec::new(), plants_version: 9, ..meadow(0.0) };
+        let bare = draw(&device, &queue, &mut gpu, &nothing);
+        png("frame-bare.png", &bare);
+        let full = draw(&device, &queue, &mut gpu, &meadow(0.0));
+        png("frame.png", &full);
+        png("frame-shimmer.png", &draw(&device, &queue, &mut gpu, &meadow(1.0)));
+
+        // with nothing to draw the world is left as it was; with a meadow, a good part of the lawn is covered
+        let changed = bare.chunks(4).zip(full.chunks(4)).filter(|(a, b)| a != b).count();
+        assert!(changed > (SIZE[0] * SIZE[1] / 50) as usize, "{changed} pixels changed");
+        let sky_changed = bare.chunks(4).zip(full.chunks(4)).take((SIZE[0] * 40) as usize).filter(|(a, b)| a != b).count();
+        assert_eq!(sky_changed, 0, "nothing is drawn in the sky");
+    }
+
+    #[test]
+    fn the_instances_are_laid_out_as_the_shaders_read_them() {
+        assert_eq!(size_of::<Plant>(), 40);
+        assert_eq!(size_of::<Mote>(), 48);
+        assert_eq!(size_of::<Globals>(), 224);
+    }
+}

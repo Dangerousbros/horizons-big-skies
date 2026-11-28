@@ -1,0 +1,26 @@
+# Development only: the mod's crate (../mod/api) checked against a local Horizon source checkout, without the
+# launcher. `python tools/check.py` runs it. The launcher's own build uses ../mod/api/Cargo.toml.
+[package]
+name = "mod-wilds"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+path = "../mod/api/src/lib.rs"
+
+[dependencies]
+horizon-client = { path = "../../horizon-native-work/src-fdc87ae/crates/horizon-client" }
+bytemuck = { version = "1.24", features = ["derive"] }
+cpal = "0.16"
+glam = "0.30"
+log = "0.4"
+pollster = "0.4"
+
+[workspace]
+
+# Horizon's own patches (its workspace root's): a path dependency doesn't bring them along.
+[patch.crates-io]
+wgpu-hal = { path = "../../horizon-native-work/src-fdc87ae/third_party/wgpu-hal" }
+naga = { path = "../../horizon-native-work/src-fdc87ae/third_party/naga" }
+libmimalloc-sys = { path = "../../horizon-native-work/src-fdc87ae/third_party/libmimalloc-sys" }

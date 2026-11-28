@@ -1,0 +1,13 @@
+# Horizon Wilds: living ambience for Horizon (horizon-rust/horizon), a native trait mod (docs/native-mods.md, "Trait
+# mods"): its crate in api/ implements Horizon's `Hooks`, and nothing in the game's source is changed. It uses
+# Horizon's hook points only, so it builds on any Horizon that has them (`hooks` in horizon-native.json);
+# tools/build.py fills in the version and the commit it was made and checked on.
+[mod]
+id = "wilds"
+version = "@VERSION@"
+
+[compatibility]
+horizon_revision = "@HORIZON@"
+
+[api]
+path = "api"

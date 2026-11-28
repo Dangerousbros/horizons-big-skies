@@ -1,0 +1,11 @@
+# Development only: the parts of the mod that don't touch the game (the soundscape, the sprite sheet, the land scan,
+# the motes), built on their own for their tests and for a look and a listen without starting the game:
+#   cargo test    --manifest-path preview/Cargo.toml
+#   cargo run -r  --manifest-path preview/Cargo.toml -- out/
+[package]
+name = "wilds-preview"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]

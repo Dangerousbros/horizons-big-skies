@@ -1,0 +1,257 @@
+//! The state of the place the player stands in, as everything else reads it: the hour, the weather, the wind, how
+//! much canopy, rock and water is around, and from those how active each kind of life is. One `Env` drives the
+//! sound, the motes and the shaders, so they always agree (the crickets stop when the fireflies do).
+//!
+//! Nothing here touches the game.
+use crate::habitat::{Habitat, Kind, habitat};
+
+#[derive(Clone, Copy, Debug)]
+pub struct Env {
+    pub habitat: Habitat,
+    /// 0 at night, 1 in full daylight.
+    pub sun: f32,
+    /// 1 at sunrise and at sunset, 0 an hour either side.
+    pub dawn: f32,
+    pub dusk: f32,
+    pub rain: f32,
+    pub thunder: f32,
+    /// 1 while it rains, drying over a few minutes after.
+    pub wetness: f32,
+    /// The way the wind blows (x, z), a unit vector, and how hard: 0 calm, 1 a gale.
+    pub wind: [f32; 2],
+    pub wind_speed: f32,
+    /// The gust of the moment, 0 to 1, moving over a few seconds.
+    pub gust: f32,
+    /// How much of the sky overhead is leaves, and how much is rock (a cave, a house).
+    pub canopy: f32,
+    pub enclosed: f32,
+    /// Leaves within earshot, 0 to 1.
+    pub trees: f32,
+    /// Open water within earshot, 0 to 1; how much of it runs; water falling.
+    pub water: f32,
+    pub flowing: f32,
+    pub falls: f32,
+    /// Where the water is from the player, a unit vector (x, z); zero when all around or none.
+    pub water_dir: [f32; 2],
+    /// 0 at sea level, 1 on a high summit.
+    pub altitude: f32,
+    /// The camera is under water.
+    pub submerged: bool,
+}
+
+impl Default for Env {
+    fn default() -> Self {
+        Self {
+            habitat: habitat("minecraft:plains"),
+            sun: 1.0,
+            dawn: 0.0,
+            dusk: 0.0,
+            rain: 0.0,
+            thunder: 0.0,
+            wetness: 0.0,
+            wind: [1.0, 0.0],
+            wind_speed: 0.2,
+            gust: 0.5,
+            canopy: 0.0,
+            enclosed: 0.0,
+            trees: 0.0,
+            water: 0.0,
+            flowing: 0.0,
+            falls: 0.0,
+            water_dir: [0.0, 0.0],
+            altitude: 0.0,
+            submerged: false,
+        }
+    }
+}
+
+fn smoothstep(a: f32, b: f32, x: f32) -> f32 {
+    let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// The sun's share of the day at `day_time` ticks (0 sunrise, 6000 noon): `(sun, dawn, dusk)`.
+pub fn day_parts(day_time: i64) -> (f32, f32, f32) {
+    let t = day_time.rem_euclid(24_000) as f32;
+    // (vanilla's sun is on the horizon at 23,000 and 13,000, give or take)
+    let elevation = ((t + 500.0) / 24_000.0 * std::f32::consts::TAU).sin();
+    let sun = smoothstep(-0.12, 0.22, elevation);
+    let around = |centre: f32, width: f32| {
+        let d = (t - centre).rem_euclid(24_000.0);
+        let d = d.min(24_000.0 - d);
+        (-(d / width) * (d / width)).exp()
+    };
+    (sun, around(23_300.0, 1100.0), around(12_700.0, 1100.0))
+}
+
+fn hash1(i: i64, seed: u32) -> f32 {
+    let mut h = (i as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ (u64::from(seed) << 32 | u64::from(seed));
+    h ^= h >> 29;
+    h = h.wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    h ^= h >> 32;
+    (h & 0xFF_FFFF) as f32 / 16_777_216.0
+}
+
+/// Smooth noise along a line, 0 to 1, one feature a unit.
+pub fn noise1(x: f64, seed: u32) -> f32 {
+    let i = x.floor();
+    let t = (x - i) as f32;
+    let s = t * t * (3.0 - 2.0 * t);
+    let (a, b) = (hash1(i as i64, seed), hash1(i as i64 + 1, seed));
+    a + (b - a) * s
+}
+
+/// The wind at `seconds` of the world's own time (so every player of a world has the same wind): the way it blows,
+/// how hard, and the gust of the moment. Rain and thunder freshen it, and so does height.
+pub fn wind(seconds: f64, rain: f32, thunder: f32, altitude: f32) -> ([f32; 2], f32, f32) {
+    // it backs and veers over ten minutes or so, and freshens and drops over a few
+    let angle = (noise1(seconds / 620.0, 11) + 0.5 * noise1(seconds / 170.0, 12)) * std::f32::consts::TAU * 1.5;
+    let base = 0.1 + 0.34 * noise1(seconds / 210.0, 13) * (0.5 + noise1(seconds / 47.0, 14));
+    let speed = (base + 0.25 * rain + 0.3 * thunder + 0.3 * altitude * (0.5 + base)).clamp(0.0, 1.0);
+    let gust = (noise1(seconds / 6.5, 15) * 0.65 + noise1(seconds / 1.9, 16) * 0.35).clamp(0.0, 1.0);
+    ([angle.cos(), angle.sin()], speed, gust)
+}
+
+impl Env {
+    /// How warm it is for things that need warmth: none in the cold, all from temperate up.
+    fn warm(&self) -> f32 {
+        smoothstep(0.2, 0.45, self.habitat.temp)
+    }
+    fn open(&self) -> f32 {
+        1.0 - self.enclosed
+    }
+    fn night(&self) -> f32 {
+        1.0 - self.sun
+    }
+    fn above_water(&self) -> f32 {
+        if self.submerged { 0.0 } else { 1.0 }
+    }
+
+    /// Birdsong: by day, loudest at dawn, hushed by rain and by a roof.
+    pub fn birds(&self) -> f32 {
+        let hour = (self.sun * (0.55 + 0.45 * self.dusk) + 1.2 * self.dawn).min(1.6);
+        self.habitat.birds * hour * (1.0 - 0.85 * self.rain) * self.open() * self.above_water()
+    }
+    /// Crickets: from dusk through the night, where it is warm.
+    pub fn crickets(&self) -> f32 {
+        let hour = (self.night() + 0.6 * self.dusk).min(1.0);
+        self.habitat.crickets * hour * self.warm() * (1.0 - 0.7 * self.rain) * self.open() * self.above_water()
+    }
+    /// Cicadas: in the heat of the day.
+    pub fn cicadas(&self) -> f32 {
+        self.habitat.cicadas * self.sun * self.sun * (1.0 - self.rain) * self.open() * self.above_water()
+    }
+    /// Frogs: at night and in the rain, near water.
+    pub fn frogs(&self) -> f32 {
+        let hour = (self.night() + 0.5 * self.rain + 0.3 * self.dusk).min(1.0);
+        let wet = (0.35 + 0.65 * self.water.max(self.rain)).min(1.0);
+        self.habitat.frogs * hour * wet * self.warm() * self.open() * self.above_water()
+    }
+    pub fn owls(&self) -> f32 {
+        self.habitat.owls * self.night() * (1.0 - self.rain) * self.open() * self.above_water()
+    }
+    /// Water dripping in a cave.
+    pub fn drips(&self) -> f32 {
+        let wet = match self.habitat.kind {
+            Kind::DripCave | Kind::LushCave => 1.0,
+            _ => 0.35 + 0.65 * self.wetness,
+        };
+        self.enclosed * self.enclosed * wet * self.above_water()
+    }
+
+    /// Pollen and dust in the daylight.
+    pub fn pollen(&self) -> f32 {
+        self.habitat.pollen * self.sun * (1.0 - self.rain) * (1.0 - 0.6 * self.wetness) * self.above_water()
+    }
+    pub fn fluff(&self) -> f32 {
+        let meadow = matches!(self.habitat.kind, Kind::Plains | Kind::Meadow | Kind::Cherry) as u8 as f32;
+        meadow * self.sun * (1.0 - self.rain) * smoothstep(0.12, 0.4, self.wind_speed) * self.above_water()
+    }
+    pub fn fireflies(&self) -> f32 {
+        let hour = (self.night() * (1.0 - self.dawn)).max(0.5 * self.dusk * self.night());
+        self.habitat.fireflies * hour * self.warm() * (1.0 - self.rain) * self.above_water()
+    }
+    pub fn butterflies(&self) -> f32 {
+        let calm = 1.0 - smoothstep(0.45, 0.7, self.wind_speed);
+        self.habitat.butterflies * self.sun * (1.0 - self.rain) * calm * self.warm() * self.above_water()
+    }
+    /// Gnats dancing over water in the evening.
+    pub fn gnats(&self) -> f32 {
+        let hour = (self.dusk + 0.5 * self.dawn + 0.25 * self.sun).min(1.0);
+        self.habitat.wet * self.water.min(1.0) * hour * self.warm() * (1.0 - self.rain) * self.above_water()
+    }
+    /// Mist lying on water and wet ground at daybreak (and all night in a swamp), until the wind takes it.
+    pub fn mist(&self) -> f32 {
+        let swamp = (self.habitat.kind == Kind::Swamp) as u8 as f32;
+        let hour = (self.dawn + 0.45 * swamp * self.night()).min(1.0);
+        let damp = (self.water + 0.5 * self.wetness).min(1.0) * self.habitat.wet;
+        hour * damp * (1.0 - smoothstep(0.25, 0.55, self.wind_speed)) * (1.0 - self.rain) * self.above_water()
+    }
+    /// Sunlight glinting off snow.
+    pub fn glint(&self) -> f32 {
+        let snowy = (self.habitat.temp < 0.15) as u8 as f32;
+        snowy * self.sun * (1.0 - self.rain) * self.open() * self.above_water()
+    }
+    /// Sand lifted by the wind.
+    pub fn sand(&self) -> f32 {
+        let dry = matches!(self.habitat.kind, Kind::Desert | Kind::Badlands | Kind::Beach) as u8 as f32;
+        dry * smoothstep(0.3, 0.6, self.wind_speed) * (1.0 - self.rain) * self.open() * self.above_water()
+    }
+    /// Dust hanging in still air under a roof.
+    pub fn dust(&self) -> f32 {
+        let here = self.habitat.overworld() as u8 as f32;
+        here * smoothstep(0.5, 0.9, self.enclosed) * self.above_water()
+    }
+    /// The air shimmering over hot ground.
+    pub fn shimmer(&self) -> f32 {
+        if self.habitat.kind == Kind::Nether {
+            return self.habitat.heat;
+        }
+        self.habitat.heat * self.sun * self.sun * (1.0 - self.rain) * (1.0 - self.wetness) * self.open()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_day_has_its_parts() {
+        let (noon, _, _) = day_parts(6000);
+        let (midnight, _, _) = day_parts(18_000);
+        assert!(noon > 0.99 && midnight < 0.01);
+        let (_, dawn, dusk) = day_parts(23_300);
+        assert!(dawn > 0.99 && dusk < 0.01);
+        let (_, dawn, dusk) = day_parts(12_700 + 24_000 * 3);
+        assert!(dusk > 0.99 && dawn < 0.01);
+        // (a negative clock, after `/time set`)
+        let (sun, _, _) = day_parts(-18_000);
+        assert!(sun > 0.99);
+    }
+
+    #[test]
+    fn the_wind_is_steady_from_tick_to_tick() {
+        let mut last = wind(1000.0, 0.0, 0.0, 0.0);
+        for i in 1..2000 {
+            let now = wind(1000.0 + f64::from(i) * 0.05, 0.0, 0.0, 0.0);
+            assert!((now.1 - last.1).abs() < 0.01 && (now.2 - last.2).abs() < 0.05);
+            assert!((0.0..=1.0).contains(&now.1) && (0.0..=1.0).contains(&now.2));
+            assert!(((now.0[0] * now.0[0] + now.0[1] * now.0[1]) - 1.0).abs() < 1e-4);
+            last = now;
+        }
+    }
+
+    #[test]
+    fn night_and_day_swap_the_cast() {
+        let day = Env { habitat: habitat("minecraft:forest"), sun: 1.0, ..Env::default() };
+        let night = Env { sun: 0.0, ..day };
+        assert!(day.birds() > 0.3 && night.birds() == 0.0);
+        assert!(night.crickets() > 0.3 && day.crickets() == 0.0);
+        assert!(night.fireflies() > 0.3 && day.fireflies() == 0.0);
+        assert!(day.pollen() > 0.3 && night.pollen() == 0.0);
+        let cave = Env { enclosed: 1.0, ..day };
+        assert!(cave.birds() == 0.0 && cave.drips() > 0.0 && cave.dust() > 0.9);
+        let storm = Env { rain: 1.0, wetness: 1.0, ..day };
+        assert!(storm.birds() < 0.2 * day.birds() && storm.pollen() == 0.0);
+    }
+}

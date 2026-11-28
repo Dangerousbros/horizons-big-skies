@@ -1,0 +1,162 @@
+# Horizon Wilds
+
+The life between the landmarks, for [Horizon](https://github.com/horizon-rust/horizon) (the Rust rewrite of
+Minecraft: Java Edition 26.3). Wilds fills the gaps in vanilla's ambience: a soundscape that follows you from the
+meadow into the trees and down into the cave, undergrowth on the bare ground that bends in the wind and parts round
+your feet, and the small things in the air. It adds no blocks, items, mobs or rules: everything is seen and heard on
+your client only, on any world or server.
+
+A native mod for the official Horizon launcher (Nightly 2026-11-08 and later), on Horizon's hook points alone: no
+fork, nothing of the game's source changed. A companion to [Big Skies](https://github.com/Dangerousbros/big-skies)
+and Natural Lighting, and fine without them.
+
+> **Status: 0.1, built and tested off the game, not yet played.** The mod compiles against the Nightly's source and
+> its own tests pass (the land scan, the motes, the synth, and a frame drawn through its real passes on a GPU over
+> a stand-in world, below), but it has not been run in the game yet. Expect the first session to be for tuning:
+> loudness, densities, how the undergrowth sits in the light. See [What hasn't been checked](#what-hasnt-been-checked).
+
+![A test frame: the mod's passes drawn over a stand-in world, not the game](media/test-frame.png)
+
+*Not the game: the mod's own passes drawn by its test over a stand-in lawn (sunlit on the left, in shadow on the
+right, a wall standing on it) with a made-up tuft texture. It shows what the test checks: plants standing on the
+ground and hidden by the wall, taking the light of the ground they stand on, and the motes.*
+
+## What you get
+
+**A soundscape made as it plays.** Nothing is recorded. The sound is synthesised while you listen, from the place
+you stand in, so it never loops and never cuts:
+
+- *Wind* that swells with the gusts: a low body in the open, a hiss in leaves when there are trees round you, a moan
+  over high, bare ground. The same gusts bend the grass, so you hear a gust as you see it cross the field.
+- *Water*: a brook is hundreds of little bubbles (more where the water runs), a fall is a roar, a shore is slow
+  washes. It comes from where the water is, and turns as you turn.
+- *Crickets* from dusk through the night, chirping faster where it is warm; *cicadas* in the heat of the day.
+- *Birds* by day, loudest at dawn, each phrase put together note by note: tits, warblers and thrushes in the woods
+  (and now and then a cuckoo), sparrows in the open, crows in the north, whoops and long trills in the jungle, gulls
+  on the coast. *Owls* in the woods at night; *frogs* near water at night and in the rain.
+- *Caves*: the open-air layers fall away as rock closes overhead, a low breath takes their place, drops fall, and
+  what is left echoes. Under water everything goes dull.
+- Rain hushes the birds and the crickets; a pause silences it all.
+
+**Undergrowth.** Grass tufts, ferns, bushes, dry grass, mushrooms and patches of wildflowers on ground vanilla
+leaves bare, by biome. They are drawn, not placed: no block is there, so you build, walk and aim through them, and
+they are gone from where you put a block. They use the game's own textures (your resource pack's), take the biome's
+colour, sway in the wind, lean away from your feet, and rise out of the ground as you approach rather than popping
+in. They are lit by the ground they stand on, whatever lights it: the sun, a torch, a shader pack's shadows.
+
+**Motes.** Pollen in the daylight, seed fluff on a breezy meadow, fireflies on warm nights, butterflies near
+flowers, gnats dancing over water at dusk, mist lying on a pond at daybreak, glints on sunlit snow, sand lifted by a
+desert wind, dust hanging in a cave. In a gust the trees let go a few more leaves, and after rain they drip.
+
+**Heat shimmer** over desert and badlands at midday, and in the Nether.
+
+## How it fits with Big Skies and Natural Lighting
+
+- Vanilla's weather drives the wilds, and Big Skies keeps vanilla's weather in step with its sky (`/skies sync`),
+  so a Skies storm overhead freshens the wind, hushes the birds and wets the leaves.
+- Wilds draws on the same render hook as Skies (after the world, before the hand), and each keeps to itself.
+- The undergrowth reads its light off the picture, so under Natural Lighting it takes the pack's shadows, colours
+  and fog without knowing the pack.
+- For shader packs: Wilds gives the wind (direction x and z, strength, the gust of the moment) as `frame.mods[4]`
+  and wetness, canopy overhead, rock overhead and 1 as `frame.mods[5]` (Skies writes `[0]` to `[2]`).
+
+## Install
+
+Native mods are compiled into the game by the Horizon launcher, on your computer. They are not sandboxed: building
+one is your decision.
+
+1. `python tools\build.py` writes `dist\wilds.hnmod` and the same files unpacked in `dist\bundles\wilds`.
+2. Either drop `dist\wilds.hnmod` into the instance's `horizon-native-mods` folder (the launcher's Mods page, Open
+   folder) and press Build, or build straight from the folder:
+   ```
+   horizon-launcher native-build dist\bundles --instance <instance> --trust-native-code
+   ```
+   The instance then plays the build.
+
+**With Big Skies in the same game:** `python tools\build.py --with-skies ..\horizons-big-skies` also writes Big
+Skies' native bundle into `dist\bundles`, and the same `native-build dist\bundles` makes a game with both.
+
+## In the game
+
+Options > Mods > Horizon Wilds has the switches. In chat:
+
+| Command | What it does |
+| --- | --- |
+| `/wilds` | Says what it makes of where you stand: the habitat, the wind, how many plants and motes. |
+| `/wilds on`, `/wilds off` | Turns everything on or off. |
+| `/wilds sound <0-100>` | The soundscape's loudness. It also follows the game's Master and Ambient volumes. |
+| `/wilds motes <0-200>` | How many motes (100 is as made). |
+| `/wilds undergrowth <0-200>` | How thick the undergrowth is. |
+| `/wilds reach <16-96>` | How far the undergrowth reaches, in blocks. |
+| `/wilds shimmer on\|off` | Heat shimmer. |
+
+## How it works
+
+```
+tick ─┬─ the biome, the hour, the weather, the wind ──► Env ──► the synth's Scene ──► the sound card (its own stream)
+      ├─ a worker scans the client's chunks ──► where plants stand, leaves hang, water meets a bank ──► Env
+      └─ leaves and drops fall (vanilla's particles)
+frame ── the motes move ──► the renderer
+world_drawn ── heat shimmer ──► undergrowth ──► motes        (after the world, before the hand and the HUD)
+```
+
+- `mod/api/src/env.rs`: one reading of the place (`Env`) that everything follows, so the crickets stop when the
+  fireflies do.
+- `habitat.rs`: what lives where, by the biome's name (a data pack's biomes fall back on the words in their names).
+- `scan.rs`: the land scan, on a worker thread over a snapshot of the client's chunks. The undergrowth is the same
+  for every player of a world and from one day to the next (it is hashed from the position).
+- `synth.rs`, `soundscape.rs`, `audio.rs`: the soundscape. It plays on an output stream of its own beside the
+  game's (the game's mixer plays recorded events; a soundscape that follows you from moment to moment has to be made
+  as it is heard).
+- `motes.rs`, `sprites.rs`: the motes and their sprite sheet (drawn in code, not shipped).
+- `render.rs`, `mod/api/data/*.wgsl`: the three passes.
+
+## What hasn't been checked
+
+Everything below needs the game, and the game hasn't been run with the mod yet.
+
+- **How it looks.** The undergrowth's light is read off the ground's colour on screen. That should hold under
+  vanilla lighting and under a shader pack, but it is the part most likely to need tuning (plants too bright or dull
+  against their ground, flicker at a distance).
+- **How it sounds.** The levels were balanced by measurement (each place's loudness, the spectrum of each layer),
+  not by ear. The voices are synthetic: the birds are whistles shaped like birdsong, not birds.
+- **The soundscape's device.** It plays on the system's default output. If the game's Options pick another sound
+  device, the soundscape doesn't follow it yet.
+- **Performance.** Nothing has been measured in the game. The design is light (one instanced draw for the plants,
+  one for the motes, a worker for the scan), but that is a design, not a measurement.
+- **HDR and linear-light output**, frame generation, and resolution scale below 100% (the depth is read at its own
+  size, which should work, untried).
+
+Known limits by design: in multiplayer each player hears their own birds; the wind is the mod's own, steered by
+vanilla's weather, not yet Big Skies' wind; plants don't react to mobs.
+
+## Working on it
+
+Needs Rust (stable, 1.95 or newer, MSVC), the Visual Studio C++ build tools and Python 3.
+`tools\cargo.cmd` runs cargo inside the Visual Studio build environment.
+
+- **The parts that don't touch the game** (most of it) have their own tests and a preview, in seconds:
+  ```
+  tools\cargo.cmd test --manifest-path preview\Cargo.toml
+  tools\cargo.cmd run -r --manifest-path preview\Cargo.toml -- preview\out
+  ```
+  The preview writes the sprite sheet as a picture and, for eleven places (a forest at dawn, a swamp at night, a
+  cave...), twenty seconds of the soundscape as a WAV with a picture of its spectrum, and prints how loud each is.
+  Listen to those before changing the synth.
+- **The whole mod against Horizon's source**, without the launcher: `dev\Cargo.toml` points at a Horizon checkout
+  (`..\horizon-native-work\src-fdc87ae`; change the paths there for yours).
+  ```
+  tools\cargo.cmd check --manifest-path dev\Cargo.toml
+  tools\cargo.cmd test  --manifest-path dev\Cargo.toml
+  ```
+  The test run also validates every shader as wgpu will, and draws a frame through the real passes on this
+  computer's GPU over a stand-in world: look at `dev\target\frame.png` after changing a shader. The first run
+  compiles Horizon itself (a few minutes, and `dev\target` grows to about 17 GB; delete it when done).
+- **A newer Horizon:** the mod names the hook points' version it needs (`HOOKS` in `tools\build.py`), so the
+  launcher builds it on any Horizon at or past it. `HORIZON` there is only the commit it was checked on.
+
+## Credits
+
+MIT License (see `LICENSE`). The bubble model of running water follows Andy Farnell's *Designing Sound*; the
+trapezoidal state-variable filter is Andrew Simper's; the pink noise filter is Paul Kellett's. The code is written
+afresh.

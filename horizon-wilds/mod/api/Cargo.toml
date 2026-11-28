@@ -1,0 +1,16 @@
+[package]
+name = "mod-wilds"
+version = "0.1.0"
+edition = "2024"
+description = "Horizon Wilds: living ambience (soundscape, undergrowth, drifting life) as a native trait mod."
+license = "MIT"
+
+[dependencies]
+# The launcher points this at the Horizon source it builds the game from. Every other dependency is a crate and
+# version already in Horizon's Cargo.lock.
+horizon-client = { git = "https://github.com/horizon-rust/horizon" }
+bytemuck = { version = "1.24", features = ["derive"] }
+cpal = "0.16"
+glam = "0.30"
+log = "0.4"
+pollster = "0.4"
