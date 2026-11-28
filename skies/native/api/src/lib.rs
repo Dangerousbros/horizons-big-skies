@@ -135,7 +135,7 @@ impl Bridge {
                         ranges::Vent::Steam => 2,
                         ranges::Vent::Fissure => 3,
                     };
-                    let strength = if kind == 1 { ranges::geyser(seconds, v.x, v.z) } else { 1.0 };
+                    let strength = if kind == 1 && !v.steady { ranges::geyser(seconds, v.x, v.z) } else { 1.0 };
                     sky::LandVent { x: v.x, y: v.y, z: v.z, kind, site: v.site, size: v.size, strength }
                 })
                 .collect();

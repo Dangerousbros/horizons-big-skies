@@ -72,6 +72,8 @@ pub struct Hot {
     pub size: f32,
     /// The site's kind: 0 Yellowstone, 1 Iceland, 2 the Dead Sea (its rim is salt).
     pub site: u8,
+    /// A geyser that plays all the time (lava under it), not now and then.
+    pub steady: bool,
 }
 
 /// The place round one column.
@@ -354,29 +356,31 @@ pub fn vents_near(world: &Arc<World>, x: i32, z: i32, reach: f64) -> Vec<Hot> {
                 geothermal::Kind::DeadSea => 2,
             };
             let before = out.len();
-            let mut push = |px: f64, pz: f64, y: f32, vent: Vent, size: f32| {
+            let mut push = |px: f64, pz: f64, y: f32, vent: Vent, size: f32, steady: bool| {
                 let d = (px - f64::from(x)).hypot(pz - f64::from(z));
-                out.push((d, Hot { x: px as f32, y, z: pz as f32, vent, size, site: kind }));
+                out.push((d, Hot { x: px as f32, y, z: pz as f32, vent, size, site: kind, steady }));
             };
             for p in &site.pools {
-                if !p.hot && p.form != geothermal::Form::Vent {
+                let geyser = p.form == geothermal::Form::Geyser;
+                let hot = p.hot || matches!(p.form, geothermal::Form::Magma | geothermal::Form::MudPot);
+                if !hot && !geyser || p.form == geothermal::Form::Lake {
                     continue;
                 }
-                let vent = if p.form == geothermal::Form::Vent { Vent::Geyser } else { Vent::Spring };
-                push(p.x, p.z, p.level as f32 + 1.0, vent, (2.0 * p.r) as f32);
+                let vent = if geyser { Vent::Geyser } else { Vent::Spring };
+                push(p.x, p.z, p.level as f32 + 1.0, vent, (2.0 * p.r) as f32, geyser && p.continuous);
             }
             for v in &site.steam {
                 let g = world.cached_column(v[0] as i32, v[1] as i32).ground;
-                push(v[0], v[1], g, Vent::Steam, 2.0);
+                push(v[0], v[1], g, Vent::Steam, 2.0, false);
             }
             for (a, b, level) in &site.fissures {
                 let (mx, mz) = ((a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0);
-                push(mx, mz, *level as f32, Vent::Fissure, (a[0] - b[0]).hypot(a[1] - b[1]) as f32);
+                push(mx, mz, *level as f32, Vent::Fissure, (a[0] - b[0]).hypot(a[1] - b[1]) as f32, false);
             }
             // a site with no vents of its own (a cold one) still steams faintly at its middle
-            if out.len() == before {
+            if out.len() == before && kind != 2 {
                 let d = (site.x - f64::from(x)).hypot(site.z - f64::from(z));
-                let hot = Hot { x: site.x as f32, y: site.ground as f32 + 1.0, z: site.z as f32, vent: Vent::Steam, size: site.r as f32 * 0.3, site: kind };
+                let hot = Hot { x: site.x as f32, y: site.ground as f32 + 1.0, z: site.z as f32, vent: Vent::Steam, size: site.r as f32 * 0.3, site: kind, steady: false };
                 out.push((d, hot));
             }
         }

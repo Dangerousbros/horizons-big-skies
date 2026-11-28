@@ -58,12 +58,16 @@ fn vents_falls_and_streams_are_found() {
     let world = continents::world(SEED);
     // a geothermal site, and the vents round it
     let c = geothermal::CELL;
-    let site = (-8..8)
-        .flat_map(|j| (-8..8).map(move |i| (i, j)))
-        .find_map(|(i, j)| geothermal::site(&world, i, j))
-        .expect("a geothermal site within 8 km");
-    let vents = senses::vents_near(&world, site.x as i32 + 200, site.z as i32, 1000.0);
-    assert!(!vents.is_empty(), "vents near the site at {} {}", site.x, site.z);
+    // (the first hot one: a Dead Sea site has no vents)
+    let (site, vents) = (-16..16)
+        .flat_map(|j| (-16..16).map(move |i| (i, j)))
+        .filter_map(|(i, j)| geothermal::site(&world, i, j))
+        .map(|site| {
+            let vents = senses::vents_near(&world, site.x as i32 + 200, site.z as i32, 1000.0);
+            (site, vents)
+        })
+        .find(|(_, v)| !v.is_empty())
+        .expect("a hot geothermal site within 16 km");
     for v in &vents {
         assert!((f64::from(v.x) - site.x).hypot(f64::from(v.z) - site.z) < site.r * 1.6 + f64::from(c), "{v:?}");
         assert!(v.y > 40.0 && v.y < 260.0);
