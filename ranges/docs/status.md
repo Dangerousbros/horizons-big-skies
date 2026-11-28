@@ -664,14 +664,14 @@ stepped past the rim at 3435 96 5445. The lake's edge wobbles 0.3 over about 24 
 
 James: rarer but larger and more varied; real geysers; magma-block hot springs; no leaves left over a patch from
 trees placed before it, nor petrified trees; the steam vents stay.
-- **Rare and large.** One site per 21 km² (was 7.1), radius 120–200 (was 55–95): 20 over the middle 20 km, 10
-  Yellowstone, 5 Iceland, 5 Dead Sea.
+- **Rare and large.** One site per 21 km² (was 7.1), radius 120–200 (was 55–95): 20 over the middle 20 km, 11
+  Yellowstone, 5 Iceland, 4 Dead Sea.
 - **Kits.** Each is its kind's must-haves and 3 to 6 parts drawn from its kind's list (Yellowstone: geysers, prismatic
   spring, terraces, hot springs, mud pots, fumaroles, hot pools; Iceland: lava field, geysers, moss, black sand, hot
   springs, steam field, fissures, hot pools; Dead Sea: salt flat, lake, salt pillars, mud shore, polygon crust, brine
   pools). No two of the 20 alike.
 - **Geysers**, the game's own (read from the pinned engine): water ×3 over `potent_sulfur` over magma (`dormant`,
-  periodic) or, one in five, lava (`continuous`), in a sinter basin with a runoff channel. 38 of them. All 5 vents
+  periodic) or, one in five, lava (`continuous`), in a sinter basin with a runoff channel. 39 of them. All 5 vents
   read back from the engine have that stack, the lava walled in. **Their eruption is not seen: in-game testing is
   paused.**
 - **Magma hot springs**: water over a magma floor, bubbling, in Yellowstone and Iceland sites and 33 alone between
@@ -685,6 +685,13 @@ trees placed before it, nor petrified trees; the steam vents stay.
   the foot of a 7–9 block shaft. Now the ground about the pools is cut to a rim a block over the water and banks
   rising 3 in 4; the test checks every site on ground raised 6 blocks.
 - Sites are not steered onto sulfur caves (the map cannot see them); where they lie under a patch it takes sulfur.
+- **The Dead Sea, reworked** after the sheet showed a white disc with a tiny pool and an even beige ring: the lake
+  is the main thing, a still ellipse drawn out along the patch (1.3–1.6 times as long as wide), 34–42% of the patch
+  under water, its water at the lowest ground under it and shore terraces (2 blocks every 6) cut down to it where the
+  ground stands higher, crust shelves at the water; placed only where a basin holds it. The salt cracked into
+  polygons 4–8 across (white concrete powder or calcite, diorite or smooth quartz cracks a block proud), salt
+  pillars, mud along the shore in stretches, the outline drawn out and broad-lobed, the salt breaking into patches
+  over its outer 25–50 blocks (no sand ring). Building a cell's site: at most 82 ms (preview).
 
 Vanilla 24 of 24; all preview tests pass; a decorated chunk on squares on or by the sites 77.2 / 77.3 ms off, 79.6 / 80.1 on (+3%; patches cover
 about 0.4% of land). The sheet: `docs/geothermal/kinds.png` (one patch in forest

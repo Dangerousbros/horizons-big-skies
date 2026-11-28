@@ -149,7 +149,7 @@ def main():
     for d, im in closes:
         at = d["at"]
         if "cols" in d:
-            text = "side slice: %s, x %d to %d at z %d (from the engine's blocks)" % (d["label"], d["cols"][0][0], d["cols"][-1][0], at[2])
+            text = "side slice: %s, %s (from the engine's blocks)" % (d["label"], d.get("range") or "x %d to %d at z %d" % (d["cols"][0][0], d["cols"][-1][0], at[2]))
         else:
             text = "from above: %s at %d %d (%d blocks across)" % (d.get("label", d["kind"]), at[0], at[2], 2 * d["r"] + 1)
         lines = wrap(text, max(im.size[0], 200), font, dr)

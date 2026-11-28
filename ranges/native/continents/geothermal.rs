@@ -80,6 +80,10 @@ pub struct Pool {
     pub group: u32,
     /// A geyser with lava under it: it erupts all the time (magma: now and then).
     pub continuous: bool,
+    /// Its long way (a unit vector) and how many times longer than wide it is (1: round; the Dead Sea's lake). `r` is
+    /// its half-length, so it lies within r of its middle.
+    pub axis: [f64; 2],
+    pub stretch: f64,
 }
 
 /// A stretch of ground of its own in a patch.
@@ -121,6 +125,9 @@ pub struct Site {
     pub snags: Vec<([f64; 2], i32, &'static str)>,
     /// A dark mud shore about the salt lake.
     pub mud_shore: bool,
+    /// The Dead Sea's patch drawn out along its lake (its long way, and how much: 1 round).
+    pub axis: [f64; 2],
+    pub stretch: f64,
     /// The sub-features' footprints (middle, radius): Yellowstone's sinter spreads from them.
     pub spots: Vec<([f64; 2], f64)>,
     /// The sub-features it was built from, for the measures.
@@ -140,8 +147,21 @@ fn dist(a: [f64; 2], b: [f64; 2]) -> f64 {
 fn clear(pools: &[Pool], p: &Pool) -> bool {
     pools.iter().all(|q| {
         let gap = if q.form == Form::Lake || p.form == Form::Lake { 6.0 } else { 3.2 };
-        (q.group == p.group && q.level == p.level) || (q.x - p.x).hypot(q.z - p.z) > q.r + p.r + gap
+        let (dx, dz) = (p.x - q.x, p.z - q.z);
+        (q.group == p.group && q.level == p.level) || dx.hypot(dz) > reach_toward(q, dx, dz) + reach_toward(p, -dx, -dz) + gap
     })
+}
+
+/// How far a pool reaches from its middle the way (dx, dz): its radius (the gap covers the round pools' wobble); a
+/// drawn-out lake's, its wobble and all.
+fn reach_toward(p: &Pool, dx: f64, dz: f64) -> f64 {
+    if p.stretch == 1.0 {
+        return p.r;
+    }
+    let (u, v) = (dx * p.axis[0] + dz * p.axis[1], dz * p.axis[0] - dx * p.axis[1]);
+    let q = (u / p.r).hypot(v * p.stretch / p.r);
+    let d = dx.hypot(dz);
+    1.25 * if q > 1e-9 { d / q } else { p.r / p.stretch }
 }
 
 /// How many spots a cell tries for its site.
@@ -221,6 +241,8 @@ fn empty(x: f64, z: f64, r: f64, kind: Kind, ground: f64, lone: bool) -> Site {
         pillars: Vec::new(),
         snags: Vec::new(),
         mud_shore: false,
+        axis: [1.0, 0.0],
+        stretch: 1.0,
         spots: Vec::new(),
         kit: Vec::new(),
     }
@@ -265,7 +287,7 @@ fn lone_inner(world: &Arc<World>, cx: i32, cz: i32) -> Option<Site> {
     let mut s = empty(x, z, 11.0, kind, g, true);
     let pr = 2.0 + 1.5 * unit(seed, a, b, 90_004);
     let depth = 1 + (unit(seed, a, b, 90_005) * 2.0) as i32;
-    s.pools.push(Pool { x, z, r: pr, depth, level: c.ground.floor() as i32 - 1, hot: true, form: Form::Magma, group: 0, continuous: false });
+    s.pools.push(Pool { x, z, r: pr, depth, level: c.ground.floor() as i32 - 1, hot: true, form: Form::Magma, group: 0, continuous: false, axis: [1.0, 0.0], stretch: 1.0 });
     s.kit.push("lone hot spring");
     Some(s)
 }
@@ -278,21 +300,35 @@ fn site_inner(world: &Arc<World>, cx: i32, cz: i32) -> Option<Site> {
     }
     let span = f64::from(CELL - 2 * MARGIN);
     let r = 120.0 + 80.0 * unit(seed, a, b, 4);
-    // (up to TRIES spots in the cell, the first that suits)
-    let mut found = None;
+    // (up to TRIES spots in the cell, the first that suits; a Dead Sea's only where its lake fits, in a basin)
     for t in 0..TRIES {
         let x = f64::from(cx * CELL + MARGIN) + span * unit(seed, a, b, 2 + 16 * t);
         let z = f64::from(cz * CELL + MARGIN) + span * unit(seed, a, b, 3 + 16 * t);
         if suits(world, x, z, r) {
-            found = Some((x, z));
-            break;
+            let c = world.column(x as i32, z as i32);
+            let kind = kind_of(&c);
+            // (a basin for a Dead Sea's lake, first sampled cheaply: the lake, if it fits, covers the ring at 0.3 of
+            // the radius, and needs the ground under it within 24 blocks)
+            if kind == Kind::DeadSea {
+                let (lo, hi) = (0..12)
+                    .map(|k| {
+                        let ang = f64::from(k) * std::f64::consts::TAU / 12.0;
+                        f64::from(world.column((x + r * 0.3 * ang.cos()) as i32, (z + r * 0.3 * ang.sin()) as i32).ground)
+                    })
+                    .fold((f64::MAX, f64::MIN), |(lo, hi), g| (lo.min(g), hi.max(g)));
+                if hi - lo > 24.0 {
+                    continue;
+                }
+            }
+            let mut s = empty(x, z, r, kind, f64::from(c.ground), false);
+            build(world, &mut s, a, b);
+            if s.kind == Kind::DeadSea && !s.pools.iter().any(|p| p.form == Form::Lake) {
+                continue;
+            }
+            return Some(s);
         }
     }
-    let (x, z) = found?;
-    let c = world.column(x as i32, z as i32);
-    let mut s = empty(x, z, r, kind_of(&c), f64::from(c.ground), false);
-    build(world, &mut s, a, b);
-    Some(s)
+    None
 }
 
 /// Puts a site's sub-features together: what every patch of its kind has, then others from its kit in an order of
@@ -301,6 +337,13 @@ fn build(world: &Arc<World>, s: &mut Site, a: i64, b: i64) {
     let seed = world.seed;
     let (x, z, r) = (s.x, s.z, s.r);
     let u = |salt: u64| unit(seed, a, b, salt);
+    if s.kind == Kind::DeadSea {
+        // drawn out along its lake
+        let ang = std::f64::consts::PI * u(57);
+        s.axis = [ang.cos(), ang.sin()];
+        s.stretch = 1.25;
+    }
+    let site_shape = (s.axis, s.stretch);
     let level_at = |px: f64, pz: f64| world.column(px as i32, pz as i32).ground.floor() as i32 - 1;
     // the way the ground falls about a point (over 16 blocks) and by how much; a random way on the level
     let grad = |px: f64, pz: f64| -> ([f64; 2], f64) {
@@ -356,6 +399,8 @@ fn build(world: &Arc<World>, s: &mut Site, a: i64, b: i64) {
         form,
         group: 0,
         continuous: false,
+        axis: [1.0, 0.0],
+        stretch: 1.0,
     };
     // a point for a stretch of ground
     let zone_at = |salt: u64| {
@@ -366,7 +411,7 @@ fn build(world: &Arc<World>, s: &mut Site, a: i64, b: i64) {
     let (must, options): (&[&'static str], &[&'static str]) = match s.kind {
         Kind::Yellowstone => (&["geysers"], &["prismatic spring", "terraces", "hot springs", "mud pots", "fumaroles", "hot pools"]),
         Kind::Iceland => (&["lava field", "geysers"], &["moss blankets", "black sand", "hot springs", "steam field", "fissures", "hot pools"]),
-        Kind::DeadSea => (&["salt flat"], &["salt lake", "salt pillars", "mud shore", "polygon crust", "brine pools"]),
+        Kind::DeadSea => (&["salt flat", "salt lake", "polygon crust", "salt pillars", "mud shore"], &["brine pools"]),
     };
     let mut rest: Vec<&'static str> = options.to_vec();
     for i in (1..rest.len()).rev() {
@@ -398,29 +443,60 @@ fn build(world: &Arc<World>, s: &mut Site, a: i64, b: i64) {
             "salt flat" | "lava field" => true,
             "salt lake" | "mud shore" => {
                 if !pools.iter().any(|p| p.form == Form::Lake) {
-                    // the lake about the middle, as large as the ground about it is level (within 4 blocks)
+                    // the lake the main thing: an ellipse drawn out along the patch, half as long as the patch is
+                    // wide or more (a third to half of the patch under water), on dry ground off the streams, its
+                    // water at the lowest ground it covers (the shore terraces cut down to it where the ground stands
+                    // higher); the largest of a few ways it could lie
+                    let mut geo = empty(x, z, r, s.kind, s.ground, false);
+                    (geo.axis, geo.stretch) = site_shape;
+                    let fits = |c: [f64; 2], axis: [f64; 2], stretch: f64, a: f64| -> Option<i32> {
+                        let (mut lo, mut hi) = (f64::MAX, f64::MIN);
+                        let n = (1.15 * a / 12.0).ceil() as i32;
+                        for i in -n..=n {
+                            for j in -n..=n {
+                                let (u0, v0) = (f64::from(i) * 12.0, f64::from(j) * 12.0 / stretch);
+                                let q = (u0 / a).hypot(v0 * stretch / a);
+                                if q > 1.15 {
+                                    continue;
+                                }
+                                let p = [c[0] + u0 * axis[0] - v0 * axis[1], c[1] + u0 * axis[1] + v0 * axis[0]];
+                                let col = world.column(p[0] as i32, p[1] as i32);
+                                if col.water > DRY || col.to_water < 4.0 || reach(seed, &geo, p[0], p[1]) > 0.93 {
+                                    return None;
+                                }
+                                if q <= 1.0 {
+                                    lo = lo.min(f64::from(col.ground));
+                                    hi = hi.max(f64::from(col.ground));
+                                    if hi - lo > 24.0 {
+                                        return None;
+                                    }
+                                }
+                            }
+                        }
+                        (hi - lo <= 24.0).then(|| lo.floor() as i32 - 1)
+                    };
+                    let mut best: Option<(f64, Pool)> = None;
                     for t in 0..6u64 {
-                        let c = if t == 0 { [x, z] } else { zone_at(9900 + 2 * t) };
-                        let g0 = f64::from(world.column(c[0] as i32, c[1] as i32).ground);
-                        let mut lr = r * (0.2 + 0.1 * u(60 + t)) * if t == 0 { 1.0 } else { 0.7 };
-                        let level_ring = |lr: f64| {
-                            (0..16).all(|k| {
-                                let ang = f64::from(k) * std::f64::consts::TAU / 16.0;
-                                [0.6, 1.0, 1.35].iter().all(|f| {
-                                    let q = world.column((c[0] + lr * f * ang.cos()) as i32, (c[1] + lr * f * ang.sin()) as i32);
-                                    (f64::from(q.ground) - g0).abs() <= 4.0 && q.water <= DRY
-                                })
-                            })
-                        };
-                        while lr > 10.0 && !level_ring(lr) {
-                            lr *= 0.85;
+                        let ang = site_shape.0[1].atan2(site_shape.0[0]) + 0.5 * (u(60 + t) - 0.5);
+                        let axis = [ang.cos(), ang.sin()];
+                        let stretch = 1.3 + 0.3 * u(70 + t);
+                        let c = if t == 0 { [x, z] } else { [x + r * 0.1 * (u(80 + t) - 0.5), z + r * 0.1 * (u(90 + t) - 0.5)] };
+                        let mut la = r * (0.76 + 0.06 * u(100 + t));
+                        while la >= r * 0.62 {
+                            if let Some(level) = fits(c, axis, stretch, la) {
+                                let area = la * la / stretch;
+                                if best.as_ref().is_none_or(|(b, _)| area > *b) {
+                                    best = Some((area, Pool { axis, stretch, ..pool(c[0], c[1], la, 3, level, false, Form::Lake) }));
+                                }
+                                break;
+                            }
+                            la *= 0.94;
                         }
-                        if lr > 10.0 && inside(c, lr * 1.3) && spots.iter().all(|(q, qr)| dist(c, *q) > lr * 1.4 + qr) {
-                            spots.push((c, lr * 1.4));
-                            pools.push(Pool { group, ..pool(c[0], c[1], lr, 3, g0.floor() as i32 - 1, false, Form::Lake) });
-                            group += 1;
-                            break;
-                        }
+                    }
+                    if let Some((_, l)) = best {
+                        spots.push(([l.x, l.z], l.r));
+                        pools.push(Pool { group, ..l });
+                        group += 1;
                     }
                 }
                 let lake = pools.iter().any(|p| p.form == Form::Lake);
@@ -593,7 +669,7 @@ fn build(world: &Arc<World>, s: &mut Site, a: i64, b: i64) {
                         // about the lake's edge, in and out of the water
                         Some(l) if u(8600 + k) < 0.7 => {
                             let ang = std::f64::consts::TAU * u(8700 + k);
-                            let d = l.r * (0.75 + 0.5 * u(8800 + k));
+                            let d = reach_toward(&l, ang.cos(), ang.sin()) / 1.25 * (0.85 + 0.25 * u(8800 + k));
                             [l.x + d * ang.cos(), l.z + d * ang.sin()]
                         }
                         _ => zone_at(8900 + 2 * k),
@@ -666,19 +742,36 @@ pub fn reach(seed: u64, s: &Site, x: f64, z: f64) -> f64 {
     if s.lone {
         return (s.x - x).hypot(s.z - z) / s.r;
     }
-    let w = if s.kind == Kind::Iceland { 0.3 } else { 0.22 };
-    let wob = 1.0 + w * ops::fbm(seed ^ 0x6E08, x, z, 60.0, 2);
-    (s.x - x).hypot(s.z - z) / (s.r * wob)
+    let (d, wob) = outline(seed, s, x, z);
+    d / (s.r * wob)
+}
+
+/// Block x z's distance from a site's middle (drawn out along its axis for the Dead Sea, its area the same) and the
+/// edge's wobble there: Iceland's and the Dead Sea's the most, the Dead Sea's in broad lobes.
+fn outline(seed: u64, s: &Site, x: f64, z: f64) -> (f64, f64) {
+    let (dx, dz) = (x - s.x, z - s.z);
+    let d = if s.stretch == 1.0 {
+        dx.hypot(dz)
+    } else {
+        let k = s.stretch.sqrt();
+        let (u, v) = (dx * s.axis[0] + dz * s.axis[1], dz * s.axis[0] - dx * s.axis[1]);
+        (u / k).hypot(v * k)
+    };
+    let wob = match s.kind {
+        Kind::Iceland => 1.0 + 0.3 * ops::fbm(seed ^ 0x6E08, x, z, 60.0, 2),
+        Kind::DeadSea => 1.0 + 0.3 * ops::fbm(seed ^ 0x6E08, x, z, 110.0, 2) + 0.08 * ops::fbm(seed ^ 0x6E18, x, z, 25.0, 2),
+        Kind::Yellowstone => 1.0 + 0.22 * ops::fbm(seed ^ 0x6E08, x, z, 60.0, 2),
+    };
+    (d, wob)
 }
 
 /// How many blocks block x z lies out past a site's wobbling edge (negative inside).
 pub fn edge(seed: u64, s: &Site, x: f64, z: f64) -> f64 {
-    let d = (s.x - x).hypot(s.z - z);
     if s.lone {
-        return d - s.r;
+        return (s.x - x).hypot(s.z - z) - s.r;
     }
-    let w = if s.kind == Kind::Iceland { 0.3 } else { 0.22 };
-    d - s.r * (1.0 + w * ops::fbm(seed ^ 0x6E08, x, z, 60.0, 2))
+    let (d, wob) = outline(seed, s, x, z);
+    d - s.r * wob
 }
 
 /// The treeline about the patches: no tree from within 8 blocks of a patch's edge (a crown would reach it), then the
@@ -714,45 +807,71 @@ fn line_dist(p: [f64; 2], a: [f64; 2], b: [f64; 2]) -> f64 {
     (p[0] - a[0] - t * dx).hypot(p[1] - a[1] - t * dz)
 }
 
-/// How far out a pool's edge column x z is (under 1 in its water); its edge wobbles (the lake a lot, the prismatic
-/// spring least).
-fn pool_e(seed: u64, p: &Pool, fx: f64, fz: f64) -> f64 {
+/// How far out a pool's edge column x z is (under 1 in its water), and the pool's radius that way (blocks); its edge
+/// wobbles (the lake a lot, the prismatic spring least), and a drawn-out pool is an ellipse along its axis.
+fn pool_geo(seed: u64, p: &Pool, fx: f64, fz: f64) -> (f64, f64) {
     let (w, scale) = match p.form {
-        Form::Lake => (0.3, p.r * 0.7),
+        Form::Lake => (0.2, p.r * 0.5),
         Form::Prismatic => (0.08, 6.0),
         Form::Geyser | Form::MudPot => (0.06, 3.0),
         _ => (0.12, 4.0),
     };
     let wob = 1.0 + w * ops::fbm(seed ^ 0x6E0B, fx, fz, scale, 2);
-    (p.x - fx).hypot(p.z - fz) / (p.r * wob)
+    let (dx, dz) = (fx - p.x, fz - p.z);
+    let d = dx.hypot(dz);
+    let rad = if p.stretch == 1.0 {
+        p.r
+    } else {
+        // (the ellipse's half-width r / stretch across its axis)
+        let (u, v) = (dx * p.axis[0] + dz * p.axis[1], dz * p.axis[0] - dx * p.axis[1]);
+        let q = (u / p.r).hypot(v * p.stretch / p.r);
+        if q > 1e-9 { d / q } else { p.r / p.stretch }
+    };
+    (d / (rad * wob), rad * wob)
 }
 
-/// The rim band about a pool, past its edge (1).
-fn rim_of(p: &Pool) -> f64 {
-    // (the lake wobbles by 0.3 over about 0.7 of its radius, which can thin a 1.6-block band under a block where the
-    // wobble falls fast: its rim is twice as wide)
-    1.0 + if p.form == Form::Lake { 3.2 } else { 1.6 } / p.r
+fn pool_e(seed: u64, p: &Pool, fx: f64, fz: f64) -> f64 {
+    pool_geo(seed, p, fx, fz).0
+}
+
+/// How many blocks column x z lies out past a pool's edge (negative in its water).
+pub fn pool_out(seed: u64, p: &Pool, x: f64, z: f64) -> f64 {
+    let (e, rad) = pool_geo(seed, p, x, z);
+    (e - 1.0) * rad
+}
+
+/// The rim band about a pool, past its edge (1), for its radius that way.
+fn rim_of(p: &Pool, rad: f64) -> f64 {
+    // (the lake wobbles, which can thin a 1.6-block band under a block where the wobble falls fast: its rim is twice
+    // as wide)
+    1.0 + if p.form == Form::Lake { 3.2 } else { 1.6 } / rad
 }
 
 /// The highest the ground may stand at column x z about the pools: the pools' levels come from the map's ground, and
 /// where the engine's ground stands higher than that a pool would sit at the foot of a shaft. So a rim is cut down to
-/// a block over the highest water it holds, and past the rims the banks rise 3 blocks in 4 from there. None in a
-/// pool's water (its own column cuts the air over it) or away from the pools.
+/// a block over the highest water it holds, and past the rims the banks rise 3 blocks in 4 from there (the Dead Sea's
+/// lake: shore terraces, 2 blocks every 6). None in a pool's water (its own column cuts the air over it) or away from
+/// the pools.
 fn bank(seed: u64, s: &Site, fx: f64, fz: f64) -> Option<i32> {
     let mut rim: Option<i32> = None;
     let mut cap: Option<i32> = None;
     for p in &s.pools {
-        let e = pool_e(seed, p, fx, fz);
+        let (e, rad) = pool_geo(seed, p, fx, fz);
         if e < 1.0 {
             return None;
         }
-        let r = rim_of(p);
+        let r = rim_of(p, rad);
         if e < r {
             rim = Some(rim.map_or(p.level + 1, |h| h.max(p.level + 1)));
         } else {
-            let b = (e - r) * p.r;
-            if b < 16.0 {
-                let h = p.level + 1 + (0.75 * b).floor() as i32;
+            let b = (e - r) * rad;
+            // (the Dead Sea's lake: shore terraces, a step of 2 blocks every 6 out, as far as the ground rises)
+            let h = if p.form == Form::Lake {
+                (b < 90.0).then(|| p.level + 1 + 2 * (b / 6.0).floor() as i32)
+            } else {
+                (b < 16.0).then(|| p.level + 1 + (0.75 * b).floor() as i32)
+            };
+            if let Some(h) = h {
                 cap = Some(cap.map_or(h, |c| c.min(h)));
             }
         }
@@ -765,13 +884,25 @@ fn bank(seed: u64, s: &Site, fx: f64, fz: f64) -> Option<i32> {
 /// banks about the pools (`bank`), it is cut down to them first.
 pub fn column(seed: u64, s: &Site, x: i32, z: i32, g: i32, sulfur: bool) -> Vec<(i32, &'static str)> {
     let (fx, fz) = (f64::from(x) + 0.5, f64::from(z) + 0.5);
-    if reach(seed, s, fx, fz) < 1.0
+    let d = reach(seed, s, fx, fz);
+    if d < 1.0
         && let Some(c) = bank(seed, s, fx, fz)
         && g > c
     {
-        let mut out: Vec<(i32, &'static str)> = (c + 1..=g).rev().map(|y| (y, "minecraft:air")).collect();
-        out.extend(column_on(seed, s, x, z, c, sulfur));
-        return out;
+        // (the cut eases off over the patch's last 30 blocks (a lone spring's last 4), to none at its edge: no cliff
+        // where the land resumes)
+        let ease = ((s.r * (1.0 - d)) / (0.4 * s.r).min(30.0)).clamp(0.0, 1.0);
+        let c = if s.pools.iter().any(|p| pool_out(seed, p, fx, fz) < 4.0) { c } else { c + (f64::from(g - c) * (1.0 - ease)).round() as i32 };
+        if g > c {
+            let mut out: Vec<(i32, &'static str)> = (c + 1..=g).rev().map(|y| (y, "minecraft:air")).collect();
+            let rest = column_on(seed, s, x, z, c, sulfur);
+            if rest.is_empty() {
+                // (the land about it showing through, cut down: its own kind of top)
+                out.push((c, if s.kind == Kind::DeadSea { "minecraft:sand" } else { "minecraft:grass_block" }));
+            }
+            out.extend(rest);
+            return out;
+        }
     }
     column_on(seed, s, x, z, g, sulfur)
 }
@@ -791,6 +922,9 @@ fn column_on(seed: u64, s: &Site, x: i32, z: i32, g: i32, sulfur: bool) -> Vec<(
     // outer half)
     let feather = if s.lone {
         (d - 0.45) / 0.55
+    } else if s.kind == Kind::DeadSea {
+        // (the salt breaks up over a wider band, 25 to 50 blocks)
+        1.0 - (1.0 - d) * s.r / (25.0 + 25.0 * (0.5 + 0.5 * m).clamp(0.0, 1.0))
     } else {
         1.0 - (1.0 - d) * s.r / (15.0 + 10.0 * (0.5 + 0.5 * m).clamp(0.0, 1.0))
     };
@@ -834,8 +968,12 @@ fn column_on(seed: u64, s: &Site, x: i32, z: i32, g: i32, sulfur: bool) -> Vec<(
             Form::Lake => {
                 // white crust shelves stepping into the lake: flush with the water, a block of water over crust inside
                 // them
+                // (in blocks from its edge: crust shelves at the water, a shallow band, deep in the middle)
+                let inn = (1.0 - e) * pool_geo(seed, p, fx, fz).1;
                 let sh = ops::fbm(seed ^ 0x6E0E, fx, fz, 6.0, 2);
-                if e > 0.8 && sh > 0.15 {
+                depth = 3 + (inn / 25.0).floor().min(3.0) as i32;
+                low = (p.level - depth - 2).min(g);
+                if inn < 3.0 + 6.0 * sh.max(0.0) && sh > 0.0 {
                     for y in (p.level - 3).min(g)..p.level {
                         out.push((y, under));
                     }
@@ -845,7 +983,7 @@ fn column_on(seed: u64, s: &Site, x: i32, z: i32, g: i32, sulfur: bool) -> Vec<(
                     }
                     return out;
                 }
-                if e > 0.62 && sh > -0.05 {
+                if inn < 9.0 + 4.0 * sh {
                     depth = 0;
                 }
             }
@@ -932,7 +1070,7 @@ fn column_on(seed: u64, s: &Site, x: i32, z: i32, g: i32, sulfur: bool) -> Vec<(
     let mut low = i32::MAX;
     for p in &s.pools {
         let e = dp(p);
-        let rim = rim_of(p);
+        let rim = rim_of(p, pool_geo(seed, p, fx, fz).1);
         if e < rim {
             low = low.min(p.level - if p.form == Form::Geyser { 6 } else { 0 });
             if held.is_none_or(|(h, _)| p.level > h.level) {
@@ -1146,16 +1284,19 @@ fn column_on(seed: u64, s: &Site, x: i32, z: i32, g: i32, sulfur: bool) -> Vec<(
         if s.mud_shore
             && let Some(l) = lake
         {
-            let e = dp(l);
-            let shore = 1.0 + (3.2 + 5.0 + 3.0 * ops::fbm(seed ^ 0x6E13, fx, fz, 9.0, 2)) / l.r;
-            if e < shore {
+            // (in stretches along the shore)
+            let out = pool_out(seed, l, fx, fz);
+            if out < 3.2 + 5.0 + 3.0 * ops::fbm(seed ^ 0x6E13, fx, fz, 9.0, 2) && ops::fbm(seed ^ 0x6E19, fx, fz, 45.0, 2) > 0.05 {
                 top = if speck < 0.15 { "minecraft:packed_mud" } else { "minecraft:mud" };
             }
         }
-        if in_zone(Zone::Crust) && top == base {
-            let cell = 7.0;
+        // the salt cracked into polygons 4 to 8 across (white concrete powder or calcite, a cell each), their cracks
+        // a ridge of diorite or smooth quartz a block proud; a smooth band of salt along the lake's shore
+        let shore = lake.is_some_and(|l| pool_out(seed, l, fx, fz) < 7.0 + 3.0 * n);
+        if top == base && !shore {
+            let cell = 6.0;
             let (gx, gz) = ((fx / cell).floor() as i64, (fz / cell).floor() as i64);
-            let (mut d1, mut d2) = (f64::MAX, f64::MAX);
+            let (mut d1, mut d2, mut own) = (f64::MAX, f64::MAX, (0, 0));
             for oz in -1..=1 {
                 for ox in -1..=1 {
                     let (cx, cz) = (gx + ox, gz + oz);
@@ -1165,16 +1306,17 @@ fn column_on(seed: u64, s: &Site, x: i32, z: i32, g: i32, sulfur: bool) -> Vec<(
                     if dd < d1 {
                         d2 = d1;
                         d1 = dd;
+                        own = (cx, cz);
                     } else if dd < d2 {
                         d2 = dd;
                     }
                 }
             }
-            if d2 - d1 < 0.9 {
-                top = if speck < 0.3 { "minecraft:smooth_quartz" } else { "minecraft:calcite" };
+            if d2 - d1 < 0.8 {
+                top = if speck < 0.25 { "minecraft:smooth_quartz" } else { "minecraft:diorite" };
                 h = 1;
             } else {
-                top = "minecraft:white_concrete_powder";
+                top = if unit(seed, own.0, own.1, 79) < 0.6 { "minecraft:white_concrete_powder" } else { "minecraft:calcite" };
             }
         }
     }
@@ -1194,8 +1336,16 @@ fn column_on(seed: u64, s: &Site, x: i32, z: i32, g: i32, sulfur: bool) -> Vec<(
     }
     // the edge breaking up into outcrops (some a block proud), the fringe, and the land about it showing through
     if feather > 0.0 {
-        let o = ops::fbm(seed ^ 0x6E0D, fx, fz, 5.0, 2);
+        // (the Dead Sea's salt in broad patches, the land between them its own: no fringe band of sand)
+        let o = if s.kind == Kind::DeadSea {
+            0.7 * ops::fbm(seed ^ 0x6E0D, fx, fz, 16.0, 2) + 0.3 * ops::fbm(seed ^ 0x6E1A, fx, fz, 5.0, 2)
+        } else {
+            ops::fbm(seed ^ 0x6E0D, fx, fz, 5.0, 2)
+        };
         let th = -0.25 + feather;
+        if s.kind == Kind::DeadSea && o <= th {
+            return out;
+        }
         if o > th {
             if o > th + 0.3 && s.kind != Kind::DeadSea && !s.lone {
                 h = 1;

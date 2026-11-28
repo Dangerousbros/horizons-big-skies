@@ -68,8 +68,13 @@ fn sound(world: &std::sync::Arc<continents::World>, s: &geothermal::Site, lift: 
     // rise 3 in 4 past the rim, and Iceland lifts its ground a block or two more)
     for p in &s.pools {
         for k in 0..16 {
+            // (out along a ray to 4 blocks past its edge; a drawn-out lake's edge is nearer than its radius across)
             let a = f64::from(k) * std::f64::consts::TAU / 16.0;
-            let (x, z) = ((p.x + (p.r + 4.0) * a.cos()) as i32, (p.z + (p.r + 4.0) * a.sin()) as i32);
+            let mut t = 0.0;
+            while t < p.r * 1.6 && geothermal::pool_out(world.seed(), p, p.x + t * a.cos(), p.z + t * a.sin()) < 4.0 {
+                t += 0.5;
+            }
+            let (x, z) = ((p.x + t * a.cos()) as i32, (p.z + t * a.sin()) as i32);
             let mut top = ground.get(&(x, z)).copied().unwrap_or(i32::MIN);
             for y in (p.level - 10..top + 20).rev() {
                 let b = at([x, y, z]);
@@ -78,7 +83,7 @@ fn sound(world: &std::sync::Arc<continents::World>, s: &geothermal::Site, lift: 
                     break;
                 }
             }
-            if s.pools.iter().all(|q| (q.x - f64::from(x)).hypot(q.z - f64::from(z)) > q.r + 2.0) && !s.pillars.iter().any(|(c, r, _)| (c[0] - f64::from(x)).hypot(c[1] - f64::from(z)) < r + 1.0) {
+            if s.pools.iter().all(|q| geothermal::pool_out(world.seed(), q, f64::from(x), f64::from(z)) > 2.0) && !s.pillars.iter().any(|(c, r, _)| (c[0] - f64::from(x)).hypot(c[1] - f64::from(z)) < r + 1.0) {
                 assert!(top <= p.level + 5, "a {:?} pool at {:.0} {} {:.0} in a shaft: ground {top} at {x} {z} (lift {lift})", p.form, p.x, p.level, p.z);
             }
         }

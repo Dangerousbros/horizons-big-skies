@@ -34,18 +34,19 @@ before it, and no "petrified" trees. The steam vents stay as they were.
 middle, ground between y 66 and 200, a slope of at most 0.25, 16 blocks from the streams and r + 30 from the sea, and
 the ground round it level enough (16 directions at 0.4, 0.7 and 0.95 of the radius: each sample within 0.12·r·f + 6
 blocks of the middle's height, or the map's own water). Radius 120 to 200 blocks, its edge wobbling. Over the middle
-24 km of 20261112: 20 sites, one per 21 km² (10 Yellowstone, 5 Iceland, 5 Dead Sea). Its kind is by the climate
+20 km of 20261112: 20 sites, one per 21 km² (11 Yellowstone, 5 Iceland, 4 Dead Sea). Its kind is by the climate
 (continents::ecology): Iceland in the frozen and cold classes, Yellowstone in temperate and warm, Dead Sea in arid.
 
 **A kit, not a recipe.** Each site has its kind's must-have parts and then draws from that kind's options at random, 3
 to 6 parts in all. A part counts only if it found room (the test checks the kit against what was placed). Over the 20
-sites no two kits are the same.
+sites no two Yellowstone or Iceland kits are the same; the Dead Sea's are its five must-haves, now and then brine
+pools.
 
 | Kind | Always | Drawn from |
 |---|---|---|
 | Yellowstone | geysers | prismatic spring, travertine terraces, hot springs, mud pots, fumarole field, hot pools |
 | Iceland | lava field, geysers | moss blankets, black sand, hot springs, steam field, lava fissures, hot pools |
-| Dead Sea | salt flat | salt lake, salt pillars, mud shore, polygon crust, brine pools |
+| Dead Sea | salt flat, salt lake, polygon crust, salt pillars, mud shore | brine pools |
 
 - **Geysers** (Yellowstone 1–4, Iceland 1–3). A basin 5 to 8 across, two blocks over the ground about it, on a
   sinter cone (Yellowstone calcite and white terracotta flecked orange; Iceland diorite and yellow terracotta). A
@@ -70,11 +71,20 @@ sites no two kits are the same.
 - **Lava field** (Iceland). Basalt, smooth basalt, blackstone and tuff ground lifting and falling a block or two;
   **moss blankets** and **black sand** (black concrete powder) flats are zones of it. **Lava fissures**: 2 to 4, lava a
   block under the ground with magma lips (the only open lava besides the continuous geysers' and ruined portals').
-- **Salt flat and salt lake** (Dead Sea). White concrete powder, calcite and quartz about a lake 0.2 to 0.3 of the
-  radius across with crust shelves into it. **Salt pillars**: 4 to 9 calcite stacks 2 to 6 high, capped with smooth
-  quartz, most along the lake's edge. **Mud shore**: mud and packed mud along the lake. **Polygon crust**: 2 to 5
-  zones 50 to 120 across of salt cracked into polygons about 7 blocks across, the cracks a raised ridge of calcite or
-  quartz.
+- **The Dead Sea** (reworked after the first sheet, which showed a white disc with a tiny pool and an even beige
+  ring). The lake is the main thing: a still ellipse drawn out along the patch, 1.3 to 1.6 times as long as wide,
+  its half-length 0.62 to 0.82 of the patch's radius, its edge wobbling, the largest of six ways it could lie; 34 to
+  42% of the patch under water. Its water stands at the lowest ground it covers, so it is held by the ground; where
+  the ground stands higher it is cut down to **shore terraces**, a step of 2 blocks every 6 out, easing off over the
+  patch's last 30 blocks so no cliff stands at its edge. At the water, **crust shelves** of calcite and smooth quartz
+  flush with it, then a shallow band a block deep, 3 to 6 deep in the middle. A Dead Sea is only placed where its
+  lake fits: dry ground off the streams, within 24 blocks of level under the lake (a basin); a cell whose spots have
+  none tries other spots, and they may make another kind. The **salt flat** about it is **cracked into polygons**
+  4 to 8 across, each white concrete powder or calcite, the cracks a ridge of diorite or smooth quartz a block
+  proud, with a smooth band of salt along the shore. **Salt pillars**: 4 to 9 calcite stacks 2 to 6 high capped with
+  smooth quartz, most about the lake's edge, in and out of the water. **Mud shore**: mud and packed mud along the
+  lake in stretches. The patch itself is drawn out along the lake (1.25 times) with a broad-lobed wobbling edge, and
+  over its outer 25 to 50 blocks the salt breaks up into patches with the land between them its own: no fringe band.
 
 In Yellowstone the white sinter now gathers about the parts (fading out 28 blocks past them, with a speckled fringe)
 instead of filling a disc; between them the land shows through. The outer 15 to 25 blocks of every site break up into
@@ -146,9 +156,9 @@ side open to lower ground under the sky (water only on dry land, off the map's s
 | `lake_lava_surface` kept | all | 0 of 11 |
 | Underground lava kept (`lake_lava_underground`, `spring_lava*`) | all | 93–98% |
 | Underground water springs kept (`spring_water` asked 76800, kept 70181, 91%) | all | all under the sky's floor |
-| Geothermal sites, middle 20 km (`tests/geothermal.rs`), before → now | | 81, one per 7.1 km², radius 55–95 → 20, one per 21 km², radius 120–200: 10 Yellowstone, 5 Iceland, 5 Dead Sea |
-| Parts a site, now (no two kits alike) | | 3 to 6: geysers 15 sites, hot pools 10, hot springs 9, mud pots 8, prismatic spring 8, fumaroles 6, … |
-| Geysers (the game's: water, potent sulfur, magma or lava), same | | 38; 1 in 5 continuous (over lava) |
+| Geothermal sites, middle 20 km (`tests/geothermal.rs`), before → now | | 81, one per 7.1 km², radius 55–95 → 20, one per 21 km², radius 120–200: 11 Yellowstone, 5 Iceland, 4 Dead Sea |
+| Parts a site, now (no two Yellowstone or Iceland kits alike) | | 3 to 6: geysers 16 sites, hot pools 11, hot springs 9, mud pots 9, prismatic spring 9, fumaroles 6, … |
+| Geysers (the game's: water, potent sulfur, magma or lava), same | | 39; 1 in 5 continuous (over lava) |
 | Lone magma hot springs, same | | 33, one per 16 km² |
 | Lava under the sky in the patches (Iceland fissures and continuous geysers), same | | 1006 blocks over 81 sites → 69 over 20 |
 | Geyser vents read back from the engine (`fluid_probe stack`, 5 vents) | | 5 of 5: water ×3, `potent_sulfur` (`dormant` over magma 4, `continuous` over lava 1), the lava walled in |
@@ -159,7 +169,7 @@ side open to lower ground under the sky (water only on dry land, off the map's s
 
 The cost: 2.6 ms a chunk (3%) on squares chosen on or by the sites; a patch covers about 0.4% of the land (π·160² in
 21 km²), so over a world it is far smaller. Most patches are Yellowstone: the temperate and warm classes cover most of the dry, level land a site wants;
-Dead Sea is rarest (arid land is mostly far from level ground at 66–200 or near the sea).
+Dead Sea is rarest (arid land is mostly far from level ground at 66–200 or near the sea, and its lake wants a basin).
 
 Not seen in game (testing paused): nor the geysers' eruptions, the steam vents' smoke through the block over them, the
 treeline from the ground. Known looks: a map stream may cross a patch (it keeps its own water and banks; a pool beside
