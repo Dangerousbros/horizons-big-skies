@@ -10,8 +10,10 @@
 //! - boulders: strews and erratics (boulders.rs);
 //! - shafts: a vanilla cave entrance that opened as a narrow shaft far down from open ground (a block or three wide,
 //!   SHAFT.0 deep or more) is filled to the ground about it: a mouth in a hollow or a hillside stays, a trap does not.
+//!
+//! Nothing but the shafts' fill is built in a geothermal area or within GEO_CLEAR blocks of one: its kit is built there.
 use super::{World, species::Cell};
-use std::sync::Arc;
+use std::{collections::HashMap, sync::Arc};
 
 /// `RANGES_DETAIL=off` (or a list of parts to leave out, e.g. `boulders`): for the measures.
 pub fn on(part: &str) -> bool {
@@ -64,6 +66,7 @@ pub fn plan(world: &Arc<World>, x0: i32, z0: i32, look: &mut dyn FnMut([i32; 3])
         let mut look = |p: [i32; 3]| (*look.borrow_mut())(p);
         plug_shafts(world, x0, z0, &mut ground, &mut look, &mut out);
     }
+    let shafts = out.len();
     if on("glaciers") {
         super::glaciers::build(world, x0, z0, &mut ground, &mut block, &mut out);
     }
@@ -84,8 +87,24 @@ pub fn plan(world: &Arc<World>, x0: i32, z0: i32, look: &mut dyn FnMut([i32; 3])
     if on("boulders") {
         super::boulders::build(world, x0, z0, &mut ground, &mut open, &mut out);
     }
+    // none of it in a geothermal area or within GEO_CLEAR blocks of one (its kit is built there; geothermal.rs)
+    if !super::geothermal::sites_near(world, x0 + 8, z0 + 8).is_empty() {
+        let mut near: HashMap<(i32, i32), bool> = HashMap::new();
+        let mut keep = |x: i32, z: i32| {
+            !*near.entry((x, z)).or_insert_with(|| {
+                [(0, 0), (GEO_CLEAR, 0), (-GEO_CLEAR, 0), (0, GEO_CLEAR), (0, -GEO_CLEAR)]
+                    .iter()
+                    .any(|&(dx, dz)| super::geothermal::at(world, x + dx, z + dz).is_some())
+            })
+        };
+        let tail: Vec<_> = out.drain(shafts..).filter(|(p, _)| keep(p[0], p[2])).collect();
+        out.extend(tail);
+    }
     out
 }
+
+/// How far (blocks) the detail keeps from a geothermal area's edge.
+const GEO_CLEAR: i32 = 3;
 
 /// A shaft: how deep (blocks under the ground about it) before it is filled, and how deep a fill goes at most.
 const SHAFT: (i32, i32) = (12, 140);

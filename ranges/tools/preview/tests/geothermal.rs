@@ -1,6 +1,7 @@
-//! The geothermal patches (continents::geothermal, docs/features-geothermal.md) on the map: rare (one every few km),
-//! all three kinds somewhere, each on dry land off the sea, and its blocks sound: every lava block in a fissure walled
-//! in (no lava runs out of a patch), and every pool's water held by its rim.
+//! The geothermal patches (continents::geothermal, docs/features-geothermal.md) on the map: rare (one in 20 to 25
+//! km²), large, all three kinds somewhere, each on dry land off the sea and put together from 3 to 6 sub-features, the
+//! lone hot springs between them; and their blocks sound: no water or lava with air (or snow) beside or under it, and
+//! every geyser the game's own (water over potent sulfur over magma or lava).
 #[path = "../../../native/continents/mod.rs"]
 #[allow(dead_code)]
 mod continents;
@@ -10,8 +11,88 @@ use std::collections::{BTreeMap, HashMap};
 
 const SEED: i64 = 20261112;
 
+/// Checks one site's blocks on the map's ground, raised by `lift` (the engine's ground can stand over the map's, the
+/// pools' levels coming from the map's); returns (lava blocks, geysers).
+fn sound(world: &std::sync::Arc<continents::World>, s: &geothermal::Site, lift: i32) -> (usize, usize) {
+    let r = (s.r * 1.4) as i32 + 2;
+    let mut blocks: HashMap<[i32; 3], &str> = HashMap::new();
+    let mut ground: HashMap<(i32, i32), i32> = HashMap::new();
+    for z in s.z as i32 - r..=s.z as i32 + r {
+        for x in s.x as i32 - r..=s.x as i32 + r {
+            let g = world.column(x, z).ground.floor() as i32 + lift;
+            ground.insert((x, z), g);
+            for (y, b) in geothermal::column(world.seed(), s, x, z, g, true) {
+                blocks.insert([x, y, z], b);
+            }
+        }
+    }
+    // what is at a block: the patch's own, else the map's ground (solid at and under its top block)
+    let at = |p: [i32; 3]| -> &str {
+        if let Some(b) = blocks.get(&p) {
+            return b;
+        }
+        match ground.get(&(p[0], p[2])) {
+            Some(&g) if p[1] <= g => "ground",
+            Some(_) => "minecraft:air",
+            None => "ground",
+        }
+    };
+    let (mut lava, mut geysers) = (0, 0);
+    for (p, b) in &blocks {
+        if b.starts_with("minecraft:potent_sulfur") {
+            geysers += 1;
+            let (up, down) = (at([p[0], p[1] + 1, p[2]]), at([p[0], p[1] - 1, p[2]]));
+            assert_eq!(up, "minecraft:water", "geyser at {p:?} without water over it");
+            assert!(down == "minecraft:magma_block" || down == "minecraft:lava", "geyser at {p:?} over {down}");
+            assert_eq!(b.contains("continuous"), down == "minecraft:lava", "geyser at {p:?}: {b} over {down}");
+        }
+        let fluid = *b == "minecraft:lava" || *b == "minecraft:water" || b.starts_with("minecraft:bubble_column");
+        if !fluid {
+            continue;
+        }
+        if *b == "minecraft:lava" {
+            lava += 1;
+        }
+        // nothing beside or under a fluid that it could run into
+        for d in [[1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1], [0, -1, 0]] {
+            let q = [p[0] + d[0], p[1] + d[1], p[2] + d[2]];
+            let n = at(q);
+            assert!(
+                n != "minecraft:air" && n != "minecraft:snow",
+                "{} at {} {} {} runs out into {} {} {} ({}, {:?})",
+                b, p[0], p[1], p[2], q[0], q[1], q[2], s.kind.name(), s.kit
+            );
+        }
+    }
+    // no pool at the foot of a shaft: 4 blocks out from its edge the ground stands at most 5 over its water (the banks
+    // rise 3 in 4 past the rim, and Iceland lifts its ground a block or two more)
+    for p in &s.pools {
+        for k in 0..16 {
+            // (out along a ray to 4 blocks past its edge; a drawn-out lake's edge is nearer than its radius across)
+            let a = f64::from(k) * std::f64::consts::TAU / 16.0;
+            let mut t = 0.0;
+            while t < p.r * 1.6 && geothermal::pool_out(world.seed(), p, p.x + t * a.cos(), p.z + t * a.sin()) < 4.0 {
+                t += 0.5;
+            }
+            let (x, z) = ((p.x + t * a.cos()) as i32, (p.z + t * a.sin()) as i32);
+            let mut top = ground.get(&(x, z)).copied().unwrap_or(i32::MIN);
+            for y in (p.level - 10..top + 20).rev() {
+                let b = at([x, y, z]);
+                if b != "minecraft:air" {
+                    top = y;
+                    break;
+                }
+            }
+            if s.pools.iter().all(|q| geothermal::pool_out(world.seed(), q, f64::from(x), f64::from(z)) > 2.0) && !s.pillars.iter().any(|(c, r, _)| (c[0] - f64::from(x)).hypot(c[1] - f64::from(z)) < r + 1.0) {
+                assert!(top <= p.level + 5, "a {:?} pool at {:.0} {} {:.0} in a shaft: ground {top} at {x} {z} (lift {lift})", p.form, p.x, p.level, p.z);
+            }
+        }
+    }
+    (lava, geysers)
+}
+
 #[test]
-fn patches_are_rare_and_sound() {
+fn patches_are_rare_large_and_sound() {
     let world = continents::world(SEED);
     let span = 12_000;
     let c = geothermal::CELL;
@@ -23,86 +104,93 @@ fn patches_are_rare_and_sound() {
             }
         }
     }
-    let km2 = f64::from(2 * span).powi(2) / 1e6;
+    // (the cells scanned)
+    let km2 = f64::from(2 * (span / c) * c).powi(2) / 1e6;
     let mut kinds: BTreeMap<&str, usize> = BTreeMap::new();
+    let mut parts: BTreeMap<&str, usize> = BTreeMap::new();
     for s in &sites {
         *kinds.entry(s.kind.name()).or_default() += 1;
+        for k in &s.kit {
+            *parts.entry(k).or_default() += 1;
+        }
     }
     println!("{} sites over {km2:.0} km2 (one per {:.1} km2): {kinds:?}", sites.len(), km2 / sites.len().max(1) as f64);
-    for s in sites.iter().take(40) {
+    println!("sub-features: {parts:?}");
+    for s in &sites {
         let f = |k: geothermal::Form| s.pools.iter().filter(|p| p.form == k).count();
-        println!("  {} {:.0} {:.0} {:.0} r {:.0}: prismatic {}, terrace lobes {}, vents {}, pools {}, fissures {}, steam {}", s.kind.name(), s.x, s.ground, s.z, s.r,
-            f(geothermal::Form::Prismatic), f(geothermal::Form::Terrace), f(geothermal::Form::Vent), f(geothermal::Form::Plain), s.fissures.len(), s.steam.len());
+        println!(
+            "  {} {:.0} {:.0} {:.0} r {:.0}: {:?}; geysers {}, prismatic {}, terrace lobes {}, hot springs {}, mud pots {}, pools {}, lake {}, steam {}, fissures {}, pillars {}, snags {}",
+            s.kind.name(), s.x, s.ground, s.z, s.r, s.kit, f(geothermal::Form::Geyser), f(geothermal::Form::Prismatic),
+            f(geothermal::Form::Terrace), f(geothermal::Form::Magma), f(geothermal::Form::MudPot), f(geothermal::Form::Plain),
+            f(geothermal::Form::Lake), s.steam.len(), s.fissures.len(), s.pillars.len(), s.snags.len()
+        );
     }
-    for s in &sites {
-        if s.kind == geothermal::Kind::Yellowstone {
-            assert_eq!(s.pools.iter().filter(|p| p.form == geothermal::Form::Prismatic).count(), 1, "a Yellowstone without its spring");
-        }
-    }
-    let terraced = sites.iter().filter(|s| s.pools.iter().any(|p| p.form == geothermal::Form::Terrace)).count();
-    println!("Yellowstone patches with terraces: {terraced}");
-    assert!(sites.len() as f64 > km2 / 20.0, "too few patches");
-    assert!((sites.len() as f64) < km2 / 2.0, "too many patches");
-    // every patch's blocks, on the map's ground (the ground's top block at the column's floor)
-    let mut lava = 0;
-    for s in &sites {
-        let col = world.column(s.x as i32, s.z as i32);
-        assert!(col.water <= DRY, "a patch in the water at {} {}", s.x, s.z);
-        let r = (s.r * 1.4) as i32 + 2;
-        let mut blocks: HashMap<[i32; 3], &str> = HashMap::new();
-        let mut ground: HashMap<(i32, i32), i32> = HashMap::new();
-        for z in s.z as i32 - r..=s.z as i32 + r {
-            for x in s.x as i32 - r..=s.x as i32 + r {
-                let g = world.column(x, z).ground.floor() as i32;
-                ground.insert((x, z), g);
-                for (y, b) in geothermal::column(world.seed(), s, x, z, g, true) {
-                    blocks.insert([x, y, z], b);
-                }
-            }
-        }
-        // what is at a block: the patch's own, else the map's ground (solid at and under its top block)
-        let at = |p: [i32; 3]| -> &str {
-            if let Some(b) = blocks.get(&p) {
-                return b;
-            }
-            match ground.get(&(p[0], p[2])) {
-                Some(&g) if p[1] <= g => "ground",
-                Some(_) => "minecraft:air",
-                None => "ground",
-            }
-        };
-        for (p, b) in &blocks {
-            let fluid = *b == "minecraft:lava" || *b == "minecraft:water" || b.starts_with("minecraft:bubble_column");
-            if !fluid {
-                continue;
-            }
-            if *b == "minecraft:lava" {
-                lava += 1;
-            }
-            // nothing beside or under a fluid that it could run into
-            for d in [[1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1], [0, -1, 0]] {
-                let q = [p[0] + d[0], p[1] + d[1], p[2] + d[2]];
-                let n = at(q);
-                if n == "minecraft:air" || n == "minecraft:snow" {
-                    for pl in &s.pools {
-                        let d = (pl.x - f64::from(p[0]) - 0.5).hypot(pl.z - f64::from(p[2]) - 0.5);
-                        if d < pl.r + 8.0 {
-                            eprintln!("pool {:.1} {:.1} r {:.1} level {} depth {} d {:.1}", pl.x, pl.z, pl.r, pl.level, pl.depth, d);
-                        }
-                    }
-                    eprintln!("ground here {:?} there {:?}; there: {:?}", ground.get(&(p[0], p[2])), ground.get(&(q[0], q[2])),
-                        geothermal::column(world.seed(), s, q[0], q[2], ground[&(q[0], q[2])], true));
-                }
-                assert!(
-                    n != "minecraft:air" && n != "minecraft:snow",
-                    "{} at {} {} {} runs out into {} {} {} ({})",
-                    b, p[0], p[1], p[2], q[0], q[1], q[2], s.kind.name()
-                );
-            }
-        }
-    }
-    println!("lava blocks in the fissures: {lava}");
+    assert!(sites.len() as f64 > km2 / 40.0, "too few patches");
+    assert!((sites.len() as f64) < km2 / 15.0, "too many patches");
     for k in ["iceland", "yellowstone", "dead sea"] {
         assert!(kinds.contains_key(k), "no {k} patch");
     }
+    let (mut lava, mut geysers) = (0, 0);
+    for s in &sites {
+        assert!((120.0..=200.0).contains(&s.r), "a patch of radius {}", s.r);
+        assert!((3..=7).contains(&s.kit.len()), "a patch of {:?}", s.kit);
+        assert!(world.column(s.x as i32, s.z as i32).water <= DRY, "a patch in the water at {} {}", s.x, s.z);
+        if s.kind != geothermal::Kind::DeadSea {
+            assert!(s.pools.iter().any(|p| p.form == geothermal::Form::Geyser), "no geyser in {} {} {}", s.kind.name(), s.x, s.z);
+        }
+        let (l, g) = sound(&world, s, 0);
+        lava += l;
+        geysers += g;
+        sound(&world, s, 6);
+    }
+    println!("lava blocks under the sky: {lava}; geysers {geysers}");
+    // the lone hot springs between them
+    let lc = geothermal::LONE_CELL;
+    let mut lone = 0;
+    for cz in (-span / lc)..(span / lc) {
+        for cx in (-span / lc)..(span / lc) {
+            if let Some(s) = geothermal::lone(&world, cx, cz) {
+                lone += 1;
+                sound(&world, &s, 0);
+                sound(&world, &s, 6);
+            }
+        }
+    }
+    let lkm2 = f64::from(2 * (span / lc) * lc).powi(2) / 1e6;
+    println!("lone hot springs: {lone} (one per {:.1} km2)", lkm2 / f64::from(lone.max(1)));
+    assert!(lone > 20, "too few lone hot springs");
+}
+
+/// The treeline about the patches (geothermal::tree_kept): no tree within a crown's reach of the edge, then thinning
+/// out towards it over about 13 blocks, the ramp wandering along the edge; no bare ring.
+#[test]
+fn treeline_ramps_up() {
+    let world = continents::world(SEED);
+    let mut bands = [(0usize, 0usize); 8];
+    let mut sites = 0;
+    for cz in -3..3 {
+        for cx in -3..3 {
+            let Some(s) = geothermal::site(&world, cx, cz) else { continue };
+            sites += 1;
+            let r = (s.r * 1.4) as i32 + 30;
+            for z in (s.z as i32 - r..=s.z as i32 + r).step_by(2) {
+                for x in (s.x as i32 - r..=s.x as i32 + r).step_by(2) {
+                    let d = geothermal::edge(world.seed(), &s, f64::from(x), f64::from(z));
+                    if !(0.0..32.0).contains(&d) {
+                        continue;
+                    }
+                    let b = &mut bands[(d / 4.0) as usize];
+                    b.0 += 1;
+                    b.1 += usize::from(geothermal::tree_kept(&world, x, z));
+                }
+            }
+        }
+    }
+    let kept: Vec<f64> = bands.iter().map(|b| b.1 as f64 / b.0.max(1) as f64).collect();
+    println!("{sites} sites; trees kept by blocks past the edge, 0-4, 4-8, ... 28-32: {:?}",
+        kept.iter().map(|k| format!("{:.0}%", 100.0 * k)).collect::<Vec<_>>());
+    assert!(kept[0] == 0.0 && kept[1] == 0.0, "a tree within a crown's reach of a patch");
+    assert!(kept[2] < 0.3 && kept[3] > 0.05 && kept[3] < 0.7, "no ramp: {kept:?}");
+    assert!(kept[5] > 0.6, "the ramp too slow: {kept:?}");
+    assert!(kept[7] > 0.97, "the trees not back by 28 blocks: {kept:?}");
 }

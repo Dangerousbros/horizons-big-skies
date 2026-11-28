@@ -8,6 +8,12 @@ fn ranges_feature_terrain(
     let Some(name) = world.decoration.names.get(feature.0 as usize) else {
         return ControlFlow::Continue(());
     };
+    // no tree within 12 blocks of a geothermal patch (its crown would hang over the patch's ground)
+    if let Ok(seed) = world.world_seed()
+        && crate::worldgen::ranges_terrain::geothermal_blocks_tree(name, seed, position)
+    {
+        return ControlFlow::Break(Ok(false));
+    }
     if !name.starts_with("ranges:") {
         // vanilla's springs and lava: none of its lava under the sky, few springs out of the cliffs (by the sky's height
         // about the spring: the WORLD_SURFACE_WG heightmap)
