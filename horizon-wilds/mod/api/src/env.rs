@@ -2,6 +2,11 @@
 //! much canopy, rock and water is around, and from those how active each kind of life is. One `Env` drives the
 //! sound, the motes and the shaders, so they always agree (the crickets stop when the fireflies do).
 //!
+//! In the pack (docs/modpack-synergy.md) the place is read further: Ranges' map says what is out of sight but within
+//! earshot (a big river, a waterfall, surf on a cliffed coast, hot springs and geysers, glacier ice, how exposed a
+//! ridge stands, how arid the country is), and Big Skies says the weather (its wind, rain or snow, the storm, the fog,
+//! the thunder it played). Without them those parts stay at nothing and the rest reads as before.
+//!
 //! Nothing here touches the game.
 use crate::habitat::{Habitat, Kind, habitat};
 
@@ -37,6 +42,42 @@ pub struct Env {
     pub altitude: f32,
     /// The camera is under water.
     pub submerged: bool,
+
+    // ---- from the pack's other mods (0 without them) ----
+    /// What falls is snow (Big Skies), 0 to 1, and how stormy it is.
+    pub snow: f32,
+    pub storm: f32,
+    /// The fog round the player (Big Skies' valley fog and sea fog), 0 to 1.
+    pub fog: f32,
+    /// A near thunderclap's start, fading over some seconds: the birds and the insects hush.
+    pub startle: f32,
+    /// A big river within earshot (Ranges' streams by the area they drain), and where it is (x, z, a unit vector).
+    pub river: f32,
+    pub river_dir: [f32; 2],
+    /// A waterfall of the map within earshot, by its drop and width, and where.
+    pub far_falls: f32,
+    pub falls_dir: [f32; 2],
+    /// Surf on a cliffed coast, and where the sea is.
+    pub surf: f32,
+    pub sea_dir: [f32; 2],
+    /// Hot springs and steam vents hissing and bubbling within earshot, and where.
+    pub springs: f32,
+    pub springs_dir: [f32; 2],
+    /// A geyser's roar now (its eruption on the world's clock, by distance), and where.
+    pub geyser: f32,
+    pub geyser_dir: [f32; 2],
+    /// The nearest hot vent (its middle, and how big it is across): steam drifts off it.
+    pub vent: [f64; 3],
+    pub vent_size: f32,
+    /// Glacier ice round about (1 standing on it): it creaks.
+    pub ice: f32,
+    /// How exposed the ground stands (0 a hollow, 1 a crest): the wind's moan on a ridge.
+    pub exposure: f32,
+    /// How deep into the arid country (0 its edge or outside, 1 deep in), and a salt pan's nearness.
+    pub arid: f32,
+    pub salt: f32,
+    /// Still water round about (a lake, a marsh): midges dance over it.
+    pub still: f32,
 }
 
 impl Default for Env {
@@ -61,11 +102,32 @@ impl Default for Env {
             water_dir: [0.0, 0.0],
             altitude: 0.0,
             submerged: false,
+            snow: 0.0,
+            storm: 0.0,
+            fog: 0.0,
+            startle: 0.0,
+            river: 0.0,
+            river_dir: [0.0, 0.0],
+            far_falls: 0.0,
+            falls_dir: [0.0, 0.0],
+            surf: 0.0,
+            sea_dir: [0.0, 0.0],
+            springs: 0.0,
+            springs_dir: [0.0, 0.0],
+            geyser: 0.0,
+            geyser_dir: [0.0, 0.0],
+            vent: [0.0; 3],
+            vent_size: 0.0,
+            ice: 0.0,
+            exposure: 0.0,
+            arid: 0.0,
+            salt: 0.0,
+            still: 0.0,
         }
     }
 }
 
-fn smoothstep(a: f32, b: f32, x: f32) -> f32 {
+pub fn smoothstep(a: f32, b: f32, x: f32) -> f32 {
     let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
 }
@@ -112,6 +174,17 @@ pub fn wind(seconds: f64, rain: f32, thunder: f32, altitude: f32) -> ([f32; 2], 
     ([angle.cos(), angle.sin()], speed, gust)
 }
 
+/// The wind from Big Skies' weather: the way it blows toward (a unit vector) and its speed in m/s, made this mod's
+/// 0 (calm) to 1 (a gale) and freshened by height and an exposed crest; the gust of the moment stays this mod's own
+/// (`wind`'s third part).
+pub fn sky_wind(toward: [f32; 2], metres: f32, altitude: f32, exposure: f32) -> ([f32; 2], f32) {
+    let len = (toward[0] * toward[0] + toward[1] * toward[1]).sqrt();
+    let dir = if len > 1e-4 { [toward[0] / len, toward[1] / len] } else { [1.0, 0.0] };
+    let base = (metres / 18.0).clamp(0.0, 1.0);
+    let speed = (base + 0.25 * altitude * (0.5 + base) + 0.2 * exposure * base).clamp(0.0, 1.0);
+    (dir, speed)
+}
+
 impl Env {
     /// How warm it is for things that need warmth: none in the cold, all from temperate up.
     fn warm(&self) -> f32 {
@@ -130,21 +203,25 @@ impl Env {
     /// Birdsong: by day, loudest at dawn, hushed by rain and by a roof.
     pub fn birds(&self) -> f32 {
         let hour = (self.sun * (0.55 + 0.45 * self.dusk) + 1.2 * self.dawn).min(1.6);
-        self.habitat.birds * hour * (1.0 - 0.85 * self.rain) * self.open() * self.above_water()
+        self.habitat.birds * hour * (1.0 - 0.85 * self.rain) * self.open() * self.above_water() * self.hush()
+    }
+    /// What a near thunderclap leaves of the birds' and insects' song for a while.
+    fn hush(&self) -> f32 {
+        1.0 - 0.85 * self.startle.clamp(0.0, 1.0)
     }
     /// Crickets: from dusk through the night, where it is warm.
     pub fn crickets(&self) -> f32 {
         let hour = (self.night() + 0.6 * self.dusk).min(1.0);
-        self.habitat.crickets * hour * self.warm() * (1.0 - 0.7 * self.rain) * self.open() * self.above_water()
+        self.habitat.crickets * hour * self.warm() * (1.0 - 0.7 * self.rain) * self.open() * self.above_water() * self.hush()
     }
     /// Cicadas: in the heat of the day.
     pub fn cicadas(&self) -> f32 {
-        self.habitat.cicadas * self.sun * self.sun * (1.0 - self.rain) * self.open() * self.above_water()
+        self.habitat.cicadas * self.sun * self.sun * (1.0 - self.rain) * self.open() * self.above_water() * self.hush()
     }
     /// Frogs: at night and in the rain, near water.
     pub fn frogs(&self) -> f32 {
         let hour = (self.night() + 0.5 * self.rain + 0.3 * self.dusk).min(1.0);
-        let wet = (0.35 + 0.65 * self.water.max(self.rain)).min(1.0);
+        let wet = (0.35 + 0.65 * self.water.max(self.rain).max(self.still)).min(1.0);
         self.habitat.frogs * hour * wet * self.warm() * self.open() * self.above_water()
     }
     pub fn owls(&self) -> f32 {
@@ -168,7 +245,11 @@ impl Env {
         meadow * self.sun * (1.0 - self.rain) * smoothstep(0.12, 0.4, self.wind_speed) * self.above_water()
     }
     pub fn fireflies(&self) -> f32 {
-        let hour = (self.night() * (1.0 - self.dawn)).max(0.5 * self.dusk * self.night());
+        let mut hour = (self.night() * (1.0 - self.dawn)).max(0.5 * self.dusk * self.night());
+        // (a swamp's are out as the light goes, over its still water most)
+        if self.habitat.kind == Kind::Swamp {
+            hour = hour.max(self.dusk * (0.75 + 0.25 * self.still.max(self.water)));
+        }
         self.habitat.fireflies * hour * self.warm() * (1.0 - self.rain) * self.above_water()
     }
     pub fn butterflies(&self) -> f32 {
@@ -178,7 +259,8 @@ impl Env {
     /// Gnats dancing over water in the evening.
     pub fn gnats(&self) -> f32 {
         let hour = (self.dusk + 0.5 * self.dawn + 0.25 * self.sun).min(1.0);
-        self.habitat.wet * self.water.min(1.0) * hour * self.warm() * (1.0 - self.rain) * self.above_water()
+        let water = self.water.max(self.still * (1.0 - smoothstep(0.25, 0.5, self.wind_speed)));
+        self.habitat.wet.max(0.5 * self.still) * water.min(1.0) * hour * self.warm() * (1.0 - self.rain) * self.above_water()
     }
     /// Mist lying on water and wet ground at daybreak (and all night in a swamp), until the wind takes it.
     pub fn mist(&self) -> f32 {
@@ -197,17 +279,29 @@ impl Env {
         let dry = matches!(self.habitat.kind, Kind::Desert | Kind::Badlands | Kind::Beach) as u8 as f32;
         dry * smoothstep(0.3, 0.6, self.wind_speed) * (1.0 - self.rain) * self.open() * self.above_water()
     }
-    /// Dust hanging in still air under a roof.
+    /// Dust hanging in still air under a roof, and fine dust drifting over the arid country by day.
     pub fn dust(&self) -> f32 {
         let here = self.habitat.overworld() as u8 as f32;
-        here * smoothstep(0.5, 0.9, self.enclosed) * self.above_water()
+        let desert = self.arid.max(0.6 * self.salt) * (0.3 + 0.7 * self.sun) * (1.0 - self.rain) * (1.0 - self.wetness) * self.open();
+        here * smoothstep(0.5, 0.9, self.enclosed).max(0.55 * desert) * self.above_water()
+    }
+    /// Snow blown off the ground in a wind: over glacier ice and snowfields, most on an exposed crest.
+    pub fn spindrift(&self) -> f32 {
+        let snowy = self.ice.max(if self.habitat.temp < 0.15 { 0.6 } else { 0.0 }).max(self.snow * 0.8);
+        let blow = smoothstep(0.3, 0.65, self.wind_speed * (0.75 + 0.5 * self.exposure + 0.5 * self.gust));
+        snowy * blow * (1.0 - 0.6 * self.rain * (1.0 - self.snow)) * self.open() * self.above_water()
+    }
+    /// Steam drifting off a hot spring or vent close by.
+    pub fn steam(&self) -> f32 {
+        (self.springs * 1.6).min(1.0).max(self.geyser) * self.above_water()
     }
     /// The air shimmering over hot ground.
     pub fn shimmer(&self) -> f32 {
         if self.habitat.kind == Kind::Nether {
             return self.habitat.heat;
         }
-        self.habitat.heat * self.sun * self.sun * (1.0 - self.rain) * (1.0 - self.wetness) * self.open()
+        let heat = self.habitat.heat.max(self.arid).max(0.9 * self.salt);
+        heat * self.sun * self.sun * (1.0 - self.rain) * (1.0 - self.wetness) * self.open()
     }
 }
 
@@ -253,5 +347,28 @@ mod tests {
         assert!(cave.birds() == 0.0 && cave.drips() > 0.0 && cave.dust() > 0.9);
         let storm = Env { rain: 1.0, wetness: 1.0, ..day };
         assert!(storm.birds() < 0.2 * day.birds() && storm.pollen() == 0.0);
+    }
+
+    #[test]
+    fn the_land_and_the_sky_of_the_pack_are_read() {
+        // a thunderclap hushes the birds
+        let day = Env { habitat: habitat("minecraft:forest"), sun: 1.0, ..Env::default() };
+        assert!(Env { startle: 1.0, ..day }.birds() < 0.2 * day.birds());
+        // a swamp's fireflies are out at dusk; midges dance over still water
+        let dusk = Env { habitat: habitat("minecraft:swamp"), sun: 0.3, dusk: 1.0, still: 1.0, ..Env::default() };
+        assert!(dusk.fireflies() > 0.6, "{}", dusk.fireflies());
+        assert!(dusk.gnats() > 0.5, "{}", dusk.gnats());
+        // the desert's dust and shimmer, from the map's aridity even where the biome says otherwise
+        let arid = Env { habitat: habitat("minecraft:plains"), sun: 1.0, arid: 1.0, ..Env::default() };
+        assert!(arid.dust() > 0.4 && arid.shimmer() > 0.9);
+        assert!(Env { arid: 0.0, ..arid }.shimmer() < 0.2);
+        // spindrift over the ice in a wind, not in a calm
+        let ice = Env { habitat: habitat("minecraft:snowy_slopes"), ice: 1.0, wind_speed: 0.7, gust: 0.6, exposure: 0.8, ..Env::default() };
+        assert!(ice.spindrift() > 0.8);
+        assert!(Env { wind_speed: 0.1, ..ice }.spindrift() < 0.05);
+        // Skies' wind: a gale is a gale, calm is calm, and it blows the way the sky says
+        let (dir, speed) = sky_wind([0.0, 2.0], 20.0, 0.0, 0.0);
+        assert!((dir[1] - 1.0).abs() < 1e-5 && speed > 0.99);
+        assert!(sky_wind([1.0, 0.0], 1.0, 0.0, 0.0).1 < 0.1);
     }
 }
