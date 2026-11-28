@@ -3,7 +3,7 @@
     python ranges/tools/build_native.py [--out ranges/dist/ranges.hnmod] [--bundle DIR]
 
 The bundle is ranges/native: the Continents map (continents/, joined here into one module, continents.rs), the world
-type (terrain.rs), the game glue (glue.rs) and the hooks. It carries no data of the game's: Continents worlds are made
+type (terrain.rs), the game glue (glue.rs), the hooks, and the `[api]` package other mods read the map through (api/). It carries no data of the game's: Continents worlds are made
 from the game's own vanilla data as it loads. `--bundle DIR` also writes the unpacked bundle (`DIR/ranges/`), for
 `horizon-mixins apply --mods DIR` or the launcher's `native-build DIR`.
 
@@ -80,6 +80,10 @@ files = {
 }
 for helper in sorted((NATIVE / "hooks").glob("*.rs")):
     files[helper.name] = read(helper)
+# The face Ranges shows the other mods of the pack (api/: its `[api]` package, docs/modpack-synergy.md).
+files["api/Cargo.toml"] = read(NATIVE / "api" / "Cargo.toml")
+for src in sorted((NATIVE / "api" / "src").glob("*.rs")):
+    files[f"api/src/{src.name}"] = read(src)
 # A support module can't carry inner attributes or docs (`//!`): they become plain comments.
 for path in ("continents.rs", "terrain.rs", "glue.rs", "flow.rs"):
     files[path] = re.sub(r"(?m)^([ \t]*)//!", r"\1//", files[path])

@@ -34,6 +34,7 @@ pub mod scree;
 pub mod summits;
 pub mod forest;
 pub mod rivers;
+pub mod senses;
 
 use std::{
     cell::RefCell,

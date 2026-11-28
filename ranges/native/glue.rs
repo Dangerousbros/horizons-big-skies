@@ -72,6 +72,23 @@ const REPLACEABLE: &[&str] = &[
     "minecraft:sweet_berry_bush",
 ];
 
+// ---- for the other mods of the pack (docs/modpack-synergy.md) ---------------------------------------------------
+// Ranges' `[api]` package (native/api, `ranges::` to the mods that depend on it) reads the map through these: an
+// `[api]` package can't name `horizon_core`, but it can reach this module (made `pub` by the manifest) and what it
+// re-exports.
+
+/// The Continents map (continents/), for the `[api]` package.
+pub use horizon_core::ranges_continents as map;
+
+/// The seed of the Continents world the window plays, once its server has said (`ranges:map`); None before that and
+/// for any other world.
+static CLIENT_SEED: Mutex<Option<i64>> = Mutex::new(None);
+
+/// The seed of the Continents world this window plays (see CLIENT_SEED).
+pub fn client_seed() -> Option<i64> {
+    *CLIENT_SEED.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 /// The fall-back fill's state, for the world open on this server.
 static FILL: Mutex<Option<Fill>> = Mutex::new(None);
 /// The server's answers to `/ranges`, for the window's chat: (line, an error).
@@ -588,11 +605,13 @@ pub(super) fn from_server(game: &mut Game<'_>, channel: &str, data: &[u8]) {
         }
         r.seed = Some(seed);
         r.worker = seed.and_then(Worker::start);
+        *CLIENT_SEED.lock().unwrap_or_else(|e| e.into_inner()) = seed;
     });
 }
 
 /// The `client_level_unload` hook: leaving the world, the rivers are forgotten (the worker's thread ends).
 pub(super) fn client_level_unload(game: &mut Game<'_>, _dimension: &str) {
+    *CLIENT_SEED.lock().unwrap_or_else(|e| e.into_inner()) = None;
     let had = RIVERS.with(|r| std::mem::take(&mut *r.borrow_mut()).flow.is_some());
     if had {
         draw(game, None);

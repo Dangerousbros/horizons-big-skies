@@ -39,6 +39,13 @@ id = "glue"
 file = "crates/horizon-client/src/game.rs"
 name = "ranges_glue"
 source = "glue.rs"
+# (pub: Ranges' `[api]` package below reads the map through it, for the other mods of the pack)
+visibility = "pub"
+
+# Ranges' face for the other mods of the pack (docs/modpack-synergy.md): what the map says round a place, read on a
+# thread of its own. Its hooks do nothing; a mod that wants it names `ranges` in its own [dependencies].
+[api]
+path = "api"
 
 # Ranges' noise settings (`ranges:continents`) and density functions, made from vanilla's as the game reads its
 # worldgen data.
