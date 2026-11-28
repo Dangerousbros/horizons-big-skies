@@ -10,6 +10,14 @@ priority = 100
 [compatibility]
 horizon_revision = "@HORIZON@"
 
+# The face the sky shows the pack's other mods (api/: the weather here, for Horizon Wilds), and the land it takes from
+# Ranges when Ranges is installed (docs/modpack-synergy.md). Without Ranges the sky is the biomes', as before.
+[api]
+path = "api"
+
+[dependencies]
+ranges = { version = ">=0.1", optional = true }
+
 # The mod's code (skies/mod/src and its shader), unchanged, on the native SDK (engine/src/horizon_sdk.rs).
 [[crate]]
 id = "engine"
@@ -22,6 +30,7 @@ id = "glue"
 file = "crates/horizon-client/src/game.rs"
 name = "skies_glue"
 source = "glue.rs"
+visibility = "pub"
 
 # The fork's post pass (gfx/mod_post.rs and its prelude), drawn on the renderer's hook points (post.rs).
 [[module]]

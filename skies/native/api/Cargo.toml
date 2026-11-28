@@ -1,0 +1,15 @@
+[package]
+name = "mod-big-skies"
+version = "0.1.0"
+edition = "2024"
+description = "The face Big Skies shows the other mods of the pack: the weather here, and the land handed to the sky."
+license = "MIT"
+
+[dependencies]
+# The launcher points this at the Horizon source it builds the game from. With Ranges installed it adds `ranges`
+# (optional, the bundle's [dependencies]) and turns on the feature of that name.
+horizon-client = { git = "https://github.com/horizon-rust/horizon" }
+log = "0.4"
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("ranges"))'] }

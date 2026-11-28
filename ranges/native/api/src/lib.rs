@@ -12,6 +12,9 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
 
 pub use glue::map::senses::{Cell, Fall, Hot, Senses, Stream, Vent};
+/// How hard the geyser at x z plays at `seconds` of the world's clock (game time / 20): 0 between eruptions, 1 at the
+/// height of one. Every mod asking about the same geyser at the same time hears the same answer.
+pub use glue::map::senses::geyser;
 
 /// Ranges' trait half does nothing of its own: the game's hooks are its mixins'.
 pub fn hooks() -> Box<dyn Hooks> {

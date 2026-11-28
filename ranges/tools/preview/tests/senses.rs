@@ -127,3 +127,19 @@ fn a_cell_sums_its_ground() {
     }
 }
 
+#[test]
+fn a_geyser_keeps_its_beat() {
+    let (x, z) = (1234.0, -567.0);
+    let at = |t: f64| senses::geyser(t, x, z);
+    let samples: Vec<f32> = (0..7200).map(|i| at(f64::from(i) * 0.25)).collect();
+    assert!(samples.iter().all(|v| (0.0..=1.0).contains(v)));
+    // it erupts, and spends most of its time quiet
+    let high = samples.iter().filter(|v| **v > 0.8).count() as f32 / samples.len() as f32;
+    let quiet = samples.iter().filter(|v| **v < 0.05).count() as f32 / samples.len() as f32;
+    assert!(high > 0.005 && high < 0.15, "erupting {high}");
+    assert!(quiet > 0.5, "quiet {quiet}");
+    // the same time, the same answer; another geyser keeps another beat
+    assert_eq!(at(321.5), at(321.5));
+    let other: Vec<f32> = (0..7200).map(|i| senses::geyser(f64::from(i) * 0.25, -4000.0, 2500.0)).collect();
+    assert!(samples.iter().zip(&other).any(|(a, b)| (a - b).abs() > 0.5));
+}

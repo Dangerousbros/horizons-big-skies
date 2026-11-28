@@ -11,6 +11,8 @@ use super::native_world_columns::NativeColumnBlocks;
 use super::native_world_edit::NativeHeightmap;
 use horizon_client::text::{self, Text};
 use horizon_skies::horizon_sdk::{__host as host, game as g, world};
+/// The mod's SDK, for Big Skies' `[api]` package (the land handed in, the weather handed out: docs/modpack-synergy.md).
+pub use horizon_skies::horizon_sdk as sdk;
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::Mutex;

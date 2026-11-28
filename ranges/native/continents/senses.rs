@@ -386,6 +386,40 @@ pub fn vents_near(world: &Arc<World>, x: i32, z: i32, reach: f64) -> Vec<Hot> {
     out.into_iter().map(|(_, h)| h).collect()
 }
 
+/// How hard the geyser at x z plays at `seconds` of the world's clock (its game time / 20, the same for every mod and
+/// every player): 0 between eruptions, a surge in the last seconds before one, 1 as it shoots, falling away as it
+/// spends itself, and a tail of steam after. Each geyser keeps its own beat: an eruption of 10 to 25 seconds every 2 to
+/// 6 minutes, from a hash of where it stands.
+pub fn geyser(seconds: f64, x: f32, z: f32) -> f32 {
+    let h = |k: u32| {
+        let mut v = (x.floor() as i32 as u32).wrapping_mul(0x9E37_79B1) ^ (z.floor() as i32 as u32).wrapping_mul(0x85EB_CA77) ^ k;
+        v ^= v >> 15;
+        v = v.wrapping_mul(0x2C1B_3C6D);
+        v ^= v >> 12;
+        v = v.wrapping_mul(0x297A_2D39);
+        v ^= v >> 15;
+        f64::from(v) / f64::from(u32::MAX)
+    };
+    let period = 120.0 + 240.0 * h(1);
+    let erupt = 10.0 + 15.0 * h(2);
+    let t = (seconds + period * h(3)).rem_euclid(period);
+    let smooth = |a: f64, b: f64, v: f64| {
+        let k = ((v - a) / (b - a)).clamp(0.0, 1.0);
+        k * k * (3.0 - 2.0 * k)
+    };
+    let v = if t < erupt {
+        // up in a second and a half, holding, then spending itself over the last 40%
+        smooth(0.0, 1.5, t) * (1.0 - 0.75 * smooth(erupt * 0.6, erupt, t))
+    } else if t < erupt + 25.0 {
+        // steam after, dying away
+        0.25 * (1.0 - smooth(erupt, erupt + 25.0, t))
+    } else {
+        // the surge before: the pool heaving in the last eight seconds
+        0.3 * smooth(period - 8.0, period, t)
+    };
+    v as f32
+}
+
 /// A square of land summed up, for a weather grid or a fog layer.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Cell {

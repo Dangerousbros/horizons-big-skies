@@ -83,6 +83,10 @@ files = {
     "engine/src/horizon_sdk.rs": (NATIVE / "engine" / "horizon_sdk.rs").read_text(encoding="utf-8"),
     "engine/data/skies.wgsl": (MOD / "shaders" / "skies.wgsl").read_text(encoding="utf-8"),
 }
+# The face the sky shows the pack's other mods, and the land it takes from Ranges ([api] in the manifest).
+files["api/Cargo.toml"] = (NATIVE / "api" / "Cargo.toml").read_text(encoding="utf-8")
+for src in sorted((NATIVE / "api" / "src").glob("*.rs")):
+    files[f"api/src/{src.name}"] = src.read_text(encoding="utf-8")
 for helper in sorted((NATIVE / "hooks").glob("*.rs")):
     files[helper.name] = helper.read_text(encoding="utf-8")
 for src in sorted((MOD / "src").glob("*.rs")):
