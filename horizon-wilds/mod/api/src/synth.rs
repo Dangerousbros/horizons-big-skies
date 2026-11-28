@@ -1,12 +1,15 @@
-//! The soundscape, made as it plays: nothing is recorded. Wind is noise shaped by the gusts (a hiss in leaves, a
-//! moan over a ridge, a low breath in a cave); a brook is hundreds of little bubbles; a shore is slow washes;
-//! crickets chirp at a rate that follows the temperature; birds, owls and frogs sing phrases put together note by
-//! note from a few rules a species, each from its own place round the listener. Every layer follows the `Scene` the
+//! The soundscape. Most of it is recorded (`bank.rs`, `sampler.rs`; the files and their credits in `data/sounds`):
+//! the wind and a blizzard, waterfalls near and far, a big river, surf on rock, hot springs and a geyser, glacier
+//! ice, rain on leaves and on rock, crickets, frogs, and each place's birds. Those are looped beds that never repeat
+//! the same way and one-shots placed round the listener (a woodpecker, a crow, gulls, a calving glacier, a geyser's
+//! burst). What has no recording yet is still made as it plays: the hiss of leaves in the wind and a cave's breath,
+//! a brook's bubbles and a shore's washes, cicadas, owls, and drips in a cave. Every layer follows the `Scene` the
 //! game gives it many times a second, so the sound moves with the player: under the trees, out on the ridge, into
 //! the cave, without a seam.
 //!
 //! Nothing here touches the game or the sound card: `render` fills a buffer, and the tests and the preview tool
 //! listen to it.
+use crate::sampler::{Bed, Dice, Fire, Place, Play, Shots, air, ears};
 use std::f32::consts::{PI, TAU};
 
 /// What the listener stands in, each 0 to 1 unless said.
@@ -61,6 +64,8 @@ pub struct Scene {
     /// Rain pattering on the leaves overhead, and ticking on bare rock and stone.
     pub patter_leaves: f32,
     pub patter_rock: f32,
+    /// Snow driving on the wind (Big Skies' snow).
+    pub blizzard: f32,
 }
 
 /// The cast of birds a place has.
@@ -95,9 +100,6 @@ impl Rng {
     }
     fn range(&mut self, a: f32, b: f32) -> f32 {
         a + (b - a) * self.unit()
-    }
-    fn below(&mut self, n: u32) -> u32 {
-        self.next() % n
     }
 }
 
@@ -154,18 +156,6 @@ struct Blip {
     right: f32,
 }
 
-/// One cricket: three quick pulses, a pause, again; its own pitch, pace and place.
-#[derive(Default, Clone, Copy)]
-struct Cricket {
-    hz: f32,
-    pace: f32,
-    /// Seconds into its chirp's cycle.
-    at: f32,
-    phase: f32,
-    amp: f32,
-    dir: [f32; 2],
-}
-
 #[derive(Default, Clone, Copy)]
 struct Note {
     from: f32,
@@ -181,19 +171,13 @@ enum Timbre {
     /// A whistle: a sine and a little of its octave.
     #[default]
     Whistle,
-    /// Brighter: more overtones (a gull, a jungle bird).
-    Reed,
-    /// A crow: a buzz with breath in it.
-    Caw,
-    /// A frog: a low tone chopped thirty times a second.
-    Croak,
     /// An owl: a pure low note with breath round it.
     Hoot,
     /// A drop of water: struck, then gone.
     Drop,
 }
 
-/// A phrase being sung: a bird's, an owl's, a frog's, or a single drop.
+/// A phrase being sung: an owl's, or a single drop.
 #[derive(Clone, Copy, Default)]
 struct Voice {
     on: bool,
@@ -211,7 +195,6 @@ struct Voice {
     /// A far voice is duller: the low-pass it is heard through.
     dull: f32,
     held: f32,
-    filter: Svf,
 }
 
 /// A comb filter of the echo, with its own damping.
@@ -278,7 +261,6 @@ impl Echo {
 /// Frames worked out at a time: the scene is followed, the filters tuned and new voices started once a block.
 const BLOCK: usize = 64;
 const BLIPS: usize = 20;
-const CRICKETS: usize = 6;
 const VOICES: usize = 14;
 
 pub struct Synth {
@@ -287,31 +269,21 @@ pub struct Synth {
     /// The scene as heard: it follows the scene given over a moment, so nothing steps.
     now: Scene,
     time: f64,
-    // wind
-    wind_pink: [Pink; 2],
-    wind_body: [Svf; 2],
-    howl: Svf,
-    howl_pink: Pink,
+    // wind: the leaves' hiss and a cave's breath (the wind itself is recorded)
     leaves_high: [Svf; 2],
     leaves_band: [Svf; 2],
     cave: f32,
     cave_low: Svf,
-    /// A slow wander of its own, for the moan's pitch.
-    drift: f32,
-    // water
+    // water: a brook's bubbles and hiss, a shore's washes (falls are recorded)
     blips: [Blip; BLIPS],
     hiss_pink: Pink,
     hiss: Svf,
-    roar_pink: Pink,
-    roar: Svf,
     wash_pink: [Pink; 2],
     wash: [Svf; 2],
     /// Seconds into the wave on the shore, and how long this one is.
     wave_at: f32,
     wave_every: f32,
-    // insects
-    crickets: [Cricket; CRICKETS],
-    cricket_wash: Svf,
+    // insects: cicadas (crickets are recorded)
     cicada: [Svf; 2],
     /// Each cicada's swell: seconds into it, and its rise, hold, fall and rest.
     cicada_at: [f32; 2],
@@ -323,276 +295,325 @@ pub struct Synth {
     left: [f32; BLOCK],
     right: [f32; BLOCK],
     send: [f32; BLOCK],
-    pack: Pack,
+    sampled: Sampled,
 }
 
-/// The layers the pack's other mods bring (Scene's last part): the big water, the hot ground, the ice, the rain on
-/// what it falls on. None of them is in vanilla's sounds or Big Skies' (no thunder here: the sky plays its own).
-#[derive(Default)]
-struct Pack {
-    river_pink: [Pink; 2],
-    river_low: [Svf; 2],
-    river_band: [Svf; 2],
-    surf_pink: [Pink; 2],
-    surf_low: [Svf; 2],
-    surf_at: f32,
-    surf_every: f32,
-    hiss_pink: Pink,
-    hiss: Svf,
-    bubbles: [Blip; 10],
-    geyser_pink: [Pink; 2],
-    geyser_band: [Svf; 2],
-    geyser_low: Svf,
-    /// The creak sounding: its pitch, phase, seconds left and long; the wait for the next; a crack's burst.
-    creak_hz: f32,
-    creak_phase: f32,
-    creak_left: f32,
-    creak_len: f32,
-    creak_wait: f32,
-    creak_body: Svf,
-    crack: f32,
-    crack_band: Svf,
-    /// The drops: each ear's tap (a decaying click), filtered bright for leaves and sharp for rock.
-    tap: [[f32; 2]; 2],
-    patter_band: [[Svf; 2]; 2],
+// ---- the recorded layers ----------------------------------------------------------------------------------------
+
+/// The beds, by the file each loops (`data/sounds`).
+const BEDS: [&str; 20] = [
+    "wind_alpine", "snow_blizzard", "falls_near", "falls_far", "river_big", "surf_rocky", "rain_leaves", "rain_rock",
+    "spring_hiss", "spring_bubbles", "mud_bubbles", "geyser_roar", "ice_fractures", "crickets", "jungle_night",
+    "frogs_marsh", "birds_ambient", "jungle_day", "taiga_quiet", "steppe_quiet",
+];
+const WIND: usize = 0;
+const BLIZZARD: usize = 1;
+const FALLS_NEAR: usize = 2;
+const FALLS_FAR: usize = 3;
+const RIVER: usize = 4;
+const SURF: usize = 5;
+const RAIN_LEAVES: usize = 6;
+const RAIN_ROCK: usize = 7;
+const SPRING_HISS: usize = 8;
+const SPRING_BUBBLES: usize = 9;
+const MUD: usize = 10;
+const GEYSER: usize = 11;
+const ICE: usize = 12;
+const CRICKETS: usize = 13;
+const JUNGLE_NIGHT: usize = 14;
+const FROGS: usize = 15;
+const BIRDS: usize = 16;
+const JUNGLE_DAY: usize = 17;
+const TAIGA: usize = 18;
+const STEPPE: usize = 19;
+
+/// The one-shots, by the takes each picks from (`gull` is `gull_1` .. `gull_7` and `gull_big_*`).
+const POOLS: [&str; 6] = ["calving", "blowhole", "woodpecker", "crow", "egret", "gull"];
+const CALVING: usize = 0;
+const BLOWHOLE: usize = 1;
+const WOODPECKER: usize = 2;
+const CROW: usize = 3;
+const EGRET: usize = 4;
+const GULL: usize = 5;
+
+/// The level each recorded layer plays at, full: the files are all one loudness (`tools/sounds.py`), so these are
+/// the mix, set to the generated layers' balance they replace (the loudness test prints where each lands).
+mod gain {
+    pub const WIND: f32 = 1.95;
+    pub const MOAN: f32 = 0.5;
+    pub const BLIZZARD: f32 = 0.9;
+    pub const FALLS: f32 = 1.06;
+    pub const RIVER: f32 = 1.5;
+    pub const SURF: f32 = 1.27;
+    pub const RAIN_LEAVES: f32 = 0.3;
+    pub const RAIN_ROCK: f32 = 0.12;
+    pub const SPRING_HISS: f32 = 0.46;
+    pub const SPRING_BUBBLES: f32 = 0.39;
+    pub const MUD: f32 = 0.22;
+    pub const GEYSER: f32 = 0.7;
+    pub const BURST: f32 = 0.8;
+    pub const ICE: f32 = 0.08;
+    pub const CALVING: f32 = 0.5;
+    pub const CRICKETS: f32 = 0.25;
+    pub const FROGS: f32 = 0.13;
+    pub const BIRDS: f32 = 0.15;
+    pub const OPEN_BIRDS: f32 = 0.1;
+    pub const STEPPE: f32 = 0.12;
+    pub const TAIGA: f32 = 0.06;
+    pub const JUNGLE: f32 = 0.25;
+    pub const CALLS: f32 = 0.45;
+    /// (a crow is loud and near: less of it)
+    pub const CROWS: f32 = 0.26;
 }
 
-impl Pack {
-    #[allow(clippy::too_many_arguments)]
-    fn block(&mut self, rng: &mut Rng, now: &Scene, rate: f32, frames: usize, left: &mut [f32], right: &mut [f32], send: &mut [f32]) {
-        let dt = frames as f32 / rate;
-        let open = 1.0 - now.enclosed;
-        let pan = |p: f32| ears([p, 0.0], [1.0, 0.0]);
-        // ---- a big river: a deep, steady roar, the more of it the bigger the river
-        if now.river > 0.003 {
-            let (l, r) = pan(now.river_pan);
-            let gain = now.river * 0.22 * (0.4 + 0.6 * open);
-            for side in 0..2 {
-                self.river_low[side].tune(210.0 + side as f32 * 25.0, 0.7, rate);
-                self.river_band[side].tune(620.0 + side as f32 * 60.0, 0.6, rate);
-            }
-            for i in 0..frames {
-                for side in 0..2 {
-                    let pink = self.river_pink[side].next(rng.signed());
-                    let (low, _, _) = self.river_low[side].run(pink);
-                    let (_, band, _) = self.river_band[side].run(pink);
-                    let s = (low * 1.6 + band * 0.5) * gain;
-                    if side == 0 { left[i] += s * (0.35 + 0.65 * l) } else { right[i] += s * (0.35 + 0.65 * r) }
+/// One sound's takes, and the last played (never the same twice running).
+#[derive(Clone, Copy, Default)]
+struct Pool {
+    ids: [u16; 12],
+    n: u8,
+    last: u8,
+}
+
+impl Pool {
+    fn pick(&mut self, dice: &mut Dice) -> Option<u16> {
+        match self.n {
+            0 => None,
+            1 => Some(self.ids[0]),
+            n => {
+                let mut k = (dice.next() % u32::from(n - 1)) as u8;
+                if k >= self.last {
+                    k += 1;
                 }
-            }
-        }
-        // ---- surf on a cliffed coast: slow heavy waves that boom against the rock and fall back hissing
-        if now.surf > 0.003 {
-            if self.surf_every <= 0.0 {
-                self.surf_every = 10.0;
-            }
-            self.surf_at += dt;
-            if self.surf_at > self.surf_every {
-                self.surf_at = 0.0;
-                self.surf_every = rng.range(8.0, 13.0);
-            }
-            let t = self.surf_at;
-            // (a thump as it strikes, then the wash back over a few seconds)
-            let boom = (-(t - 0.4).max(0.0) / 0.5).exp() * (t / 0.4).min(1.0);
-            let wash = (t / 1.2).min(1.0) * (-(t - 1.2).max(0.0) / 2.6).exp();
-            let (l, r) = pan(now.surf_pan);
-            let gain = now.surf * (0.03 + 0.42 * boom + 0.14 * wash) * (0.45 + 0.55 * open);
-            for side in 0..2 {
-                self.surf_low[side].tune(110.0 + 900.0 * wash * (1.0 - boom) + side as f32 * 30.0, 0.55, rate);
-            }
-            for i in 0..frames {
-                for side in 0..2 {
-                    let pink = self.surf_pink[side].next(rng.signed());
-                    let (low, _, _) = self.surf_low[side].run(pink);
-                    let s = low * gain * 2.0;
-                    if side == 0 { left[i] += s * (0.4 + 0.6 * l) } else { right[i] += s * (0.4 + 0.6 * r) }
-                }
-            }
-        }
-        // ---- hot springs: a steady hiss of steam and the slow plop of bubbles breaking in the pools
-        if now.springs > 0.003 {
-            let (l, r) = pan(now.springs_pan);
-            let births = now.springs * 9.0 * dt;
-            let mut owed = births.floor() as u32 + u32::from(rng.unit() < births.fract());
-            for b in &mut self.bubbles {
-                if owed == 0 {
-                    break;
-                }
-                if b.amp < 0.0008 {
-                    owed -= 1;
-                    let hz = rng.range(140.0, 420.0);
-                    let seconds = rng.range(0.04, 0.12);
-                    let side = rng.signed() * 0.4;
-                    *b = Blip {
-                        phase: 0.0,
-                        step: hz / rate,
-                        rise: 1.0 + rng.range(0.5, 1.5) / (seconds * 2.0 * rate),
-                        amp: rng.range(0.05, 0.13),
-                        decay: (-1.0 / (seconds * rate)).exp(),
-                        left: (l * (1.0 - side)).clamp(0.0, 1.2),
-                        right: (r * (1.0 + side)).clamp(0.0, 1.2),
-                    };
-                }
-            }
-            self.hiss.tune(4200.0, 0.6, rate);
-            let hiss = now.springs * 0.07;
-            for i in 0..frames {
-                let (_, band, _) = self.hiss.run(self.hiss_pink.next(rng.signed()));
-                let (mut sl, mut sr) = (band * hiss * l, band * hiss * r);
-                for b in &mut self.bubbles {
-                    if b.amp < 0.0008 {
-                        continue;
-                    }
-                    let s = (b.phase * TAU).sin() * b.amp * now.springs.sqrt();
-                    b.phase = (b.phase + b.step).fract();
-                    b.step *= b.rise;
-                    b.amp *= b.decay;
-                    sl += s * b.left;
-                    sr += s * b.right;
-                }
-                left[i] += sl * (0.5 + 0.5 * open);
-                right[i] += sr * (0.5 + 0.5 * open);
-            }
-        }
-        // ---- a geyser playing: a roar of water and steam, rough and gusting
-        if now.geyser > 0.003 {
-            let (l, r) = pan(now.geyser_pan);
-            for side in 0..2 {
-                self.geyser_band[side].tune(900.0 + side as f32 * 120.0, 0.5, rate);
-            }
-            self.geyser_low.tune(140.0, 0.8, rate);
-            let gain = now.geyser * 0.5 * (0.45 + 0.55 * open);
-            for i in 0..frames {
-                let rough = 0.75 + 0.25 * rng.signed();
-                let (low, _, _) = self.geyser_low.run(rng.signed());
-                for side in 0..2 {
-                    let pink = self.geyser_pink[side].next(rng.signed());
-                    let (_, band, _) = self.geyser_band[side].run(pink);
-                    let s = (band * 1.2 + low * 0.5) * gain * rough;
-                    if side == 0 { left[i] += s * (0.3 + 0.7 * l) } else { right[i] += s * (0.3 + 0.7 * r) }
-                }
-            }
-        }
-        // ---- glacier ice: now and then a long low creak, sometimes a sharp crack far off in it
-        if now.creak > 0.003 {
-            if self.creak_left <= 0.0 {
-                self.creak_wait -= dt;
-                if self.creak_wait <= 0.0 {
-                    self.creak_wait = rng.range(3.0, 9.0) / now.creak.max(0.5);
-                    // (the first a creak: a crack alone is over in a moment)
-                    if self.creak_hz > 0.0 && rng.unit() < 0.3 {
-                        self.crack = rng.range(0.5, 1.0);
-                    } else {
-                        self.creak_len = rng.range(0.6, 1.8);
-                        self.creak_left = self.creak_len;
-                        self.creak_hz = rng.range(55.0, 120.0);
-                    }
-                }
-            }
-            self.creak_body.tune(self.creak_hz * 2.5, 3.0, rate);
-            self.crack_band.tune(2400.0, 0.8, rate);
-            let gain = now.creak * 0.16;
-            for i in 0..frames {
-                let mut s = 0.0;
-                if self.creak_left > 0.0 {
-                    self.creak_left -= 1.0 / rate;
-                    let u = 1.0 - self.creak_left / self.creak_len;
-                    let shape = (u * PI).sin();
-                    // (a stick-slip: the pitch wavers and the strain judders)
-                    let hz = self.creak_hz * (1.0 + 0.2 * u + 0.05 * rng.signed());
-                    self.creak_phase = (self.creak_phase + hz / rate).fract();
-                    let buzz = (self.creak_phase * TAU).sin() + 0.5 * (self.creak_phase * 2.0 - 1.0);
-                    let (_, band, _) = self.creak_body.run(buzz * (0.6 + 0.4 * rng.signed().abs()));
-                    s += band * shape * gain;
-                }
-                if self.crack > 0.0005 {
-                    let (_, band, _) = self.crack_band.run(rng.signed());
-                    s += band * self.crack * gain * 1.6;
-                    self.crack *= 0.9985;
-                }
-                left[i] += s;
-                right[i] += s;
-                send[i] += s * 0.5;
-            }
-        }
-        // ---- rain on what it falls on: a soft bright patter on leaves, sharper ticks on rock (vanilla's rain plays the
-        // rest: these are the drops close by)
-        for (k, amount) in [(0usize, now.patter_leaves), (1usize, now.patter_rock)] {
-            if amount < 0.003 {
-                continue;
-            }
-            let (hz, q, decay, per_second, gain) =
-                if k == 0 { (5200.0, 0.9, 0.9, 900.0, 0.12) } else { (3200.0, 1.6, 0.82, 380.0, 0.16) };
-            for side in 0..2 {
-                self.patter_band[k][side].tune(hz + side as f32 * 300.0, q, rate);
-            }
-            let p = amount * per_second / rate;
-            for i in 0..frames {
-                for side in 0..2 {
-                    if rng.unit() < p {
-                        self.tap[k][side] = rng.range(0.3, 1.0);
-                    }
-                    let tap = self.tap[k][side];
-                    self.tap[k][side] *= decay;
-                    let (_, band, _) = self.patter_band[k][side].run(rng.signed() * tap);
-                    let s = band * gain * amount.sqrt() * open;
-                    if side == 0 { left[i] += s } else { right[i] += s }
-                }
+                self.last = k;
+                Some(self.ids[usize::from(k)])
             }
         }
     }
+}
+
+/// A geyser's eruption as heard: when its level climbs fast for its size it's going up, and when the climb levels
+/// out the column is up, which is when the burst plays (at any distance: it's the climb that counts, not the level).
+#[derive(Clone, Copy, Default)]
+struct Onset {
+    last: f32,
+    rising: bool,
+    /// Seconds before another burst may play.
+    hold: f32,
+}
+
+struct Sampled {
+    dice: Dice,
+    /// Each bed's clip and each pool's takes, found once the bank is decoded.
+    found: bool,
+    beds: [Option<u16>; BEDS.len()],
+    pools: [Pool; POOLS.len()],
+    playing: [Bed; BEDS.len()],
+    shots: Shots,
+    /// The recordings' fade-in once they're decoded (0 to 1 over two seconds).
+    ready: f32,
+    /// Each bird cast's share (`Birdsong`'s order), following the place over a couple of seconds.
+    cast: [f32; 5],
+    /// Seconds to the next woodpecker, crow, gull, egret and calving.
+    wait: [f32; 5],
+    geyser: Onset,
+    /// The geyser bursts played (for the tests).
+    bursts: u32,
+}
+
+impl Sampled {
+    fn new() -> Self {
+        let mut dice = Dice(0x2545_F491);
+        let wait = std::array::from_fn(|_| dice.range(0.5, 2.5));
+        Self {
+            dice,
+            found: false,
+            beds: [None; BEDS.len()],
+            pools: [Pool::default(); POOLS.len()],
+            playing: [Bed::default(); BEDS.len()],
+            shots: Shots::default(),
+            ready: 0.0,
+            cast: [0.0; 5],
+            wait,
+            geyser: Onset::default(),
+            bursts: 0,
+        }
+    }
+
+    fn block(&mut self, now: &Scene, rate: f32, left: &mut [f32], right: &mut [f32], send: &mut [f32]) {
+        let Some(bank) = crate::bank::ready() else {
+            crate::bank::warm();
+            return;
+        };
+        if !self.found {
+            self.found = true;
+            for (slot, name) in self.beds.iter_mut().zip(BEDS) {
+                *slot = bank.find(name);
+            }
+            for (pool, name) in self.pools.iter_mut().zip(POOLS) {
+                for id in bank.takes(name).take(pool.ids.len()) {
+                    pool.ids[usize::from(pool.n)] = id;
+                    pool.n += 1;
+                }
+                pool.last = pool.n;
+            }
+        }
+        let dt = left.len() as f32 / rate;
+        self.ready = (self.ready + dt / 2.0).min(1.0);
+        let fade_in = self.ready * self.ready * (3.0 - 2.0 * self.ready);
+        let open = 1.0 - now.enclosed;
+        let echo = 0.2 * now.enclosed;
+        let follow = 1.0 - (-dt / 2.0).exp();
+        let cast_now = match now.birdsong {
+            Birdsong::Woodland => 0,
+            Birdsong::Open => 1,
+            Birdsong::Northern => 2,
+            Birdsong::Jungle => 3,
+            Birdsong::Coast => 4,
+        };
+        for (i, w) in self.cast.iter_mut().enumerate() {
+            *w += (f32::from(u8::from(i == cast_now)) - *w) * follow;
+        }
+        let [woods, open_country, northern, jungle, coast] = self.cast;
+
+        // ---- the beds: how loud each is now, and from where
+        let mut plays = [Play { l: 0.0, r: 0.0, wide: true, air: 0.0, send: 0.0, pitch: 1.0 }; BEDS.len()];
+        let around = |g: f32| Play { l: g * fade_in, r: g * fade_in, wide: true, air: 0.0, send: echo, pitch: 1.0 };
+        // (from somewhere: `level` is how much of it reaches here, so the lower, the further and the duller)
+        let from = |g: f32, pan: f32, level: f32| {
+            let (l, r) = ears([pan, 0.0], [1.0, 0.0]);
+            Play { l: g * l * fade_in, r: g * r * fade_in, wide: false, air: air(level), send: echo, pitch: 1.0 }
+        };
+        let gust = now.gust;
+        let wind = now.wind.powf(1.5) * (0.3 + 0.7 * gust) * gain::WIND + now.howl * now.wind * now.wind * gust * gain::MOAN;
+        plays[WIND] = Play { pitch: 0.94 + 0.12 * gust, ..around(wind * (0.25 + 0.75 * open)) };
+        plays[BLIZZARD] = Play { pitch: 0.96 + 0.08 * gust, ..around(now.blizzard * gain::BLIZZARD * (0.25 + 0.75 * open)) };
+        let water_open = 0.35 + 0.65 * open;
+        let falls = now.falls.powf(1.1) * gain::FALLS * water_open;
+        let near = smooth(0.25, 0.7, now.falls);
+        plays[FALLS_NEAR] = Play { air: 0.0, ..from(falls * near, now.water_pan, now.falls) };
+        plays[FALLS_FAR] = from(falls * (1.0 - near), now.water_pan, now.falls);
+        plays[RIVER] = from(now.river * gain::RIVER * (0.4 + 0.6 * open), now.river_pan, now.river);
+        plays[SURF] = from(now.surf * gain::SURF * (0.45 + 0.55 * open), now.surf_pan, now.surf);
+        plays[RAIN_LEAVES] = around(now.patter_leaves * gain::RAIN_LEAVES * open);
+        plays[RAIN_ROCK] = around(now.patter_rock * gain::RAIN_ROCK * open);
+        let hot = now.springs * (0.5 + 0.5 * open);
+        plays[SPRING_HISS] = from(hot * gain::SPRING_HISS, now.springs_pan, now.springs);
+        plays[SPRING_BUBBLES] = from(hot * gain::SPRING_BUBBLES, now.springs_pan, now.springs);
+        plays[MUD] = from(hot * gain::MUD, now.springs_pan, now.springs);
+        plays[GEYSER] = from(now.geyser * gain::GEYSER * (0.45 + 0.55 * open), now.geyser_pan, now.geyser.max(0.3));
+        plays[ICE] = around(now.creak * gain::ICE);
+        // (crickets keep time by the warmth: a warm night's chirp is quicker, and a little higher)
+        let crickets = now.crickets * gain::CRICKETS * open;
+        plays[CRICKETS] = Play { pitch: 0.88 + 0.24 * now.temp, ..around(crickets * (1.0 - jungle)) };
+        plays[JUNGLE_NIGHT] = around(crickets * jungle);
+        plays[FROGS] = around(now.frogs * gain::FROGS * open);
+        let birds = now.birds * open;
+        plays[BIRDS] = around(birds * (gain::BIRDS * woods + gain::OPEN_BIRDS * open_country));
+        plays[STEPPE] = around(birds * gain::STEPPE * open_country);
+        plays[TAIGA] = around(birds * gain::TAIGA * northern);
+        plays[JUNGLE_DAY] = around(birds * gain::JUNGLE * jungle);
+        for ((bed, clip), play) in self.playing.iter_mut().zip(self.beds).zip(plays) {
+            if let Some(clip) = clip {
+                bed.add(&bank.clips[usize::from(clip)], rate, play, &mut self.dice, left, right, send);
+            }
+        }
+
+        // ---- the one-shots: the place's calls, a glacier calving, a geyser's burst
+        let calls = [
+            (WOODPECKER, birds * woods, (14.0, 40.0)),
+            (CROW, birds * northern, (7.0, 22.0)),
+            (GULL, birds * coast, (1.5, 6.0)),
+            (EGRET, birds * coast, (25.0, 70.0)),
+            (CALVING, now.creak, (25.0, 70.0)),
+        ];
+        for (k, (pool, level, (a, b))) in calls.into_iter().enumerate() {
+            if level < 0.01 {
+                continue;
+            }
+            self.wait[k] -= dt;
+            if self.wait[k] > 0.0 {
+                continue;
+            }
+            self.wait[k] = self.dice.range(a, b) / level.max(0.3);
+            let Some(clip) = self.pools[pool].pick(&mut self.dice) else { continue };
+            // (somewhere round about: further is quieter and duller)
+            let angle = self.dice.unit() * TAU;
+            let (distance, base, send) = match pool {
+                CALVING => (self.dice.range(80.0, 300.0), gain::CALVING, 0.4),
+                CROW => (self.dice.range(8.0, 50.0), gain::CROWS, 0.15),
+                _ => (self.dice.range(8.0, 50.0), gain::CALLS, 0.15),
+            };
+            let reach = 1.0 / (1.0 + (distance / if pool == CALVING { 150.0 } else { 20.0 }).powi(2));
+            let fire = Fire {
+                clip,
+                pitch: self.dice.range(0.93, 1.07),
+                // (plus or minus 3 dB)
+                gain: base * level.min(1.0) * reach.sqrt() * self.dice.range(0.71, 1.41) * fade_in,
+                place: Place::World([angle.cos(), angle.sin()]),
+                air: air(reach),
+                send: send + echo,
+            };
+            self.shots.fire(&bank.clips, rate, fire);
+        }
+        let g = now.geyser;
+        let onset = &mut self.geyser;
+        onset.hold -= dt;
+        let climb = (g - onset.last) / dt / g.max(0.02);
+        if !onset.rising && g > 0.005 && climb > 1.0 {
+            onset.rising = true;
+        }
+        if onset.rising && climb < 0.3 {
+            onset.rising = false;
+            if onset.hold <= 0.0 {
+                onset.hold = 10.0;
+                if let Some(clip) = self.pools[BLOWHOLE].pick(&mut self.dice) {
+                    let fire = Fire {
+                        clip,
+                        pitch: self.dice.range(0.92, 1.04),
+                        gain: g * gain::BURST * (0.45 + 0.55 * open) * fade_in,
+                        place: Place::Pan(now.geyser_pan),
+                        air: air(g.max(0.3)),
+                        send: echo,
+                    };
+                    self.shots.fire(&bank.clips, rate, fire);
+                    self.bursts += 1;
+                }
+            }
+        }
+        onset.last = g;
+        self.shots.add(&bank.clips, now.right, open, left, right, send);
+    }
+}
+
+fn smooth(a: f32, b: f32, x: f32) -> f32 {
+    let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
 }
 
 fn lerp(a: f32, b: f32, t: f32) -> f32 {
     a + (b - a) * t
 }
 
-/// How much of a sound from `dir` each ear gets, the listener's right-hand side being `right`.
-fn ears(dir: [f32; 2], right: [f32; 2]) -> (f32, f32) {
-    let pan = (dir[0] * right[0] + dir[1] * right[1]).clamp(-1.0, 1.0) * 0.85;
-    let angle = (pan + 1.0) * PI * 0.25;
-    (angle.cos(), angle.sin())
-}
-
 impl Synth {
     pub fn new(rate: f32) -> Self {
-        let mut rng = Rng(0x9E37_79B9);
-        let mut crickets = [Cricket::default(); CRICKETS];
-        for c in &mut crickets {
-            let angle = rng.unit() * TAU;
-            *c = Cricket {
-                hz: rng.range(4100.0, 5000.0),
-                pace: rng.range(0.85, 1.2),
-                at: rng.unit(),
-                phase: 0.0,
-                amp: rng.range(0.45, 1.0),
-                dir: [angle.cos(), angle.sin()],
-            };
-        }
+        // (the recordings decode while the stream opens)
+        crate::bank::warm();
+        let rng = Rng(0x9E37_79B9);
         Self {
             rate,
             now: Scene { right: [1.0, 0.0], ..Scene::default() },
             time: 0.0,
-            wind_pink: Default::default(),
-            wind_body: Default::default(),
-            howl: Svf::default(),
-            howl_pink: Pink::default(),
             leaves_high: Default::default(),
             leaves_band: Default::default(),
             cave: 0.0,
             cave_low: Svf::default(),
-            drift: 0.5,
             blips: [Blip::default(); BLIPS],
             hiss_pink: Pink::default(),
             hiss: Svf::default(),
-            roar_pink: Pink::default(),
-            roar: Svf::default(),
             wash_pink: Default::default(),
             wash: Default::default(),
             wave_at: 0.0,
             wave_every: 6.0,
-            crickets,
-            cricket_wash: Svf::default(),
             cicada: Default::default(),
             cicada_at: [0.0, 4.0],
             cicada_shape: [[2.5, 6.0, 2.0, 5.0], [3.0, 8.0, 2.5, 7.0]],
@@ -602,7 +623,7 @@ impl Synth {
             left: [0.0; BLOCK],
             right: [0.0; BLOCK],
             send: [0.0; BLOCK],
-            pack: Pack::default(),
+            sampled: Sampled::new(),
             rng,
         }
     }
@@ -648,6 +669,7 @@ impl Synth {
             (&mut n.creak, scene.creak),
             (&mut n.patter_leaves, scene.patter_leaves),
             (&mut n.patter_rock, scene.patter_rock),
+            (&mut n.blizzard, scene.blizzard),
         ] {
             *now += (to - *now) * k;
         }
@@ -676,38 +698,24 @@ impl Synth {
         }
         let open = 1.0 - now.enclosed;
         let gust = now.gust;
-        self.drift += (self.rng.unit() - self.drift) * (dt * 0.25).min(1.0);
 
-        // ---- wind: a body of low noise that swells with the gusts, a hiss in the leaves, a moan on high ground
-        let body = now.wind.powf(1.5) * (0.3 + 0.7 * gust) * 0.44 * (0.25 + 0.75 * open);
+        // ---- wind: a hiss in the leaves, a low breath in a cave (the wind's own roar and moan are recorded)
         let hiss = now.leaves * now.wind.powf(1.2) * (0.12 + 0.88 * gust * gust) * 0.3 * open;
-        let moan = now.howl * now.wind * now.wind * gust * 0.2 * open;
         let breath = now.enclosed * 0.11 * (0.75 + 0.25 * (self.time as f32 * 0.8).sin());
         for side in 0..2 {
             let offset = side as f32 * 40.0;
-            self.wind_body[side].tune(150.0 + offset + 480.0 * gust * now.wind + 140.0 * now.wind, 0.6, rate);
             self.leaves_high[side].tune(2200.0, 0.5, rate);
             self.leaves_band[side].tune(5000.0 + offset * 8.0 + 1600.0 * gust, 0.7, rate);
         }
-        self.howl.tune(360.0 + 240.0 * self.drift + 90.0 * gust, 9.0, rate);
         self.cave_low.tune(95.0, 0.7, rate);
         for i in 0..frames {
-            if body > 0.0005 || hiss > 0.0005 {
+            if hiss > 0.0005 {
                 for side in 0..2 {
-                    let white = self.rng.signed();
-                    let pink = self.wind_pink[side].next(white);
-                    let (_, band, _) = self.wind_body[side].run(pink);
-                    let (_, _, high) = self.leaves_high[side].run(white);
+                    let (_, _, high) = self.leaves_high[side].run(self.rng.signed());
                     let (_, leaf, _) = self.leaves_band[side].run(high);
-                    let s = band * body * 2.4 + leaf * hiss * 0.5;
+                    let s = leaf * hiss * 0.5;
                     if side == 0 { self.left[i] += s } else { self.right[i] += s }
                 }
-            }
-            if moan > 0.0005 {
-                let pink = self.howl_pink.next(self.rng.signed());
-                let (_, band, _) = self.howl.run(pink);
-                self.left[i] += band * moan;
-                self.right[i] += band * moan;
             }
             if breath > 0.0005 {
                 self.cave = self.cave * 0.995 + self.rng.signed() * 0.05;
@@ -718,9 +726,9 @@ impl Synth {
             }
         }
 
-        // ---- water: bubbles for a brook, a roar for a fall, slow washes for a shore
+        // ---- water: bubbles for a brook, slow washes for a shore (a fall is recorded)
         let water_ears = ears([now.water_pan, 0.0], [1.0, 0.0]);
-        let running = (now.brook + now.falls).min(1.5);
+        let running = now.brook.min(1.0);
         if running > 0.003 {
             let births = running * 70.0 * dt;
             let mut owed = births.floor() as u32 + u32::from(self.rng.unit() < births.fract());
@@ -730,7 +738,7 @@ impl Synth {
                 }
                 if blip.amp < 0.0008 {
                     owed -= 1;
-                    let hz = 380.0 * 2f32.powf(self.rng.unit() * 3.1) * (1.0 - 0.35 * now.falls.min(1.0));
+                    let hz = 380.0 * 2f32.powf(self.rng.unit() * 3.1);
                     let seconds = self.rng.range(0.012, 0.05);
                     let side = self.rng.signed() * 0.5;
                     *blip = Blip {
@@ -746,8 +754,7 @@ impl Synth {
             }
         }
         self.hiss.tune(1500.0, 0.5, rate);
-        self.roar.tune(420.0, 0.45, rate);
-        let (brook_hiss, fall_roar) = (now.brook * 0.09, now.falls * 0.45);
+        let brook_hiss = now.brook * 0.09;
         let water_open = 0.35 + 0.65 * open;
         for i in 0..frames {
             let mut l = 0.0;
@@ -768,13 +775,8 @@ impl Synth {
                 l += band * brook_hiss * water_ears.0;
                 r += band * brook_hiss * water_ears.1;
             }
-            if fall_roar > 0.0005 {
-                let (_, band, _) = self.roar.run(self.roar_pink.next(self.rng.signed()));
-                l += band * fall_roar * water_ears.0;
-                r += band * fall_roar * water_ears.1;
-            }
-            self.left[i] += l * running.min(1.0).sqrt() * water_open;
-            self.right[i] += r * running.min(1.0).sqrt() * water_open;
+            self.left[i] += l * running.sqrt() * water_open;
+            self.right[i] += r * running.sqrt() * water_open;
             self.send[i] += (l + r) * 0.2 * now.enclosed;
         }
         if now.shore > 0.003 {
@@ -801,44 +803,10 @@ impl Synth {
             }
         }
 
-        // ---- the pack's layers: the big water, the hot ground, the ice, the rain on what it falls on
-        self.pack.block(&mut self.rng, &now, rate, frames, &mut self.left, &mut self.right, &mut self.send);
+        // ---- the recorded layers: wind, falls, the pack's big water, hot ground, ice and rain, crickets, frogs, birds
+        self.sampled.block(&now, rate, &mut self.left[..frames], &mut self.right[..frames], &mut self.send[..frames]);
 
-        // ---- insects: crickets by night (faster when it is warm), cicadas in the heat of the day
-        if now.crickets > 0.003 {
-            // a chirp of three pulses; as many chirps a second as the warmth gives
-            let chirps = 1.1 + 2.7 * now.temp;
-            let (pulse, rest) = (0.017, 0.013);
-            self.cricket_wash.tune(4600.0, 6.0, rate);
-            let wash = now.crickets * 0.02 * open;
-            for (n, cricket) in self.crickets.iter_mut().enumerate() {
-                let level = (now.crickets * CRICKETS as f32 - n as f32).clamp(0.0, 1.0) * cricket.amp * 0.05 * open;
-                let cycle = 1.0 / (chirps * cricket.pace);
-                let step = cricket.hz / rate;
-                let (l, r) = ears(cricket.dir, now.right);
-                for i in 0..frames {
-                    cricket.at += 1.0 / rate;
-                    if cricket.at >= cycle {
-                        cricket.at -= cycle;
-                    }
-                    let within = cricket.at % (pulse + rest);
-                    if level > 0.0003 && cricket.at < 3.0 * (pulse + rest) && within < pulse {
-                        let window = (within / pulse * PI).sin();
-                        cricket.phase = (cricket.phase + step).fract();
-                        let s = (cricket.phase * TAU).sin() * window * window * level;
-                        self.left[i] += s * l;
-                        self.right[i] += s * r;
-                    }
-                }
-            }
-            let throb = self.time as f32 * 27.0 * TAU;
-            for i in 0..frames {
-                let (_, band, _) = self.cricket_wash.run(self.rng.signed());
-                let s = band * wash * (0.55 + 0.45 * (throb + i as f32 / rate * 27.0 * TAU).sin());
-                self.left[i] += s;
-                self.right[i] += s;
-            }
-        }
+        // ---- insects: cicadas in the heat of the day (crickets are recorded)
         if now.cicadas > 0.003 {
             for side in 0..2 {
                 self.cicada_at[side] += dt;
@@ -888,11 +856,7 @@ impl Synth {
                 }
             }
         };
-        let birdsong = now.birdsong;
-        start(&mut self.rng, &mut self.voices, 0.5 * now.birds, &|rng| bird(rng, birdsong));
         start(&mut self.rng, &mut self.voices, 0.04 * now.owls, &owl);
-        start(&mut self.rng, &mut self.voices, 0.45 * now.frogs, &croak);
-        start(&mut self.rng, &mut self.voices, 0.1 * now.frogs, &peeper);
         start(&mut self.rng, &mut self.voices, 0.4 * now.drips, &drop);
         let woods = (0.1 + 0.25 * now.leaves).min(0.35);
         for voice in &mut self.voices {
@@ -900,9 +864,6 @@ impl Synth {
                 continue;
             }
             let (l, r) = ears(voice.dir, now.right);
-            if voice.timbre == Timbre::Caw {
-                voice.filter.tune(1500.0, 2.0, rate);
-            }
             for i in 0..frames {
                 let note = voice.notes[voice.index];
                 if voice.at >= note.seconds + note.gap {
@@ -929,16 +890,7 @@ impl Synth {
                     };
                     let tone = match voice.timbre {
                         Timbre::Whistle | Timbre::Drop => p.sin() + 0.18 * (2.0 * p).sin(),
-                        Timbre::Reed => p.sin() + 0.45 * (2.0 * p).sin() + 0.25 * (3.0 * p).sin(),
                         Timbre::Hoot => p.sin() + 0.08 * (2.0 * p).sin() + 0.05 * self.rng.signed(),
-                        Timbre::Caw => {
-                            let buzz = voice.phase * 2.0 - 1.0 + 0.5 * self.rng.signed();
-                            voice.filter.run(buzz).1 * 1.6
-                        }
-                        Timbre::Croak => {
-                            let chop = (t * 30.0 * TAU).sin().max(0.0);
-                            (p.sin() + 0.6 * (2.0 * p + 0.5).sin()) * chop * chop
-                        }
                     };
                     s = tone * shape * shape * note.amp * voice.gain;
                 }
@@ -994,143 +946,10 @@ fn note(from: f32, to: f32, seconds: f32, gap: f32) -> Note {
     Note { from, to, seconds, gap, vibrato: 0.0, amp: 0.2 }
 }
 
-fn bird(rng: &mut Rng, song: Birdsong) -> Voice {
-    // which songs a place has, and how often each
-    let songs: &[(u8, u32)] = match song {
-        Birdsong::Woodland => &[(0, 4), (1, 3), (2, 4), (3, 1), (4, 3)],
-        Birdsong::Open => &[(4, 5), (1, 3), (0, 2), (2, 1)],
-        Birdsong::Northern => &[(5, 3), (0, 2), (4, 1)],
-        Birdsong::Jungle => &[(6, 4), (1, 3), (2, 3), (7, 2)],
-        Birdsong::Coast => &[(8, 5), (4, 1)],
-    };
-    let total: u32 = songs.iter().map(|s| s.1).sum();
-    let mut pick = rng.below(total);
-    let mut kind = songs[0].0;
-    for &(k, share) in songs {
-        kind = k;
-        if pick < share {
-            break;
-        }
-        pick -= share;
-    }
-    // each bird sings a little higher or lower than the next
-    let key = rng.range(0.88, 1.14);
-    let mut notes = [Note::default(); 16];
-    let (timbre, count) = match kind {
-        // a tit: two notes, see-saw
-        0 => {
-            let n = 2 + 2 * rng.below(3) as usize;
-            let (high, low) = (4300.0 * key, 3350.0 * key);
-            let pace = rng.range(0.09, 0.13);
-            for (i, slot) in notes[..n].iter_mut().enumerate() {
-                let hz = if i % 2 == 0 { high } else { low };
-                *slot = note(hz, hz * 0.985, pace, pace * 0.5);
-            }
-            (Timbre::Whistle, n)
-        }
-        // a warbler: a quick falling trill
-        1 => {
-            let n = 8 + rng.below(8) as usize;
-            let (top, bottom) = (5900.0 * key, rng.range(3800.0, 4600.0) * key);
-            for (i, slot) in notes[..n].iter_mut().enumerate() {
-                let hz = lerp(top, bottom, i as f32 / (n - 1) as f32);
-                *slot = Note { amp: 0.16, ..note(hz * 1.09, hz, 0.036, 0.022) };
-            }
-            (Timbre::Whistle, n)
-        }
-        // a thrush: slow, fluting, each note sliding into place
-        2 => {
-            const SCALE: [f32; 6] = [1760.0, 1976.0, 2217.0, 2637.0, 2960.0, 3322.0];
-            let n = 3 + rng.below(4) as usize;
-            for slot in &mut notes[..n] {
-                let hz = SCALE[rng.below(6) as usize] * key;
-                *slot = Note { vibrato: 0.012, amp: 0.22, ..note(hz * rng.range(0.9, 1.12), hz, rng.range(0.14, 0.3), rng.range(0.05, 0.13)) };
-            }
-            (Timbre::Whistle, n)
-        }
-        // a cuckoo, far off
-        3 => {
-            let n = 2 * (1 + rng.below(3) as usize);
-            for pair in notes[..n].chunks_mut(2) {
-                pair[0] = Note { amp: 0.3, ..note(668.0 * key, 660.0 * key, 0.2, 0.13) };
-                pair[1] = Note { amp: 0.3, ..note(528.0 * key, 520.0 * key, 0.28, 0.75) };
-            }
-            (Timbre::Whistle, n)
-        }
-        // a sparrow: quick rising chirps
-        4 => {
-            let n = 1 + rng.below(4) as usize;
-            for slot in &mut notes[..n] {
-                *slot = note(2800.0 * key, rng.range(4200.0, 4900.0) * key, rng.range(0.045, 0.07), rng.range(0.07, 0.16));
-            }
-            (Timbre::Whistle, n)
-        }
-        // a crow
-        5 => {
-            let n = 2 + rng.below(2) as usize;
-            for slot in &mut notes[..n] {
-                let hz = rng.range(500.0, 610.0);
-                *slot = Note { amp: 0.34, ..note(hz, hz * 0.9, rng.range(0.2, 0.3), 0.16) };
-            }
-            (Timbre::Caw, n)
-        }
-        // a jungle bird: rising whoops
-        6 => {
-            let n = 1 + rng.below(3) as usize;
-            for slot in &mut notes[..n] {
-                *slot = Note { amp: 0.22, ..note(720.0 * key, 1500.0 * key, 0.3, 0.22) };
-            }
-            (Timbre::Reed, n)
-        }
-        // a jungle bird: one long, slow trill
-        7 => {
-            let n = 12 + rng.below(4) as usize;
-            let hz = rng.range(2300.0, 3000.0) * key;
-            for slot in &mut notes[..n] {
-                *slot = Note { amp: 0.17, ..note(hz, hz * 1.12, 0.06, 0.05) };
-            }
-            (Timbre::Reed, n)
-        }
-        // a gull: a rising cry, then falling ones
-        _ => {
-            let n = 2 + rng.below(3) as usize;
-            notes[0] = Note { amp: 0.2, ..note(1050.0 * key, 1650.0 * key, 0.2, 0.08) };
-            for slot in &mut notes[1..n] {
-                *slot = Note { amp: 0.2, ..note(1650.0 * key, 1100.0 * key, 0.26, 0.12) };
-            }
-            (Timbre::Reed, n)
-        }
-    };
-    let mut v = voice(rng, timbre, &notes[..count], 5.0, 45.0);
-    v.gain *= 1.3;
-    v
-}
-
 fn owl(rng: &mut Rng) -> Voice {
     let hz = rng.range(320.0, 370.0);
     let hoot = |seconds: f32, gap: f32| Note { amp: 0.5, ..note(hz, hz * 0.96, seconds, gap) };
     voice(rng, Timbre::Hoot, &[hoot(0.3, 0.14), hoot(0.15, 0.07), hoot(0.15, 0.32), hoot(0.5, 0.0)], 14.0, 50.0)
-}
-
-fn croak(rng: &mut Rng) -> Voice {
-    let hz = rng.range(380.0, 560.0);
-    let n = 1 + rng.below(3) as usize;
-    let mut notes = [Note::default(); 16];
-    for slot in &mut notes[..n] {
-        *slot = Note { amp: 0.3, ..note(hz, hz * 0.93, rng.range(0.22, 0.4), rng.range(0.15, 0.3)) };
-    }
-    voice(rng, Timbre::Croak, &notes[..n], 4.0, 28.0)
-}
-
-fn peeper(rng: &mut Rng) -> Voice {
-    let hz = rng.range(2400.0, 2800.0);
-    let n = 4 + rng.below(8) as usize;
-    let pace = rng.range(0.4, 0.7);
-    let mut notes = [Note::default(); 16];
-    for slot in &mut notes[..n] {
-        *slot = Note { amp: 0.13, ..note(hz, hz * 1.2, 0.1, pace) };
-    }
-    voice(rng, Timbre::Whistle, &notes[..n], 6.0, 30.0)
 }
 
 fn drop(rng: &mut Rng) -> Voice {
@@ -1145,6 +964,7 @@ mod tests {
     use super::*;
 
     fn play(scene: &Scene, seconds: f32) -> Vec<f32> {
+        crate::bank::get();
         let mut synth = Synth::new(48_000.0);
         let mut out = vec![0.0; (seconds * 48_000.0) as usize * 2];
         synth.render(scene, &mut out);
@@ -1189,11 +1009,15 @@ mod tests {
         for (name, scene) in [
             ("wind", Scene { wind: 0.6, gust: 0.6, ..quiet }),
             ("leaves", Scene { wind: 0.6, gust: 0.8, leaves: 1.0, ..quiet }),
+            ("blizzard", Scene { blizzard: 0.8, ..quiet }),
             ("brook", Scene { brook: 0.8, ..quiet }),
             ("falls", Scene { falls: 0.8, ..quiet }),
+            ("falls far off", Scene { falls: 0.15, ..quiet }),
             ("shore", Scene { shore: 0.8, ..quiet }),
             ("crickets", Scene { crickets: 0.8, ..quiet }),
+            ("crickets in the jungle", Scene { crickets: 0.8, birdsong: Birdsong::Jungle, ..quiet }),
             ("cicadas", Scene { cicadas: 0.8, ..quiet }),
+            ("frogs", Scene { frogs: 0.8, ..quiet }),
             ("cave", Scene { enclosed: 1.0, drips: 1.0, ..quiet }),
             ("river", Scene { river: 0.8, ..quiet }),
             ("surf", Scene { surf: 0.8, ..quiet }),
@@ -1202,40 +1026,130 @@ mod tests {
             ("ice", Scene { creak: 1.0, ..quiet }),
             ("rain on leaves", Scene { patter_leaves: 0.8, ..quiet }),
             ("rain on rock", Scene { patter_rock: 0.8, ..quiet }),
+            ("woodland birds", Scene { birds: 0.8, ..quiet }),
+            ("open country's birds", Scene { birds: 0.8, birdsong: Birdsong::Open, ..quiet }),
+            ("northern birds", Scene { birds: 0.8, birdsong: Birdsong::Northern, ..quiet }),
+            ("jungle birds", Scene { birds: 0.8, birdsong: Birdsong::Jungle, ..quiet }),
+            ("gulls", Scene { birds: 0.8, birdsong: Birdsong::Coast, ..quiet }),
         ] {
             let level = rms(&play(&scene, 8.0)[48_000 * 2..]);
             assert!(level > 0.0008, "{name}: {level}");
         }
     }
 
-    /// The pack's layers sit among the others (docs/modpack-synergy.md): each at full is heard, none louder than
-    /// twice a waterfall up close (the loudest layer there was), and all of them at once with everything else still
-    /// fits under full scale.
+    /// Every layer sits among the others (docs/modpack-synergy.md). The pack's layers at full are each heard and none
+    /// is louder than twice a waterfall up close; the recorded layers that replaced generated ones are within 4 dB
+    /// of the level the generated one had (`was`, measured on it before it went); and everything at once still fits
+    /// under full scale. `cargo test -- --nocapture` prints where each lands.
     #[test]
     fn the_pack_layers_are_balanced_with_the_rest() {
         let quiet = Scene { master: 1.0, temp: 0.6, right: [1.0, 0.0], ..Scene::default() };
         let level = |scene: Scene| rms(&play(&scene, 24.0)[48_000 * 4..]);
         let falls = level(Scene { falls: 1.0, ..quiet });
-        let mut report = vec![("falls", falls)];
-        for (name, scene) in [
-            ("river", Scene { river: 1.0, ..quiet }),
-            ("surf", Scene { surf: 1.0, ..quiet }),
-            ("springs", Scene { springs: 1.0, ..quiet }),
-            ("geyser", Scene { geyser: 1.0, ..quiet }),
-            ("ice", Scene { creak: 1.0, ..quiet }),
-            ("rain on leaves", Scene { patter_leaves: 1.0, ..quiet }),
-            ("rain on rock", Scene { patter_rock: 1.0, ..quiet }),
+        let mut report = vec![("falls", falls, 0.0667)];
+        // (`was` 0: a pack layer or a new one, held to the waterfall)
+        for (name, scene, was) in [
+            ("falls far off (0.3)", Scene { falls: 0.3, ..quiet }, 0.0182),
+            ("river", Scene { river: 1.0, ..quiet }, 0.0),
+            ("surf", Scene { surf: 1.0, ..quiet }, 0.0),
+            ("springs", Scene { springs: 1.0, ..quiet }, 0.0),
+            ("geyser", Scene { geyser: 1.0, ..quiet }, 0.0),
+            ("ice", Scene { creak: 1.0, ..quiet }, 0.0),
+            ("rain on leaves", Scene { patter_leaves: 1.0, ..quiet }, 0.0),
+            ("rain on rock", Scene { patter_rock: 1.0, ..quiet }, 0.0),
+            ("blizzard", Scene { blizzard: 1.0, ..quiet }, 0.0),
+            ("wind (0.6, gusting 0.6)", Scene { wind: 0.6, gust: 0.6, ..quiet }, 0.0485),
+            ("wind (full)", Scene { wind: 1.0, gust: 1.0, ..quiet }, 0.1247),
+            ("wind on a ridge (full)", Scene { wind: 1.0, gust: 1.0, howl: 1.0, ..quiet }, 0.1569),
+            ("crickets", Scene { crickets: 1.0, ..quiet }, 0.0228),
+            ("frogs", Scene { frogs: 1.0, ..quiet }, 0.0123),
+            ("birds, woodland", Scene { birds: 1.0, ..quiet }, 0.0158),
+            ("birds, open", Scene { birds: 1.0, birdsong: Birdsong::Open, ..quiet }, 0.0113),
+            ("birds, northern", Scene { birds: 1.0, birdsong: Birdsong::Northern, ..quiet }, 0.0109),
+            ("birds, jungle", Scene { birds: 1.0, birdsong: Birdsong::Jungle, ..quiet }, 0.0208),
+            ("birds, coast", Scene { birds: 1.0, birdsong: Birdsong::Coast, ..quiet }, 0.0209),
         ] {
             let l = level(scene);
-            report.push((name, l));
-            assert!(l > 0.05 * falls && l < 2.0 * falls, "{name} {l} against falls {falls}");
+            report.push((name, l, was));
+            if was > 0.0 {
+                let off = 20.0 * (l / was).log10();
+                assert!(off.abs() < 4.0, "{name} {l}: {off:+.1} dB from the generated layer's {was}");
+            } else {
+                assert!(l > 0.05 * falls && l < 2.0 * falls, "{name} {l} against falls {falls}");
+            }
         }
-        println!("loudness (rms, full): {report:?}");
+        for (name, l, was) in &report {
+            let against = if *was > 0.0 { format!("  {:+.1} dB from the generated {was}", 20.0 * (l / was).log10()) } else { String::new() };
+            println!("loudness (rms, full) {name:<26} {l:.4}  ({:5.1} dBFS){against}", 20.0 * l.log10());
+        }
         let all = Scene {
-            wind: 1.0, gust: 1.0, leaves: 1.0, falls: 1.0, brook: 1.0, birds: 1.0, river: 1.0, surf: 1.0, springs: 1.0,
-            geyser: 1.0, creak: 1.0, patter_leaves: 1.0, patter_rock: 1.0, ..quiet
+            wind: 1.0, gust: 1.0, leaves: 1.0, howl: 1.0, falls: 1.0, brook: 1.0, birds: 1.0, crickets: 1.0, frogs: 1.0,
+            river: 1.0, surf: 1.0, springs: 1.0, geyser: 1.0, creak: 1.0, patter_leaves: 1.0, patter_rock: 1.0,
+            blizzard: 1.0, ..quiet
         };
-        assert!(play(&all, 10.0).iter().all(|s| s.is_finite() && s.abs() < 1.0));
+        let out = play(&all, 10.0);
+        let peak = out.iter().fold(0.0f32, |m, s| m.max(s.abs()));
+        println!("everything at once: rms {:.4}, peak {peak:.3}", rms(&out[48_000 * 4..]));
+        assert!(out.iter().all(|s| s.is_finite() && s.abs() < 1.0));
+    }
+
+    /// The geyser's burst plays once as its column goes up (the game's own block, through `geyser`), not while it
+    /// plays on or rests.
+    #[test]
+    fn a_geyser_bursts_once_as_it_erupts() {
+        crate::bank::get();
+        let quiet = Scene { master: 1.0, temp: 0.6, right: [1.0, 0.0], ..Scene::default() };
+        let mut synth = Synth::new(48_000.0);
+        let run = |synth: &mut Synth, scene: Scene, seconds: usize| {
+            let mut out = vec![0.0; 48_000 * 2];
+            for _ in 0..seconds {
+                synth.render(&scene, &mut out);
+            }
+        };
+        let mut out = vec![0.0; 2 * 2400];
+        run(&mut synth, quiet, 3);
+        assert_eq!(synth.sampled.bursts, 0, "at rest");
+        // (as `ranges::geyser` gives it: a climb over a second and a half, held while the block erupts)
+        for step in 0..30 {
+            let s = (step as f32 / 30.0).min(1.0);
+            let scene = Scene { geyser: 0.4 * s * s * (3.0 - 2.0 * s), ..quiet };
+            synth.render(&scene, &mut out);
+        }
+        run(&mut synth, Scene { geyser: 0.4, ..quiet }, 4);
+        assert_eq!(synth.sampled.bursts, 1, "as it went up");
+        run(&mut synth, Scene { geyser: 0.1, ..quiet }, 4);
+        run(&mut synth, Scene { geyser: 0.0, ..quiet }, 4);
+        assert_eq!(synth.sampled.bursts, 1, "as it fell back");
+    }
+
+    /// A sound from the right is louder on the right, and turning round puts it on the left.
+    #[test]
+    fn a_source_keeps_its_place_as_the_head_turns() {
+        let energy = |out: &[f32], side: usize| out[48_000 * 4..].iter().skip(side).step_by(2).map(|s| s * s).sum::<f32>();
+        let quiet = Scene { master: 1.0, temp: 0.6, right: [1.0, 0.0], ..Scene::default() };
+        let right = play(&Scene { geyser: 0.8, geyser_pan: 1.0, ..quiet }, 8.0);
+        assert!(energy(&right, 1) > 3.0 * energy(&right, 0), "the geyser on the right");
+        let left = play(&Scene { geyser: 0.8, geyser_pan: -1.0, ..quiet }, 8.0);
+        assert!(energy(&left, 0) > 3.0 * energy(&left, 1), "the geyser on the left");
+    }
+
+    /// Every shipped file decodes, the mix finds every one it plays, and NOTICE.md credits every one.
+    #[test]
+    fn every_recording_decodes_and_is_credited() {
+        let bank = crate::bank::get();
+        let notice = include_str!("../data/sounds/NOTICE.md");
+        for clip in &bank.clips {
+            assert!(clip.pcm.len() as f32 > 0.2 * clip.rate, "{} decoded", clip.name);
+            assert!(clip.rate >= 22_050.0, "{} at {}", clip.name, clip.rate);
+            assert!(notice.contains(&format!("`{}.ogg`", clip.name)), "{} in NOTICE.md", clip.name);
+            assert!(clip.shot || clip.pcm.len() as f32 > 3.0 * clip.fade * clip.rate, "{}: long enough to loop", clip.name);
+        }
+        for name in BEDS {
+            assert!(bank.find(name).is_some_and(|i| !bank.clips[usize::from(i)].shot), "the bed {name}");
+        }
+        for name in POOLS {
+            assert!(bank.takes(name).count() > 0, "the one-shot {name}");
+        }
     }
 
     #[test]

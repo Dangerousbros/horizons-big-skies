@@ -2,6 +2,8 @@
 //! few places twenty seconds of its soundscape as a WAV with a picture of its spectrum, and says how loud each is.
 #![allow(dead_code)]
 
+#[path = "../../mod/api/src/bank.rs"]
+mod bank;
 #[path = "../../mod/api/src/env.rs"]
 mod env;
 #[path = "../../mod/api/src/habitat.rs"]
@@ -14,6 +16,8 @@ mod scan;
 mod soundscape;
 #[path = "../../mod/api/src/sprites.rs"]
 mod sprites;
+#[path = "../../mod/api/src/sampler.rs"]
+mod sampler;
 #[path = "../../mod/api/src/synth.rs"]
 mod synth;
 
@@ -176,6 +180,7 @@ fn main() {
     println!("sprites.png");
 
     let rate = 48_000.0;
+    bank::get();
     for (name, biome, hour, mut tune) in soundscape::previews() {
         let mut e = env::Env { habitat: habitat::habitat(biome), ..env::Env::default() };
         (e.sun, e.dawn, e.dusk) = env::day_parts(hour);

@@ -32,8 +32,8 @@ args = ap.parse_args()
 
 version = re.search(r'(?m)^version\s*=\s*"([^"]+)"', (MOD / "api" / "Cargo.toml").read_text(encoding="utf-8")).group(1)
 
-# path in the bundle -> text. Only what a registry file may hold (docs/api/mod-files.md): .rs and .toml files, a
-# crate's data/ folder, and its licence.
+# path in the bundle -> text (or bytes, for the recorded sounds). Only what a registry file may hold
+# (docs/api/mod-files.md): .rs and .toml files, a crate's data/ folder, and its licence.
 files = {
     "horizon-mixin.toml": (MOD / "horizon-mixin.toml").read_text(encoding="utf-8")
     .replace("@VERSION@", version).replace("@HORIZON@", HORIZON),
@@ -43,8 +43,11 @@ files = {
 }
 for src in sorted((MOD / "api" / "src").glob("*.rs")):
     files[f"api/src/{src.name}"] = src.read_text(encoding="utf-8")
-for data in sorted((MOD / "api" / "data").iterdir()):
-    files[f"api/data/{data.name}"] = data.read_text(encoding="utf-8")
+for data in sorted((MOD / "api" / "data").rglob("*")):
+    if data.is_file():
+        rel = data.relative_to(MOD).as_posix()
+        # the sounds (OGG Vorbis, made by tools/sounds.py, with their NOTICE.md) as they are; the shaders as text
+        files[rel] = data.read_bytes() if data.suffix == ".ogg" else data.read_text(encoding="utf-8")
 if len(files) > 512:
     sys.exit(f"{len(files)} files: a registry file holds 512 at most")
 
@@ -64,7 +67,10 @@ if root.exists():
 for path, text in files.items():
     p = root / path
     p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text(text, encoding="utf-8", newline="\n")
+    if isinstance(text, bytes):
+        p.write_bytes(text)
+    else:
+        p.write_text(text, encoding="utf-8", newline="\n")
 print(f"wrote the bundle {root}")
 
 if args.with_skies:

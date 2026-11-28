@@ -1,10 +1,44 @@
-# Horizon Wilds: sample playback (plan, not yet built)
+# Horizon Wilds: sample playback
 
 James asked for Wilds' sounds to come from free-to-use recordings instead of being generated in code. The shortlist of
 recordings is a separate document (`docs/wilds-sounds-shortlist.md`, written by another session); this is the engine
-side. **Nothing is downloaded or wired in until James approves the shortlist.**
+side. James approved it on 2026-11-28, and it is built. The plan follows as written; first, where the build differs.
 
-## What stays as it is
+## As built
+
+- **Files.** 41 OGG Vorbis files (q4, mono, 44.1 kHz), **7.7 MB** in `mod/api/data/sounds` with `NOTICE.md` (every
+  shipped file, its source and the sources' CC0 notice). Decoded they are about 72 MB of 16-bit samples.
+  `tools/sounds.py` cuts them from `horizon-wilds/sounds/src` (never shipped), high-passes at 25 Hz, normalises beds
+  to RMS −24 dBFS (peaks under −1 dBFS) and one-shots to a −1 dBFS peak, and writes the table the mod builds them in
+  with (`src/bank_files.rs`, `include_bytes!`). There's no separate manifest: the cut list is in the script.
+- **Code.** `bank.rs` decodes everything on a thread of its own when the stream opens (a second or so; the sampled
+  layers fade in over 2 s once it's done). `sampler.rs` has the beds (two read heads, equal-power crossfade loops,
+  a wide bed's ears on independent heads, the air's low-pass by level) and a 32-voice one-shot pool (pitch ±7%,
+  gain ±3 dB, a direction in the world kept as the head turns, distance as gain and low-pass). `synth.rs` mixes
+  them (`Sampled`, its `gain` table) beside what's still generated, through the same echo, muffle and master.
+- **Recorded:** wind and its moan on a ridge (one bed, pitch riding the gusts), a blizzard (new `Scene::blizzard`,
+  from Big Skies' snow), falls near and far (crossfaded by level), the big river, surf on rock, hot springs (hiss,
+  bubbles, mud), the geyser's roar with a burst (the blowhole recording) as each eruption's column goes up, glacier
+  ice with distant calving, rain on leaves and on rock, crickets (pitch and pace by warmth; the jungle's night in a
+  jungle), frogs, and the birds by cast: woodland chorus and woodpeckers, open country's chorus over a steppe's
+  quiet, the taiga's quiet and crows, the jungle's day, and gulls and egrets on the coast.
+- **Still generated** (no recording on disk for them): the leaves' hiss in the wind, a cave's breath, a brook,
+  a shore's washes, cicadas, owls and drips. BigSoundBank's files (rain on concrete, cicadas, owls, wind in trees)
+  weren't downloadable by script; when they're fetched by hand they go in the same way.
+- **Rain on rock** is a heavy rain on open country (Freesound 200272): there's no CC0 rain-on-stone recording, and
+  BigSoundBank's rain on concrete, the shortlist's pick, wasn't downloaded.
+- **The jungle by day** has distant voices now and then in the source; its 80–130 s window was picked as the
+  quietest in the speech band by a scan. Nobody has listened to it yet.
+- **Loudness** (`the_pack_layers_are_balanced_with_the_rest`, `--nocapture`): each recorded layer that replaced a
+  generated one is held within 4 dB of the level that one had, and is within 1 dB as tuned; the pack's layers stay
+  within 0.05× to 2× a near waterfall; everything at once peaks at 0.6.
+- Not built: the `/wilds sound samples|synth` switch (layers moved in one change, tested together), streaming (the
+  bank fits in memory), the counting-allocator test (the render path allocates nothing by construction: fixed
+  arrays, no `Vec` growth).
+
+## The plan (2026-11-28, before the files)
+
+### What stays as it is
 
 - `soundscape.rs` and `Scene`: what the place and the pack say (levels, `*_pan`, `right`, `enclosed`, `underwater`,
   `temp`, `birdsong`) stay the inputs. Ranges' and Big Skies' readings (`env.rs`, `lib.rs` `read_land`/`read_sky`)
@@ -15,7 +49,7 @@ side. **Nothing is downloaded or wired in until James approves the shortlist.**
 - The processing that isn't synthesis: the cave echo (`Echo`, `Comb`, `Allpass`), the underwater muffle and the
   `Svf` filters, now used for distance (air absorption) instead of shaping noise.
 
-## Files: format, where they live, how they are built in
+### Files: format, where they live, how they are built in
 
 - **OGG Vorbis only.** Horizon's own `Cargo.lock` already has `symphonia` 0.5 with `ogg` and `vorbis`
   (horizon-client-render uses it), so Wilds adds `symphonia = { version = "0.5", default-features = false,
@@ -36,7 +70,7 @@ side. **Nothing is downloaded or wired in until James approves the shortlist.**
   rejected because those sounds can't be held, crossfaded and steered by Ranges' and Skies' directions every block.
   It would also put Wilds' sounds under the game's Ambient slider twice.
 
-## Decoding (never on the audio thread)
+### Decoding (never on the audio thread)
 
 - **When:** when `Audio::start` runs, a loader thread decodes every file with symphonia into `Arc<[i16]>` buffers
   at the file's own rate. The stream starts at once and stays silent (master held at 0) until the bank is ready, then
@@ -50,7 +84,7 @@ side. **Nothing is downloaded or wired in until James approves the shortlist.**
   interpolation. One reader handles the device's own rate, pitch variation and Doppler-free bends, so there's no
   separate resampling pass and no extra crate.
 
-## Beds: looped layers with crossfades
+### Beds: looped layers with crossfades
 
 These are the layers that are always there when their level is up: wind (low and gust), leaves, howl, brook, falls,
 shore wash, river, surf wash, springs' hiss and bubbles, rain on leaves, rain on rock, crickets' chorus, cicadas,
@@ -70,7 +104,7 @@ underwater, and the cave room tone.
   out of sight lose their hiss. `Svf` cutoff runs from 18 kHz near to 1.5 kHz far, driven by the same distance terms
   `read_land` already uses for the level.
 
-## One-shots: randomised and placed
+### One-shots: randomised and placed
 
 These are birds (by `Birdsong` cast), owls, frogs and peepers, drips, ice creaks and cracks, surf booms, a geyser's
 burst on top of its roar bed, bubbles bursting in hot pools, and branches knocking in gusts.
@@ -93,7 +127,7 @@ burst on top of its roar bed, bubbles bursting in hot pools, and branches knocki
   docs/modpack-synergy.md). A one-shot "burst" plays as `geyser` rises through 0.5, so the onset lands on the block's
   eruption.
 
-## Loudness: files normalised, the balance test kept
+### Loudness: files normalised, the balance test kept
 
 - **Trim per file, measured, not guessed.** `tools/sounds.py` measures each file's loudness: K-weighted RMS for
   beds, and peak plus RMS over the loudest 200 ms for one-shots. It writes `trim` into the manifest so every bed
@@ -113,7 +147,7 @@ burst on top of its roar bed, bubbles bursting in hot pools, and branches knocki
 - The preview's place renders (geyser-basin, big-river, cliff-coast, glacier, rain-canopy and the rest) stay, so the
   result can be listened to before anyone plays.
 
-## Removing the synthesis
+### Removing the synthesis
 
 One layer at a time, in this order: the pack's layers (river, surf, springs, geyser, ice, patter), then water
 (brook, falls, shore), wind and leaves, insects, then birds and the other voices. For each layer:
@@ -126,7 +160,7 @@ One layer at a time, in this order: the pack's layers (river, surf, springs, gey
 When the last layer has moved, `synth.rs` becomes the sampler plus the effects. Its name changes to `mixer.rs`, and
 the generated-sound tests are dropped.
 
-## Steps, and what waits on whom
+### Steps, and what waits on whom
 
 | Step | Waits on |
 | --- | --- |

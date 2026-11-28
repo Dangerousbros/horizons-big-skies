@@ -14,6 +14,8 @@ cpal = "0.16"
 glam = "0.30"
 log = "0.4"
 pollster = "0.4"
+# (the recorded sounds, data/sounds: OGG Vorbis only, as Horizon's own client-render decodes them)
+symphonia = { version = "0.5", default-features = false, features = ["ogg", "vorbis"] }
 
 [lints.rust]
 # (`ranges` and `big_skies` are the features the launcher adds for the optional dependencies in horizon-mixin.toml)

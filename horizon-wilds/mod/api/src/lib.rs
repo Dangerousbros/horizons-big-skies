@@ -10,10 +10,12 @@
 //! - `frame` moves the motes and hands the renderer the frame;
 //! - the renderer's `world_drawn` draws the undergrowth, the motes and the heat shimmer (render.rs).
 mod audio;
+mod bank;
 mod env;
 mod habitat;
 mod motes;
 mod render;
+mod sampler;
 mod scan;
 mod soundscape;
 mod sprites;

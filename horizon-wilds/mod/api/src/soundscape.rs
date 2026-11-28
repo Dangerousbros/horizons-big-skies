@@ -56,6 +56,8 @@ pub fn scene(env: &Env, volume: f32, yaw: f32) -> Scene {
         // (rain, not snow: a drop on the canopy over you, or on the bare rock round about)
         patter_leaves: env.rain * env.canopy.max(0.6 * env.trees) * (1.0 - env.snow),
         patter_rock: env.rain * (1.0 - env.trees) * (1.0 - env.canopy) * (0.4 + 0.6 * env.exposure.max(env.altitude)) * (1.0 - env.snow),
+        // (snow on the wind: a hiss and a roar, the harder the more it blows; none of it heard in a cave)
+        blizzard: env.snow * (0.3 + 0.7 * env.wind_speed.min(1.0)) * (1.0 - env.enclosed),
         right,
     }
 }
