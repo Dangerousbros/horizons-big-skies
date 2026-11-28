@@ -121,9 +121,26 @@ impl Falls {
     /// The falls for the shader: a count, three spare words, then for each the plunge point x, pool y, z, the drop,
     /// the width, the mist's strength and a seed.
     pub fn write(&self, out: &mut [u32]) {
+        self.write_with(&[], None, out);
+    }
+
+    /// As `write`, with `more` falls from elsewhere (the map's, land.rs) beside the ones found in the blocks: those
+    /// not already found (no found fall within 16 blocks), and the nearest of all to `player` go to the shader.
+    pub fn write_with(&self, more: &[Fall], player: Option<(f64, f64)>, out: &mut [u32]) {
         out.fill(0);
-        out[0] = self.near.len() as u32;
-        for (k, f) in self.near.iter().enumerate() {
+        let mut all: Vec<Fall> = self.near.clone();
+        for m in more {
+            if !self.near.iter().any(|f| (f.x - m.x).hypot(f.z - m.z) < 16.0) {
+                all.push(*m);
+            }
+        }
+        if let Some((px, pz)) = player {
+            let d = |f: &Fall| (f.x as f64 - px).powi(2) + (f.z as f64 - pz).powi(2);
+            all.sort_by(|a, b| d(a).total_cmp(&d(b)));
+        }
+        all.truncate(MAX);
+        out[0] = all.len() as u32;
+        for (k, f) in all.iter().enumerate() {
             let power = power(f);
             let seed = ((f.x.floor() as i32).wrapping_mul(73_856_093) ^ (f.z.floor() as i32).wrapping_mul(19_349_663)) as u32 % 1000;
             let v = [f.x, f.pool, f.z, f.drop, f.width, power, seed as f32, 0.0];

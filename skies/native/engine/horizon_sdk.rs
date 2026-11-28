@@ -485,6 +485,159 @@ pub mod world {
     pub fn poll_climate() -> Vec<BiomeClimate> {
         with(|s| std::mem::take(&mut s.climate))
     }
+
+    // ---- the land under the sky, from the pack's terrain mod (Ranges, docs/modpack-synergy.md), and the weather
+    // for the pack's other mods (Horizon Wilds). Native only: Big Skies' `[api]` package (skies/native/api) puts the
+    // land in and reads the weather out; the fork's SDK has neither, and the mod's code using them is
+    // `#[cfg(feature = "native")]`.
+
+    /// A square of land summed up: its lowest, mean and highest ground (absolute y; the sea counts as 63), its shares
+    /// of sea and of open water, the air at sea level (vanilla's biome temperature), how wet the land is (0..1), its
+    /// snow line (absolute y) and its share of arid country.
+    #[derive(Clone, Copy, Debug, Default, PartialEq)]
+    pub struct LandCell {
+        pub low: f32,
+        pub mean: f32,
+        pub high: f32,
+        pub sea: f32,
+        pub water: f32,
+        pub temperature: f32,
+        pub wetness: f32,
+        pub snow_line: f32,
+        pub arid: f32,
+    }
+    /// A grid of cells as asked (`LandAsk`): its north-west corner, cells' size (blocks), cells a side, and the cells
+    /// in rows north to south (None where unread).
+    #[derive(Clone, Debug, Default, PartialEq)]
+    pub struct LandGrid {
+        pub corner: [i32; 2],
+        pub size: i32,
+        pub n: usize,
+        pub cells: Vec<Option<LandCell>>,
+    }
+    impl LandGrid {
+        /// The cell holding block x z.
+        pub fn at(&self, x: f64, z: f64) -> Option<&LandCell> {
+            let i = ((x - f64::from(self.corner[0])) / f64::from(self.size)).floor();
+            let j = ((z - f64::from(self.corner[1])) / f64::from(self.size)).floor();
+            if i < 0.0 || j < 0.0 || i >= self.n as f64 || j >= self.n as f64 {
+                return None;
+            }
+            self.cells.get(j as usize * self.n + i as usize)?.as_ref()
+        }
+    }
+    /// A grid wanted: corner, cell size, cells a side, the lattice each cell is read on, and the reach round the
+    /// player within which cells are read.
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    pub struct LandAsk {
+        pub corner: [i32; 2],
+        pub size: i32,
+        pub n: usize,
+        pub lattice: i32,
+        pub reach: f64,
+    }
+    /// A geothermal vent: `kind` 0 a hot spring, 1 a geyser, 2 a steam vent, 3 a lava fissure; `site` 0 Yellowstone,
+    /// 1 Iceland, 2 the Dead Sea; its size across (blocks), and how hard it plays now (0..1: a geyser erupting).
+    #[derive(Clone, Copy, Debug, Default, PartialEq)]
+    pub struct LandVent {
+        pub x: f32,
+        pub y: f32,
+        pub z: f32,
+        pub kind: u8,
+        pub site: u8,
+        pub size: f32,
+        pub strength: f32,
+    }
+    /// A waterfall the map knows of: its plunge point (on the pool's surface), drop and width.
+    #[derive(Clone, Copy, Debug, Default, PartialEq)]
+    pub struct LandFall {
+        pub x: f32,
+        pub y: f32,
+        pub z: f32,
+        pub drop: f32,
+        pub width: f32,
+    }
+    /// The place round the player: ground, the air at sea level and the land's wetness, aridity (over 0 in the arid
+    /// country), snow line, glacier ice round about (0..1) and underfoot, how exposed it stands (0 hollow .. 1
+    /// crest), a glacial trough's floor (0..1), the sea (blocks), the coast's cliffs (0..1), still water (0..1).
+    #[derive(Clone, Copy, Debug, Default, PartialEq)]
+    pub struct LandHere {
+        pub x: f64,
+        pub z: f64,
+        pub ground: f32,
+        pub temperature: f32,
+        pub wetness: f32,
+        pub aridity: f32,
+        pub snow_line: f32,
+        pub ice: f32,
+        pub on_ice: bool,
+        pub exposure: f32,
+        pub trough: f32,
+        pub to_sea: f32,
+        pub cliffs: f32,
+        pub still: f32,
+    }
+    #[derive(Clone, Debug, Default)]
+    pub struct Land {
+        pub here: Option<LandHere>,
+        pub vents: Vec<LandVent>,
+        pub falls: Vec<LandFall>,
+        pub climate: Option<std::sync::Arc<LandGrid>>,
+        pub floors: Option<std::sync::Arc<LandGrid>>,
+        /// Counts the changes to the grids (`climate`, `floors`), so the mod knows to draw them again.
+        pub grids: u64,
+    }
+    /// The land as the terrain mod last said, for the mod: `f` reads it.
+    pub fn with_land<T>(f: impl FnOnce(&Land) -> T) -> T {
+        with(|s| f(&s.land))
+    }
+    /// The mod's wish for the land's grids (the climate's and the valley floors'), for the terrain mod to answer.
+    pub fn ask_land(climate: Option<LandAsk>, floors: Option<LandAsk>) {
+        with(|s| s.land_asks = (climate, floors));
+    }
+    /// For the host (Big Skies' `[api]` package): the grids asked for, and the land put in.
+    pub fn land_asks() -> (Option<LandAsk>, Option<LandAsk>) {
+        with(|s| s.land_asks)
+    }
+    pub fn put_land(f: impl FnOnce(&mut Land)) {
+        with(|s| f(&mut s.land))
+    }
+
+    /// Thunder heard here: how far its strike was (m), how loud it was played (0..1 and more close by), and the
+    /// weather's real seconds when it was heard (Weather::seconds counts the same).
+    #[derive(Clone, Copy, Debug, Default, PartialEq)]
+    pub struct Heard {
+        pub distance: f32,
+        pub loudness: f32,
+        pub at: f64,
+    }
+    /// The weather where the player is, as the mod has it, for the pack's other mods: the way the wind blows toward
+    /// (x z, a unit vector) and its speed (m/s), what falls here (0..1) and how much of it is snow, the storm (0..1),
+    /// cloud cover overhead (0..1), the valley fog's and the sea fog's amounts now (0..1), the freezing level (y),
+    /// the thunder heard lately (the newest last), and the weather's real seconds.
+    #[derive(Clone, Debug, Default, PartialEq)]
+    pub struct Weather {
+        pub wind: [f32; 2],
+        pub wind_speed: f32,
+        pub rain: f32,
+        pub snow: f32,
+        pub storm: f32,
+        pub cover: f32,
+        pub fog: f32,
+        pub sea_fog: f32,
+        pub freezing_level: f32,
+        pub thunder: Vec<Heard>,
+        pub seconds: f64,
+    }
+    static WEATHER: std::sync::Mutex<Option<Weather>> = std::sync::Mutex::new(None);
+    /// The mod: the weather here now (None while it is off).
+    pub fn publish_weather(w: Option<Weather>) {
+        *WEATHER.lock().unwrap_or_else(|e| e.into_inner()) = w;
+    }
+    /// Any thread: the weather here as last published.
+    pub fn weather() -> Option<Weather> {
+        WEATHER.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
     #[derive(Clone, Debug, PartialEq)]
     pub struct DensityValues {
         pub tag: u32,
@@ -754,6 +907,9 @@ pub mod __host {
         pub usages: Vec<(String, Vec<String>)>,
         pub density: Vec<world::DensityValues>,
         pub water_flow: Option<WaterFlow>,
+        /// The land under the sky, and the grids of it the mod wants (world::with_land, world::ask_land).
+        pub land: world::Land,
+        pub land_asks: (Option<world::LandAsk>, Option<world::LandAsk>),
     }
 
     thread_local! {

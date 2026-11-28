@@ -8,6 +8,11 @@ license = "MIT"
 [lib]
 crate-type = ["cdylib"]
 
+[features]
+# The native build's (skies/tools/build_native.py turns it on): the land from the pack's terrain mod and the weather
+# published for the pack's other mods (src/land.rs). The fork's SDK has neither.
+native = []
+
 [dependencies]
 # The Horizon mod SDK with the input, ui, render and world interfaces (the Stink-O/horizon fork, which Orbital Laser
 # also runs on). .cargo/config.toml points it at a local checkout when there is one.

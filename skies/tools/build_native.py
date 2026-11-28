@@ -54,6 +54,11 @@ edition = "2024"
 description = "Big Skies for the native build: the mod's code, unchanged, on a native Horizon mod SDK."
 license = "MIT"
 
+[features]
+# (the land from the pack's terrain mod, and the weather published for its other mods: src/land.rs)
+default = ["native"]
+native = []
+
 [dependencies]
 log = "0.4"
 """

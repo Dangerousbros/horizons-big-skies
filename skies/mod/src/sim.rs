@@ -32,7 +32,14 @@ pub const FALLS_AT: usize = NOISE_AT + crate::noise::VOL * crate::noise::VOL * c
 /// motion-blocking heightmap (the first free block over a roof, a tree, the ground or water), i32::MIN where unknown.
 pub const COVER_AT: usize = FALLS_AT + crate::falls::WORDS;
 pub const COVER_N: usize = 64;
-pub const DATA: usize = COVER_AT + 4 + COVER_N * COVER_N;
+/// Then the valley floors round the player (land.rs, native only; zeros otherwise): a head of eight words, then a word
+/// a cell of a 64 x 64 grid.
+pub const FLOORS_AT: usize = COVER_AT + 4 + COVER_N * COVER_N;
+pub const FLOORS_WORDS: usize = 8 + 64 * 64;
+/// Then the geothermal vents (land.rs): a count and three spare words, then eight floats each, sixteen at most.
+pub const VENTS_AT: usize = FLOORS_AT + FLOORS_WORDS;
+pub const VENTS_WORDS: usize = 4 + 16 * 8;
+pub const DATA: usize = VENTS_AT + VENTS_WORDS;
 
 /// Systems further than this from the player are dropped; new ones are born between the two spawn radii.
 const KEEP: f64 = 50_000.0;
@@ -266,6 +273,18 @@ pub struct Climate {
     /// Per cell: the air's temperature (vanilla's biome temperature, of the lowland round it), how wet the land is
     /// (0..1), and how much of it is sea (0..1).
     pub cells: Vec<[f32; 3]>,
+    /// Per cell, where the pack's terrain mod has read it (land.rs, native only): its ground and snow line. Empty
+    /// otherwise.
+    pub land: Vec<Option<Land>>,
+}
+
+/// A climate cell's land (land.rs): its mean and highest ground (y), its snow line (y), its share of arid country.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Land {
+    pub mean: f32,
+    pub high: f32,
+    pub snow_line: f32,
+    pub arid: f32,
 }
 
 /// Biomes that are cold for their height, not their air: peaks and high slopes. The air over them is the lowland's.
@@ -322,7 +341,7 @@ impl Climate {
                 cells[j * n + i] = [if tw > 0.0 { ts / tw } else { 0.6 }, ws / w, ss / w];
             }
         }
-        Climate { origin, cells }
+        Climate { origin, cells, land: Vec::new() }
     }
 
     /// The climate at `x, z` (blended between cells), if the world has said.
@@ -342,6 +361,36 @@ impl Climate {
             let bot = c0[k] + (d[k] - c0[k]) * fx;
             top + (bot - top) * fz
         }))
+    }
+
+    /// The land at `x, z` (blended between cells), where the terrain mod has read all four cells round it.
+    pub fn land_at(&self, x: f64, z: f64) -> Option<Land> {
+        if self.land.is_empty() {
+            return None;
+        }
+        let n = CLIMATE_N as f64;
+        let gx = ((x - self.origin.0) / CLIMATE_CELL - 0.5).clamp(0.0, n - 1.001);
+        let gz = ((z - self.origin.1) / CLIMATE_CELL - 0.5).clamp(0.0, n - 1.001);
+        let (i, j) = (gx.floor() as usize, gz.floor() as usize);
+        let (fx, fz) = ((gx - i as f64) as f32, (gz - j as f64) as f32);
+        let c = |i: usize, j: usize| self.land[j * CLIMATE_N + i];
+        let (a, b, c0, d) = (c(i, j)?, c(i + 1, j)?, c(i, j + 1)?, c(i + 1, j + 1)?);
+        let mix = |f: fn(&Land) -> f32| {
+            let top = f(&a) + (f(&b) - f(&a)) * fx;
+            let bot = f(&c0) + (f(&d) - f(&c0)) * fx;
+            top + (bot - top) * fz
+        };
+        Some(Land { mean: mix(|l| l.mean), high: mix(|l| l.high), snow_line: mix(|l| l.snow_line), arid: mix(|l| l.arid) })
+    }
+
+    /// How the land lifts the air at `x, z` blowing toward `wind` (a unit vector): over 0 where it climbs a windward
+    /// slope (to 1 for a rise of about 150 blocks over 3 km), under 0 where it sinks into the lee; and the high
+    /// ground there (y). None without the land.
+    pub fn lift(&self, x: f64, z: f64, wind: (f32, f32)) -> Option<(f32, f32)> {
+        let here = self.land_at(x, z)?;
+        let reach = 3000.0;
+        let up = self.land_at(x - wind.0 as f64 * reach, z - wind.1 as f64 * reach)?;
+        Some((((here.mean - up.mean) / 150.0).clamp(-1.0, 1.0), here.high))
     }
 
     /// The middle of the grid: where it was asked for.
@@ -687,7 +736,16 @@ impl Sim {
     /// land, high over warm; the day's air mass moves it, and it sinks a little at night.
     pub fn freezing_level(&mut self, x: f64, z: f64) -> f32 {
         let shift = self.freeze_shift();
-        freeze_at(self.air(x, z).0, shift)
+        self.freeze_over(x, z, shift)
+    }
+
+    /// The freezing level over `x, z` with the day's `shift`: where the terrain mod has said, a little under the
+    /// land's own snow line (so the showers snow where the snow lies, and rain below it); else from the air's warmth.
+    fn freeze_over(&self, x: f64, z: f64, shift: f32) -> f32 {
+        match self.climate.land_at(x, z) {
+            Some(l) => (l.snow_line - 25.0 + shift).clamp(-64.0, 2000.0),
+            None => freeze_at(self.air(x, z).0, shift),
+        }
     }
 
     /// What the day's air mass and the hour do to the freezing level, in blocks.
@@ -947,11 +1005,36 @@ impl Sim {
             for i in 0..G {
                 let x = ox + (i as f64 + 0.5) * c;
                 let z = oz + (j as f64 + 0.5) * c;
-                let h = self.humidity(x, z);
+                let mut h = self.humidity(x, z);
+                // the land (native, with the pack's terrain mod): a windward slope lifts the air into cloud, the lee
+                // dries it, and the arid country stays clear
+                let lift = self.climate.lift(x, z, wind);
+                let land = self.climate.land_at(x, z);
+                let (up, down) = lift.map_or((0.0, 0.0), |(l, _)| (l.max(0.0), (-l).max(0.0)));
+                h = (h + 0.15 * up - 0.15 * down).clamp(0.0, 1.0);
+                let arid = land.map_or(0.0, |l| l.arid);
                 let a = &mut acc[(j - ja) * G + i];
-                let bg = bg_cov * (0.5 + 1.0 * h) * day;
-                let base = bg_base + 250.0 * (0.5 - h);
+                let bg = bg_cov * (0.5 + 1.0 * h) * day * (1.0 + 1.2 * up) * (1.0 - 0.5 * down) * (1.0 - 0.85 * arid);
+                let base = bg_base + 250.0 * (0.5 - h) - 300.0 * up;
                 a.add(Sample { cov: bg, base, top: base + 300.0 + 700.0 * h * day, ..Default::default() });
+                if let (Some((l, high)), Some(land)) = (lift, land) {
+                    // cloud caught on the windward heights in damp air, its base on the slopes below the tops, and
+                    // drizzle (snow over the snow line) from it on a grey or showery day
+                    let o = smooth(0.5, 0.85, h) * smooth(0.05, 0.6, l) * smooth(120.0, 240.0, high);
+                    // snow showers over the glaciers and the peaks above the snow line in damp air
+                    let flurry = smooth(0.5, 0.8, h) * smooth(-10.0, 40.0, high - land.snow_line) * smooth(0.06, 0.3, bg_cov);
+                    if o > 0.02 || flurry > 0.02 {
+                        let cap = Sample {
+                            cov: (0.65 * o + 0.35 * flurry).min(0.9),
+                            base: (high - 45.0).max(70.0),
+                            top: high + 220.0 + 300.0 * o,
+                            precip: (0.4 * o + 0.3 * flurry) * smooth(0.08, 0.35, bg_cov),
+                            layered: 0.6,
+                            ..Default::default()
+                        };
+                        a.add(cap);
+                    }
+                }
                 let s = a.finish();
                 let fogc = (fog * smooth(0.25, 0.7, h) + s.precip * 0.35).min(1.0);
                 let q = |v: f32| (v.clamp(0.0, 1.0) * 255.0 + 0.5) as u32;
@@ -962,7 +1045,7 @@ impl Sim {
                 words[k + 2] = q(fogc) | q(s.layered) << 8 | q(s.high_y / 16000.0) << 16 | q(h) << 24;
                 // the freezing level (64 under y 0 .. ), the air's warmth and the sea
                 let (warmth, sea) = self.air(x, z);
-                let freeze = freeze_at(warmth, freeze_shift);
+                let freeze = self.freeze_over(x, z, freeze_shift);
                 words[k + 3] = m(freeze + 64.0) | q(warmth / 2.0) << 16 | q(sea) << 24;
                 r.freeze += freeze;
                 r.warm += warmth;

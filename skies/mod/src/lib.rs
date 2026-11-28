@@ -13,8 +13,15 @@
 //! Waterfalls (water falling ten blocks or more into a pool, vanilla's or a generator's) are found in the blocks round
 //! the player (falls.rs); the shader draws mist and a spray rainbow over their pools, and the mod adds spray and
 //! bubbles.
+//!
+//! On the native build in the pack (docs/modpack-synergy.md), Ranges' map shapes the weather too (land.rs): the
+//! land's own climate, its windward slopes and lee, its snow line, the valley floors the fog lies on, sea fog on a
+//! cold coast, the geothermal sites' steam and the map's waterfalls; and the weather here is published for Horizon
+//! Wilds (`world::publish_weather`).
 
 mod falls;
+#[cfg(feature = "native")]
+mod land;
 mod noise;
 mod sim;
 
@@ -84,6 +91,18 @@ struct Skies {
     /// sky now so a passing cloud dims the sun over a second or so: direct light, then the horizon's and zenith's
     /// colours.
     lit: Option<[f32; 7]>,
+    /// The land's grids as last applied (their change count), the floors' grid, the map's falls, the vents' strength
+    /// as last sent to the shader, and the thunder heard lately (native only: land.rs).
+    #[cfg(feature = "native")]
+    land_grids: u64,
+    #[cfg(feature = "native")]
+    floors: Option<std::sync::Arc<world::LandGrid>>,
+    #[cfg(feature = "native")]
+    map_falls: Vec<falls::Fall>,
+    #[cfg(feature = "native")]
+    vents_sent: Vec<f32>,
+    #[cfg(feature = "native")]
+    heard: Vec<world::Heard>,
 }
 
 fn say(text: &str) {
@@ -233,6 +252,76 @@ impl Skies {
             self.pass_live = false;
             self.lit = None;
         }
+        #[cfg(feature = "native")]
+        world::publish_weather(None);
+    }
+
+    /// The land from the pack's terrain mod (land.rs): the grids asked for and applied, the floors' fog and the vents
+    /// written for the shader, the map's falls beside the ones in the blocks; and the weather here published. True if
+    /// the data changed in a way the shader should have now (a geyser's eruption).
+    #[cfg(feature = "native")]
+    fn land_step(&mut self) -> bool {
+        use sim::{FLOORS_AT, FLOORS_WORDS, VENTS_AT, VENTS_WORDS};
+        let Some((px, py, pz)) = self.player else { return false };
+        let climate = self.sim.climate.centre().map(|_| land::climate_ask(self.sim.climate.origin));
+        world::ask_land(climate, Some(land::floors_ask(px, pz)));
+        let (grids, climate_grid, floors, vents, map_falls) =
+            world::with_land(|l| (l.grids, l.climate.clone(), l.floors.clone(), l.vents.clone(), l.falls.clone()));
+        let fresh = grids != self.land_grids;
+        if fresh {
+            self.land_grids = grids;
+            if let Some(g) = &climate_grid
+                && land::apply_climate(&mut self.sim.climate, g)
+            {
+                self.raster();
+            }
+            self.floors = floors;
+        }
+        let here = self.sim.at(px, pz);
+        let (wa, ws) = self.sim.wind();
+        let humidity = self.sim.humidity(px, pz);
+        let mist = land::mist_amount(humidity, here.precip, here.layered, ws);
+        let (a, b, f) = self.sim.regimes();
+        let regime = if f < 0.5 { a } else { b };
+        let hour = self.sim.day.rem_euclid(1.0) as f32;
+        let sea_fog = land::sea_fog_amount(self.day_time / 24000, self.sim.seed, regime, hour, ws);
+        if fresh || self.ticks % 20 == 3 {
+            land::write_floors(&mut self.words[FLOORS_AT..FLOORS_AT + FLOORS_WORDS], self.floors.as_deref(), sea_fog, mist);
+        }
+        land::write_vents(&mut self.words[VENTS_AT..VENTS_AT + VENTS_WORDS], &vents, (px, pz));
+        // a geyser's eruption is sent to the shader as it plays, not only when the grid is drawn again
+        let strength: Vec<f32> = vents.iter().map(|v| v.strength).collect();
+        let surge = strength.len() != self.vents_sent.len()
+            || strength.iter().zip(&self.vents_sent).any(|(a, b)| (a - b).abs() > 0.08);
+        let send = surge && self.ticks % 3 == 0;
+        if send {
+            self.vents_sent = strength;
+        }
+        let more = land::map_falls(&map_falls);
+        if more.len() != self.map_falls.len() || more.iter().zip(&self.map_falls).any(|(a, b)| a.x != b.x || a.z != b.z) {
+            self.map_falls = more;
+            self.falls.write_with(&self.map_falls, Some((px, pz)), &mut self.words[FALLS_AT..FALLS_AT + falls::WORDS]);
+        }
+        // the weather here, for Horizon Wilds
+        let now = self.sim.real;
+        self.heard.retain(|h| now - h.at < 20.0);
+        let freezing_level = self.sim.freezing_level(px, pz);
+        let snow = self.snow_here();
+        world::publish_weather(Some(world::Weather {
+            wind: [wa.cos(), wa.sin()],
+            wind_speed: ws,
+            rain: here.precip,
+            snow,
+            storm: here.storm,
+            cover: here.cov,
+            fog: self.fog.0 * (1.0 - self.fog.1),
+            sea_fog,
+            freezing_level,
+            thunder: self.heard.clone(),
+            seconds: now,
+        }));
+        let _ = py;
+        send
     }
 
     /// Toward the sun (x east, y up), as vanilla turns it through the day.
@@ -445,6 +534,13 @@ impl Skies {
             // distance takes the top off the sound: further thunder is lower
             let pitch = 0.95 - 0.42 * smooth(0.0, 1.0, far.sqrt());
             world::play_sound("minecraft:entity.lightning_bolt.thunder", Some(at), vol, pitch);
+            #[cfg(feature = "native")]
+            {
+                self.heard.push(world::Heard { distance: d as f32, loudness: vol, at: now });
+                if self.heard.len() > 8 {
+                    self.heard.remove(0);
+                }
+            }
             if d < 900.0 {
                 world::play_sound("minecraft:entity.lightning_bolt.impact", Some(at), (1.2 - d as f32 / 900.0).max(0.3), 0.9 + 0.2 * (1.0 - far));
             }
@@ -721,6 +817,16 @@ impl Mod for Skies {
             cover_asked: None,
             cover_at: None,
             lit: None,
+            #[cfg(feature = "native")]
+            land_grids: 0,
+            #[cfg(feature = "native")]
+            floors: None,
+            #[cfg(feature = "native")]
+            map_falls: Vec::new(),
+            #[cfg(feature = "native")]
+            vents_sent: Vec::new(),
+            #[cfg(feature = "native")]
+            heard: Vec::new(),
         };
         let vol = noise::volume(0x5C1E_5C1E);
         m.words[NOISE_AT..FALLS_AT].copy_from_slice(&vol);
@@ -808,6 +914,9 @@ impl Mod for Skies {
         self.look_for_cover(&answers);
         if let Some(p) = self.player {
             if self.falls.step(&answers, p, self.ticks) {
+                #[cfg(feature = "native")]
+                self.falls.write_with(&self.map_falls, Some((p.0, p.2)), &mut self.words[FALLS_AT..FALLS_AT + falls::WORDS]);
+                #[cfg(not(feature = "native"))]
                 self.falls.write(&mut self.words[FALLS_AT..FALLS_AT + falls::WORDS]);
             }
             let cmds = self.falls.particles(p, self.ticks);
@@ -816,6 +925,10 @@ impl Mod for Skies {
             }
         }
         self.ask_climate();
+        #[cfg(feature = "native")]
+        if self.land_step() && self.pass_live && self.pending.is_none() {
+            render::set_data(&self.words);
+        }
         if self.sync && self.ticks % 20 == 5 {
             self.sync_vanilla();
         }
