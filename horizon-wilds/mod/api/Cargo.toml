@@ -14,3 +14,7 @@ cpal = "0.16"
 glam = "0.30"
 log = "0.4"
 pollster = "0.4"
+
+[lints.rust]
+# (`ranges` and `big_skies` are the features the launcher adds for the optional dependencies in horizon-mixin.toml)
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("ranges", "big_skies"))'] }

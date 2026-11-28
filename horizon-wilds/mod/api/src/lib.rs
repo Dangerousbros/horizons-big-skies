@@ -213,6 +213,9 @@ struct State {
     audio: Option<audio::Audio>,
     /// The game's Master times Ambient volume, read from its options now and then.
     game_volume: f32,
+    /// The newest thunder heard (Big Skies' clock), and how near the sea is (Ranges: for its fog).
+    heard_at: f64,
+    near_sea: f32,
     rng: u64,
 }
 
@@ -244,6 +247,8 @@ impl Default for State {
             seconds: 0.0,
             audio: None,
             game_volume: 1.0,
+            heard_at: 0.0,
+            near_sea: 0.0,
             rng: 0x853C_49E6_748F_EA9B,
         }
     }
@@ -409,6 +414,139 @@ impl State {
             }
         }
         self.snapshot = Some(world);
+    }
+
+    /// Big Skies' weather into the env (the pack): snow falling, the storm, the fog round the player (the sea fog only
+    /// near the sea), and a near thunderclap of those it played, which hushes the birds and the insects a while. The
+    /// thunder itself is the sky's to play: none is made here.
+    #[cfg(feature = "big_skies")]
+    fn read_sky(&mut self, sky: Option<&big_skies::Weather>) {
+        let near_sea = self.near_sea;
+        let e = &mut self.env;
+        e.startle = (e.startle - 1.0 / 160.0).max(0.0);
+        let Some(w) = sky else {
+            (e.snow, e.storm, e.fog) = (0.0, 0.0, 0.0);
+            return;
+        };
+        let k = 0.05;
+        let snowing = w.snow * env::smoothstep(0.04, 0.3, w.rain);
+        e.snow += (snowing - e.snow) * k;
+        e.storm += (w.storm - e.storm) * k;
+        e.fog += (w.fog.max(w.sea_fog * near_sea).clamp(0.0, 1.0) - e.fog) * k;
+        if w.seconds + 5.0 < self.heard_at {
+            // (the sky started again: a new world)
+            self.heard_at = 0.0;
+        }
+        for h in &w.thunder {
+            if h.at > self.heard_at {
+                self.heard_at = h.at;
+                let near = (1.0 - h.distance / 2500.0).clamp(0.0, 1.0);
+                e.startle = e.startle.max(near * h.loudness.clamp(0.4, 1.0));
+            }
+        }
+    }
+
+    /// What Ranges' map says round the player (the pack) into the env: the big water out of sight but within
+    /// earshot (a river by the area it drains, a waterfall by its drop, surf where the coast is cliff), the hot ground
+    /// (springs and vents hissing, a geyser roaring on the world's clock, the one Big Skies draws its plume by), the
+    /// glacier ice, how the ground stands, how arid the country is, still water.
+    #[cfg(feature = "ranges")]
+    fn read_land(&mut self, eye: [f64; 3], seconds: f64) {
+        let e = &mut self.env;
+        let k = 0.1;
+        let Some(s) = ranges::senses(eye[0], eye[2]) else {
+            for v in [&mut e.river, &mut e.far_falls, &mut e.surf, &mut e.springs, &mut e.geyser, &mut e.ice, &mut e.exposure, &mut e.arid, &mut e.salt, &mut e.still] {
+                *v *= 1.0 - k;
+            }
+            self.near_sea = 0.0;
+            return;
+        };
+        let from = |x: f32, y: f32, z: f32| {
+            let d = [x - eye[0] as f32, z - eye[2] as f32];
+            let flat = (d[0] * d[0] + d[1] * d[1]).sqrt().max(1e-3);
+            let dy = y - eye[1] as f32;
+            ([d[0] / flat, d[1] / flat], (flat * flat + dy * dy).sqrt())
+        };
+        let mut river = (0.0f32, [0.0f32; 2]);
+        for st in &s.streams {
+            // (a brook is the block scan's to hear; this is the big water)
+            let big = env::smoothstep(3.0, 14.0, st.width);
+            if big <= 0.0 {
+                continue;
+            }
+            let (dir, d) = from(st.x, st.y, st.z);
+            let heard = big * (0.55 + 0.45 * env::smoothstep(0.0, 1.5, st.speed)) / (1.0 + (d / (12.0 + 2.5 * st.width)).powi(2));
+            if heard > river.0 {
+                river = (heard, dir);
+            }
+        }
+        let mut falls = (0.0f32, [0.0f32; 2]);
+        for f in &s.falls {
+            let power = env::smoothstep(8.0, 50.0, f.drop) * (0.4 + 0.6 * (f.width / 6.0).min(1.0));
+            let (dir, d) = from(f.x, f.y, f.z);
+            let heard = power / (1.0 + (d / (20.0 + 1.5 * f.drop)).powi(2));
+            if heard > falls.0 {
+                falls = (heard, dir);
+            }
+        }
+        let (mut springs, mut geyser, mut salt) = ((0.0f32, [0.0f32; 2]), (0.0f32, [0.0f32; 2]), 0.0f32);
+        let mut vent: Option<(f32, [f64; 3], f32)> = None;
+        for v in &s.vents {
+            let (dir, d) = from(v.x, v.y, v.z);
+            if v.site == 2 {
+                salt = salt.max(1.0 / (1.0 + (d / 150.0).powi(2)));
+            }
+            let hiss = match v.vent {
+                ranges::Vent::Geyser => {
+                    let g = if v.steady { 1.0 } else { ranges::geyser(seconds, v.x, v.z) };
+                    let roar = g / (1.0 + (d / 45.0).powi(2));
+                    if roar > geyser.0 {
+                        geyser = (roar, dir);
+                    }
+                    // (its pool simmers between eruptions)
+                    0.45
+                }
+                ranges::Vent::Spring | ranges::Vent::Steam => if v.site == 2 { 0.1 } else { 1.0 },
+                ranges::Vent::Fissure => 0.5,
+            };
+            let heard = hiss / (1.0 + (d / (6.0 + v.size.min(30.0))).powi(2));
+            if heard > springs.0 {
+                springs = (heard, dir);
+            }
+            if v.site != 2 && d < 80.0 && vent.is_none_or(|(n, _, _)| d < n) {
+                vent = Some((d, [f64::from(v.x), f64::from(v.y), f64::from(v.z)], v.size));
+            }
+        }
+        let surf = s.cliffs / (1.0 + (s.to_sea / 35.0).powi(2)) * (0.55 + 0.45 * e.wind_speed);
+        let follow = |now: &mut f32, to: f32| *now += (to - *now) * k;
+        let turn = |now: &mut [f32; 2], to: [f32; 2], w: f32| {
+            if w > 0.01 {
+                now[0] += (to[0] - now[0]) * k;
+                now[1] += (to[1] - now[1]) * k;
+            }
+        };
+        follow(&mut e.river, river.0.min(1.0));
+        turn(&mut e.river_dir, river.1, river.0);
+        follow(&mut e.far_falls, falls.0.min(1.0));
+        turn(&mut e.falls_dir, falls.1, falls.0);
+        follow(&mut e.surf, surf.min(1.0));
+        turn(&mut e.sea_dir, s.sea_dir, surf);
+        follow(&mut e.springs, springs.0.min(1.0));
+        turn(&mut e.springs_dir, springs.1, springs.0);
+        // (a geyser's roar comes up in a second, not over several)
+        e.geyser += (geyser.0.min(1.0) - e.geyser) * 0.35;
+        turn(&mut e.geyser_dir, geyser.1, geyser.0);
+        if let Some((_, at, size)) = vent {
+            (e.vent, e.vent_size) = (at, size);
+        } else {
+            e.vent_size = 0.0;
+        }
+        follow(&mut e.ice, if s.on_ice { 1.0 } else { s.ice });
+        follow(&mut e.exposure, s.exposure);
+        follow(&mut e.arid, if s.aridity > 0.0 { (s.aridity / 0.3).clamp(0.0, 1.0) } else { 0.0 });
+        follow(&mut e.salt, salt);
+        follow(&mut e.still, s.still);
+        self.near_sea = 1.0 / (1.0 + (s.to_sea / 300.0).powi(2));
     }
 
     /// Reads what is round the player's head at `eye` into the env's slower parts: the canopy and the rock overhead,
@@ -725,6 +863,11 @@ impl Hooks for Wilds {
         let sky = state.env.habitat.overworld();
         let (sun, dawn, dusk) = if sky { env::day_parts(clock.map_or(6000, |c| c.day_time)) } else { (0.0, 0.0, 0.0) };
         let (rain, thunder) = host.weather();
+        // (in the pack, the sky's own weather: what falls here, and the storm)
+        #[cfg(feature = "big_skies")]
+        let weather = big_skies::weather();
+        #[cfg(feature = "big_skies")]
+        let (rain, thunder) = weather.as_ref().map_or((rain, thunder), |w| (w.rain * (1.0 - w.snow), w.storm));
         // (it doesn't rain on a desert, and what falls on the cold country is snow, which only hushes)
         let rain = match state.env.habitat.kind {
             habitat::Kind::Desert | habitat::Kind::Badlands | habitat::Kind::Savanna => 0.0,
@@ -732,7 +875,13 @@ impl Hooks for Wilds {
             _ => rain,
         };
         let altitude = ((feet[1] as f32 - 90.0) / 130.0).clamp(0.0, 1.0);
-        let (wind, speed, gust) = env::wind(game_time as f64 / 20.0, rain, thunder, altitude);
+        #[allow(unused_mut)]
+        let (mut wind, mut speed, gust) = env::wind(game_time as f64 / 20.0, rain, thunder, altitude);
+        // (in the pack, the wind the clouds move on; the gusts stay this mod's)
+        #[cfg(feature = "big_skies")]
+        if let Some(w) = &weather {
+            (wind, speed) = env::sky_wind(w.wind, w.wind_speed, altitude, state.env.exposure);
+        }
         let e = &mut state.env;
         (e.sun, e.dawn, e.dusk) = (sun, dawn, dusk);
         e.rain += (rain - e.rain) * 0.05;
@@ -741,6 +890,10 @@ impl Hooks for Wilds {
         e.wetness = if e.rain > e.wetness { e.rain } else { (e.wetness - 1.0 / 3600.0).max(e.rain) };
         (e.wind, e.gust, e.altitude) = (wind, gust, altitude);
         e.wind_speed = if sky { speed } else { 0.0 };
+        #[cfg(feature = "ranges")]
+        state.read_land(eye, game_time as f64 / 20.0);
+        #[cfg(feature = "big_skies")]
+        state.read_sky(weather.as_ref());
 
         // the land
         if state.ticks % LOOK_EVERY == 1 {
@@ -792,6 +945,15 @@ impl Hooks for Wilds {
         let look = [-yaw.sin() * pitch.cos(), -pitch.sin(), yaw.cos() * pitch.cos()];
         state.motes.step(dt, camera.position, look, &state.env, settings.motes, &Land(&state.chunks));
         state.motes.draw(camera.position, &state.env, &mut state.drawn);
+        // (in fog the far motes fade into it)
+        let fog = state.env.fog;
+        if fog > 0.01 {
+            for d in &mut state.drawn {
+                let off = [d.pos[0] - camera.position[0], d.pos[1] - camera.position[1], d.pos[2] - camera.position[2]];
+                let far = ((off[0] * off[0] + off[1] * off[1] + off[2] * off[2]).sqrt() as f32 / motes::RADIUS).min(1.0);
+                d.color[3] *= 1.0 - 0.7 * fog * far;
+            }
+        }
         let env = &state.env;
         if let Ok(mut frame) = render::FRAME.lock() {
             frame.on = true;
@@ -799,7 +961,8 @@ impl Hooks for Wilds {
             frame.seconds = state.seconds;
             frame.wind = [env.wind[0], env.wind[1], env.wind_speed, env.gust];
             frame.player = [player.x, player.y, player.z];
-            frame.reach = settings.reach;
+            // (and the undergrowth, nearer)
+            frame.reach = settings.reach * (1.0 - 0.55 * env.fog.clamp(0.0, 1.0));
             frame.shimmer = if settings.shimmer { env.shimmer() } else { 0.0 };
         }
     }

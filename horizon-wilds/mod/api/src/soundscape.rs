@@ -22,13 +22,14 @@ pub fn scene(env: &Env, volume: f32, yaw: f32) -> Scene {
         wind: env.wind_speed,
         gust: env.gust,
         leaves: env.trees.max(env.canopy),
-        howl: env.altitude * (1.0 - 0.7 * env.trees),
+        howl: env.altitude.max(0.8 * env.exposure) * (1.0 - 0.7 * env.trees),
         enclosed: env.enclosed,
         underwater: if env.submerged { 1.0 } else { 0.0 },
         brook: (env.water * env.flowing * 1.4).min(1.0),
-        falls: env.falls,
+        // (the falls the blocks show, or the map's out of sight: the louder, so never both)
+        falls: env.falls.max(env.far_falls),
         shore: still * big_water,
-        water_pan: env.water_dir[0] * right[0] + env.water_dir[1] * right[1],
+        water_pan: if env.far_falls > env.falls { pan(env.falls_dir, right) } else { env.water_dir[0] * right[0] + env.water_dir[1] * right[1] },
         birds: env.birds(),
         crickets: env.crickets(),
         cicadas: env.cicadas(),
@@ -43,8 +44,25 @@ pub fn scene(env: &Env, volume: f32, yaw: f32) -> Scene {
             Kind::Plains | Kind::Meadow | Kind::Savanna | Kind::Desert | Kind::Badlands => Birdsong::Open,
             _ => Birdsong::Woodland,
         },
+        river: env.river,
+        river_pan: pan(env.river_dir, right),
+        surf: env.surf,
+        surf_pan: pan(env.sea_dir, right),
+        springs: env.springs,
+        springs_pan: pan(env.springs_dir, right),
+        geyser: env.geyser,
+        geyser_pan: pan(env.geyser_dir, right),
+        creak: env.ice * (1.0 - env.enclosed),
+        // (rain, not snow: a drop on the canopy over you, or on the bare rock round about)
+        patter_leaves: env.rain * env.canopy.max(0.6 * env.trees) * (1.0 - env.snow),
+        patter_rock: env.rain * (1.0 - env.trees) * (1.0 - env.canopy) * (0.4 + 0.6 * env.exposure.max(env.altitude)) * (1.0 - env.snow),
         right,
     }
+}
+
+/// Where a sound from `dir` (x, z) is for a listener whose right-hand side is `right`: -1 left .. 1 right.
+fn pan(dir: [f32; 2], right: [f32; 2]) -> f32 {
+    (dir[0] * right[0] + dir[1] * right[1]).clamp(-1.0, 1.0)
 }
 
 /// A place to listen to without the game: its name, its biome, the hour in ticks, and what else is so there.
@@ -100,6 +118,39 @@ pub fn previews() -> Vec<Preview> {
             e.thunder = 0.7;
             e.wetness = 1.0;
             e.wind_speed = 0.9;
+        }),
+        // (the pack's places: Ranges' land and Big Skies' weather read into the env)
+        place("geyser-basin", "minecraft:plains", 7000, |e| {
+            e.springs = 0.8;
+            e.springs_dir = [1.0, 0.0];
+            e.geyser = 0.7;
+            e.geyser_dir = [0.0, 1.0];
+            e.wind_speed = 0.25;
+        }),
+        place("big-river", "minecraft:forest", 9000, |e| {
+            e.trees = 0.6;
+            e.river = 0.8;
+            e.river_dir = [-1.0, 0.0];
+            e.wind_speed = 0.2;
+        }),
+        place("cliff-coast", "minecraft:stony_shore", 8000, |e| {
+            e.surf = 0.9;
+            e.sea_dir = [0.0, 1.0];
+            e.exposure = 0.7;
+            e.wind_speed = 0.55;
+        }),
+        place("glacier", "minecraft:snowy_slopes", 9000, |e| {
+            e.ice = 1.0;
+            e.exposure = 0.8;
+            e.altitude = 0.8;
+            e.wind_speed = 0.7;
+        }),
+        place("rain-canopy", "minecraft:forest", 7000, |e| {
+            e.trees = 1.0;
+            e.canopy = 0.9;
+            e.rain = 0.8;
+            e.wetness = 1.0;
+            e.wind_speed = 0.4;
         }),
     ]
 }

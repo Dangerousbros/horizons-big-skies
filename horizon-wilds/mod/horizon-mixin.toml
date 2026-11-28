@@ -11,3 +11,9 @@ horizon_revision = "@HORIZON@"
 
 [api]
 path = "api"
+
+# In the pack (docs/modpack-synergy.md): what Ranges' map says round the player, and Big Skies' weather. Both optional:
+# without them the wilds read the place from the blocks and the biome alone, as before.
+[dependencies]
+ranges = { version = ">=0.1", optional = true }
+big_skies = { version = ">=0.1", optional = true }

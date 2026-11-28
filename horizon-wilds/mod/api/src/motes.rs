@@ -1,5 +1,6 @@
 //! The small things in the air: pollen in the daylight, seed fluff on the wind, fireflies, butterflies, gnats over
-//! water, mist lying on a pond at daybreak, glints on snow, blown sand, dust in a cave. A few hundred to a couple of
+//! water, mist lying on a pond at daybreak, glints on snow, blown sand, dust in a cave (and over the arid country),
+//! snow blown off the ice in a wind, steam drifting off a hot spring. A few hundred to a couple of
 //! thousand of them live around the camera; each kind is as many as the place and the hour call for (`Env`), and
 //! each moves in its own way. They are simulated here and drawn as one batch of sprites (render.rs).
 //!
@@ -19,8 +20,10 @@ pub enum Kind {
     Glint = 6,
     Sand = 7,
     Dust = 8,
+    Spindrift = 9,
+    Steam = 10,
 }
-const KINDS: usize = 9;
+const KINDS: usize = 11;
 const ALL: [Kind; KINDS] = [
     Kind::Pollen,
     Kind::Fluff,
@@ -31,6 +34,8 @@ const ALL: [Kind; KINDS] = [
     Kind::Glint,
     Kind::Sand,
     Kind::Dust,
+    Kind::Spindrift,
+    Kind::Steam,
 ];
 
 /// The cells of the sprite sheet (sprites.rs).
@@ -121,6 +126,8 @@ fn budget(kind: Kind) -> (f32, f32) {
         Kind::Glint => (80.0, 20.0),
         Kind::Sand => (240.0, 18.0),
         Kind::Dust => (130.0, 9.0),
+        Kind::Spindrift => (280.0, 18.0),
+        Kind::Steam => (36.0, 24.0),
     }
 }
 
@@ -135,6 +142,8 @@ fn activity(kind: Kind, env: &Env) -> f32 {
         Kind::Glint => env.glint(),
         Kind::Sand => env.sand(),
         Kind::Dust => env.dust(),
+        Kind::Spindrift => env.spindrift(),
+        Kind::Steam => env.steam() * (env.vent_size > 0.0) as u8 as f32,
     }
 }
 
@@ -242,6 +251,21 @@ impl Motes {
                     }
                 }
                 Kind::Glint => {}
+                Kind::Spindrift => {
+                    // skimming the snow fast, lifted in the gusts
+                    let target = [wind[0] * 11.0 * gust, 0.35 * (time * 4.0 + s).sin() + 0.5 * env.gust - 0.15, wind[1] * 11.0 * gust];
+                    for i in 0..3 {
+                        m.vel[i] += (target[i] - m.vel[i]) * (dt * 3.5).min(1.0);
+                    }
+                }
+                Kind::Steam => {
+                    // rising off the water, slowing as it cools, carried off by the wind
+                    let t = m.age / m.life;
+                    let target = [wind[0] * 1.6 + 0.12 * (time * 0.7 + s).sin(), 1.1 * (1.0 - 0.6 * t), wind[1] * 1.6 + 0.12 * (time * 0.6 + s).cos()];
+                    for i in 0..3 {
+                        m.vel[i] += (target[i] - m.vel[i]) * (dt * 1.2).min(1.0);
+                    }
+                }
                 Kind::Sand => {
                     let target = [wind[0] * 9.0 * gust, 0.25 * (time * 3.0 + s).sin(), wind[1] * 9.0 * gust];
                     for i in 0..3 {
@@ -307,6 +331,19 @@ impl Motes {
             self.list.push(Mote { kind, pos: [x, y, z], vel: [0.0; 3], home: [x, y, z], age: 0.0, life, size, seed });
             return true;
         }
+        if kind == Kind::Steam {
+            // off the vent nearest (env.vent), over its water
+            let r = 0.5 * env.vent_size.min(24.0) + 1.0;
+            let (a, d) = (rng.unit() * std::f32::consts::TAU, r * rng.unit().sqrt());
+            let pos = [env.vent[0] + f64::from(a.cos() * d), env.vent[1] + f64::from(rng.range(0.2, 1.2)), env.vent[2] + f64::from(a.sin() * d)];
+            let off = [(pos[0] - eye[0]) as f32, (pos[1] - eye[1]) as f32, (pos[2] - eye[2]) as f32];
+            if off[0] * off[0] + off[1] * off[1] + off[2] * off[2] > RADIUS * RADIUS {
+                return false;
+            }
+            let (life, size, seed) = (rng.range(4.0, 8.0), rng.range(1.2, 2.6), rng.next());
+            self.list.push(Mote { kind, pos, vel: [0.0; 3], home: pos, age: 0.0, life, size, seed });
+            return true;
+        }
         let Some(col) = terrain.column(x.floor() as i32, z.floor() as i32) else {
             return false;
         };
@@ -324,6 +361,9 @@ impl Motes {
                 (top + f64::from(rng.range(0.2, 0.9)), rng.range(10.0, 20.0), rng.range(2.4, 4.6))
             }
             Kind::Glint if snowy => (top + 0.02, rng.range(0.25, 0.7), rng.range(0.1, 0.16)),
+            Kind::Spindrift if snowy || env.ice > 0.4 && !col.water => {
+                (top + f64::from(rng.range(0.05, 1.1)), rng.range(0.8, 2.0), rng.range(0.035, 0.06))
+            }
             Kind::Sand if sandy => (top + f64::from(rng.range(0.05, 0.7)), rng.range(0.8, 1.8), rng.range(0.03, 0.05)),
             _ => return false,
         };
@@ -413,6 +453,11 @@ impl Motes {
                     let breathe = 0.8 + 0.2 * (time * 0.2 + s * 20.0).sin();
                     out.push(Drawn { spin: s * 6.0, ..plain([0.86, 0.9, 0.94], 0.075 * breathe * env.mist().sqrt().max(0.3), sprite::MIST) });
                 }
+                Kind::Spindrift => out.push(plain([0.96, 0.98, 1.0], 0.7, sprite::SOLID)),
+                Kind::Steam => {
+                    // (it spreads as it rises, and thins)
+                    out.push(Drawn { size: m.size * (1.0 + 1.6 * t), spin: s * 6.0 + time * 0.1, ..plain([0.95, 0.96, 0.97], 0.16 * (1.0 - 0.5 * t), sprite::MIST) });
+                }
                 Kind::Glint => {
                     let flash = (t * std::f32::consts::PI).sin();
                     out.push(Drawn { pos: m.pos, size: m.size, sprite: sprite::SPARKLE, color: [1.0, 1.0, 1.0, flash * far], glow: 1.0, spin: s * 1.5 });
@@ -477,6 +522,21 @@ mod tests {
             motes.step(1.0 / 60.0, [0.5, 65.6, 0.5], [0.0, 0.0, 1.0], &day, 0.0, &Lawn(grass, false));
         }
         assert!(motes.is_empty());
+    }
+
+    #[test]
+    fn spindrift_blows_over_the_ice_and_steam_rises_off_a_spring() {
+        let windy = Env { habitat: habitat("minecraft:snowy_slopes"), ice: 1.0, wind_speed: 0.8, gust: 0.7, exposure: 0.8, ..Env::default() };
+        let (motes, _) = run(&windy, &Lawn(class::SOLID, false), 5.0);
+        assert!(count(&motes, Kind::Spindrift) > 60, "{}", count(&motes, Kind::Spindrift));
+        let spring = Env { springs: 1.0, vent: [6.0, 63.0, 4.0], vent_size: 8.0, ..Env::default() };
+        let (motes, drawn) = run(&spring, &Lawn(class::GROUND, false), 8.0);
+        assert!(count(&motes, Kind::Steam) > 10, "{}", count(&motes, Kind::Steam));
+        assert!(motes.list.iter().filter(|m| m.kind == Kind::Steam).all(|m| (m.pos[0] - 6.0).abs() < 30.0 && m.pos[1] > 63.0));
+        assert!(drawn.iter().all(|d| d.color.iter().all(|c| (0.0..=1.0).contains(c))));
+        // no vent known, no steam
+        let (motes, _) = run(&Env { vent_size: 0.0, ..spring }, &Lawn(class::GROUND, false), 4.0);
+        assert_eq!(count(&motes, Kind::Steam), 0);
     }
 
     #[test]

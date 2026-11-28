@@ -42,6 +42,25 @@ pub struct Scene {
     pub birdsong: Birdsong,
     /// The listener's right-hand side in the world (x, z), a unit vector: sounds keep their place as the head turns.
     pub right: [f32; 2],
+
+    // ---- heard through the pack's other mods (docs/modpack-synergy.md): 0 without them ----
+    /// A big river's deep roar, and where it is (-1 left .. 1 right).
+    pub river: f32,
+    pub river_pan: f32,
+    /// Surf booming on a cliffed coast, and where.
+    pub surf: f32,
+    pub surf_pan: f32,
+    /// Hot springs and steam vents hissing and bubbling, and where.
+    pub springs: f32,
+    pub springs_pan: f32,
+    /// A geyser's roar as it plays, and where.
+    pub geyser: f32,
+    pub geyser_pan: f32,
+    /// Glacier ice creaking and cracking.
+    pub creak: f32,
+    /// Rain pattering on the leaves overhead, and ticking on bare rock and stone.
+    pub patter_leaves: f32,
+    pub patter_rock: f32,
 }
 
 /// The cast of birds a place has.
@@ -304,6 +323,224 @@ pub struct Synth {
     left: [f32; BLOCK],
     right: [f32; BLOCK],
     send: [f32; BLOCK],
+    pack: Pack,
+}
+
+/// The layers the pack's other mods bring (Scene's last part): the big water, the hot ground, the ice, the rain on
+/// what it falls on. None of them is in vanilla's sounds or Big Skies' (no thunder here: the sky plays its own).
+#[derive(Default)]
+struct Pack {
+    river_pink: [Pink; 2],
+    river_low: [Svf; 2],
+    river_band: [Svf; 2],
+    surf_pink: [Pink; 2],
+    surf_low: [Svf; 2],
+    surf_at: f32,
+    surf_every: f32,
+    hiss_pink: Pink,
+    hiss: Svf,
+    bubbles: [Blip; 10],
+    geyser_pink: [Pink; 2],
+    geyser_band: [Svf; 2],
+    geyser_low: Svf,
+    /// The creak sounding: its pitch, phase, seconds left and long; the wait for the next; a crack's burst.
+    creak_hz: f32,
+    creak_phase: f32,
+    creak_left: f32,
+    creak_len: f32,
+    creak_wait: f32,
+    creak_body: Svf,
+    crack: f32,
+    crack_band: Svf,
+    /// The drops: each ear's tap (a decaying click), filtered bright for leaves and sharp for rock.
+    tap: [[f32; 2]; 2],
+    patter_band: [[Svf; 2]; 2],
+}
+
+impl Pack {
+    #[allow(clippy::too_many_arguments)]
+    fn block(&mut self, rng: &mut Rng, now: &Scene, rate: f32, frames: usize, left: &mut [f32], right: &mut [f32], send: &mut [f32]) {
+        let dt = frames as f32 / rate;
+        let open = 1.0 - now.enclosed;
+        let pan = |p: f32| ears([p, 0.0], [1.0, 0.0]);
+        // ---- a big river: a deep, steady roar, the more of it the bigger the river
+        if now.river > 0.003 {
+            let (l, r) = pan(now.river_pan);
+            let gain = now.river * 0.22 * (0.4 + 0.6 * open);
+            for side in 0..2 {
+                self.river_low[side].tune(210.0 + side as f32 * 25.0, 0.7, rate);
+                self.river_band[side].tune(620.0 + side as f32 * 60.0, 0.6, rate);
+            }
+            for i in 0..frames {
+                for side in 0..2 {
+                    let pink = self.river_pink[side].next(rng.signed());
+                    let (low, _, _) = self.river_low[side].run(pink);
+                    let (_, band, _) = self.river_band[side].run(pink);
+                    let s = (low * 1.6 + band * 0.5) * gain;
+                    if side == 0 { left[i] += s * (0.35 + 0.65 * l) } else { right[i] += s * (0.35 + 0.65 * r) }
+                }
+            }
+        }
+        // ---- surf on a cliffed coast: slow heavy waves that boom against the rock and fall back hissing
+        if now.surf > 0.003 {
+            if self.surf_every <= 0.0 {
+                self.surf_every = 10.0;
+            }
+            self.surf_at += dt;
+            if self.surf_at > self.surf_every {
+                self.surf_at = 0.0;
+                self.surf_every = rng.range(8.0, 13.0);
+            }
+            let t = self.surf_at;
+            // (a thump as it strikes, then the wash back over a few seconds)
+            let boom = (-(t - 0.4).max(0.0) / 0.5).exp() * (t / 0.4).min(1.0);
+            let wash = (t / 1.2).min(1.0) * (-(t - 1.2).max(0.0) / 2.6).exp();
+            let (l, r) = pan(now.surf_pan);
+            let gain = now.surf * (0.03 + 0.42 * boom + 0.14 * wash) * (0.45 + 0.55 * open);
+            for side in 0..2 {
+                self.surf_low[side].tune(110.0 + 900.0 * wash * (1.0 - boom) + side as f32 * 30.0, 0.55, rate);
+            }
+            for i in 0..frames {
+                for side in 0..2 {
+                    let pink = self.surf_pink[side].next(rng.signed());
+                    let (low, _, _) = self.surf_low[side].run(pink);
+                    let s = low * gain * 2.0;
+                    if side == 0 { left[i] += s * (0.4 + 0.6 * l) } else { right[i] += s * (0.4 + 0.6 * r) }
+                }
+            }
+        }
+        // ---- hot springs: a steady hiss of steam and the slow plop of bubbles breaking in the pools
+        if now.springs > 0.003 {
+            let (l, r) = pan(now.springs_pan);
+            let births = now.springs * 9.0 * dt;
+            let mut owed = births.floor() as u32 + u32::from(rng.unit() < births.fract());
+            for b in &mut self.bubbles {
+                if owed == 0 {
+                    break;
+                }
+                if b.amp < 0.0008 {
+                    owed -= 1;
+                    let hz = rng.range(140.0, 420.0);
+                    let seconds = rng.range(0.04, 0.12);
+                    let side = rng.signed() * 0.4;
+                    *b = Blip {
+                        phase: 0.0,
+                        step: hz / rate,
+                        rise: 1.0 + rng.range(0.5, 1.5) / (seconds * 2.0 * rate),
+                        amp: rng.range(0.05, 0.13),
+                        decay: (-1.0 / (seconds * rate)).exp(),
+                        left: (l * (1.0 - side)).clamp(0.0, 1.2),
+                        right: (r * (1.0 + side)).clamp(0.0, 1.2),
+                    };
+                }
+            }
+            self.hiss.tune(4200.0, 0.6, rate);
+            let hiss = now.springs * 0.07;
+            for i in 0..frames {
+                let (_, band, _) = self.hiss.run(self.hiss_pink.next(rng.signed()));
+                let (mut sl, mut sr) = (band * hiss * l, band * hiss * r);
+                for b in &mut self.bubbles {
+                    if b.amp < 0.0008 {
+                        continue;
+                    }
+                    let s = (b.phase * TAU).sin() * b.amp * now.springs.sqrt();
+                    b.phase = (b.phase + b.step).fract();
+                    b.step *= b.rise;
+                    b.amp *= b.decay;
+                    sl += s * b.left;
+                    sr += s * b.right;
+                }
+                left[i] += sl * (0.5 + 0.5 * open);
+                right[i] += sr * (0.5 + 0.5 * open);
+            }
+        }
+        // ---- a geyser playing: a roar of water and steam, rough and gusting
+        if now.geyser > 0.003 {
+            let (l, r) = pan(now.geyser_pan);
+            for side in 0..2 {
+                self.geyser_band[side].tune(900.0 + side as f32 * 120.0, 0.5, rate);
+            }
+            self.geyser_low.tune(140.0, 0.8, rate);
+            let gain = now.geyser * 0.5 * (0.45 + 0.55 * open);
+            for i in 0..frames {
+                let rough = 0.75 + 0.25 * rng.signed();
+                let (low, _, _) = self.geyser_low.run(rng.signed());
+                for side in 0..2 {
+                    let pink = self.geyser_pink[side].next(rng.signed());
+                    let (_, band, _) = self.geyser_band[side].run(pink);
+                    let s = (band * 1.2 + low * 0.5) * gain * rough;
+                    if side == 0 { left[i] += s * (0.3 + 0.7 * l) } else { right[i] += s * (0.3 + 0.7 * r) }
+                }
+            }
+        }
+        // ---- glacier ice: now and then a long low creak, sometimes a sharp crack far off in it
+        if now.creak > 0.003 {
+            if self.creak_left <= 0.0 {
+                self.creak_wait -= dt;
+                if self.creak_wait <= 0.0 {
+                    self.creak_wait = rng.range(3.0, 9.0) / now.creak.max(0.5);
+                    // (the first a creak: a crack alone is over in a moment)
+                    if self.creak_hz > 0.0 && rng.unit() < 0.3 {
+                        self.crack = rng.range(0.5, 1.0);
+                    } else {
+                        self.creak_len = rng.range(0.6, 1.8);
+                        self.creak_left = self.creak_len;
+                        self.creak_hz = rng.range(55.0, 120.0);
+                    }
+                }
+            }
+            self.creak_body.tune(self.creak_hz * 2.5, 3.0, rate);
+            self.crack_band.tune(2400.0, 0.8, rate);
+            let gain = now.creak * 0.16;
+            for i in 0..frames {
+                let mut s = 0.0;
+                if self.creak_left > 0.0 {
+                    self.creak_left -= 1.0 / rate;
+                    let u = 1.0 - self.creak_left / self.creak_len;
+                    let shape = (u * PI).sin();
+                    // (a stick-slip: the pitch wavers and the strain judders)
+                    let hz = self.creak_hz * (1.0 + 0.2 * u + 0.05 * rng.signed());
+                    self.creak_phase = (self.creak_phase + hz / rate).fract();
+                    let buzz = (self.creak_phase * TAU).sin() + 0.5 * (self.creak_phase * 2.0 - 1.0);
+                    let (_, band, _) = self.creak_body.run(buzz * (0.6 + 0.4 * rng.signed().abs()));
+                    s += band * shape * gain;
+                }
+                if self.crack > 0.0005 {
+                    let (_, band, _) = self.crack_band.run(rng.signed());
+                    s += band * self.crack * gain * 1.6;
+                    self.crack *= 0.9985;
+                }
+                left[i] += s;
+                right[i] += s;
+                send[i] += s * 0.5;
+            }
+        }
+        // ---- rain on what it falls on: a soft bright patter on leaves, sharper ticks on rock (vanilla's rain plays the
+        // rest: these are the drops close by)
+        for (k, amount) in [(0usize, now.patter_leaves), (1usize, now.patter_rock)] {
+            if amount < 0.003 {
+                continue;
+            }
+            let (hz, q, decay, per_second, gain) =
+                if k == 0 { (5200.0, 0.9, 0.9, 900.0, 0.12) } else { (3200.0, 1.6, 0.82, 380.0, 0.16) };
+            for side in 0..2 {
+                self.patter_band[k][side].tune(hz + side as f32 * 300.0, q, rate);
+            }
+            let p = amount * per_second / rate;
+            for i in 0..frames {
+                for side in 0..2 {
+                    if rng.unit() < p {
+                        self.tap[k][side] = rng.range(0.3, 1.0);
+                    }
+                    let tap = self.tap[k][side];
+                    self.tap[k][side] *= decay;
+                    let (_, band, _) = self.patter_band[k][side].run(rng.signed() * tap);
+                    let s = band * gain * amount.sqrt() * open;
+                    if side == 0 { left[i] += s } else { right[i] += s }
+                }
+            }
+        }
+    }
 }
 
 fn lerp(a: f32, b: f32, t: f32) -> f32 {
@@ -365,6 +602,7 @@ impl Synth {
             left: [0.0; BLOCK],
             right: [0.0; BLOCK],
             send: [0.0; BLOCK],
+            pack: Pack::default(),
             rng,
         }
     }
@@ -400,6 +638,16 @@ impl Synth {
             (&mut n.owls, scene.owls),
             (&mut n.drips, scene.drips),
             (&mut n.temp, scene.temp),
+            (&mut n.river, scene.river),
+            (&mut n.river_pan, scene.river_pan),
+            (&mut n.surf, scene.surf),
+            (&mut n.surf_pan, scene.surf_pan),
+            (&mut n.springs, scene.springs),
+            (&mut n.springs_pan, scene.springs_pan),
+            (&mut n.geyser_pan, scene.geyser_pan),
+            (&mut n.creak, scene.creak),
+            (&mut n.patter_leaves, scene.patter_leaves),
+            (&mut n.patter_rock, scene.patter_rock),
         ] {
             *now += (to - *now) * k;
         }
@@ -408,6 +656,7 @@ impl Synth {
         n.master += (scene.master - n.master) * quick;
         n.underwater += (scene.underwater - n.underwater) * quick;
         n.gust += (scene.gust - n.gust) * quick;
+        n.geyser += (scene.geyser - n.geyser) * quick;
         n.birdsong = scene.birdsong;
         n.right = scene.right;
     }
@@ -551,6 +800,9 @@ impl Synth {
                 }
             }
         }
+
+        // ---- the pack's layers: the big water, the hot ground, the ice, the rain on what it falls on
+        self.pack.block(&mut self.rng, &now, rate, frames, &mut self.left, &mut self.right, &mut self.send);
 
         // ---- insects: crickets by night (faster when it is warm), cicadas in the heat of the day
         if now.crickets > 0.003 {
@@ -943,10 +1195,47 @@ mod tests {
             ("crickets", Scene { crickets: 0.8, ..quiet }),
             ("cicadas", Scene { cicadas: 0.8, ..quiet }),
             ("cave", Scene { enclosed: 1.0, drips: 1.0, ..quiet }),
+            ("river", Scene { river: 0.8, ..quiet }),
+            ("surf", Scene { surf: 0.8, ..quiet }),
+            ("springs", Scene { springs: 0.8, ..quiet }),
+            ("geyser", Scene { geyser: 0.8, ..quiet }),
+            ("ice", Scene { creak: 1.0, ..quiet }),
+            ("rain on leaves", Scene { patter_leaves: 0.8, ..quiet }),
+            ("rain on rock", Scene { patter_rock: 0.8, ..quiet }),
         ] {
             let level = rms(&play(&scene, 8.0)[48_000 * 2..]);
             assert!(level > 0.0008, "{name}: {level}");
         }
+    }
+
+    /// The pack's layers sit among the others (docs/modpack-synergy.md): each at full is heard, none louder than
+    /// twice a waterfall up close (the loudest layer there was), and all of them at once with everything else still
+    /// fits under full scale.
+    #[test]
+    fn the_pack_layers_are_balanced_with_the_rest() {
+        let quiet = Scene { master: 1.0, temp: 0.6, right: [1.0, 0.0], ..Scene::default() };
+        let level = |scene: Scene| rms(&play(&scene, 24.0)[48_000 * 4..]);
+        let falls = level(Scene { falls: 1.0, ..quiet });
+        let mut report = vec![("falls", falls)];
+        for (name, scene) in [
+            ("river", Scene { river: 1.0, ..quiet }),
+            ("surf", Scene { surf: 1.0, ..quiet }),
+            ("springs", Scene { springs: 1.0, ..quiet }),
+            ("geyser", Scene { geyser: 1.0, ..quiet }),
+            ("ice", Scene { creak: 1.0, ..quiet }),
+            ("rain on leaves", Scene { patter_leaves: 1.0, ..quiet }),
+            ("rain on rock", Scene { patter_rock: 1.0, ..quiet }),
+        ] {
+            let l = level(scene);
+            report.push((name, l));
+            assert!(l > 0.05 * falls && l < 2.0 * falls, "{name} {l} against falls {falls}");
+        }
+        println!("loudness (rms, full): {report:?}");
+        let all = Scene {
+            wind: 1.0, gust: 1.0, leaves: 1.0, falls: 1.0, brook: 1.0, birds: 1.0, river: 1.0, surf: 1.0, springs: 1.0,
+            geyser: 1.0, creak: 1.0, patter_leaves: 1.0, patter_rock: 1.0, ..quiet
+        };
+        assert!(play(&all, 10.0).iter().all(|s| s.is_finite() && s.abs() < 1.0));
     }
 
     #[test]
