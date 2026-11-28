@@ -5,7 +5,7 @@
 //!   bundle's `[dependencies]` (optional) and calls it under `#[cfg(feature = "big_skies")]`.
 //! - With Ranges installed (its `[api]`, an optional dependency here), each tick on the window hands the sky the land:
 //!   the grids the mod asks for (its climate's cells and the valley floors round the player), the geothermal vents
-//!   with each geyser's eruption on the world's clock, and the map's waterfalls (the SDK's `world::put_land`; the mod
+//!   with each geyser's eruption as the game's own geyser block plays it, and the map's waterfalls (the SDK's `world::put_land`; the mod
 //!   reads them in land.rs).
 //!
 //! Nothing here blocks: Ranges reads its map on a thread of its own and hands back the newest answer.
@@ -47,6 +47,15 @@ impl Hooks for Skies {
         let Ok(mut bridge) = self.bridge.lock() else { return };
         bridge.feed(host);
     }
+}
+
+/// For the pack's own test (tools/modpack/tests): one window tick of the bridge, as `Hooks::tick` runs it (the
+/// trait's event can't be made outside the game). The game never calls it.
+#[doc(hidden)]
+pub fn __feed(host: &mut dyn Host) {
+    static BRIDGE: Mutex<Option<Bridge>> = Mutex::new(None);
+    let mut b = BRIDGE.lock().unwrap_or_else(|e| e.into_inner());
+    b.get_or_insert_with(Bridge::default).feed(host);
 }
 
 impl Bridge {
@@ -135,7 +144,7 @@ impl Bridge {
                         ranges::Vent::Steam => 2,
                         ranges::Vent::Fissure => 3,
                     };
-                    let strength = if kind == 1 && !v.steady { ranges::geyser(seconds, v.x, v.z) } else { 1.0 };
+                    let strength = if kind == 1 { ranges::geyser(&*host, v, seconds) } else { 1.0 };
                     sky::LandVent { x: v.x, y: v.y, z: v.z, kind, site: v.site, size: v.size, strength }
                 })
                 .collect();

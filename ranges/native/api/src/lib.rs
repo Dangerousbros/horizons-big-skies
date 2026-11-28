@@ -11,10 +11,20 @@ use std::collections::HashMap;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
 
-pub use glue::map::senses::{Cell, Fall, Hot, Senses, Stream, Vent};
-/// How hard the geyser at x z plays at `seconds` of the world's clock (game time / 20): 0 between eruptions, 1 at the
-/// height of one. Every mod asking about the same geyser at the same time hears the same answer.
-pub use glue::map::senses::geyser;
+pub use glue::map::senses::{Cell, Eruption, Fall, Hot, Senses, Stream, Vent};
+use glue::map::senses::Geysers;
+use horizon_client::mod_api::Host;
+
+static GEYSERS: Mutex<Option<Geysers>> = Mutex::new(None);
+
+/// How hard the geyser `v` plays now (`seconds` of the world's clock, game time / 20): 0 between eruptions, 1 while the
+/// game's own geyser block erupts (read from `host`, the block's `potent_sulfur_state`), a fall and a tail of steam
+/// after; 1 always for a steady one. One watch for the whole pack: every mod asking about the same geyser in the same
+/// tick hears the same answer, and it is the game's eruption, not a clock of the pack's own.
+pub fn geyser(host: &dyn Host, v: &Hot, seconds: f64) -> f32 {
+    let mut guard = GEYSERS.lock().unwrap_or_else(|e| e.into_inner());
+    guard.get_or_insert_with(Geysers::default).see(v, seconds, |p| host.block_property(p, "potent_sulfur_state"))
+}
 
 /// Ranges' trait half does nothing of its own: the game's hooks are its mixins'.
 pub fn hooks() -> Box<dyn Hooks> {
@@ -26,7 +36,16 @@ impl Hooks for Ranges {}
 
 /// The seed of the Continents world this window plays, once its server has said; None for any other world.
 pub fn seed() -> Option<i64> {
-    glue::client_seed()
+    glue::client_seed().or(*TEST_SEED.lock().unwrap_or_else(|e| e.into_inner()))
+}
+
+static TEST_SEED: Mutex<Option<i64>> = Mutex::new(None);
+
+/// For the pack's own test (tools/modpack/tests): play the Continents world of `seed` with no server to say so. The
+/// game never calls it.
+#[doc(hidden)]
+pub fn __test_seed(seed: Option<i64>) {
+    *TEST_SEED.lock().unwrap_or_else(|e| e.into_inner()) = seed;
 }
 
 /// A grid of cells asked for: its north-west corner, each cell's size (blocks), cells a side, the lattice each is

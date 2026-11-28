@@ -131,21 +131,36 @@ fn a_cell_sums_its_ground() {
     }
 }
 
+/// The pack's geysers play as the game's own blocks do (`senses::Geysers`): the column and the roar rise as the block
+/// turns erupting, hold while it plays, and fall away after; out of view (no block seen) it only simmers.
 #[test]
-fn a_geyser_keeps_its_beat() {
-    let (x, z) = (1234.0, -567.0);
-    let at = |t: f64| senses::geyser(t, x, z);
-    let samples: Vec<f32> = (0..7200).map(|i| at(f64::from(i) * 0.25)).collect();
-    assert!(samples.iter().all(|v| (0.0..=1.0).contains(v)));
-    // it erupts, and spends most of its time quiet
-    let high = samples.iter().filter(|v| **v > 0.8).count() as f32 / samples.len() as f32;
-    let quiet = samples.iter().filter(|v| **v < 0.05).count() as f32 / samples.len() as f32;
-    assert!(high > 0.005 && high < 0.15, "erupting {high}");
-    assert!(quiet > 0.5, "quiet {quiet}");
-    // the same time, the same answer; another geyser keeps another beat
-    assert_eq!(at(321.5), at(321.5));
-    let other: Vec<f32> = (0..7200).map(|i| senses::geyser(f64::from(i) * 0.25, -4000.0, 2500.0)).collect();
-    assert!(samples.iter().zip(&other).any(|(a, b)| (a - b).abs() > 0.5));
+fn a_geyser_plays_as_its_block_erupts() {
+    use std::cell::RefCell;
+    let v = senses::Hot { x: 1234.6, y: 101.0, z: -567.2, vent: senses::Vent::Geyser, size: 6.0, site: 0, steady: false };
+    // Ranges' build: the sulfur four under the vent's top, at the vent's own block
+    let sulfur = [1234, 97, -568];
+    let state = RefCell::new(Some("dormant"));
+    let read = |p: [i32; 3]| (p == sulfur).then(|| state.borrow().map(str::to_string)).flatten();
+    let mut g = senses::Geysers::default();
+    let mut at = |t: f64| g.see(&v, t, &read);
+    assert_eq!(at(10.0), 0.0);
+    *state.borrow_mut() = Some("erupting");
+    let up = [at(20.0), at(20.75), at(21.5), at(23.0)];
+    assert!(up[0] < 0.05 && up[1] > 0.3 && up[2] > 0.99 && up[3] > 0.99, "{up:?}");
+    // asked again in the same tick (the other mod), the same answer
+    assert_eq!(at(23.0), up[3]);
+    *state.borrow_mut() = Some("dormant");
+    let down = [at(24.0), at(26.0), at(28.0), at(38.0), at(60.0)];
+    assert!(down[0] > 0.9 && down[1] < 0.8 && (down[2] - 0.25).abs() < 0.01 && down[3] < 0.25 && down[3] > 0.05 && down[4] == 0.0, "{down:?}");
+    // the block out of view: nothing seen, so no eruption
+    *state.borrow_mut() = None;
+    assert_eq!(at(70.0), 0.0);
+    *state.borrow_mut() = Some("erupting");
+    assert!(at(80.0) < 0.05 && at(82.0) > 0.99);
+    // a steady geyser (lava under it) always plays; the clock running back forgets what was seen
+    assert_eq!(senses::Geysers::default().see(&senses::Hot { steady: true, ..v.clone() }, 0.0, |_| None), 1.0);
+    *state.borrow_mut() = Some("dormant");
+    assert_eq!(at(5.0), 0.0);
 }
 
 /// The pack's checklist places (playtest MODPACK section): a geyser, a big waterfall, a deep trough with water, the

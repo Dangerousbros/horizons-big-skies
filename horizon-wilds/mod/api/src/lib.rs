@@ -219,6 +219,53 @@ struct State {
     rng: u64,
 }
 
+/// What Wilds made of the pack's land and sky, for the pack's own test (tools/modpack/tests): its inputs read
+/// `ticks` times at `eye` as the tick reads them (`read_land`, `read_sky`). The game never calls it.
+#[doc(hidden)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct PackInputs {
+    pub river: f32,
+    pub far_falls: f32,
+    pub springs: f32,
+    pub geyser: f32,
+    pub arid: f32,
+    pub salt: f32,
+    pub exposure: f32,
+    pub snow: f32,
+    pub storm: f32,
+    pub fog: f32,
+    /// The vent the steam motes rise from, and its size (0: none near).
+    pub vent: [f64; 3],
+    pub vent_size: f32,
+}
+
+#[doc(hidden)]
+#[allow(unused_variables)]
+pub fn __pack_inputs(host: &dyn Host, eye: [f64; 3], seconds: f64, ticks: usize) -> PackInputs {
+    let mut state = State::default();
+    for _ in 0..ticks {
+        #[cfg(feature = "ranges")]
+        state.read_land(host, eye, seconds);
+        #[cfg(feature = "big_skies")]
+        state.read_sky(big_skies::weather().as_ref());
+    }
+    let e = &state.env;
+    PackInputs {
+        river: e.river,
+        far_falls: e.far_falls,
+        springs: e.springs,
+        geyser: e.geyser,
+        arid: e.arid,
+        salt: e.salt,
+        exposure: e.exposure,
+        snow: e.snow,
+        storm: e.storm,
+        fog: e.fog,
+        vent: e.vent,
+        vent_size: e.vent_size,
+    }
+}
+
 impl Default for State {
     fn default() -> Self {
         Self {
@@ -448,10 +495,10 @@ impl State {
 
     /// What Ranges' map says round the player (the pack) into the env: the big water out of sight but within
     /// earshot (a river by the area it drains, a waterfall by its drop, surf where the coast is cliff), the hot ground
-    /// (springs and vents hissing, a geyser roaring on the world's clock, the one Big Skies draws its plume by), the
+    /// (springs and vents hissing, a geyser roaring as the game's own geyser block erupts, as Big Skies' column rises), the
     /// glacier ice, how the ground stands, how arid the country is, still water.
     #[cfg(feature = "ranges")]
-    fn read_land(&mut self, eye: [f64; 3], seconds: f64) {
+    fn read_land(&mut self, host: &dyn Host, eye: [f64; 3], seconds: f64) {
         let e = &mut self.env;
         let k = 0.1;
         let Some(s) = ranges::senses(eye[0], eye[2]) else {
@@ -498,7 +545,7 @@ impl State {
             }
             let hiss = match v.vent {
                 ranges::Vent::Geyser => {
-                    let g = if v.steady { 1.0 } else { ranges::geyser(seconds, v.x, v.z) };
+                    let g = ranges::geyser(host, v, seconds);
                     let roar = g / (1.0 + (d / 45.0).powi(2));
                     if roar > geyser.0 {
                         geyser = (roar, dir);
@@ -891,7 +938,7 @@ impl Hooks for Wilds {
         (e.wind, e.gust, e.altitude) = (wind, gust, altitude);
         e.wind_speed = if sky { speed } else { 0.0 };
         #[cfg(feature = "ranges")]
-        state.read_land(eye, game_time as f64 / 20.0);
+        state.read_land(&*host, eye, game_time as f64 / 20.0);
         #[cfg(feature = "big_skies")]
         state.read_sky(weather.as_ref());
 

@@ -390,38 +390,81 @@ pub fn vents_near(world: &Arc<World>, x: i32, z: i32, reach: f64) -> Vec<Hot> {
     out.into_iter().map(|(_, h)| h).collect()
 }
 
-/// How hard the geyser at x z plays at `seconds` of the world's clock (its game time / 20, the same for every mod and
-/// every player): 0 between eruptions, a surge in the last seconds before one, 1 as it shoots, falling away as it
-/// spends itself, and a tail of steam after. Each geyser keeps its own beat: an eruption of 10 to 25 seconds every 2 to
-/// 6 minutes, from a hash of where it stands.
-pub fn geyser(seconds: f64, x: f32, z: f32) -> f32 {
-    let h = |k: u32| {
-        let mut v = (x.floor() as i32 as u32).wrapping_mul(0x9E37_79B1) ^ (z.floor() as i32 as u32).wrapping_mul(0x85EB_CA77) ^ k;
-        v ^= v >> 15;
-        v = v.wrapping_mul(0x2C1B_3C6D);
-        v ^= v >> 12;
-        v = v.wrapping_mul(0x297A_2D39);
-        v ^= v >> 15;
-        f64::from(v) / f64::from(u32::MAX)
-    };
-    let period = 120.0 + 240.0 * h(1);
-    let erupt = 10.0 + 15.0 * h(2);
-    let t = (seconds + period * h(3)).rem_euclid(period);
+/// A geyser's eruption as the game's own block was seen playing it (seconds of the world's clock, its game time / 20):
+/// when it began, and when it ended (None while it plays).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Eruption {
+    pub began: f64,
+    pub ended: Option<f64>,
+}
+
+/// How hard a geyser plays at `now` after the eruption its block was last seen in (None: never seen erupting): up in
+/// a second and a half as the block erupts, 1 while it plays, falling away over four seconds when it stops, and a
+/// tail of steam for twenty after. Between eruptions, 0.
+pub fn geyser(e: Option<Eruption>, now: f64) -> f32 {
+    let Some(e) = e else { return 0.0 };
     let smooth = |a: f64, b: f64, v: f64| {
         let k = ((v - a) / (b - a)).clamp(0.0, 1.0);
         k * k * (3.0 - 2.0 * k)
     };
-    let v = if t < erupt {
-        // up in a second and a half, holding, then spending itself over the last 40%
-        smooth(0.0, 1.5, t) * (1.0 - 0.75 * smooth(erupt * 0.6, erupt, t))
-    } else if t < erupt + 25.0 {
-        // steam after, dying away
-        0.25 * (1.0 - smooth(erupt, erupt + 25.0, t))
-    } else {
-        // the surge before: the pool heaving in the last eight seconds
-        0.3 * smooth(period - 8.0, period, t)
+    let v = match e.ended {
+        None => smooth(0.0, 1.5, now - e.began),
+        Some(end) => {
+            let peak = smooth(0.0, 1.5, end - e.began);
+            let after = now - end;
+            peak * if after < 4.0 { 1.0 - 0.75 * smooth(0.0, 4.0, after) } else { 0.25 * (1.0 - smooth(4.0, 24.0, after)) }
+        }
     };
     v as f32
+}
+
+/// The geysers' own blocks, as watched for the pack: the game erupts a geyser by its potent sulfur block (its state
+/// turns `erupting` for a few seconds, on a countdown the block keeps itself), and the sky's column and the ambience's
+/// roar follow what that block is seen doing, so there is one clock, the game's. Ranges builds each geyser with its
+/// sulfur under three blocks of water at the vent (geothermal.rs, `Form::Geyser`); where the block isn't loaded (out of
+/// view) nothing is seen and the geyser only simmers.
+#[derive(Debug, Default)]
+pub struct Geysers {
+    /// Each geyser by its column: the height its block was found at, the eruption last seen, when it was last asked.
+    seen: std::collections::HashMap<[i32; 2], (Option<i32>, Option<Eruption>, f64)>,
+}
+
+impl Geysers {
+    /// How hard the geyser `v` plays at `now`, from `read`: the `potent_sulfur_state` of the block at a place (None
+    /// where there is no such block, or nothing loaded). Asked twice at the same `now` (one mod, then another), the
+    /// same answer.
+    pub fn see(&mut self, v: &Hot, now: f64, read: impl Fn([i32; 3]) -> Option<String>) -> f32 {
+        if v.steady {
+            return 1.0;
+        }
+        if self.seen.len() > 64 {
+            self.seen.retain(|_, e| (now - e.2).abs() < 120.0);
+        }
+        let (x, z) = (v.x.floor() as i32, v.z.floor() as i32);
+        let e = self.seen.entry([x, z]).or_insert((None, None, now));
+        e.2 = now;
+        // the world's clock ran back (another world, a reload): what was seen no longer holds
+        if e.1.is_some_and(|w| now + 1.0 < w.began) {
+            e.1 = None;
+        }
+        let mut state = e.0.and_then(|y| read([x, y, z]));
+        if state.is_none() {
+            // the sulfur sits four under the vent's top (v.y is the water's level + 1); look a little round it
+            let top = v.y.floor() as i32;
+            if let Some((y, s)) = (top - 9..=top).rev().find_map(|y| read([x, y, z]).map(|s| (y, s))) {
+                e.0 = Some(y);
+                state = Some(s);
+            }
+        }
+        let playing = matches!(state.as_deref(), Some("erupting" | "continuous"));
+        match (&mut e.1, playing) {
+            (Some(w), true) if w.ended.is_none() => {}
+            (_, true) => e.1 = Some(Eruption { began: now, ended: None }),
+            (Some(w), false) if w.ended.is_none() => w.ended = Some(now),
+            _ => {}
+        }
+        geyser(e.1, now)
+    }
 }
 
 /// A square of land summed up, for a weather grid or a fog layer.
