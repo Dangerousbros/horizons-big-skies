@@ -50,7 +50,7 @@ naming `horizon_core` directly (not a dependency it may declare; reached through
 
 - **Ranges** gains a thin `[api]` package (`ranges/native/api`, crate `mod-ranges`). Its `hooks()` does nothing; it
   publishes `ranges::senses(x, z)` (what the map says round a place), `ranges::cells(key, grid)` (a grid of land
-  summed up cell by cell) and `ranges::geyser(seconds, x, z)` (a geyser's eruption on the world's clock), answered
+  summed up cell by cell) and `ranges::geyser(host, vent, seconds)` (how hard a geyser plays now), answered
   by a worker thread of its own (a tile can take seconds to build the first time; nothing waits on it). The work is in
   `continents/senses.rs` (in `horizon-core`, testable in the preview), reached through `pub use` in Ranges'
   glue, whose module is now `pub`.
@@ -61,6 +61,27 @@ naming `horizon_core` directly (not a dependency it may declare; reached through
   publishes `big_skies::weather()`: the wind, rain, snow, storm, cloud, fog and the thunder lately played round the
   player, for Wilds.
 - **Wilds** declares optional dependencies on `ranges` and `big_skies` and reads both behind their features.
+
+**One clock for the geysers.** The game erupts a geyser by its potent sulfur block (`PotentSulfurBlockEntity`): a
+dormant block counts down `10 * (water - 1)` plus 15 to 30 seconds (the same draw each time, from the level seed and
+the block's place), turns `erupting` for `water - 1` plus 1 or 2 seconds, and back. Ranges builds each geyser with its
+sulfur under three blocks of water (`geothermal.rs`, `Form::Geyser`), so one plays for 3 to 4 seconds about every 35
+to 50. The countdown runs only while the block's chunk ticks and starts where its chunk was loaded, so it can't be
+worked out from the game time and the place. `ranges::geyser` therefore reads the block itself (`Host::block_property`,
+`potent_sulfur_state`), on the window, and keeps one watch for the pack (`senses::Geysers`): the sky's column and
+Wilds' roar rise in a second and a half as the block turns `erupting`, hold while it plays, fall over four seconds
+and leave a twenty-second tail of steam. Out of view (the block not loaded) a geyser only simmers: the small plume and
+its pool's hiss. A steady geyser (lava under it, `continuous`) always plays.
+
+**One copy of the shared state.** Each mod's state lives once in the combined game: `Cargo.lock` holds one
+`mod-ranges`, `mod-big-skies`, `mod-wilds`, `horizon-skies` (Big Skies' own code and its SDK) and `horizon-client`,
+and `cargo tree -d` in the stage lists no horizon or mod crate twice (only third-party ones such as `windows` and
+`bitflags`). Big Skies' glue tick (a catalog mixin) and the trait mods' `tick` run in the same `native_tick`, glue
+first, on the window thread, so the land the bridge puts into the SDK's thread-local state is the mod's next tick.
+`tools/modpack/tests/pack_shared_state.rs` (`build_modpack.py --test`) checks it in the crates the game links: Ranges'
+reader answers, the bridge hands it to Big Skies' SDK, Big Skies' published weather and the land reach Wilds' inputs,
+and a geyser block's eruption is the same for the sky and the ambience; with any of them a second copy, one side
+reads nothing and the test fails.
 
 Without Ranges, Skies reads the biomes as before; without Skies, Wilds runs its own wind and reads vanilla's weather;
 without either, Wilds is as it was.
@@ -74,7 +95,7 @@ without either, Wilds is as it was.
 | Snow where the land's snow lies | `Cell.snow_line` | Skies' freezing level | `sim.rs` `freeze_over` |
 | Valley fog and mist in troughs and fjords | the floors grid (128-block cells, 8 km) | the shader's fog on each valley's own floor, level across it; low mist in the deep troughs on damp days | `land.rs` `write_floors`, `skies.wgsl` `valley_fog` |
 | Sea fog on cold coasts | `Cell.sea`, `temperature` | sea fog on about one fair morning in three | `land.rs` `sea_fog_amount` |
-| Steam plumes, geysers | `Senses.vents`, `ranges::geyser` | the shader's plumes to 4.5 km, leaning downwind, a geyser's column as it erupts; Wilds' hiss, bubbles, roar and steam motes on the same clock | `skies.wgsl` `steam_plumes`, Wilds `lib.rs` `read_land` |
+| Steam plumes, geysers | `Senses.vents`, `ranges::geyser` (the game's geyser block) | the shader's plumes to 4.5 km, leaning downwind, a geyser's column as its block erupts; Wilds' hiss, bubbles, roar and steam motes with it | `skies.wgsl` `steam_plumes`, Wilds `lib.rs` `read_land` |
 | Waterfall spray and rainbows | `Senses.falls` | Skies' falls mist beyond the blocks it reads; Wilds' falls roar from out of sight | `falls.rs` `write_with`, Wilds `soundscape.rs` |
 | Rivers by size, surf on cliffs | `Senses.streams` (drained area, width), `cliffs`, `sea_dir` | Wilds' river roar and surf boom, panned | Wilds `synth.rs` `Pack` |
 | Wind on ridges and glaciers, ice | `exposure`, `ice`, `on_ice` | Wilds' moan on crests, ice creaks, spindrift | Wilds `env.rs`, `synth.rs`, `motes.rs` |
@@ -87,5 +108,12 @@ Loudness: Wilds' preview test `the_pack_layers_are_balanced_with_the_rest` rende
 checks it against a waterfall up close (the loudest layer before), and everything at once under full scale.
 
 `tools/build_modpack.py` builds the three together as the launcher would (`--probe` adds Ranges' features_probe,
-`--install DIR` copies the game into a playtest folder). See `ranges-playtest-5/CHECKLIST.txt` (MODPACK) for where
+`--test` the pack's own test, `--frames DIR` offscreen frames of Big Skies' pass over Ranges' ground
+(`tools/modpack/examples/skies_frames.rs`: the real bridge, Big Skies run headless, the game's `ModPost` over a
+raycast stand-in scene), `--install DIR` copies the game into a playtest folder).
+
+Natural Lighting goes with it unchanged: it draws no sky of its own (its sunrays, bloom and grade run after Big
+Skies' pass, and it takes Skies' sky colours and light from `frame.mods`), so the two don't fight over the sky. The
+playtest home has it in `shaderpacks/natural-lighting`, picked in `horizon-graphics.txt`
+(`pickedShaderPack:horizon:natural_lighting`). See `ranges-playtest-5/CHECKLIST.txt` (MODPACK) for where
 to see each in game.
