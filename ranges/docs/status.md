@@ -659,3 +659,34 @@ it is not cheap.
 **A geothermal fix.** One of the Dead Sea sites moved to 3441 5410 with the new dry edges. There its lake's water
 stepped past the rim at 3435 96 5445. The lake's edge wobbles 0.3 over about 24 blocks, which can thin the
 1.6-block rim band under a block. The Dead Sea's band is now 3.2 blocks wide, and the geothermal test passes.
+
+## Geothermal areas reworked after James played af98e45 (features-geothermal.md)
+
+James: rarer but larger and more varied; real geysers; magma-block hot springs; no leaves left over a patch from
+trees placed before it, nor petrified trees; the steam vents stay.
+- **Rare and large.** One site per 21 km² (was 7.1), radius 120–200 (was 55–95): 20 over the middle 20 km, 10
+  Yellowstone, 5 Iceland, 5 Dead Sea.
+- **Kits.** Each is its kind's must-haves and 3 to 6 parts drawn from its kind's list (Yellowstone: geysers, prismatic
+  spring, terraces, hot springs, mud pots, fumaroles, hot pools; Iceland: lava field, geysers, moss, black sand, hot
+  springs, steam field, fissures, hot pools; Dead Sea: salt flat, lake, salt pillars, mud shore, polygon crust, brine
+  pools). No two of the 20 alike.
+- **Geysers**, the game's own (read from the pinned engine): water ×3 over `potent_sulfur` over magma (`dormant`,
+  periodic) or, one in five, lava (`continuous`), in a sinter basin with a runoff channel. 38 of them. All 5 vents
+  read back from the engine have that stack, the lava walled in. **Their eruption is not seen: in-game testing is
+  paused.**
+- **Magma hot springs**: water over a magma floor, bubbling, in Yellowstone and Iceland sites and 33 alone between
+  them (one per 16 km²).
+- **Trees.** None placed within a crown's reach of a patch, the vanilla trees Ranges renames `ranges:stock/` too (the
+  first build missed them), and the patch clears what stands in it, over a stream too. Past that the treeline
+  thins: kept 15% at 12–16 blocks out, 56% at 16–20, 91% at 20–24, all from 24, its start wandering. Tree blocks over
+  5 dumped patches: 0. `tree_probe`: canopy 9.9 → 9.8%, every square's forms the same. Iceland has its own dead
+  snags (stripped logs) instead of the petrified trees.
+- **Banks.** The engine's ground can stand over the map's: the first engine slice of an Iceland hot spring had it at
+  the foot of a 7–9 block shaft. Now the ground about the pools is cut to a rim a block over the water and banks
+  rising 3 in 4; the test checks every site on ground raised 6 blocks.
+- Sites are not steered onto sulfur caves (the map cannot see them); where they lie under a patch it takes sulfur.
+
+Vanilla 24 of 24; all preview tests pass; a decorated chunk on squares on or by the sites 77.2 / 77.3 ms off, 79.6 / 80.1 on (+3%; patches cover
+about 0.4% of land). The sheet: `docs/geothermal/kinds.png` (one patch in forest
+with its treeline, the kinds, and a geyser and a magma spring from above and from the side, from the engine's
+blocks). Not seen in game.

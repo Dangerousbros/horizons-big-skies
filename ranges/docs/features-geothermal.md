@@ -26,49 +26,111 @@ are vanilla's own.
 
 ## Geothermal areas (continents/geothermal.rs, terrain.rs `geothermal_plan`)
 
-One site a cell of 1024 blocks at most (9 cells in 10 try), placed where the land suits it: dry land at least r + 30
-blocks from the sea and 16 from the streams, ground between y 66 and 200, fairly level (the ground at half and nine
-tenths of the radius within 14f + 4 blocks of the middle's). Radius 55 to 95 blocks, its edge wobbling. Its kind by the
-climate (continents::ecology):
+James, after playing af98e45: rarer, but larger and more varied when they come; real geysers (the game's own: potent
+sulfur over lava, water over it); magma-block hot springs; no leaves left hanging over a patch from trees placed
+before it, and no "petrified" trees. The steam vents stay as they were.
 
-- **Iceland** (frozen and cold classes): basalt, smooth basalt, blackstone and tuff ground lifting and falling a block
-  or two; over its outer 15 to 25 blocks it breaks up into outcrops of that rock (some a block proud), moss and gravel,
-  and the land about it shows through, the edge wobbling more than the others'. 3 to 6 hot pools of all sizes (water
-  over magma, bubbling), 2 or 3 fissures 8 to 18 blocks long (lava a block under the ground with magma lips: the only
-  lava under the sky besides ruined portals), and 1 or 2 steam vents: a lit signal campfire over a hay bale buried
-  under a tuff block, gravel about it (its smoke is meant to rise through the block; not seen in game).
-- **Yellowstone** (temperate and warm): calcite, diorite and white terracotta about one signature **prismatic
-  spring** 9 to 15 across, a little up the slope from the middle: deep in the middle (4 blocks of water over light
-  blue terracotta), a shallow light shelf about it (1 to 2 blocks of water over diorite and calcite), a yellow rim, and
-  yellow, orange and brown runoff bands fanning out down the slope (out to 3 times its radius downhill, half its
-  radius uphill). Below it, where the ground falls 1.5 or more over 16 blocks (26 of 57 patches), **travertine
-  terraces**: 4 to 7 shelves down the slope, each 2 to 4 lobes of a block of water on calcite run together into a
-  scalloped edge, each shelf a block or more under the one above, their lips cream terracotta flecked orange, off the
-  map's streams. Besides: a geyser's vent or two (a calcite cone, its water over the ground, bubbling) and 2 to 5
-  smaller pools of all sizes, half of them hot, orange, yellow and brown rimmed.
-- **Dead Sea** (arid): a white salt flat of white concrete powder and calcite, now and then smooth quartz, about a
-  still lake with a ragged edge; white crust shelves (calcite and quartz, flush with the water) and a shallow block of
-  water over crust step into its edge.
+**Rare and large.** One site a cell of 2048 blocks at most (85% of cells try), placed where the land suits it: a dry
+middle, ground between y 66 and 200, a slope of at most 0.25, 16 blocks from the streams and r + 30 from the sea, and
+the ground round it level enough (16 directions at 0.4, 0.7 and 0.95 of the radius: each sample within 0.12·r·f + 6
+blocks of the middle's height, or the map's own water). Radius 120 to 200 blocks, its edge wobbling. Over the middle
+24 km of 20261112: 20 sites, one per 21 km² (10 Yellowstone, 5 Iceland, 5 Dead Sea). Its kind is by the climate
+(continents::ecology): Iceland in the frozen and cold classes, Yellowstone in temperate and warm, Dead Sea in arid.
 
-Pools keep 3.2 blocks apart edge to edge (a terrace shelf's own lobes excepted), so every pool's water is held: its
-rim stands a block over the highest water it holds, wherever the ground is lower. The rim band is 1.6 blocks wide,
-and 3.2 about the Dead Sea's lake: that lake's wobbly edge could thin a 1.6-block band under a block, and its water
-then stepped past (one site, after the dry edges moved it). The
-fissures' lava is walled in by its lips (tools/preview/tests/geothermal.rs checks every fluid block of every site
-over 576 km² on the map's ground).
+**A kit, not a recipe.** Each site has its kind's must-have parts and then draws from that kind's options at random, 3
+to 6 parts in all. A part counts only if it found room (the test checks the kit against what was placed). Over the 20
+sites no two kits are the same.
 
-**Sulfur.** This version has sulfur caves (`minecraft:sulfur_caves`, underground). The ask was to put the areas over
-them where they are. They are rare under land: sulfur blocks lie in 13 of 576 chunks on a 512-block grid over the
-middle 12 km (fluid_probe `FLUID_SULFUR`). The sites come from the map (continents), which knows nothing of the engine's
-cave biomes, so they cannot be steered onto them without a second pass through the engine's noise. Instead each chunk
-of a patch asks the engine whether sulfur caves lie under it (the biome at y -48 to 32): there the Yellowstone rims
-and the Iceland ground take sulfur. 3 of the 61 sites in that square have sulfur caves under them (one Yellowstone is
-on the sheet, its rims yellow with sulfur). The other sites stand on the map's own choice of land, without regard to
-caves: the "otherwise above deep caves" fallback is not done.
+| Kind | Always | Drawn from |
+|---|---|---|
+| Yellowstone | geysers | prismatic spring, travertine terraces, hot springs, mud pots, fumarole field, hot pools |
+| Iceland | lava field, geysers | moss blankets, black sand, hot springs, steam field, lava fissures, hot pools |
+| Dead Sea | salt flat | salt lake, salt pillars, mud shore, polygon crust, brine pools |
+
+- **Geysers** (Yellowstone 1–4, Iceland 1–3). A basin 5 to 8 across, two blocks over the ground about it, on a
+  sinter cone (Yellowstone calcite and white terracotta flecked orange; Iceland diorite and yellow terracotta). A
+  runoff channel 14 to 30 blocks long runs from its edge downhill, yellow to orange to brown. In the basin's middle the
+  vent column is the game's own geyser: from the top, three blocks of water, then `minecraft:potent_sulfur`, then a
+  magma block (`potent_sulfur_state=dormant`: periodic eruptions) or, one geyser in five, a lava block
+  (`continuous`). See below.
+- **Prismatic spring** (Yellowstone). 12 to 18 across: deep in the middle over light blue terracotta, a light shelf, a
+  yellow or sulfur rim, and yellow, orange and brown bands fanning out down the slope.
+- **Terraces** (Yellowstone, where the ground below the spring falls 1.2 or more over 16 blocks). Shelves of 2 to 4
+  calcite lobes, each a block or more under the one above.
+- **Hot springs** (Yellowstone, Iceland, and alone between the sites). Pools 4 to 9 across, 1 or 2 blocks deep, over a
+  magma-block floor, so bubble columns stand all through the water. (Magma's bubble columns pull down, not up: they
+  show as a whirl of bubbles at the surface.)
+- **Mud pots** (Yellowstone). 4 to 7 small pools of mud, 3 to 5 across, close together; in the middle of some a magma
+  block with a bubble column over it.
+- **Fumarole field / steam field.** A patch 20 to 34 across of sulfur and yellow terracotta ground (Iceland: the lava
+  field's own), with 3 to 6 steam vents (a lit signal campfire over a hay bale, under a tuff or yellow terracotta block,
+  as before).
+- **Hot pools / brine pools.** 2 to 4 plain pools, the hot ones bubbling in the middle; brine pools are flush with the
+  salt.
+- **Lava field** (Iceland). Basalt, smooth basalt, blackstone and tuff ground lifting and falling a block or two;
+  **moss blankets** and **black sand** (black concrete powder) flats are zones of it. **Lava fissures**: 2 to 4, lava a
+  block under the ground with magma lips (the only open lava besides the continuous geysers' and ruined portals').
+- **Salt flat and salt lake** (Dead Sea). White concrete powder, calcite and quartz about a lake 0.2 to 0.3 of the
+  radius across with crust shelves into it. **Salt pillars**: 4 to 9 calcite stacks 2 to 6 high, capped with smooth
+  quartz, most along the lake's edge. **Mud shore**: mud and packed mud along the lake. **Polygon crust**: 2 to 5
+  zones 50 to 120 across of salt cracked into polygons about 7 blocks across, the cracks a raised ridge of calcite or
+  quartz.
+
+In Yellowstone the white sinter now gathers about the parts (fading out 28 blocks past them, with a speckled fringe)
+instead of filling a disc; between them the land shows through. The outer 15 to 25 blocks of every site break up into
+outcrops and the land about it, as before.
+
+**Lone hot springs.** Between the sites, 3 cells of 640 blocks in 10 have a lone magma hot spring (a pool 4 to 7
+across, 1 or 2 deep, its rim, a little sinter about it) where the ground is level and dry, off the sea and the
+streams, outside the arid climate and away from the big sites: one per 16 km² over the middle 24 km.
+
+**The game's geyser.** Read from the pinned engine (`horizon-world/src/level/shapes.rs`, `potent_sulfur_state`, and the
+client's `game/potent_sulfur.rs`), with the tags from the 26.3 resources' `worldgen/block_tags.json`:
+- potent sulfur with no water over it is `dry`;
+- with water over it and a block tagged `minecraft:causes_continuous_geyser_eruptions` (lava) under it, `continuous`;
+- with water over it and a block tagged `minecraft:causes_periodic_geyser_eruptions` (magma block) under it,
+  `dormant`, which a block entity's countdown turns `erupting` and back (its first wait set on its first tick by the
+  water over it: 10 per block of water after the first, plus 15 to 30);
+- otherwise `wet`.
+
+The patch places the state the rule gives, and the engine re-checks it from the neighbours when the chunk is
+promoted (the hook sets blocks for post-processing). `fluid_probe stack` reads the decorated columns back from the
+engine: see the measures. **The eruption itself is not seen: in-game testing is paused.** Whether the block entity
+starts ticking in a worldgen-placed block, and how high the water goes, are still to be checked in game.
+
+**Trees.** Trees were being placed in the chunks round a patch after the patch's own chunk was done, so their crowns
+hung over it (the jungle leaves in the playtest's screenshot), and what was left of their trunks in the patch read
+as petrified trees. Now the feature hook refuses any tree, bush, vine, cocoa, bamboo, mangrove or fallen-log feature
+(Ranges' own species, vanilla's trees as Ranges places them in the groves, `ranges:stock/NAME`, and vanilla's) whose
+origin is within 12 blocks of a patch's edge, so none is placed over it, and the patch still clears plants, leaves and
+logs, and above the ground any other loose block (cocoa, propagules, nests), from its columns, over a map stream that
+crosses it too. (The first build of this missed both the stock trees and the columns over a stream: an oak crown was
+left floating over a stream in the middle of a Yellowstone site.)
+
+**The treeline.** A cleared ring would read as cut. So no tree is placed within a crown's reach of a patch (8 blocks
+past its wobbling edge); past that the share of trees kept rises to all over 13 blocks, the ramp's start wandering
+between 8 and 14 blocks out along the edge (continents::geothermal `tree_kept`). Over the 20 sites, the share kept by
+blocks past the edge: 0% to 12, 15% at 12–16, 56% at 16–20, 91% at 20–24, all from 24. In the forest about the
+Yellowstone at 3791 5159 the leaves cover none of the patch, 2% at 130 blocks from its middle (its edge wobbles
+between about 105 and 165), 22% at 140, and the forest's own 35–40% from 150 out (the sheet's top panel). The species rings about the patch grow as before outside that margin. Iceland sites have 4 to 10
+dead snags of their own near the edge: stripped spruce or birch logs 3 to 6 high, without leaves.
+
+**Banks.** A pool's level comes from the map's ground, and the engine's ground can stand several blocks over it (the
+first engine slice of the Iceland hot spring at -4332 -3243 had its water at y 72 at the foot of a shaft, the ground
+beside it at 79 to 82). Now the ground about the pools is cut down: a pool's rim to a block over the highest water it
+holds, and past the rims the banks rise 3 blocks in 4 from there (Iceland's ground lifts a block or two more), so a
+pool sits in a shallow bowl. The test checks every site again on the map's ground raised 6 blocks: still every fluid
+held, and 4 blocks out from every pool the ground at most 5 over its water.
+
+**Sulfur.** This version has sulfur caves (`minecraft:sulfur_caves`, underground). The sites come from the map
+(continents), which knows nothing of the engine's cave biomes, so they cannot be steered onto them without a second
+pass through the engine's noise (they are rare under land: 13 of 576 chunks on a 512-block grid). Instead each chunk of
+a patch asks the engine whether sulfur caves lie under it; there the Yellowstone rims and the Iceland ground take
+sulfur. The "prefer sites over sulfur caves" ask is not done.
 
 The patch is one placed feature (`ranges:ground/geothermal`, a no_op the hook replaces with the patch's blocks in the
-chunk) at TOP_LAYER in every overworld biome; `RANGES_GEOTHERMAL=off` turns it off. The kinds side by side:
-[geothermal/kinds.png](geothermal/kinds.png).
+chunk) at TOP_LAYER in every overworld biome; `RANGES_GEOTHERMAL=off` turns it off (and the tree margin with it). The
+kinds side by side, and close-ups of a geyser and a hot spring: [geothermal/kinds.png](geothermal/kinds.png).
 
 ## Measures (seed 20261112)
 
@@ -84,14 +146,21 @@ side open to lower ground under the sky (water only on dry land, off the map's s
 | `lake_lava_surface` kept | all | 0 of 11 |
 | Underground lava kept (`lake_lava_underground`, `spring_lava*`) | all | 93–98% |
 | Underground water springs kept (`spring_water` asked 76800, kept 70181, 91%) | all | all under the sky's floor |
-| Geothermal sites, middle 24 km (`tests/geothermal.rs`) | | 81, one per 7.1 km²: 57 Yellowstone, 19 Iceland, 5 Dead Sea |
-| Lava under the sky in the patches (all in Iceland fissures) | | 1006 blocks over 81 sites |
-| Decorated chunk, 4 squares (2 steep, 2 over sites), alternating runs | 142.5 / 157.4 ms | 124.5 / 122.5 ms |
+| Geothermal sites, middle 20 km (`tests/geothermal.rs`), before → now | | 81, one per 7.1 km², radius 55–95 → 20, one per 21 km², radius 120–200: 10 Yellowstone, 5 Iceland, 5 Dead Sea |
+| Parts a site, now (no two kits alike) | | 3 to 6: geysers 15 sites, hot pools 10, hot springs 9, mud pots 8, prismatic spring 8, fumaroles 6, … |
+| Geysers (the game's: water, potent sulfur, magma or lava), same | | 38; 1 in 5 continuous (over lava) |
+| Lone magma hot springs, same | | 33, one per 16 km² |
+| Lava under the sky in the patches (Iceland fissures and continuous geysers), same | | 1006 blocks over 81 sites → 69 over 20 |
+| Geyser vents read back from the engine (`fluid_probe stack`, 5 vents) | | 5 of 5: water ×3, `potent_sulfur` (`dormant` over magma 4, `continuous` over lava 1), the lava walled in |
+| Tree blocks over the patches (5 dumped, the top block of each column inside the edge) | | 6 (an oak crown over a stream) → 0 |
+| Trees (`tree_probe`, 16 squares) | 9.9% canopy | 9.8%; every square's forms the same; canopy down only in the 2 squares that touch a site (2.0 → 1.5%, 38.2 → 37.5%) |
+| Decorated chunk, 4 squares on or by sites (-3000 -3000, -4523 -3403, -2600 -1900, 3130 -1730), alternating runs | 77.2 / 77.3 ms | 79.6 / 80.1 ms |
 | Vanilla worlds after Continents (`features_probe`) | | 24 of 24 identical |
 
-The cost: none measurable (the vanilla features skipped save more than the patches' blocks cost). Most patches are
-Yellowstone: the temperate and warm classes cover most of the dry, level land a site wants; Dead Sea is rarest (arid
-land is mostly far from level ground at 66–200 or near the sea).
+The cost: 2.6 ms a chunk (3%) on squares chosen on or by the sites; a patch covers about 0.4% of the land (π·160² in
+21 km²), so over a world it is far smaller. Most patches are Yellowstone: the temperate and warm classes cover most of the dry, level land a site wants;
+Dead Sea is rarest (arid land is mostly far from level ground at 66–200 or near the sea).
 
-Not seen in game (testing paused). Known looks: a map stream may cross a patch (it keeps its own water and banks; a
-pool beside it is held by its own rim). The terraces show on sloping patches only; a level Yellowstone has its spring, vents and pools.
+Not seen in game (testing paused): nor the geysers' eruptions, the steam vents' smoke through the block over them, the
+treeline from the ground. Known looks: a map stream may cross a patch (it keeps its own water and banks; a pool beside
+it is held by its own rim). The terraces show on sloping patches only.

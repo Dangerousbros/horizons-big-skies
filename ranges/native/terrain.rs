@@ -654,6 +654,60 @@ pub fn geothermal_sites(seed: i64, x0: i32, z0: i32, x1: i32, z1: i32) -> Vec<([
     v
 }
 
+/// The kit (sub-features) of the site whose middle is at x z, and its pools (form, middle x, water level, z), for the
+/// measures and the sheet.
+pub fn geothermal_kit(seed: i64, x: i32, z: i32) -> (Vec<&'static str>, Vec<(String, [i32; 3])>) {
+    let Some(world) = continents_world(seed) else { return (Vec::new(), Vec::new()) };
+    continents::geothermal::sites_near(&world, x, z)
+        .into_iter()
+        .find(|s| s.x as i32 == x && s.z as i32 == z)
+        .map(|s| {
+            let pools = s.pools.iter().map(|p| (format!("{:?}", p.form), [p.x as i32, p.level, p.z as i32])).collect();
+            (s.kit, pools)
+        })
+        .unwrap_or_default()
+}
+
+/// The lone hot springs (middle x, y, z, kind) in the square x0..x1, z0..z1.
+pub fn geothermal_lone(seed: i64, x0: i32, z0: i32, x1: i32, z1: i32) -> Vec<([i32; 3], &'static str)> {
+    let Some(world) = continents_world(seed) else { return Vec::new() };
+    let c = continents::geothermal::LONE_CELL;
+    let mut v = Vec::new();
+    for cz in z0.div_euclid(c)..=z1.div_euclid(c) {
+        for cx in x0.div_euclid(c)..=x1.div_euclid(c) {
+            if let Some(s) = continents::geothermal::lone(&world, cx, cz)
+                && (x0..x1).contains(&(s.x as i32))
+                && (z0..z1).contains(&(s.z as i32))
+            {
+                v.push(([s.x as i32, s.ground as i32, s.z as i32], s.kind.name()));
+            }
+        }
+    }
+    v
+}
+
+/// Whether a tree (vanilla's, or a Ranges tree or species, or vanilla's bamboo, vines and fallen logs) placed at
+/// block x z is refused by the treeline about a geothermal patch (continents::geothermal::tree_kept): none within a
+/// crown's reach of its edge, so no crown hangs over its ground (trees in the chunks about a patch are placed after
+/// its own chunk's patch is built), then thinning out towards it.
+pub fn geothermal_blocks_tree(name: &str, seed: i64, [x, _, z]: [i32; 3]) -> bool {
+    const WOODY: &[&str] = &["tree", "trees_", "bamboo", "vines", "cocoa", "mangrove", "fallen_", "huge_", "bush"];
+    if !geothermal_on() {
+        return false;
+    }
+    // Ranges' tree library, vanilla's trees as Ranges places them in the groves (ranges:stock/NAME), and vanilla's or
+    // Ranges' own bushes and vines
+    let woody = name.starts_with("ranges:tree/")
+        || name.starts_with("ranges:stock/")
+        || continents::species::is_species(name)
+        || ((name.starts_with("minecraft:") || name.starts_with("ranges:plant/")) && WOODY.iter().any(|w| name.contains(w)));
+    if !woody {
+        return false;
+    }
+    let Some(world) = continents_world(seed) else { return false };
+    !continents::geothermal::tree_kept(&world, x, z)
+}
+
 /// For the measure: the chunks a geothermal patch was built in, and how many had sulfur caves under them.
 pub static GEOTHERMAL_CHUNKS: AtomicUsize = AtomicUsize::new(0);
 pub static GEOTHERMAL_SULFUR: AtomicUsize = AtomicUsize::new(0);
@@ -685,16 +739,19 @@ pub fn geothermal_plan(
             else {
                 continue;
             };
-            // the ground's top block, down through what stands on it
+            // the ground's top block, down through what stands on it: trees whole (logs, leaves, vines, cocoa,
+            // propagules, nests), plants and snow; nor is any other block but soil, sand and stone more than 4 over
+            // the map's ground
             let g0 = world.cached_column(x, z).ground as i32;
-            let mut y = g0 + 40;
+            let mut y = g0 + 72;
             let mut clear = Vec::new();
             let mut found = None;
-            for _ in 0..90 {
+            for _ in 0..130 {
                 match look([x, y, z]) {
                     Cell::Air => {}
                     Cell::Plant | Cell::Leaves | Cell::Log => clear.push(y),
                     Cell::Water => break,
+                    Cell::Other if y > g0 + 4 => clear.push(y),
                     _ => {
                         found = Some(y);
                         break;
@@ -702,10 +759,11 @@ pub fn geothermal_plan(
                 }
                 y -= 1;
             }
-            let Some(g) = found else { continue };
+            // (cleared over water too: a crown over a map stream that crosses the patch)
             for c in clear {
                 out.push(([x, c, z], "minecraft:air"));
             }
+            let Some(g) = found else { continue };
             for (y, b) in continents::geothermal::column(world.seed(), s, x, z, g, sulfur) {
                 out.push(([x, y, z], b));
             }
