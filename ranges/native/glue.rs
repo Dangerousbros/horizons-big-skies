@@ -14,8 +14,8 @@
 //   The window asks the server once for the world's seed and reads the map itself, on a thread of its own.
 // - New worlds. The Create World screen's World Type list is the game's own and takes no entry from a mod, so while Ranges
 //   is on a new world of the Default type is a Continents world (new_world.rs, in `save::write_world_gen_settings_with`);
-//   the other types are vanilla's. A world keeps the generator it was made with. `mods` and `register_commands` tell
-//   terrain.rs whether Ranges is on.
+//   the other types are vanilla's. A world keeps the generator it was made with. The hook reads Ranges' switch from
+//   horizon-mods.txt as the world is made.
 // - `/ranges`: whether this is a Continents world, and the river of a column. The server runs it (`perform_command`);
 //   its answer is shown in the window's chat.
 use super::Game;
@@ -106,8 +106,7 @@ fn map(game: &Game<'_>) -> Option<std::sync::Arc<horizon_core::ranges_continents
 }
 
 /// The `mods` hook: the mod's row on Options > Mods.
-pub(super) fn mods(game: &mut Game<'_>, mods: &mut Vec<super::native_hooks::NativeMod>) {
-    horizon_world::worldgen::ranges_terrain::set_new_worlds_on(game.native_on(ID));
+pub(super) fn mods(_game: &mut Game<'_>, mods: &mut Vec<super::native_hooks::NativeMod>) {
     mods.push(super::native_hooks::NativeMod {
         id: ID.to_owned(),
         title: format!("{NAME} {VERSION}"),
@@ -288,7 +287,7 @@ fn run(game: &Game<'_>, line: &str) -> (String, bool) {
                 Some(_) => "not a Continents world",
                 None => "not known here",
             };
-            (format!("Ranges: this is {here}; new worlds of the Default type are {} worlds.", horizon_world::worldgen::ranges_terrain::new_worlds()), false)
+            (format!("Ranges: this is {here}; new worlds of the Default type are {} worlds.", horizon_world::worldgen::ranges_terrain::new_worlds(game.native_on(ID))), false)
         }
         // (it was a choice kept in ranges.txt; now Ranges on means Continents for the Default type)
         ["new", ..] => ("Ranges: /ranges new is gone. While Ranges is on, new worlds of the Default type are Continents worlds; switch Ranges off in Options > Mods for vanilla ones.".into(), true),
@@ -322,7 +321,6 @@ pub(super) fn perform_command(game: &mut Game<'_>, command: &str, ran: &mut bool
 
 /// The `register_commands` hook: `/ranges` in the server's command tree, so the chat sends and completes it.
 pub(super) fn register_commands(game: &mut Game<'_>, commands: &mut Vec<crate::mod_api::NativeCommand>) {
-    horizon_world::worldgen::ranges_terrain::set_new_worlds_on(game.native_on(ID));
     if game.native_on(ID) {
         commands.extend(super::ranges_commands::usages().iter().map(|u| crate::mod_api::NativeCommand::new(u)));
     }

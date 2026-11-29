@@ -214,8 +214,20 @@ Evidence in the pinned source (`horizon-native-work/src-fdc87ae`):
 So, as asked: **while Ranges is on, a new world of the Default type is a Continents world.** Superflat, Large Biomes,
 Amplified and Single Biome (and Debug) still give vanilla terrain, because the mixin acts only on `Normal`.
 `/ranges new` is gone, and nothing in `ranges.txt` is read, so a stale `new_worlds=vanilla` cannot turn it off. Two
-things turn it off: switching Ranges off in Options > Mods (the glue tells terrain.rs at `mods` and
-`register_commands`, so it follows the switch as the mod's list is read: at start and when the Mods page opens), and
-for a test run the `RANGES_NEW_WORLDS=vanilla` environment variable. Worlds already made keep the generator they were
+things turn it off, and both are exact at the moment a world is made:
+
+- **Ranges' switch in Options > Mods.** The mod's code is built into the game and is never unloaded by the switch
+  (`ModList` says a native mod "rests (`native_on`) until the launcher's next build leaves it out"), so the switch is
+  only a saved flag. It is stored as `mod.ranges:false` in `horizon-mods.txt` beside `options.txt`
+  (`horizon-client-render/src/mod_list.rs`), and it is written the moment it is clicked: the toggle yields
+  `Event::Changed` (options_ui.rs, with a test asserting it), whose handler runs `settings.save`, which writes the file
+  (`settings.rs`: `self.mods.save(shared_dir(dir))`) and then `sync_native_switches`. The same file is what the game
+  reads when it starts (`settings.rs`: `ModList::load(shared_dir(dir))`). The new-world hook reads it fresh each time a
+  world is made (`ModList::load(shared_dir(player_dir()))`, in `ranges/native/hooks/new_world.rs`), so it sees what
+  the Mods page shows, in the same launch or after a restart, and a missing file means on (the page's default). The
+  first version took the flag from the glue's hooks, which only run when the mod list is read, and so could lag.
+- `RANGES_NEW_WORLDS=vanilla` in the environment, for a test run.
+
+Worlds already made keep the generator they were
 made with (it is in their saved `level.dat` stem; Ranges does not change it), and vanilla worlds are unchanged
 (`features_probe` 24 of 24).
