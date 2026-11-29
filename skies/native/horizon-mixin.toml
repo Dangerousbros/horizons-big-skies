@@ -32,6 +32,13 @@ name = "skies_glue"
 source = "glue.rs"
 visibility = "pub"
 
+# `/skies`' usages, for the server's command tree (commands.rs: the glue's `register_commands`).
+[[module]]
+id = "commands"
+file = "crates/horizon-client/src/game.rs"
+name = "skies_commands"
+source = "commands.rs"
+
 # The fork's post pass (gfx/mod_post.rs and its prelude), drawn on the renderer's hook points (post.rs).
 [[module]]
 id = "post"

@@ -19,8 +19,9 @@ Horizon Nightly `fdc87ae` (Minecraft 26.3).
 3. Create a new world with the **Default** world type.
 
 Run `/ranges` or `/ranges status` to see the current world's generator and the setting for new
-Default worlds. `/ranges new vanilla` switches future Default worlds back to vanilla. `/ranges river X Z` tells you
-the river basin a block drains to and the nearest stream, river, wash or oxbow lake.
+Default worlds. `/ranges new vanilla` switches future Default worlds back to vanilla. `/ranges river X Z` (or `/ranges river ~ ~ ~`, which
+completes like `/setblock`) tells you the river basin a block drains to and the nearest stream, river, wash or oxbow lake.
+Every command completes in the chat box (docs/commands-and-settings.md).
 
 ## Configuration
 

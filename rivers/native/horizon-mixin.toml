@@ -23,6 +23,13 @@ file = "crates/horizon-client/src/game.rs"
 name = "rivers_glue"
 source = "glue.rs"
 
+# `/rivers`' usages, for the server's command tree (commands.rs: the glue's `register_commands`).
+[[module]]
+id = "commands"
+file = "crates/horizon-client/src/game.rs"
+name = "rivers_commands"
+source = "commands.rs"
+
 # The rivers' running water, for the game's own fluid mesher (flow.rs): drawn as vanilla draws flowing water.
 [[module]]
 id = "flow"

@@ -71,6 +71,7 @@ files = {
     .replace("@VERSION@", version).replace("@HORIZON@", HORIZON),
     "glue.rs": (NATIVE / "glue.rs").read_text(encoding="utf-8").replace("@VERSION@", version),
     "flow.rs": (NATIVE / "flow.rs").read_text(encoding="utf-8"),
+    "commands.rs": (NATIVE / "commands.rs").read_text(encoding="utf-8"),
     "NOTICE": NOTICE,
     "engine/Cargo.toml": CARGO,
     "engine/NOTICE": NOTICE,

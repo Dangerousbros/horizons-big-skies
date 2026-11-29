@@ -617,14 +617,11 @@ fn run_command(game: &mut Game<'_>, line: &str) {
     update_flow(game);
 }
 
-/// `/rivers`' usages, in the server's command tree, so the chat box colours and completes them.
-const USAGES: &[&str] =
-    &["rivers", "rivers status", "rivers on", "rivers off", "rivers strength <times:number>", "rivers stats"];
-
-/// The `register_commands` hook: `/rivers` and its usages in the server's command tree.
+/// The `register_commands` hook: `/rivers` and its usages in the server's command tree, so the chat box colours and
+/// completes them (commands.rs).
 pub(super) fn register_commands(game: &mut Game<'_>, commands: &mut Vec<crate::mod_api::NativeCommand>) {
     if game.native_on(ID) {
-        commands.extend(USAGES.iter().map(|u| crate::mod_api::NativeCommand::new(u)));
+        commands.extend(super::rivers_commands::usages().iter().map(|u| crate::mod_api::NativeCommand::new(u)));
     }
 }
 

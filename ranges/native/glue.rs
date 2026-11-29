@@ -299,15 +299,17 @@ fn run(game: &Game<'_>, line: &str) -> (String, bool) {
             Ok(()) => (format!("Ranges: new Default worlds will be {kind}. Worlds made before keep their own."), false),
             Err(e) => (format!("Ranges: couldn't save that: {e}"), true),
         },
-        ["river", x, z] => match (x.parse::<i32>(), z.parse::<i32>(), game.native_world_seed()) {
-            (Ok(x), Ok(z), Some(seed)) if horizon_world::worldgen::ranges_terrain::is_continents(seed) => {
-                let world = horizon_core::ranges_continents::world(seed);
-                (format!("Ranges: at {x} {z}: {}.", world.watershed(x, z)), false)
-            }
-            (Ok(_), Ok(_), _) => ("Ranges: this is not a Continents world.".into(), true),
-            _ => ("/ranges river X Z".into(), true),
+        ["river", words @ ..] => match super::ranges_commands::column(words, game.native_acting_player().map(|p| p.position)) {
+            Ok((x, z)) => match game.native_world_seed() {
+                Some(seed) if horizon_world::worldgen::ranges_terrain::is_continents(seed) => {
+                    let world = horizon_core::ranges_continents::world(seed);
+                    (format!("Ranges: at {x} {z}: {}.", world.watershed(x, z)), false)
+                }
+                _ => ("Ranges: this is not a Continents world.".into(), true),
+            },
+            Err(why) => (format!("Ranges: {why}"), true),
         },
-        _ => ("/ranges [status] | river X Z | new continents|vanilla".into(), true),
+        _ => ("/ranges [status] | river <x> <z> | river <x> <y> <z> | new continents|vanilla".into(), true),
     }
 }
 
@@ -325,18 +327,10 @@ pub(super) fn perform_command(game: &mut Game<'_>, command: &str, ran: &mut bool
     *ran = true;
 }
 
-const USAGES: &[&str] = &[
-    "ranges",
-    "ranges status",
-    "ranges river <x:integer> <z:integer>",
-    "ranges new continents",
-    "ranges new vanilla",
-];
-
 /// The `register_commands` hook: `/ranges` in the server's command tree, so the chat sends and completes it.
 pub(super) fn register_commands(game: &mut Game<'_>, commands: &mut Vec<crate::mod_api::NativeCommand>) {
     if game.native_on(ID) {
-        commands.extend(USAGES.iter().map(|u| crate::mod_api::NativeCommand::new(u)));
+        commands.extend(super::ranges_commands::usages().iter().map(|u| crate::mod_api::NativeCommand::new(u)));
     }
 }
 

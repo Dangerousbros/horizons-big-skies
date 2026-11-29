@@ -77,6 +77,7 @@ files = {
     "terrain.rs": read(NATIVE / "terrain.rs") + worldgen(),
     "glue.rs": read(NATIVE / "glue.rs").replace("@VERSION@", VERSION),
     "flow.rs": read(NATIVE / "flow.rs"),
+    "commands.rs": read(NATIVE / "commands.rs"),
 }
 for helper in sorted((NATIVE / "hooks").glob("*.rs")):
     files[helper.name] = read(helper)
@@ -85,7 +86,7 @@ files["api/Cargo.toml"] = read(NATIVE / "api" / "Cargo.toml")
 for src in sorted((NATIVE / "api" / "src").glob("*.rs")):
     files[f"api/src/{src.name}"] = read(src)
 # A support module can't carry inner attributes or docs (`//!`): they become plain comments.
-for path in ("continents.rs", "terrain.rs", "glue.rs", "flow.rs"):
+for path in ("continents.rs", "terrain.rs", "glue.rs", "flow.rs", "commands.rs"):
     files[path] = re.sub(r"(?m)^([ \t]*)//!", r"\1//", files[path])
 for path, text in files.items():
     if "@VERSION@" in text or "@HORIZON@" in text:
