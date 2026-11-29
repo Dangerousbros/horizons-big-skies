@@ -21,7 +21,7 @@ fn sound(world: &std::sync::Arc<continents::World>, s: &geothermal::Site, lift: 
         for x in s.x as i32 - r..=s.x as i32 + r {
             let g = world.column(x, z).ground.floor() as i32 + lift;
             ground.insert((x, z), g);
-            for (y, b) in geothermal::column(world.seed(), s, x, z, g, true) {
+            for (y, b) in geothermal::column(world.seed(), s, x, z, g, true, world.cached_column(x, z).to_water) {
                 blocks.insert([x, y, z], b);
             }
         }
