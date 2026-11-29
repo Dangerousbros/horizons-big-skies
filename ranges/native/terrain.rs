@@ -102,23 +102,28 @@ pub fn saved_stem(seed: i64, dimension: &str) -> Option<&'static Value> {
     WORLDS.lock().ok()?.iter().find(|(s, _)| *s == seed).map(|(_, stem)| *stem)
 }
 
-/// What kind of world Ranges makes a new world of the Default type: `continents` or `vanilla`, from the environment
-/// (`RANGES_NEW_WORLDS`), else the game home's ranges.txt (`new_worlds=...`), else vanilla.
-pub fn new_worlds(home: Option<&std::path::Path>) -> String {
-    if let Ok(v) = std::env::var("RANGES_NEW_WORLDS")
-        && !v.trim().is_empty()
-    {
-        return v.trim().to_owned();
-    }
-    home.and_then(|h| std::fs::read_to_string(h.join("ranges.txt")).ok())
-        .and_then(|t| t.lines().find_map(|l| l.trim().strip_prefix("new_worlds=").map(|v| v.trim().to_owned())))
-        .unwrap_or_else(|| "vanilla".into())
+/// Whether Ranges is switched on (Options > Mods): the glue says so each time the game lists its mods and opens a world's
+/// commands. On unless told otherwise, so a game that never asked still makes Continents worlds.
+static NEW_WORLDS_ON: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
+pub fn set_new_worlds_on(on: bool) {
+    NEW_WORLDS_ON.store(on, Ordering::Relaxed);
 }
 
-/// Whether a new world of the Default type made in this game home is a Continents world (the MODIFY_VARIABLE on
-/// `overworld` in `save::write_world_gen_settings_with` names it so).
-pub fn new_worlds_continents(home: Option<&std::path::Path>) -> bool {
-    let on = new_worlds(home) == "continents";
+/// What kind of world Ranges makes a new world of the Default type: `continents` while the mod is on (the create
+/// screen's World Type list is the game's own and takes no entry from a mod, so the Default type is Ranges' own then;
+/// Superflat, Large Biomes, Amplified and Single Biome stay vanilla's), `vanilla` when it is off. The environment's
+/// `RANGES_NEW_WORLDS=vanilla` turns it off for a test run. Nothing else does: a `new_worlds=vanilla` left in an old
+/// ranges.txt is not read.
+pub fn new_worlds() -> &'static str {
+    let off = !NEW_WORLDS_ON.load(Ordering::Relaxed) || std::env::var("RANGES_NEW_WORLDS").is_ok_and(|v| v.trim() == "vanilla");
+    if off { "vanilla" } else { "continents" }
+}
+
+/// Whether a new world of the Default type is a Continents world (the MODIFY_VARIABLE on `overworld` in
+/// `save::write_world_gen_settings_with` names it so).
+pub fn new_worlds_continents() -> bool {
+    let on = new_worlds() == "continents";
     if on {
         log::info!("Ranges: making a Continents world");
     }

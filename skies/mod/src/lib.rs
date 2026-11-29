@@ -1109,6 +1109,16 @@ impl Mod for Skies {
                 };
                 Ok(format!("Sky quality: {}", ["low", "medium", "high"][self.quality as usize]))
             }
+            "state" => {
+                // what Options > Mods' buttons show (glue.rs `settings`): the values the commands above set and keep
+                let weather = self.sim.regime_fix.map_or("auto", |r| r.name());
+                let wind = match self.sim.wind_fix {
+                    Some((toward, speed)) => format!("{:.1}:{speed:.1}", (toward.to_degrees() - 180.0).rem_euclid(360.0)),
+                    None => "auto".to_string(),
+                };
+                let quality = ["low", "medium", "high"][(self.quality as usize).min(2)];
+                Ok(format!("weather={weather} wind={wind} speed={} sync={} quality={quality}", self.sim.speed, if self.sync { "on" } else { "off" }))
+            }
             "off" => {
                 self.on = false;
                 self.stop_pass();

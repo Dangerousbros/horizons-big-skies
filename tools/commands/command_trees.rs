@@ -215,7 +215,7 @@ fn the_subcommands_complete() {
     let r = the_tree(rivers::usages());
     assert_eq!(complete(&r, &["rivers"], "").0, set(&["status", "on", "off", "stats", "strength"]));
     let g = the_tree(ranges::usages());
-    assert_eq!(complete(&g, &["ranges"], "").0, set(&["status", "river", "new"]));
+    assert_eq!(complete(&g, &["ranges"], "").0, set(&["status", "river"]));
 }
 
 #[test]
@@ -228,9 +228,7 @@ fn enum_arguments_complete_as_words() {
     assert_eq!(complete(&s, &["skies", "wind"], "").0, set(&["auto", "north", "east", "south", "west", "n", "e", "s", "w"]));
     assert_eq!(complete(&s, &["skies", "wind"], "").1, ["degrees_0-360"]);
     assert_eq!(complete(&s, &["skies", "wind", "north"], "").1, ["m/s_0-40"]);
-    assert_eq!(complete(&s, &["skies", "wind", "north"], "").0, set(&["0", "5", "10", "20", "30", "40"]));
-    let g = the_tree(ranges::usages());
-    assert_eq!(complete(&g, &["ranges", "new"], "").0, set(&["continents", "vanilla"]));
+    assert_eq!(complete(&s, &["skies", "wind", "north"], "").0, set(&["0", "4", "8", "12", "20", "30", "40"]));
 }
 
 #[test]
@@ -299,10 +297,10 @@ fn what_the_mods_run_parses() {
     }
     assert!(!runs(&r, "rivers strength") && !runs(&r, "rivers strength lots"));
     let g = the_tree(ranges::usages());
-    for line in ["ranges", "ranges status", "ranges new vanilla", "ranges river 100 -300", "ranges river ~ ~ ~", "ranges river 5 64 ~-20", "ranges river ~10.5 ~ ~"] {
+    for line in ["ranges", "ranges status", "ranges river 100 -300", "ranges river ~ ~ ~", "ranges river 5 64 ~-20", "ranges river ~10.5 ~ ~"] {
         assert!(runs(&g, line), "`{line}` does not run");
     }
-    assert!(!runs(&g, "ranges river 100") && !runs(&g, "ranges river a b c") && !runs(&g, "ranges new"));
+    assert!(!runs(&g, "ranges river 100") && !runs(&g, "ranges river a b c") && !runs(&g, "ranges new vanilla"));
 }
 
 /// The subcommands a mod's own `command` matches are the ones its tree completes, so one added there without a
@@ -310,7 +308,7 @@ fn what_the_mods_run_parses() {
 /// a hidden alias must complete.
 #[test]
 fn every_subcommand_the_mods_match_completes() {
-    const ALIASES: &[&str] = &["forecast", "deck", "squall", "waterfalls", "timelapse", "mood", "day", "here"];
+    const ALIASES: &[&str] = &["forecast", "deck", "squall", "waterfalls", "timelapse", "mood", "day", "here", "state"];
     fn matched(path: &str) -> Vec<String> {
         let source = std::fs::read_to_string(path).unwrap_or_else(|e| panic!("{path}: {e} (run this from the repository root)"));
         let from = source.find("    fn command(&mut self").expect("the mod's command fn");

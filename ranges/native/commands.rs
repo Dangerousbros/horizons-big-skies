@@ -1,19 +1,12 @@
 // `/ranges`' command tree: every usage the chat box colours and completes (glue.rs `register_commands`).
 //
 // `river` takes a block position as `/setblock` does, so the chat completes `~`, `~ ~ ~` and the block looked at; the
-// answer is for that position's column (its x and z). `river <x> <z>` stays, as it was. `new` takes the two kinds of
-// world. A support module can't carry `//!` docs.
-
-/// What `/ranges new` makes new Default worlds (`ranges.txt`'s `new_worlds`).
-const WORLDS: &[&str] = &["continents", "vanilla"];
+// answer is for that position's column (its x and z). `river <x> <z>` stays, as it was. (`/ranges new` is gone: the
+// Default world type is Continents while Ranges is on.) A support module can't carry `//!` docs.
 
 /// Every usage of `/ranges`, as the engine's `NativeCommand::new` takes them.
 pub fn usages() -> Vec<String> {
-    let mut out: Vec<String> = ["ranges", "ranges status", "ranges river <pos:block_pos>", "ranges river <x:integer> <z:integer>"]
-        .map(String::from)
-        .into();
-    out.extend(WORLDS.iter().map(|w| format!("ranges new {w}")));
-    out
+    ["ranges", "ranges status", "ranges river <pos:block_pos>", "ranges river <x:integer> <z:integer>"].map(String::from).into()
 }
 
 /// One coordinate of `/ranges river`, as `/setblock` takes it: a whole number, `~` (where the player stands) or `~`

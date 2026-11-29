@@ -39,7 +39,7 @@ says whether the value survives a restart.
 | --- | --- | --- | --- | --- |
 | `/rivers`, `/rivers status` (alias `here`) | none | Says which way the river runs where you stand, how fast (strength included) and how far the sea is, or that the water is still or absent. | one-off query | n/a |
 | `/rivers on`, `/rivers off` | none | Turns the current on or off. | session switch (the mod's Options > Mods switch is the lasting one) | no |
-| `/rivers strength <0-3>` | 0 to 3, decimals allowed (1 is the river's own speed) | How hard the current pushes. | persistent preference | **no**: it is back to 1 at the next launch |
+| `/rivers strength <0-3>` | 0 to 3, decimals allowed (1 is the river's own speed) | How hard the current pushes. | persistent preference | yes, now (it used to go back to 1 at every launch) |
 | `/rivers stats` | none | Ticks the current carried you this session, and where its data came from. | debug | n/a |
 
 ### Ranges: `/ranges` (`ranges/native/glue.rs` `run`)
@@ -47,12 +47,12 @@ says whether the value survives a restart.
 | Command | Arguments | What it does | Kind | Kept |
 | --- | --- | --- | --- | --- |
 | `/ranges`, `/ranges status` | none | Says whether this world is a Continents world, and what new Default worlds will be. | one-off query | n/a |
-| `/ranges new continents\|vanilla` | two kinds | Makes new worlds of the Default type Continents (or vanilla) worlds. Worlds made before keep their own. | persistent preference | yes (`ranges.txt` in the game home) |
+| `/ranges new …` | none | Gone. It chose whether new Default worlds were Continents or vanilla; now they are Continents while Ranges is on (section 4). Typing it says so. | removed | n/a |
 | `/ranges river <x> <z>`, `/ranges river <x> <y> <z>` | whole numbers, or `~` and `~offset` for where you stand | Says which river or watershed the column belongs to. The height is read for its form and left out. | debug/test query | n/a |
 
 No command of the three takes a player, an item or a block.
 
-## 2. Which could be settings
+## 2. Settings
 
 ### How Horizon offers settings to native mods (Nightly fdc87ae)
 
@@ -82,71 +82,52 @@ text box, no tooltip, no range checking by the page. A "slider" is a cycle butto
 cycle button over its options; a "toggle" is a two-state cycle. The labels are plain strings (translate them
 yourself if you want).
 
-### How the three mods would do the same
+### What was decided, and what was built
 
-The three are native *mixin* mods, so each adds two injections to its `native/horizon-mixin.toml`, in the same style
-as `register_commands`, with a helper file each in `native/hooks/` (the build picks the folder up) and a function in
-`glue.rs`:
+James' decision: everything that is a persistent preference becomes a button, except the world generation type,
+which belongs in the Create World screen's World Type list (section 4: it cannot go there, so it is on by default
+while the mod is on). Every command stays. The command and its button change one value, the one the mod saves, so each
+shows what the other set (`tools/commands/engine_settings.rs` runs the real engines to show it).
 
-```toml
-[[injection]]
-id = "settings"
-hook = "settings"
-hook_version = 1
-kind = "HEAD"
-helper = "settings.rs"
-bindings = [
-  { name = "game", ty = "&mut crate::game::Game<'_>", value = "&mut *self" },
-  { name = "mod_id", ty = "&str", value = "mod_id" },
-  { name = "buttons", ty = "&mut Vec<String>", value = "&mut *buttons" },
-]
+The mechanism (one pair of injections per mod, `settings` and `settings_click`, with a helper file each in
+`native/hooks/`, calling `settings` and `settings_click` in the mod's `glue.rs`):
 
-[[injection]]
-id = "settings_click"
-hook = "settings_click"
-hook_version = 1
-kind = "HEAD"
-helper = "settings_click.rs"
-bindings = [
-  { name = "game", ty = "&mut crate::game::Game<'_>", value = "&mut *self" },
-  { name = "mod_id", ty = "&str", value = "mod_id" },
-  { name = "button", ty = "usize", value = "button" },
-]
-```
+- `settings` asks the mod for its state with a hidden command, `/skies state` or `/rivers state` (it is not in the
+  chat's tree: the chat does not offer it), and builds the labels from it (`commands.rs` `labels`).
+- `settings_click` reads the state again, works out which command the button stands for (`commands.rs` `click`),
+  and runs it through the mod's own `command`, exactly as typing it does, so the mod saves as it always did. Horizon
+  asks `settings` again after the click, so the label shows the new value.
+- Nothing about the values is stored a second time. Skies' weather, wind, speed, sync and quality are in the mod's
+  saved state (written after each command that changes them); Rivers' strength is now saved too (`strength` in the
+  mod's data folder, read when the mod starts, so a damaged or out-of-range file is the river's own speed, 1).
+- The one thing the buttons remember themselves is the wind while it follows the weather (the mod keeps nothing of a
+  wind that isn't held): the last direction and speed, so "Wind: Held" starts from them (West at 8 m/s the first time).
 
-and in `glue.rs` two functions that return at once unless `mod_id == ID`: `settings` pushes the labels, `settings_click`
-steps button `button`'s value and saves it. The window is the side that asks (Options is the window's), and the
-mods' state is already the window's: Skies' and Rivers' engines run in the window's `Game`, so a click can run the
-command it replaces (`run_command(game, "skies speed 5")`, which also saves, as the chat does) and a label can read
-the mod's state. Two small additions in the mods' own code would be needed, not in the engine: a getter for the value
-a label shows (Skies' `weather`, `wind`, `speed`, `sync`, `quality`; Rivers' `strength`), and for Rivers a saved
-strength (it is not kept today). Ranges' value is `ranges.txt`, which the glue already reads and writes
-(`new_worlds()`, `config()`), so its button needs nothing more. Each injection is independent of the others, so this
-can be done mod by mod.
+### What is on each page (Options > Mods)
 
-### Recommendation
+**Big Skies** (seven buttons, each click steps to the next value and wraps):
 
-| Command | Setting? | Type and values | Why |
-| --- | --- | --- | --- |
-| `/skies weather …` | **Yes** | Cycle: Automatic, Clear, Fair, Showery, Thundery, Overcast, Rainy. Default Automatic. | It is a standing choice (kept across restarts), and a list of seven fits a cycle button. |
-| `/skies wind …` | **Yes, as two buttons** | Wind: Automatic or Held. Direction: North, North-east, East, … North-west (8 steps; the command keeps any degrees). Speed: 0, 5, 10, 20, 30, 40 m/s (default 8). | A persistent choice; the direction and speed are separate values. |
-| `/skies speed` | **Yes** | Cycle: 0 (frozen), 0.5x, 1x (default), 2x, 5x, 10x, 20x, 60x. | A standing preference (it is kept); a wide range suits presets better than a slider the page can't draw. |
-| `/skies sync` | **Yes** | Toggle: On (default) / Off. "Vanilla weather follows the sky". | A plain on-off, kept. |
-| `/skies quality` | **Yes** | Cycle: Low, Medium (default), High. | A graphics preference; the natural place is the page. |
-| `/skies on`, `/skies off` | No | none | Options > Mods already has the lasting on/off switch for the mod. Keep the command for a quick pause. |
-| `/skies clear` | No (covered) | none | Its lasting half is "Weather: Clear" above; its one-off half (clear the sky now) stays a command. |
-| `/skies storm`, `shower`, `front`, `overcast`, `fair`, `bolt`, `dawn`, `fog`, `aurora`, `rainbow` | No | none | Summon and test actions with a place or a moment, and `dawn` moves the clock. They stay commands. |
-| `/skies status`, `falls` | No | none | Reports. Commands. |
-| `/skies reset` | No (optionally a button) | An action button "Make a fresh sky" is possible: any label can be a click. | A one-off. A command is safer than a button one click from a mis-press. |
-| `/rivers strength` | **Yes** | Cycle: 0 (still), 0.5, 1 (default, the river's own speed), 1.5, 2, 3. | The one preference Rivers has, and it is not kept today: a setting would save it, and give it a place to be seen. Typing `/rivers strength 1.3` stays for in-between values. |
-| `/rivers on`, `/rivers off` | No | none | Options > Mods' switch is the lasting one. |
-| `/rivers status`, `stats` | No | none | Reports and debug. |
-| `/ranges new …` | **Yes** | Cycle: "New Default worlds: Continents" / "Vanilla". Default as `ranges.txt` has it. | The one preference Ranges has; it is a file in the game home and a file is what a setting is. It acts only when a world is made, which the label can say. |
-| `/ranges river …`, `status` | No | none | Query tools (the first takes coordinates). |
+| Button | Values, in the order a click steps through them | The same by command |
+| --- | --- | --- |
+| `Weather: Automatic` | Automatic, Clear, Fair, Showery, Thundery, Overcast, Rainy | `/skies weather auto\|clear\|...` |
+| `Wind: Automatic` | Automatic, Held (holds the direction and speed last used) | `/skies wind auto`, `/skies wind <from> [<m/s>]` |
+| `Wind from: Automatic` | North, North-east, East, South-east, South, South-west, West, North-west (clockwise); a wind set by `/skies wind 100` off the points shows as `100 degrees`; clicking while the wind is automatic holds it | `/skies wind <from>` |
+| `Wind speed: Automatic` | 0, 4, 8, 12, 20, 30, 40 m/s (`Wind speed: 12 m/s`) | `/skies wind <from> <m/s>` |
+| `Weather speed: 1x` | 0 (shown `Paused`), 0.5x, 1x, 2x, 5x, 10x, 20x, 60x | `/skies speed <times>` |
+| `Vanilla weather sync: On` | On, Off | `/skies sync on\|off` |
+| `Sky quality: Medium` | Low, Medium, High | `/skies quality low\|medium\|high` |
 
-That is nine buttons in all: Skies seven (weather, wind mode, wind direction, wind speed, speed, sync, quality), Rivers
-one (strength) and Ranges one (new worlds). Every command stays: a setting is a second way to the same
-value, as Wilds does it, and the chat remains the way to an exact number or a script.
+While the wind follows the weather, the wind lines read `Automatic`; the direction and speed buttons then hold it
+from the remembered values and step them. A value typed between two presets (`/skies speed 3`) goes on to the next one
+up (5x). `/skies clear` shows as `Weather: Clear`.
+
+**Rivers** (one button): `River strength: 1.0`, stepping 0.0, 0.5, 1.0, 1.5, 2.0, 3.0 and back to 0.0; between two
+(`/rivers strength 1.3`) it goes on to the next one up. Same as `/rivers strength <0-3>`, and now kept across launches.
+
+**Ranges**: no buttons. The mod's row has its on/off switch only.
+
+Not made settings, as recommended: `/skies on|off` and `/rivers on|off` (Options > Mods' switch is the lasting one),
+the summon and test commands, the reports, `/skies reset`.
 
 ## 3. Autocomplete
 
@@ -179,13 +160,13 @@ All in `*/native/commands.rs` (plain std, tested on its own; the glue's `registe
 
 - **Subcommands**, every one the mods run: `/skies` 21 (status, storm, shower, front, overcast, fair, clear, weather,
   wind, speed, bolt, dawn, fog, aurora, rainbow, falls, sync, quality, on, off, reset), `/rivers` 5 (status, on, off,
-  strength, stats), `/ranges` 3 (status, river, new). The aliases (`forecast`, `deck`, `squall`, `waterfalls`,
+  strength, stats), `/ranges` 2 (status, river). The aliases (`forecast`, `deck`, `squall`, `waterfalls`,
   `timelapse`, `mood`, `day`, `here`, and the regime synonyms) still run and are left out of the list, as vanilla keeps
   its aliases out of `/help`.
 - **Enumerations** as words: `/skies storm` forms (cell, cluster, line, pulse), `weather` (auto and six regimes),
-  `quality`, `sync`, the wind's four compass points (and n, e, s, w), `/ranges new` (continents, vanilla).
+  `quality`, `sync`, the wind's four compass points (and n, e, s, w).
 - **Numbers**, each with its usual values and its range in its name: `storm|shower|front|overcast|fair [form]`
-  `here` and 4, 8, 16, 30, 45 km (`<km_0-45>`); `wind <from>` then 0, 5, 10, 20, 30, 40 m/s (`<m/s_0-40>`), or
+  `here` and 4, 8, 16, 30, 45 km (`<km_0-45>`); `wind <from>` then 0, 4, 8, 12, 20, 30, 40 m/s (`<m/s_0-40>`), or
   `wind <degrees_0-360>`; `speed` 0, 1, 2, 5, 10, 20, 60 (`<times_0-60>`); `bolt` 100 to 30000 m (`<metres_20-30000>`);
   `/rivers strength` 0, 1, 2, 3 (`<strength_0-3>`).
 - **Coordinates**: `/ranges river <pos:block_pos>` completes as `/setblock` does, `~`, `~ ~ ~` and the block you look
@@ -199,14 +180,42 @@ chat: the mod clamps it, as before. A word the mod takes but the tree leaves out
 
 ### Checking it
 
-`tools/commands/command_trees.rs` reads the three `commands.rs` files and plays the engine's part: it parses every
-usage by the engine's rules (`usage_nodes`), merges them as `command_tree` does, and checks what completes at each
-word, what runs, that every offered number is inside its range, that every subcommand the mods' `command` functions
-match is offered, and that `~` and offsets resolve. Run it from the repository root:
+`python tools/commands/run_tests.py` (from the repository root, no cargo and no build cache: rustc writes into a scratch
+folder that is removed) runs two test files:
 
-```powershell
-rustc --edition 2021 --test tools/commands/command_trees.rs -o $env:TEMP\command_trees.exe
-& $env:TEMP\command_trees.exe
-```
+- `tools/commands/command_trees.rs` reads the three `commands.rs` files and plays the engine's part: it parses every
+  usage by the engine's rules (`usage_nodes`), merges them as `command_tree` does, and checks what completes at each
+  word, what runs, that every offered number is inside its range, that every subcommand the mods' `command` functions
+  match is offered, and that `~` and offsets resolve.
+- `tools/commands/engine_settings.rs` compiles the real Big Skies and Rivers engines (the mods' own code on the native
+  SDK, beside a stand-in for `log`) and drives them as the glue does: the labels after each command, every button's
+  whole cycle, that each click is a command the chat completes, that the command and the button leave one value, and
+  that every setting is the same after the mod starts again over its data folder (a damaged `strength` file is the
+  default).
 
-(From a plain shell the MSVC linker needs the Visual Studio environment, as `horizon-wilds/tools/cargo.cmd` sets up.)
+## 4. The world generation type (Ranges)
+
+James asked for it in the Create World screen's World Type list, under the game's own types, or on by default while
+Ranges is on if that is not possible. **It is not possible on fdc87ae**, so it is on by default.
+
+Evidence in the pinned source (`horizon-native-work/src-fdc87ae`):
+
+- The list is a closed enum. `crates/horizon-client/src/save.rs` `WorldPreset` has `Normal`, `Flat`, `LargeBiomes`,
+  `Amplified`, `SingleBiomeSurface` (the five of `WorldPreset::ALL`, "the order of `WorldPresetTags.NORMAL`") and
+  `Debug`; the button is `o.world_type.next()` / `.prev()` over `ALL` and its text is `world_type.label()`, a fixed
+  `generator.minecraft.*` key (`title/create_world.rs`). There is no list a mod can add to.
+- Data packs cannot add one either. A pack's `data/<ns>/worldgen/world_preset/*.json` is classified `NotRead`
+  (`horizon-world/src/worldgen/overrides.rs`, test `add("data/minecraft/worldgen/world_preset/normal.json")`), and the
+  data pack loader's own test expects the warning `worldgen/world_preset` (`horizon-client-render/src/datapack.rs`).
+- No native hook touches the screen: native-hooks.json has no hook for Create World or the world types. The only way
+  into a new world is what Ranges already uses, a mixin on `save::write_world_gen_settings_with`
+  (`ranges/native/hooks/new_world.rs`), which sees the preset the player chose.
+
+So, as asked: **while Ranges is on, a new world of the Default type is a Continents world.** Superflat, Large Biomes,
+Amplified and Single Biome (and Debug) still give vanilla terrain, because the mixin acts only on `Normal`.
+`/ranges new` is gone, and nothing in `ranges.txt` is read, so a stale `new_worlds=vanilla` cannot turn it off. Two
+things turn it off: switching Ranges off in Options > Mods (the glue tells terrain.rs at `mods` and
+`register_commands`, so it follows the switch as the mod's list is read: at start and when the Mods page opens), and
+for a test run the `RANGES_NEW_WORLDS=vanilla` environment variable. Worlds already made keep the generator they were
+made with (it is in their saved `level.dat` stem; Ranges does not change it), and vanilla worlds are unchanged
+(`features_probe` 24 of 24).

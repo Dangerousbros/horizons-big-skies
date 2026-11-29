@@ -617,6 +617,41 @@ fn run_command(game: &mut Game<'_>, line: &str) {
     update_flow(game);
 }
 
+// ---- Options > Mods: the button -----------------------------------------------------------------------------------
+
+/// The strength the mod holds, or None while it isn't running.
+fn read_strength(game: &mut Game<'_>) -> Option<f32> {
+    if !running(game) {
+        return None;
+    }
+    match (horizon_rivers::__EXPORTS.command)(ID, "state") {
+        Ok(Some(t)) => super::rivers_commands::parse_state(&t),
+        _ => None,
+    }
+}
+
+/// The `settings` hook: the button of the mod's page on Options > Mods, labelled with the strength it holds now.
+pub(super) fn settings(game: &mut Game<'_>, mod_id: &str, buttons: &mut Vec<String>) {
+    if mod_id == ID {
+        if let Some(strength) = read_strength(game) {
+            buttons.extend(super::rivers_commands::labels(strength));
+        }
+    }
+}
+
+/// The `settings_click` hook: the button runs `/rivers strength` with the next value (the mod keeps it).
+pub(super) fn settings_click(game: &mut Game<'_>, mod_id: &str, button: usize) {
+    if mod_id != ID {
+        return;
+    }
+    let Some(line) = read_strength(game).and_then(|s| super::rivers_commands::click(s, button)) else { return };
+    snapshot(game);
+    if let Err(e) = (horizon_rivers::__EXPORTS.command)(ID, &line) {
+        log::warn!("[mod {ID}] settings button {button} ({line}): {e}");
+    }
+    show_output(game);
+}
+
 /// The `register_commands` hook: `/rivers` and its usages in the server's command tree, so the chat box colours and
 /// completes them (commands.rs).
 pub(super) fn register_commands(game: &mut Game<'_>, commands: &mut Vec<crate::mod_api::NativeCommand>) {

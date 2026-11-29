@@ -1,0 +1,258 @@
+//! The settings of Big Skies and Rivers, on the mods' real engine crates (run_tests.py builds them with rustc and
+//! a stand-in `log`): the page's buttons and the chat commands change one saved value, so each always shows what the
+//! other set, and what is set is kept for the next start.
+//!
+//! The glue (`skies_glue::settings`, `settings_click`) does exactly this: it reads the mod's `state`, makes the
+//! labels (commands.rs `labels`), and on a click runs the command `click` gives through the mod's `command`. A restart
+//! is `init` again over the same data folder.
+#![allow(dead_code)]
+
+#[path = "../../rivers/native/commands.rs"]
+mod rivers_commands;
+#[path = "../../skies/native/commands.rs"]
+mod skies_commands;
+
+use std::path::{Path, PathBuf};
+
+fn folder(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("horizons-settings-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+/// Big Skies as the glue runs it.
+mod sky {
+    use super::*;
+    use horizon_skies::{__EXPORTS as MOD, horizon_sdk::__host};
+
+    /// The mod starts (or starts again, as after a restart) with its data folder set.
+    pub fn start(dir: &Path) {
+        __host::with(|s| {
+            s.id = "big_skies".into();
+            s.name = "Big Skies".into();
+            s.data_dir = dir.to_path_buf();
+        });
+        (MOD.init)().expect("Big Skies starts");
+    }
+    pub fn run(args: &str) -> Result<Option<String>, String> {
+        (MOD.command)("skies", args)
+    }
+    pub fn state() -> skies_commands::State {
+        let line = run("state").expect("state").expect("a line");
+        skies_commands::State::parse(&line).unwrap_or_else(|| panic!("`{line}` is not a state"))
+    }
+}
+
+/// Rivers as the glue runs it.
+mod river {
+    use super::*;
+    use horizon_rivers::{__EXPORTS as MOD, horizon_sdk::__host};
+
+    pub fn start(dir: &Path) {
+        __host::with(|s| {
+            s.id = "rivers".into();
+            s.name = "Rivers".into();
+            s.data_dir = dir.to_path_buf();
+        });
+        (MOD.init)().expect("Rivers starts");
+    }
+    pub fn run(args: &str) -> Result<Option<String>, String> {
+        (MOD.command)("rivers", args)
+    }
+    pub fn strength() -> f32 {
+        rivers_commands::parse_state(&run("state").expect("state").expect("a line")).expect("a strength")
+    }
+}
+
+/// One click of button `button` on Big Skies' page, as the glue does it; the labels after it.
+fn click(button: usize, held: &mut skies_commands::Held) -> Vec<String> {
+    let state = sky::state();
+    let line = skies_commands::click(&state, held, button).expect("a button");
+    sky::run(&line).unwrap_or_else(|e| panic!("`/skies {line}`: {e}"));
+    skies_commands::labels(&sky::state(), held)
+}
+
+fn labels(held: &mut skies_commands::Held) -> Vec<String> {
+    skies_commands::labels(&sky::state(), held)
+}
+
+#[test]
+fn skies_starts_on_its_defaults_and_the_page_says_so() {
+    sky::start(&folder("defaults"));
+    let mut held = skies_commands::Held::default();
+    assert_eq!(
+        labels(&mut held),
+        [
+            "Weather: Automatic",
+            "Wind: Automatic",
+            "Wind from: Automatic",
+            "Wind speed: Automatic",
+            "Weather speed: 1x",
+            "Vanilla weather sync: On",
+            "Sky quality: Medium"
+        ]
+    );
+}
+
+#[test]
+fn what_a_command_sets_the_page_shows() {
+    sky::start(&folder("commands"));
+    let mut held = skies_commands::Held::default();
+    for line in ["weather thundery", "wind north 12", "speed 5", "sync off", "quality high"] {
+        sky::run(line).unwrap();
+    }
+    assert_eq!(
+        labels(&mut held),
+        [
+            "Weather: Thundery",
+            "Wind: Held",
+            "Wind from: North",
+            "Wind speed: 12 m/s",
+            "Weather speed: 5x",
+            "Vanilla weather sync: Off",
+            "Sky quality: High"
+        ]
+    );
+    sky::run("wind 100 30").unwrap();
+    assert_eq!(labels(&mut held)[2..4], ["Wind from: 100 degrees", "Wind speed: 30 m/s"], "off the compass points, in degrees");
+    sky::run("wind auto").unwrap();
+    assert_eq!(labels(&mut held)[1..4], ["Wind: Automatic", "Wind from: Automatic", "Wind speed: Automatic"]);
+    sky::run("speed 0").unwrap();
+    assert_eq!(labels(&mut held)[4], "Weather speed: Paused");
+    sky::run("clear").unwrap();
+    assert_eq!(labels(&mut held)[0], "Weather: Clear", "/skies clear holds the weather at clear, and the page says so");
+}
+
+#[test]
+fn what_a_button_sets_the_commands_show() {
+    sky::start(&folder("buttons"));
+    let mut held = skies_commands::Held::default();
+    // weather: through the seven, back to automatic
+    let seen: Vec<String> = (0..7).map(|_| click(0, &mut held)[0].clone()).collect();
+    assert_eq!(seen, ["Weather: Clear", "Weather: Fair", "Weather: Showery", "Weather: Thundery", "Weather: Overcast", "Weather: Rainy", "Weather: Automatic"]);
+    // the wind: the mode holds what was remembered, then each value steps; /skies wind says the same
+    assert_eq!(click(1, &mut held)[1..4], ["Wind: Held", "Wind from: West", "Wind speed: 8 m/s"]);
+    assert_eq!(sky::state().wind, Some((180.0, 8.0)));
+    let from: Vec<String> = (0..8).map(|_| click(2, &mut held)[2].clone()).collect();
+    assert_eq!(
+        from,
+        ["Wind from: North-west", "Wind from: North", "Wind from: North-east", "Wind from: East", "Wind from: South-east", "Wind from: South", "Wind from: South-west", "Wind from: West"]
+    );
+    let speeds: Vec<String> = (0..7).map(|_| click(3, &mut held)[3].clone()).collect();
+    assert_eq!(speeds, ["Wind speed: 12 m/s", "Wind speed: 20 m/s", "Wind speed: 30 m/s", "Wind speed: 40 m/s", "Wind speed: 0 m/s", "Wind speed: 4 m/s", "Wind speed: 8 m/s"]);
+    assert_eq!(click(1, &mut held)[1..4], ["Wind: Automatic", "Wind from: Automatic", "Wind speed: Automatic"]);
+    // while it follows the weather the buttons remember the last wind: holding it again starts there
+    sky::run("wind east 20").unwrap();
+    click(1, &mut held);
+    assert_eq!(click(1, &mut held)[1..4], ["Wind: Held", "Wind from: East", "Wind speed: 20 m/s"]);
+    // the weather speed, up through the presets and round to frozen
+    let speeds: Vec<String> = (0..8).map(|_| click(4, &mut held)[4].clone()).collect();
+    assert_eq!(
+        speeds,
+        ["Weather speed: 2x", "Weather speed: 5x", "Weather speed: 10x", "Weather speed: 20x", "Weather speed: 60x", "Weather speed: Paused", "Weather speed: 0.5x", "Weather speed: 1x"]
+    );
+    assert_eq!(click(5, &mut held)[5], "Vanilla weather sync: Off");
+    assert_eq!(click(5, &mut held)[5], "Vanilla weather sync: On");
+    let quality: Vec<String> = (0..3).map(|_| click(6, &mut held)[6].clone()).collect();
+    assert_eq!(quality, ["Sky quality: High", "Sky quality: Low", "Sky quality: Medium"]);
+    // a value between two presets goes on to the next one
+    sky::run("speed 3").unwrap();
+    assert_eq!(click(4, &mut held)[4], "Weather speed: 5x");
+}
+
+#[test]
+fn every_setting_is_kept_for_the_next_start() {
+    let dir = folder("kept");
+    sky::start(&dir);
+    let mut held = skies_commands::Held::default();
+    // some by command, some by button
+    sky::run("weather rainy").unwrap();
+    sky::run("wind south 20").unwrap();
+    click(4, &mut held); // 1x -> 2x
+    click(5, &mut held); // sync off
+    click(6, &mut held); // quality high
+    let before = sky::state();
+    assert_eq!(
+        before,
+        skies_commands::State { weather: "rainy".into(), wind: Some((90.0, 20.0)), speed: 2.0, sync: false, quality: "high".into() }
+    );
+    sky::start(&dir); // a new start over the same folder
+    assert_eq!(sky::state(), before);
+    let mut fresh = skies_commands::Held::default();
+    assert_eq!(
+        labels(&mut fresh),
+        ["Weather: Rainy", "Wind: Held", "Wind from: South", "Wind speed: 20 m/s", "Weather speed: 2x", "Vanilla weather sync: Off", "Sky quality: High"]
+    );
+    // and "automatic" is kept too
+    sky::run("weather auto").unwrap();
+    sky::run("wind auto").unwrap();
+    sky::start(&dir);
+    assert_eq!((sky::state().weather, sky::state().wind), ("auto".to_owned(), None));
+}
+
+#[test]
+fn every_click_is_a_command_the_chat_completes() {
+    // the buttons run only commands the command tree offers (command_trees.rs checks the tree itself)
+    let usages = skies_commands::usages();
+    let known = |line: &str| {
+        let words: Vec<&str> = line.split_whitespace().collect();
+        usages.iter().any(|u| {
+            let u: Vec<&str> = u.split_whitespace().collect();
+            u.len() == words.len() + 1 && u[1..].iter().zip(&words).all(|(a, b)| a == b || a.starts_with('<'))
+        })
+    };
+    sky::start(&folder("tree"));
+    let mut held = skies_commands::Held::default();
+    for button in 0..7 {
+        for _ in 0..10 {
+            let line = skies_commands::click(&sky::state(), &mut held, button).unwrap();
+            assert!(known(&line), "button {button} runs `/skies {line}`, which the chat does not offer");
+            sky::run(&line).unwrap();
+        }
+    }
+    assert!(skies_commands::click(&sky::state(), &mut held, 7).is_none());
+}
+
+#[test]
+fn rivers_strength_is_the_same_for_the_button_and_the_command() {
+    let dir = folder("rivers");
+    river::start(&dir);
+    assert_eq!(river::strength(), 1.0);
+    assert_eq!(rivers_commands::labels(river::strength()), ["River strength: 1.0"]);
+    let mut seen = Vec::new();
+    for _ in 0..6 {
+        let line = rivers_commands::click(river::strength(), 0).unwrap();
+        river::run(&line).unwrap();
+        seen.push(rivers_commands::labels(river::strength())[0].clone());
+    }
+    assert_eq!(
+        seen,
+        ["River strength: 1.5", "River strength: 2.0", "River strength: 3.0", "River strength: 0.0", "River strength: 0.5", "River strength: 1.0"]
+    );
+    assert!(rivers_commands::click(1.0, 1).is_none());
+    // the command sets it, the page shows it
+    river::run("strength 1.3").unwrap();
+    assert_eq!(rivers_commands::labels(river::strength()), ["River strength: 1.3"]);
+    assert_eq!(rivers_commands::click(river::strength(), 0).unwrap(), "strength 1.5", "between two presets: on to the next");
+    assert!(river::run("strength 9").is_err() && river::strength() == 1.3, "a value out of range changes nothing");
+}
+
+#[test]
+fn rivers_strength_is_kept_for_the_next_start() {
+    let dir = folder("rivers-kept");
+    river::start(&dir);
+    river::run("strength 2").unwrap();
+    river::start(&dir);
+    assert_eq!(river::strength(), 2.0, "by command");
+    let line = rivers_commands::click(river::strength(), 0).unwrap();
+    river::run(&line).unwrap();
+    river::start(&dir);
+    assert_eq!(river::strength(), 3.0, "by button");
+    // a damaged or out-of-range file is no strength at all: the river's own speed
+    for bad in ["lots", "9", "-1", "NaN", ""] {
+        std::fs::write(dir.join("strength"), bad).unwrap();
+        river::start(&dir);
+        assert_eq!(river::strength(), 1.0, "`{bad}` in the file");
+    }
+}

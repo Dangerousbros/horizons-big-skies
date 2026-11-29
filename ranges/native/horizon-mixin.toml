@@ -228,7 +228,8 @@ bindings = [
   { name = "feature", ty = "FeatureIdentity", value = "feature" },
 ]
 
-# A new world of the Default type, when Ranges makes new worlds Continents (`/ranges new continents`).
+# A new world of the Default type is a Continents world while Ranges is on (the Create World screen's World Type list is the
+# game's own: a closed list of five, `save::WorldPreset::ALL`, so a mod can't add a sixth). Other types stay vanilla's.
 [[injection]]
 id = "new_world"
 kind = "MODIFY_VARIABLE"

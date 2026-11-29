@@ -12,7 +12,7 @@
 /// The values `/skies` offers for a number, and the range the mod clamps it to.
 const KM: &[&str] = &["4", "8", "16", "30", "45"];
 const WIND_FROM: &[&str] = &["north", "east", "south", "west", "n", "e", "s", "w"];
-const METRES_PER_SECOND: &[&str] = &["0", "5", "10", "20", "30", "40"];
+const METRES_PER_SECOND: &[&str] = &["0", "4", "8", "12", "20", "30", "40"];
 const SPEED: &[&str] = &["0", "1", "2", "5", "10", "20", "60"];
 const BOLT_METRES: &[&str] = &["100", "500", "1000", "2000", "5000", "10000", "30000"];
 const STORM_FORMS: &[&str] = &["cell", "cluster", "line", "pulse"];
@@ -67,4 +67,144 @@ pub fn usages() -> Vec<String> {
     }
     out.extend(QUALITY.iter().map(|w| format!("skies quality {w}")));
     out
+}
+
+// ---- Options > Mods: the buttons (glue.rs `settings` and `settings_click`) --------------------------------------------
+//
+// Seven buttons over the values the commands above set. The mod keeps them (its saved state); a click runs the same
+// command a player would type, and the labels are read back from the mod (`/skies state`, which is not in the chat's
+// tree), so the page and the chat always show one value.
+
+/// What the mod says its settings are (`/skies state`: `weather=auto wind=270.0:8.0 speed=1 sync=on quality=medium`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct State {
+    /// `auto`, or the regime the days are held at.
+    pub weather: String,
+    /// The wind held, as the degrees it blows from and its speed in m/s; None while it follows the weather.
+    pub wind: Option<(f32, f32)>,
+    pub speed: f32,
+    pub sync: bool,
+    pub quality: String,
+}
+
+impl State {
+    pub fn parse(line: &str) -> Option<State> {
+        let get = |key: &str| line.split_whitespace().find_map(|w| w.strip_prefix(key)?.strip_prefix('='));
+        let wind = match get("wind")? {
+            "auto" => None,
+            held => {
+                let (from, speed) = held.split_once(':')?;
+                Some((from.parse().ok()?, speed.parse().ok()?))
+            }
+        };
+        Some(State {
+            weather: get("weather")?.to_owned(),
+            wind,
+            speed: get("speed")?.parse().ok()?,
+            sync: get("sync")? == "on",
+            quality: get("quality")?.to_owned(),
+        })
+    }
+}
+
+/// The wind the buttons remember while it follows the weather, so that holding it again starts from the last choice
+/// (the mod keeps nothing of a wind that isn't held).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Held {
+    pub from: f32,
+    pub speed: f32,
+}
+
+impl Default for Held {
+    fn default() -> Self {
+        Held { from: 180.0, speed: 8.0 }
+    }
+}
+
+/// The compass points a direction button steps through, clockwise from the north, as degrees the wind blows *from*
+/// (the mod counts 0 east, 90 south, 180 west, 270 north).
+pub const POINTS: [(f32, &str); 8] =
+    [(270.0, "North"), (315.0, "North-east"), (0.0, "East"), (45.0, "South-east"), (90.0, "South"), (135.0, "South-west"), (180.0, "West"), (225.0, "North-west")];
+/// What the wind-speed button steps through, in m/s.
+pub const WIND_SPEEDS: [f32; 7] = [0.0, 4.0, 8.0, 12.0, 20.0, 30.0, 40.0];
+/// What the weather-speed button steps through, ascending, and back to 0 (frozen).
+pub const SPEEDS: [f32; 8] = [0.0, 0.5, 1.0, 2.0, 5.0, 10.0, 20.0, 60.0];
+
+fn gap(a: f32, b: f32) -> f32 {
+    let d = (a - b).rem_euclid(360.0);
+    d.min(360.0 - d)
+}
+
+/// The compass point nearest `from`, and how far off it is.
+fn nearest_point(from: f32) -> (usize, f32) {
+    let (i, _) = POINTS.iter().enumerate().min_by(|a, b| gap(a.1.0, from).total_cmp(&gap(b.1.0, from))).expect("points");
+    (i, gap(POINTS[i].0, from))
+}
+
+/// The value after `now` in `steps` (ascending): the next one above it, or the first.
+fn step_up(steps: &[f32], now: f32) -> f32 {
+    steps.iter().copied().find(|s| *s > now + 0.01).unwrap_or(steps[0])
+}
+
+fn number(v: f32) -> String {
+    format!("{v}")
+}
+
+fn capital(word: &str) -> String {
+    let mut c = word.chars();
+    c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default()
+}
+
+/// The held wind, once it is one (else what was remembered).
+fn remember(state: &State, held: &mut Held) {
+    if let Some((from, speed)) = state.wind {
+        *held = Held { from, speed };
+    }
+}
+
+/// The button labels, in order: weather, wind mode, wind direction, wind speed, weather speed, sync, quality.
+pub fn labels(state: &State, held: &mut Held) -> Vec<String> {
+    remember(state, held);
+    let (direction, speed) = match state.wind {
+        Some((from, speed)) => {
+            let (i, off) = nearest_point(from);
+            (if off < 1.0 { POINTS[i].1.to_owned() } else { format!("{from:.0} degrees") }, format!("{} m/s", number(speed.round())))
+        }
+        None => ("Automatic".to_owned(), "Automatic".to_owned()),
+    };
+    vec![
+        format!("Weather: {}", if state.weather == "auto" { "Automatic".to_owned() } else { capital(&state.weather) }),
+        format!("Wind: {}", if state.wind.is_some() { "Held" } else { "Automatic" }),
+        format!("Wind from: {direction}"),
+        format!("Wind speed: {speed}"),
+        format!("Weather speed: {}", if state.speed <= 0.0 { "Paused".to_owned() } else { format!("{}x", number(state.speed)) }),
+        format!("Vanilla weather sync: {}", if state.sync { "On" } else { "Off" }),
+        format!("Sky quality: {}", capital(&state.quality)),
+    ]
+}
+
+/// What a click on button `button` does: the words after `/skies` of the command it runs (None for no such button).
+pub fn click(state: &State, held: &mut Held, button: usize) -> Option<String> {
+    remember(state, held);
+    let wind = |from: f32, speed: f32| format!("wind {from:.0} {}", number(speed));
+    Some(match button {
+        0 => {
+            let at = WEATHER.iter().position(|w| *w == state.weather).unwrap_or(0);
+            format!("weather {}", WEATHER[(at + 1) % WEATHER.len()])
+        }
+        1 if state.wind.is_some() => "wind auto".to_owned(),
+        1 => wind(held.from, held.speed),
+        2 => {
+            let (at, _) = nearest_point(held.from);
+            wind(POINTS[(at + 1) % POINTS.len()].0, held.speed)
+        }
+        3 => wind(held.from, step_up(&WIND_SPEEDS, held.speed)),
+        4 => format!("speed {}", number(step_up(&SPEEDS, state.speed))),
+        5 => format!("sync {}", if state.sync { "off" } else { "on" }),
+        6 => {
+            let at = QUALITY.iter().position(|q| *q == state.quality).unwrap_or(1);
+            format!("quality {}", QUALITY[(at + 1) % QUALITY.len()])
+        }
+        _ => return None,
+    })
 }

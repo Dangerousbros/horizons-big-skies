@@ -14,7 +14,7 @@
 
 mod seaward;
 
-use horizon_mod_sdk::{Mod, Registration, commands, game, render, world};
+use horizon_mod_sdk::{Mod, Registration, commands, game, render, storage, world};
 use seaward::{LOCAL, LOCAL_STEP, Seaward};
 
 /// The density functions read, in tag order.
@@ -219,7 +219,12 @@ impl Mod for Rivers {
     fn init() -> Result<(Self, Registration), String> {
         let m = Rivers {
             on: true,
-            strength: 1.0,
+            // kept by `/rivers strength` and its button (Options > Mods)
+            strength: storage::get("strength")
+                .and_then(|b| String::from_utf8(b).ok())
+                .and_then(|t| t.trim().parse::<f32>().ok())
+                .filter(|v| v.is_finite() && (0.0..=3.0).contains(v))
+                .unwrap_or(1.0),
             ticks: 0,
             source: Source::Asking,
             current: [0.0; 2],
@@ -310,8 +315,11 @@ impl Mod for Rivers {
                     .filter(|v| v.is_finite() && (0.0..=3.0).contains(v))
                     .ok_or("/rivers strength 0 to 3 (1 is the river's own speed)")?;
                 self.strength = s;
+                let _ = storage::set("strength", s.to_string().as_bytes());
                 Ok(Some(format!("River current strength {s:.1}.")))
             }
+            // what Options > Mods' button shows (glue.rs `settings`)
+            "state" => Ok(Some(format!("strength={}", self.strength))),
             "stats" => Ok(Some(format!(
                 "Carried {} ticks this session; current from {:?}.",
                 self.carried, self.source

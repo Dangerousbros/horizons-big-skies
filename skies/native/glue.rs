@@ -826,6 +826,60 @@ fn run_command(game: &mut Game<'_>, line: &str) {
     show_output(game);
 }
 
+// ---- Options > Mods: the buttons ----------------------------------------------------------------------------------
+
+thread_local! {
+    /// The wind the buttons remember while it follows the weather (commands.rs `Held`).
+    static HELD: Cell<super::skies_commands::Held> = const { Cell::new(super::skies_commands::Held { from: 180.0, speed: 8.0 }) };
+}
+
+/// What the mod says its settings are, or None while it isn't running.
+fn read_state(game: &mut Game<'_>) -> Option<super::skies_commands::State> {
+    if !running(game) {
+        return None;
+    }
+    match (horizon_skies::__EXPORTS.command)(COMMAND, "state") {
+        Ok(Some(t)) => super::skies_commands::State::parse(&t),
+        _ => None,
+    }
+}
+
+/// The `settings` hook: the seven buttons of the mod's page on Options > Mods, labelled with what the mod holds now.
+pub(super) fn settings(game: &mut Game<'_>, mod_id: &str, buttons: &mut Vec<String>) {
+    if mod_id != ID {
+        return;
+    }
+    if let Some(state) = read_state(game) {
+        buttons.extend(HELD.with(|h| {
+            let mut held = h.get();
+            let labels = super::skies_commands::labels(&state, &mut held);
+            h.set(held);
+            labels
+        }));
+    }
+}
+
+/// The `settings_click` hook: a button runs the command it stands for (the page asks `settings` again after it).
+pub(super) fn settings_click(game: &mut Game<'_>, mod_id: &str, button: usize) {
+    if mod_id != ID {
+        return;
+    }
+    let Some(state) = read_state(game) else { return };
+    let line = HELD.with(|h| {
+        let mut held = h.get();
+        let line = super::skies_commands::click(&state, &mut held, button);
+        h.set(held);
+        line
+    });
+    if let Some(line) = line {
+        snapshot(game);
+        if let Err(e) = (horizon_skies::__EXPORTS.command)(COMMAND, &line) {
+            log::warn!("[mod {ID}] settings button {button} ({line}): {e}");
+        }
+        show_output(game);
+    }
+}
+
 /// The `register_commands` hook: `/skies` and its usages in the server's command tree, so the chat box colours and
 /// completes them as the game's own (commands.rs; the window's `command` hook still runs them).
 pub(super) fn register_commands(game: &mut Game<'_>, commands: &mut Vec<crate::mod_api::NativeCommand>) {
