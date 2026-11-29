@@ -314,6 +314,7 @@ impl RenderHooks for Renderer {
     }
 
     fn world_drawn(&self, event: &mut WorldDrawnEvent<'_, '_>) {
+        let _watch = crate::watch::enter(crate::WHO, "the wilds' drawing");
         let world = &mut *event.world;
         let (Ok(frame), Ok(mut slot)) = (FRAME.lock(), self.gpu.lock()) else {
             return;

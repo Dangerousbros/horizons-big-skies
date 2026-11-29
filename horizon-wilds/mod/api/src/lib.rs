@@ -20,6 +20,7 @@ mod scan;
 mod soundscape;
 mod sprites;
 mod synth;
+mod watch;
 
 use env::Env;
 use habitat::{Ground, SPECIES};
@@ -46,8 +47,17 @@ const SCAN_AT_ONCE: usize = 12;
 const MAX_PLANTS: usize = 24_000;
 
 pub fn hooks() -> Box<dyn Hooks> {
+    log::info!(
+        "[mod wilds] {} on: the soundscape, the undergrowth and the motes (with Ranges' map: {}; with Big Skies' weather: {})",
+        env!("CARGO_PKG_VERSION"),
+        if cfg!(feature = "ranges") { "yes" } else { "no" },
+        if cfg!(feature = "big_skies") { "yes" } else { "no" },
+    );
     Box::new(Wilds { state: Mutex::new(State::default()), renderer: render::Renderer::default() })
 }
+
+/// This mod's name for the watch (watch.rs).
+const WHO: &str = "wilds";
 
 struct Wilds {
     state: Mutex<State>,
@@ -884,6 +894,7 @@ impl Hooks for Wilds {
         if !host.window() {
             return;
         }
+        let _watch = watch::enter(WHO, "the wilds' tick");
         let Ok(mut guard) = self.state.lock() else { return };
         let state = &mut *guard;
         let settings = state.settings(host);
@@ -978,6 +989,7 @@ impl Hooks for Wilds {
         if !host.window() {
             return;
         }
+        let _watch = watch::enter(WHO, "the wilds' frame");
         let Ok(mut guard) = self.state.lock() else { return };
         let state = &mut *guard;
         if !state.running {

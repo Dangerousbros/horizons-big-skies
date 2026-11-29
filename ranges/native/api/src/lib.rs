@@ -6,7 +6,7 @@
 //! time), and each call hands back the newest answer there is, asking for a newer one when the place has moved.
 //! Everything is the window's: the Continents world it plays (its server sends the seed, glue.rs `client_seed`).
 use horizon_client::game::ranges_glue as glue;
-use horizon_client::mod_api::Hooks;
+use horizon_client::mod_api::{ClientLevelUnloadEvent, FrameEvent, Hooks, TickEvent};
 use std::collections::HashMap;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
@@ -26,13 +26,36 @@ pub fn geyser(host: &dyn Host, v: &Hot, seconds: f64) -> f32 {
     guard.get_or_insert_with(Geysers::default).see(v, seconds, |p| host.block_property(p, "potent_sulfur_state"))
 }
 
-/// Ranges' trait half does nothing of its own: the game's hooks are its mixins'.
+/// The watch on the game's loop (watch.rs), for the pack's other mods too: `watch::enter("ranges", "the sky's bridge")`
+/// (the name is this crate's watch, the hook says whose).
+#[doc(hidden)]
+pub mod watch;
+
+const WHO: &str = "ranges";
+
+/// Ranges' trait half: the game's hooks are its mixins'; this only watches the window's loop for a stall (watch.rs).
 pub fn hooks() -> Box<dyn Hooks> {
+    log::info!("[mod ranges] the pack's face is on: the map's senses for Big Skies and Horizon Wilds, and a watch on the loop");
     Box::new(Ranges)
 }
 
 struct Ranges;
-impl Hooks for Ranges {}
+impl Hooks for Ranges {
+    // (each tick and each frame: a paused game still draws its frames, and its ticks stop)
+    fn tick(&self, host: &mut dyn Host, _event: &mut TickEvent) {
+        if host.window() && host.player().is_some() {
+            watch::beat(WHO);
+        }
+    }
+    fn frame(&self, host: &mut dyn Host, _event: &mut FrameEvent) {
+        if host.window() && host.player().is_some() {
+            watch::beat(WHO);
+        }
+    }
+    fn client_level_unload(&self, _host: &mut dyn Host, _event: &mut ClientLevelUnloadEvent<'_>) {
+        watch::rest(WHO);
+    }
+}
 
 /// The seed of the Continents world this window plays, once its server has said; None for any other world.
 pub fn seed() -> Option<i64> {
@@ -108,6 +131,14 @@ fn read_grid(seed: i64, g: &Grid) -> Cells {
     Cells { grid: *g, cells }
 }
 
+/// A read that took a while (a tile of the map built for it, the first time) goes in the log, with where.
+fn slow(what: &str, x: i32, z: i32, started: std::time::Instant) {
+    let s = started.elapsed().as_secs_f32();
+    if s >= 1.0 {
+        log::info!("[mod ranges] {what} round {x} {z} read in {s:.1} s (off the game's threads)");
+    }
+}
+
 fn worker(asks: Receiver<Ask>, found: Sender<Found>) {
     while let Ok(first) = asks.recv() {
         // everything waiting: only the newest place matters, and each caller's newest grid
@@ -123,13 +154,18 @@ fn worker(asks: Receiver<Ask>, found: Sender<Found>) {
             }
         }
         if let Some((seed, [x, z])) = place {
+            let started = std::time::Instant::now();
             let s = glue::map::senses::senses(&glue::map::world(seed), x, z);
+            slow("the senses", x, z, started);
             if found.send(Found::Senses(seed, Arc::new(s))).is_err() {
                 return;
             }
         }
         for (seed, key, grid) in grids {
-            if found.send(Found::Cells(seed, key, Arc::new(read_grid(seed, &grid)))).is_err() {
+            let started = std::time::Instant::now();
+            let cells = read_grid(seed, &grid);
+            slow(if key == 1 { "a climate grid" } else { "a grid" }, grid.corner[0], grid.corner[1], started);
+            if found.send(Found::Cells(seed, key, Arc::new(cells))).is_err() {
                 return;
             }
         }

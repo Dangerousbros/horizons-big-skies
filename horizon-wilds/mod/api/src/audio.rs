@@ -88,6 +88,12 @@ fn open(scene: Arc<Mutex<Scene>>, failed: Arc<AtomicBool>) -> Result<cpal::Strea
         other => return Err(format!("the sound device wants {other:?} samples")),
     }?;
     stream.play().map_err(|e| e.to_string())?;
+    log::info!(
+        "[mod wilds] the soundscape plays on {} ({} Hz, {} channels, {format:?})",
+        device.name().unwrap_or_else(|_| "the default device".to_owned()),
+        config.sample_rate.0,
+        config.channels
+    );
     Ok(stream)
 }
 

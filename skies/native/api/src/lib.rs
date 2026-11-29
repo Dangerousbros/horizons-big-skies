@@ -21,6 +21,10 @@ pub fn weather() -> Option<Weather> {
 }
 
 pub fn hooks() -> Box<dyn Hooks> {
+    log::info!(
+        "[mod big_skies] the pack's face is on: the weather for Horizon Wilds (with Ranges' land: {})",
+        if cfg!(feature = "ranges") { "yes" } else { "no" }
+    );
     Box::new(Skies { bridge: Mutex::new(Bridge::default()) })
 }
 
@@ -44,6 +48,8 @@ impl Hooks for Skies {
         if !host.window() {
             return;
         }
+        #[cfg(feature = "ranges")]
+        let _watch = ranges::watch::enter("ranges", "the sky's bridge to Ranges");
         let Ok(mut bridge) = self.bridge.lock() else { return };
         bridge.feed(host);
     }

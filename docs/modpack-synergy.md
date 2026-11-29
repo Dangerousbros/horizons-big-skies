@@ -117,3 +117,24 @@ Skies' pass, and it takes Skies' sky colours and light from `frame.mods`), so th
 playtest home has it in `shaderpacks/natural-lighting`, picked in `horizon-graphics.txt`
 (`pickedShaderPack:horizon:natural_lighting`). See `ranges-playtest-5/CHECKLIST.txt` (MODPACK) for where
 to see each in game.
+
+## 5. Finding a stall from the log
+
+Each mod writes a line as it starts (`[mod ranges] the pack's face is on…`, `[mod big_skies] … on`, `[mod wilds] 0.1.0
+on …`, and `[mod wilds] the soundscape plays on <device>` once its stream is open). A watch (`watch.rs`, the same few
+lines in Ranges' `[api]`, Big Skies' glue and Wilds, each its own) is silent while all is well and writes:
+
+- `[<mod> watch] still in <hook> after N s` when one of that mod's hooks (Wilds' tick, frame and drawing, Big Skies'
+  tick and frame, the sky's bridge to Ranges) has run a second or more, then `… came back` when it ends;
+- `[ranges watch] no frame or tick for N s (…): the game's loop is held` when neither a window tick nor a frame has
+  come for three seconds in a world (a paused game still draws frames; a minimised window stops both), with whatever
+  pack hook was running then, or "no hook of this mod's" when none was.
+
+Ranges' reader also logs a read that took a second or more (`[mod ranges] a climate grid round X Z read in N s (off
+the game's threads)`): the first time round a new place it builds the map's tiles, about 3 s each. Big Skies'
+climate grid reaches 14 km, so at a new world's spawn the reader builds the eight tiles round the first (about 25 s,
+measured at the playtest's spawn on seed 20261112), beside the game's own worldgen. It never waits on the game's
+threads, nor they on it, except where both want the same tile at once.
+
+The playtest folder's `pack.cmd` switches each part off for a try (`pack.cmd skies|wilds|light|all off|on`), and
+`play.cmd -RangesOnly` starts the Ranges-only build in `pending\` on the same world.

@@ -672,6 +672,31 @@ mod tests {
         assert!(out.iter().all(|s| s.is_finite() && s.abs() < 1.0));
     }
 
+    /// The mix keeps well ahead of the sound card with every layer playing, a callback's worth at a time, as the
+    /// stream asks for it (a mix that fell behind would spin its thread and stutter). Here unoptimised, so the game's
+    /// build is several times faster again.
+    #[test]
+    fn the_mix_keeps_up_with_the_sound_card() {
+        let all = Scene {
+            master: 1.0, wind: 1.0, gust: 1.0, leaves: 1.0, howl: 1.0, enclosed: 0.5, brook: 1.0, falls: 1.0, shore: 1.0,
+            birds: 1.6, crickets: 1.0, cicadas: 1.0, frogs: 1.0, owls: 1.0, drips: 1.0, temp: 1.0, right: [1.0, 0.0],
+            river: 1.0, surf: 1.0, springs: 1.0, geyser: 1.0, creak: 1.0, patter_leaves: 1.0, patter_rock: 1.0,
+            blizzard: 1.0, dawn: 1.0,
+            ..Scene::default()
+        };
+        crate::bank::get();
+        let mut synth = Synth::new(48_000.0);
+        let mut block = vec![0.0f32; 2 * 480];
+        let seconds = 10.0;
+        let started = std::time::Instant::now();
+        for _ in 0..(seconds * 100.0) as usize {
+            synth.render(&all, &mut block);
+        }
+        let took = started.elapsed().as_secs_f32();
+        println!("ten seconds of everything at once mixed in {took:.3} s: {:.0} times as fast as it plays", seconds / took);
+        assert!(took < seconds / 2.0, "the mix took {took:.2} s for {seconds} s of sound");
+    }
+
     #[test]
     fn each_layer_makes_a_sound_of_its_own() {
         let quiet = Scene { master: 1.0, temp: 0.6, right: [1.0, 0.0], ..Scene::default() };
