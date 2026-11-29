@@ -14,19 +14,22 @@ shattered summits, scree cones, forest floors and river bars, all from vanilla b
 Install **Ranges** from Horizon's mod registry when it is published. The native package currently targets
 Horizon Nightly `fdc87ae` (Minecraft 26.3).
 
-1. Start Horizon with Ranges enabled. Open a world where you can run commands.
-2. Run `/ranges new continents`, then return to the title screen.
-3. Create a new world with the **Default** world type.
+1. Start Horizon with Ranges enabled.
+2. Create a new world with the **Default** world type.
 
-Run `/ranges` or `/ranges status` to see the current world's generator and the setting for new
-Default worlds. `/ranges new vanilla` switches future Default worlds back to vanilla. `/ranges river X Z` tells you
-the river basin a block drains to and the nearest stream, river, wash or oxbow lake.
+Run `/ranges` or `/ranges status` to see whether the current world is a Continents world. `/ranges river X Z` (or
+`/ranges river ~ ~ ~`, which completes like `/setblock`) tells you the river basin a block drains to and the nearest
+stream, river, wash or oxbow lake. Every command completes in the chat box (docs/commands-and-settings.md).
 
-## Configuration
+## New worlds
 
-The command writes `new_worlds=continents` or `new_worlds=vanilla` to `ranges.txt` in the game home. A non-empty
-`RANGES_NEW_WORLDS` environment variable takes precedence when a new world is created. Set it to `continents`
-or `vanilla`.
+While Ranges is on (Options > Mods), a new world of the **Default** world type is a Continents world. The game's
+Create World screen has a closed list of world types (Default, Superflat, Large Biomes, Amplified, Single Biome) and
+takes no entry from a mod, so Continents has no type of its own: Superflat, Large Biomes, Amplified and Single Biome
+still give vanilla terrain, and so does the Default type with Ranges switched off. A world keeps the generator it was
+made with; worlds made before stay as they are. Nothing in `ranges.txt` is read any more (an old
+`new_worlds=vanilla` does nothing). For a test run, the `RANGES_NEW_WORLDS=vanilla` environment variable makes Default
+worlds vanilla.
 
 ## Current limits
 

@@ -23,6 +23,13 @@ file = "crates/horizon-client/src/game.rs"
 name = "rivers_glue"
 source = "glue.rs"
 
+# `/rivers`' usages, for the server's command tree (commands.rs: the glue's `register_commands`).
+[[module]]
+id = "commands"
+file = "crates/horizon-client/src/game.rs"
+name = "rivers_commands"
+source = "commands.rs"
+
 # The rivers' running water, for the game's own fluid mesher (flow.rs): drawn as vanilla draws flowing water.
 [[module]]
 id = "flow"
@@ -108,6 +115,31 @@ helper = "register_commands.rs"
 bindings = [
   { name = "game", ty = "&mut crate::game::Game<'_>", value = "&mut *self" },
   { name = "commands", ty = "&mut Vec<crate::mod_api::NativeCommand>", value = "&mut *commands" },
+]
+
+# The mod's page on Options > Mods: its buttons over the values the commands set (commands.rs, glue.rs `settings`).
+[[injection]]
+id = "settings"
+hook = "settings"
+hook_version = 1
+kind = "HEAD"
+helper = "settings.rs"
+bindings = [
+  { name = "game", ty = "&mut crate::game::Game<'_>", value = "&mut *self" },
+  { name = "mod_id", ty = "&str", value = "mod_id" },
+  { name = "buttons", ty = "&mut Vec<String>", value = "&mut *buttons" },
+]
+
+[[injection]]
+id = "settings_click"
+hook = "settings_click"
+hook_version = 1
+kind = "HEAD"
+helper = "settings_click.rs"
+bindings = [
+  { name = "game", ty = "&mut crate::game::Game<'_>", value = "&mut *self" },
+  { name = "mod_id", ty = "&str", value = "mod_id" },
+  { name = "button", ty = "usize", value = "button" },
 ]
 
 [[injection]]

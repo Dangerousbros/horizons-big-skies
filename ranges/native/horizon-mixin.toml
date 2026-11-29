@@ -42,6 +42,13 @@ source = "glue.rs"
 # (pub: Ranges' `[api]` package below reads the map through it, for the other mods of the pack)
 visibility = "pub"
 
+# `/ranges`' usages, for the server's command tree (commands.rs: the glue's `register_commands` and `river`'s coordinates).
+[[module]]
+id = "commands"
+file = "crates/horizon-client/src/game.rs"
+name = "ranges_commands"
+source = "commands.rs"
+
 # Ranges' face for the other mods of the pack (docs/modpack-synergy.md): what the map says round a place, read on a
 # thread of its own. Its hooks do nothing; a mod that wants it names `ranges` in its own [dependencies].
 [api]
@@ -221,7 +228,8 @@ bindings = [
   { name = "feature", ty = "FeatureIdentity", value = "feature" },
 ]
 
-# A new world of the Default type, when Ranges makes new worlds Continents (`/ranges new continents`).
+# A new world of the Default type is a Continents world while Ranges is on (the Create World screen's World Type list is the
+# game's own: a closed list of five, `save::WorldPreset::ALL`, so a mod can't add a sixth). Other types stay vanilla's.
 [[injection]]
 id = "new_world"
 kind = "MODIFY_VARIABLE"
