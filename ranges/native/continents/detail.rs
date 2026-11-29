@@ -13,13 +13,46 @@
 //!
 //! Nothing but the shafts' fill is built in a geothermal area or within GEO_CLEAR blocks of one: its kit is built there.
 use super::{World, species::Cell};
-use std::{collections::HashMap, sync::Arc};
+use std::{cell::RefCell, collections::HashMap, sync::Arc};
 
 /// `RANGES_DETAIL=off` (or a list of parts to leave out, e.g. `boulders`): for the measures.
 pub fn on(part: &str) -> bool {
     static OFF: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     let off = OFF.get_or_init(|| std::env::var("RANGES_DETAIL").unwrap_or_default());
     !(off.trim() == "off" || off.split(',').any(|p| p.trim() == part))
+}
+
+/// Whether the chunk holding block x z may lie in a geothermal site's reach (geothermal::sites_near is empty all over
+/// it otherwise): once a chunk, kept, so the many asking far from any site (the trees' treeline, the boulders, the
+/// scree) skip the sites' lookup. (A chunk lies in one geothermal cell and one lone cell: both are multiples of 16; the
+/// reach is sites_near's, widened by a chunk's half-diagonal.)
+pub fn geo_near(world: &Arc<World>, x: i32, z: i32) -> bool {
+    use super::geothermal as geo;
+    thread_local! {
+        static NEAR: RefCell<HashMap<(u64, i32, i32), bool>> = RefCell::new(HashMap::new());
+    }
+    let key = (world.seed(), x.div_euclid(16), z.div_euclid(16));
+    if let Some(b) = NEAR.with_borrow(|m| m.get(&key).copied()) {
+        return b;
+    }
+    let (x0, z0) = (key.1 * 16, key.2 * 16);
+    let (mx, mz) = (f64::from(x0) + 7.5, f64::from(z0) + 7.5);
+    let near = [(geo::CELL, false), (geo::LONE_CELL, true)].iter().any(|&(cell, lone)| {
+        let (cx, cz) = (x0.div_euclid(cell), z0.div_euclid(cell));
+        (-1..=1).any(|dz| {
+            (-1..=1).any(|dx| {
+                let s = if lone { geo::lone(world, cx + dx, cz + dz) } else { geo::site(world, cx + dx, cz + dz) };
+                s.is_some_and(|s| (s.x - mx).hypot(s.z - mz) < s.r * 1.4 + 32.0 + 11.0)
+            })
+        })
+    });
+    NEAR.with_borrow_mut(|m| {
+        if m.len() > 50_000 {
+            m.clear();
+        }
+        m.insert(key, near);
+    });
+    near
 }
 
 /// The blocks of the chunk whose corner is x0 z0 (in the order to set them), from `look` (what a block is).
@@ -88,7 +121,7 @@ pub fn plan(world: &Arc<World>, x0: i32, z0: i32, look: &mut dyn FnMut([i32; 3])
         super::boulders::build(world, x0, z0, &mut ground, &mut open, &mut out);
     }
     // none of it in a geothermal area or within GEO_CLEAR blocks of one (its kit is built there; geothermal.rs)
-    if !super::geothermal::sites_near(world, x0 + 8, z0 + 8).is_empty() {
+    if geo_near(world, x0, z0) && !super::geothermal::sites_near(world, x0 + 8, z0 + 8).is_empty() {
         let mut near: HashMap<(i32, i32), bool> = HashMap::new();
         let mut keep = |x: i32, z: i32| {
             !*near.entry((x, z)).or_insert_with(|| {

@@ -679,7 +679,7 @@ Tors and outcrops read.
 | 3. Shattered summits | `summits.rs` | flat-topped summits counting the detail 25% to 2% / 27% to 10% |
 | 4. Scree cones | `scree.rs` | (reworked) one a 24-block cell at the best cliff foot on level ground, 8-13 high, 6-20 out |
 | 5. Forest floor | `forest.rs` | (denser) lying-log columns in a 48 square: dark 6 to 91, taiga 31 to 67; mushrooms dark 1 to 72 |
-| 6. River detail | `rivers.rs` | gravel bars, riffles, log jams (new), driftwood, margin ice; the water's surface untouched |
+| 6. River detail | `rivers.rs` | gravel bars, riffles, log jams (reworked: a fallen tree or two across a small wooded stream, 0.09 a km of stream from 4.7), driftwood, margin ice; the water's surface untouched |
 | 7. Shafts | `detail.rs` | vanilla cave-entrance shafts dropping from open ground to y -10 (the "log columns" under the river bend) filled |
 
 Reworked after the first sheets' review: glaciers only in the troughs' heads and upper reaches, 6-20 thick with a lobed
@@ -687,6 +687,18 @@ snout, cirques 30-80 across; scree cones that show, only at cliff feet on level 
 added; the vanilla cave-entrance shafts under the river bend filled. Vanilla worlds 24/24; water no worse (channels not
 full 28 to 26, wood in streams 9 to 5); dry openings unchanged (the detail is decoration). Cost +3% against af98e45
 (-3% / +9% on the two sets of squares).
+
+## Log jams reworked, and the cost back under the limit (after the small-scale playtest)
+
+James: the log jams were "far too plentiful and wide to look natural" (a mat of logs two or three deep across a plains
+stream). Now rare, only on small streams through a wood with trees on both banks: one fallen tree of the banks' wood
+across the stream or slanting into it with its root plate, or two or three caught together where it narrows or bends;
+nothing in the water. 4.7 a km of stream to 0.09 (2.2 a km of small wooded stream); sheet `small-scale/6b-log-jams.png`.
+
+Set B's +14% was the detail's glaciers on the cold squares outrunning the column cache, which held 16384 columns
+whatever its size (its hash kept 14 bits): fixed, and 65536 slots. Now +1% / -4% / -7% on sets B / A / C. The channels
+not full 26 to 32 are an Iceland patch's crust over a stream bank (geothermal's), not the detail. Details in
+small-scale.md (Measures).
 
 ## Geothermal areas reworked after James played af98e45 (features-geothermal.md)
 

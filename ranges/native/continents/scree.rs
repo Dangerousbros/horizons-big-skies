@@ -21,6 +21,8 @@ const RISE: (f64, f64, f32) = (8.0, 6.0, 0.35);
 const CONE: (f64, f64, f64, f64, f64) = (0.6, 13.0, 0.75, 6.0, 20.0);
 /// The ground out from a foot (blocks from it, away from the wall) that must lie within TOE.1 blocks of its level.
 const TOE: ([f64; 3], f32) = ([6.0, 11.0, 16.0], 3.0);
+/// The rise a grid step round a foot must show before the ring about it is looked at.
+const PRE: f32 = 4.0;
 /// How far into the wall the apex sits (blocks).
 const APEX_IN: f64 = 2.5;
 
@@ -85,6 +87,15 @@ fn find(world: &Arc<World>, i: i32, j: i32) -> Option<Cone> {
             if c.water > DRY || c.ground < super::ecology::SEA + 2.0 || c.slope > RISE.2 || c.to_water < 3.0 || c.to_sea < 8.0 {
                 continue;
             }
+            // (no wall within reach: no ground a grid step round, already sampled, two blocks over this; the ring's
+            // twelve columns are mostly sampled for nothing else)
+            let near = [(-1, -1), (0, -1), (1, -1), (-1, 0), (1, 0), (-1, 1), (0, 1), (1, 1)]
+                .iter()
+                .map(|&(dx, dz)| world.cached_column(x + dx * STEP, z + dz * STEP).ground)
+                .fold(f32::NEG_INFINITY, f32::max);
+            if near < c.ground + PRE {
+                continue;
+            }
             let (r, toward) = rise(world, x, z, &c);
             if r < RISE.0 || best.as_ref().is_some_and(|b| r <= b.0) {
                 continue;
@@ -101,7 +112,7 @@ fn find(world: &Arc<World>, i: i32, j: i32) -> Option<Cone> {
         }
     }
     let (r, x, z, toward, c) = best?;
-    if super::glaciers::ice(world, x, z).0 > 0.0 || super::geothermal::at(world, x, z).is_some() {
+    if super::glaciers::ice(world, x, z).0 > 0.0 || super::detail::geo_near(world, x, z) && super::geothermal::at(world, x, z).is_some() {
         return None;
     }
     let k = 0.8 + 0.4 * unit(seed, i, j, 40);

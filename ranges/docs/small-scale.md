@@ -106,7 +106,8 @@ blocks into the wall, 0.6 of the rise high (13 at most, so the bigger cliffs' fe
 falls concave at the scree's slope, out 6-20 blocks from the foot down the fall line and less across it. Its face is
 gravel, andesite, the country's weathered rock, tuff and rock; inside, gravel and rock; under its thin edge the
 ground's top turns to gravel (only where the face meets the ground, never up the wall behind); three big blocks
-rolled out past the toe.
+rolled out past the toe. (A grid point is looked at only where a neighbour on the grid, 4 blocks off, stands 4+
+blocks over it: the 12-column ring is mostly columns nothing else asks for. 97.5% of the cones the same, 1.5% fewer.)
 
 ## 5. Forest floor (`forest.rs`)
 
@@ -121,9 +122,23 @@ the conifer cells; flowers of the wood's kind in its glades. The trees (species.
 - **Gravel bars** on the inside of bends (the bed raised to a block under the water near the inner bank where the
   stream is 2+ deep, the bank's ground gravel for 4 blocks up from it).
 - **Riffles** where the current runs fast over a shallow bed: cobbles on the bed, stones standing under the water.
-- **Log jams**: in a 48-block cell, half the time, where a stream 7 or less wide runs through a grove (0.35+ on both
-  banks): 4-6 oak or spruce logs across the stream at the water's surface, reaching a block onto each bank, and 2-3
-  crosswise on top.
+- **Log jams** (reworked after James's playtest: the first ones were broad mats of logs two or three deep across
+  plains streams, about one every 210 blocks of stream). Now rare: a 96-block cell, 45% of the time, the cell's
+  spot kept only if no higher-ranked neighbouring cell has one within 96 blocks; on a small stream (4 wide or less)
+  with low dry banks, in a wood: the stand a block and three blocks past both banks a grove (0.5+, not burnt or
+  stony, so its trees stand there), and 10 blocks up and down the stream too; a wood's biome (no plain, meadow or
+  savanna); none in or by a geothermal patch (its trees are cleared). The spots tried first are where the channel
+  narrows (2 wide) or bends.
+  - Usually one fallen tree of the banks' wood (forest.rs's log for the biome): from its root end on a bank's first
+    dry column across to the far bank's (or a block past it), straight or slanting a block down the flow every 2 or
+    3 blocks; a time in three it slants into the stream from its bank and ends in the water. Its torn-up root plate
+    (rooted dirt two high) a block out past the root end. Never wider than the stream and a block or two of bank.
+  - Where the channel narrows or bends, 3 times in 5: a second log caught against it on its upstream side from the
+    far bank part way across, and half the time a short third one on the two along the flow.
+  - An old one (1 in 4) is stripped (weathered, bark gone), its root plate mostly gone; the pile's other logs
+    stripped half the time. On the tree: moss carpet, or leaf litter, or a fresh fall's crown leaves at its far end.
+  - The logs lie on the water (a block over its top block) and on the banks; nothing replaces water, so the stream
+    runs on under them. No standing logs.
 - **Driftwood** (stripped logs) stranded on the bars.
 - **Margin ice** along a cold stream's south bank where it stands over the water and shades it (85% of those columns;
   two blocks out under a high bank).
@@ -162,15 +177,31 @@ Forest floor, a 48-block square each, before (af98e45) and after, columns with a
 podzol: dark wood (-2893 7) 6 to 91, 1 to 72, 80 to 156, 0 to 24; taiga (-5553 -4553) 31 to 67, 15 to 28, 2 to 33, 89
 to 354.
 
-Water (water probe, 823 chunks on coasts, mouths and rivers, af98e45 to this): loose stream water 143 to 136; channels
-not full 28 to 26; wood in a stream's water or on its bed 9 to 5 (the jams' logs lie on the surface, not in it);
-everything else the same.
+Water (water probe, 823 chunks on coasts, mouths and rivers, af98e45 to this): loose stream water 143 to 118;
+channels not full 28 to 32; wood in a stream's water or on its bed 9 to 5 (the jams' logs lie on the surface, not in
+it); everything else the same. The channels not full went 26 to 32 with the geothermal merge, and all six are
+geothermal's (26 with `RANGES_GEOTHERMAL=off`): one stream crossing an Iceland patch at 5085 -5561, whose crust lays
+tuff and blackstone a block over the bank's grass (78 to 79), 2 over the water at 77. Not the detail.
+
+Log jams (preview `jam-km`, seed 20261112, the streams' length from a sample every 4 blocks): before, 380 jams on
+80.7 km of stream in four 4 km squares, 4.7 a km (one every 210 blocks), nearly all out of the woods; after, 7 on the
+same streams (0.09 a km). Over the 16 km square about the origin: 186 km of stream, 7.2 km of it small and through a
+wood, 16 jams: 0.09 a km of stream, 2.2 a km of wooded small stream (one every 450 blocks).
 
 Vanilla worlds 24/24 unchanged; the features probe's one Ranges feature the game can't run is the same one as before.
 
-Cost (tree probe, decorated chunks, 1280 a run, two sets of five squares, both orders): af98e45 105.9 / 105.8 ms
-and this 95.9 / 109.5 on set A, 109.8 / 109.4 against 121.0 / 118.6 on set B: +3% over both (-3% A, +9% B; one build
-runs 14% apart on the same squares). Within the +10%.
+Cost (tree probe, decorated chunks, 1280 a run, three sets of five squares, both orders): set B had gone to +14%
+over af98e45 with the geothermal merge. Counted by the map columns each part has computed (deterministic, where the
+timings swing 10-20% with the machine's load), the detail doubled them on the cold squares (992 -400: 565k to 1.19M):
+the glaciers' ice test reads a ring 24 blocks out and a warp 14 off for every column of the chunk and 7 about it, and
+the per-thread column cache (mod.rs `cached_column`) could hold only 16384 columns whatever its size said (its hash
+kept 14 bits). Its hash now keeps as many bits as it has slots, and it has 65536 (7.3 MB a generating thread, from
+1.8): 471k columns there, fewer than af98e45's. Also: the scree cones' pre-test (above), the glaciers' quick test
+refusing a chunk whose samples are all warm or hot (5232 chunks refused in four regions, none with ice or a lake
+within reach), and the geothermal checks (the treeline about a patch for every tree placed, the boulders', the
+scree's, the detail's) skipped in a chunk no site reaches (`detail::geo_near`, once a chunk). Now against af98e45
+(79.2 / 75.5 / 69.2 ms): B 79.8 (+1%), A 72.8 (-4%), C 64.7 (-7%).
 
 The sheets are in `docs/small-scale/`: 1 boulders; 2 and 2b glaciers; 3-4 the summits (its scree panel is the first
-pass, superseded by 4); 4 scree; 5 forest floor; 6 rivers; 7 shafts.
+pass, superseded by 4); 4 scree; 5 forest floor; 6 rivers; 6b the reworked log jams (a near view with the standing
+trunks left out, and the 24-block square about it with the leaves out too); 7 shafts.

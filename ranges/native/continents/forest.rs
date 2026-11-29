@@ -23,7 +23,7 @@ fn unit(seed: u64, x: i32, z: i32, salt: u64) -> f64 {
 }
 
 /// The wood's kind from its biome's name: its log, and whether it is a wood at all.
-fn wood(name: &str) -> Option<(&'static str, Kind)> {
+pub(super) fn wood(name: &str) -> Option<(&'static str, Kind)> {
     let n = name;
     if n.contains("mangrove") || n.contains("swamp") || n.contains("mushroom") {
         return None;
@@ -48,7 +48,7 @@ fn wood(name: &str) -> Option<(&'static str, Kind)> {
 }
 
 #[derive(Clone, Copy, PartialEq)]
-enum Kind {
+pub(super) enum Kind {
     Broad,
     Conifer,
     Dark,
