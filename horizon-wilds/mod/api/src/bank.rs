@@ -51,7 +51,7 @@ pub fn warm() {
             get();
         });
         if let Err(e) = spawned {
-            log::warn!("Horizon Wilds: no thread to decode the sounds on ({e}); decoding them here");
+            log::warn!(target: "horizon_mod_wilds", "Horizon Wilds: no thread to decode the sounds on ({e}); decoding them here");
             get();
         }
     });
@@ -76,7 +76,7 @@ fn load() -> Bank {
                     let file = &files::FILES[at + i];
                     match decode(file.ogg) {
                         Ok(got) => *slot = Some(got),
-                        Err(e) => log::warn!("Horizon Wilds: the sound {} didn't decode ({e}); it stays silent", file.name),
+                        Err(e) => log::warn!(target: "horizon_mod_wilds", "Horizon Wilds: the sound {} didn't decode ({e}); it stays silent", file.name),
                     }
                 }
             });
@@ -92,6 +92,7 @@ fn load() -> Bank {
         .collect();
     let samples: usize = clips.iter().map(|c| c.pcm.len()).sum();
     log::info!(
+        target: "horizon_mod_wilds",
         "Horizon Wilds: {} sounds decoded in {:.2} s ({:.0} MB)",
         clips.len(),
         started.elapsed().as_secs_f32(),

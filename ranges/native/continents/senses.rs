@@ -107,8 +107,55 @@ pub struct Senses {
     /// Still water (a lake, a pond, a tarn) within about 32 blocks: 0 to 1.
     pub still: f32,
     pub streams: Vec<Stream>,
+    /// How the water runs round the place, for the foam on it (Horizon Wilds).
+    pub flow: Flow,
     pub falls: Vec<Fall>,
     pub vents: Vec<Hot>,
+}
+
+/// The streams' water round a place on a lattice FLOW_STEP blocks apart, FLOW_N a side (its north-west point at
+/// `corner`): each point's current at the surface (blocks a second, x and z) and how rough the water runs there (0
+/// to 1: the steeper its surface falls downstream and the faster it runs, the rougher), or None off a stream's water
+/// (the sea and still water are none).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Flow {
+    pub corner: [i32; 2],
+    pub points: Vec<Option<[f32; 3]>>,
+}
+
+pub const FLOW_STEP: i32 = 4;
+pub const FLOW_N: usize = 21;
+
+impl Flow {
+    /// The point nearest x z: its current and roughness, if it is on a stream's water.
+    pub fn at(&self, x: f64, z: f64) -> Option<[f32; 3]> {
+        let step = f64::from(FLOW_STEP);
+        let i = ((x - f64::from(self.corner[0])) / step).round();
+        let j = ((z - f64::from(self.corner[1])) / step).round();
+        let n = FLOW_N as f64;
+        if !(0.0..n).contains(&i) || !(0.0..n).contains(&j) {
+            return None;
+        }
+        *self.points.get(j as usize * FLOW_N + i as usize)?
+    }
+}
+
+/// How the water runs at stream column `q` (world column x z): its current and roughness (`Flow`), or None.
+fn flow_at(world: &Arc<World>, q: &Column, x: i32, z: i32) -> Option<[f32; 3]> {
+    if !wet(q) || sea(q) || q.channel == u32::MAX {
+        return None;
+    }
+    let [cx, cz] = q.current;
+    let speed = cx.hypot(cz);
+    if speed < 0.05 {
+        return None;
+    }
+    // (how far its surface falls over the next 4 blocks downstream: a riffle, a rapid, a cascade)
+    let (dx, dz) = (cx / speed * 4.0, cz / speed * 4.0);
+    let below = world.cached_column(x + dx.round() as i32, z + dz.round() as i32);
+    let fall = if wet(&below) && !sea(&below) { ((q.water - below.water) / 4.0).max(0.0) } else { 0.0 };
+    let rough = (smooth(0.02, 0.2, fall) + 0.6 * smooth(0.8, 2.2, speed)).min(1.0);
+    Some([cx, cz, rough])
 }
 
 /// Vanilla's biome temperature for the map's temperature (vanilla's multi-noise parameter, -1 to 1): at the middle of
@@ -175,6 +222,23 @@ fn width_for(area: f32) -> f32 {
 fn smooth(a: f32, b: f32, x: f32) -> f32 {
     let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
+}
+
+/// How far round a place `senses` reads the map (blocks): the vents' sites (their middles within VENT_REACH and a
+/// site's radius, under 200, and what is read round them) and the falls (FALL_REACH and the 400 kept round them).
+pub const SENSES_REACH: f64 = VENT_REACH + 800.0;
+
+/// `senses` if every tile it reads is built, else None: for the pack's reader, which builds no tile (mod.rs,
+/// `read_only`).
+pub fn senses_if_built(world: &Arc<World>, x: i32, z: i32) -> Option<Senses> {
+    world.built_round(x, z, SENSES_REACH).then(|| senses(world, x, z))
+}
+
+/// `cell` if every tile it reads is built, else None (as `senses_if_built`).
+pub fn cell_if_built(world: &Arc<World>, x: i32, z: i32, size: i32, n: i32) -> Option<Cell> {
+    let half = f64::from(size) / 2.0;
+    let mid = (x + size / 2, z + size / 2);
+    world.built_round(mid.0, mid.1, half * std::f64::consts::SQRT_2).then(|| cell(world, x, z, size, n))
 }
 
 /// The place round column x z.
@@ -299,6 +363,16 @@ pub fn senses(world: &Arc<World>, x: i32, z: i32) -> Senses {
         })
         .collect();
 
+    // the water's flow round the place, for its foam
+    let half = (FLOW_N as i32 / 2) * FLOW_STEP;
+    s.flow.corner = [x - half, z - half];
+    s.flow.points = (0..FLOW_N * FLOW_N)
+        .map(|k| {
+            let (qx, qz) = (x - half + (k % FLOW_N) as i32 * FLOW_STEP, z - half + (k / FLOW_N) as i32 * FLOW_STEP);
+            flow_at(world, &world.cached_column(qx, qz), qx, qz)
+        })
+        .collect();
+
     s.falls = falls_near(world, x, z, FALL_REACH);
     s.vents = vents_near(world, x, z, VENT_REACH);
     s
@@ -345,6 +419,14 @@ pub fn vents_near(world: &Arc<World>, x: i32, z: i32, reach: f64) -> Vec<Hot> {
     let mut out: Vec<(f64, Hot)> = Vec::new();
     for dz in -cells..=cells {
         for dx in -cells..=cells {
+            // (a cell all further than the reach and a site's radius holds no vent told here: not read at all)
+            let (x0, z0) = (f64::from((cx + dx) * geothermal::CELL), f64::from((cz + dz) * geothermal::CELL));
+            let span = f64::from(geothermal::CELL);
+            let near_x = (f64::from(x) - x0).clamp(0.0, span) + x0 - f64::from(x);
+            let near_z = (f64::from(z) - z0).clamp(0.0, span) + z0 - f64::from(z);
+            if near_x.hypot(near_z) > reach + 400.0 {
+                continue;
+            }
             let Some(site) = geothermal::site(world, cx + dx, cz + dz) else { continue };
             let d = (site.x - f64::from(x)).hypot(site.z - f64::from(z));
             if d > reach + site.r {

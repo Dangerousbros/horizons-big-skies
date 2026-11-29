@@ -5,6 +5,12 @@ use crate::env::Env;
 use crate::habitat::Kind;
 use crate::synth::{Birdsong, Scene};
 
+/// The soundscape's gain at the player's setting of 100%: the old scale's 20% is this one's 50% (players found the
+/// old default of 70% far too loud, and 20% right).
+pub const SOUND_SCALE: f32 = 0.4;
+/// The setting's default (lib.rs `Settings`): 50%, the old 20%.
+pub const DEFAULT_SOUND: f32 = 0.5;
+
 /// The scene of `env` at loudness `volume` (0 to 1), the listener turned `yaw` degrees (the game's: 0 faces south,
 /// 90 west).
 pub fn scene(env: &Env, volume: f32, yaw: f32) -> Scene {
@@ -38,13 +44,20 @@ pub fn scene(env: &Env, volume: f32, yaw: f32) -> Scene {
         drips: env.drips(),
         temp: env.habitat.temp,
         dawn: env.dawn,
+        dusk: env.dusk,
         birdsong: match env.habitat.kind {
             Kind::Jungle => Birdsong::Jungle,
             Kind::Taiga | Kind::Snowy | Kind::Peaks => Birdsong::Northern,
             Kind::Beach | Kind::Ocean => Birdsong::Coast,
-            Kind::Plains | Kind::Meadow | Kind::Savanna | Kind::Desert | Kind::Badlands => Birdsong::Open,
+            Kind::Desert | Kind::Badlands => Birdsong::Desert,
+            Kind::Savanna => Birdsong::Savanna,
+            Kind::Plains | Kind::Meadow => Birdsong::Open,
             _ => Birdsong::Woodland,
         },
+        babble: env.babble,
+        babble_pan: pan(env.babble_dir, right),
+        rush: env.rush,
+        rush_pan: pan(env.rush_dir, right),
         river: env.river,
         river_pan: pan(env.river_dir, right),
         surf: env.surf,
@@ -111,6 +124,10 @@ pub fn previews() -> Vec<Preview> {
             e.wind_speed = 0.2;
         }),
         place("savanna-noon", "minecraft:savanna", 6000, |e| e.wind_speed = 0.3),
+        place("savanna-dusk", "minecraft:savanna", 12_400, |e| e.wind_speed = 0.25),
+        place("savanna-night", "minecraft:savanna", 17_000, |e| e.wind_speed = 0.2),
+        place("desert-noon", "minecraft:desert", 6000, |e| e.wind_speed = 0.35),
+        place("desert-night", "minecraft:desert", 17_000, |e| e.wind_speed = 0.2),
         place("taiga-night", "minecraft:taiga", 17_000, |e| {
             e.trees = 0.9;
             e.wind_speed = 0.4;
@@ -178,6 +195,9 @@ mod tests {
         assert_eq!(at("minecraft:taiga"), Birdsong::Northern);
         assert_eq!(at("minecraft:beach"), Birdsong::Coast);
         assert_eq!(at("minecraft:plains"), Birdsong::Open);
+        assert_eq!(at("minecraft:desert"), Birdsong::Desert);
+        assert_eq!(at("minecraft:badlands"), Birdsong::Desert);
+        assert_eq!(at("minecraft:savanna"), Birdsong::Savanna);
         assert_eq!(at("minecraft:forest"), Birdsong::Woodland);
     }
 }

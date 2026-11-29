@@ -22,6 +22,7 @@ pub fn weather() -> Option<Weather> {
 
 pub fn hooks() -> Box<dyn Hooks> {
     log::info!(
+        target: "horizon_mod_big_skies",
         "[mod big_skies] the pack's face is on: the weather for Horizon Wilds (with Ranges' land: {})",
         if cfg!(feature = "ranges") { "yes" } else { "no" }
     );

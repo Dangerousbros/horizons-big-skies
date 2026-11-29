@@ -193,7 +193,12 @@ fn cached(world: &Arc<World>, key: (i32, i32, bool), make: impl FnOnce() -> Opti
     if let Some(s) = SITES.with_borrow(|(seed, m)| if *seed == world.seed { m.get(&key).cloned() } else { None }) {
         return s;
     }
+    let missed = super::misses();
     let s = make();
+    // (a site read past an unbuilt tile, on the pack's reader, isn't the map's: not kept)
+    if super::misses() != missed {
+        return s;
+    }
     SITES.with_borrow_mut(|(seed, m)| {
         if *seed != world.seed || m.len() > 8192 {
             *seed = world.seed;

@@ -23,7 +23,7 @@ impl Audio {
         let (thread_scene, thread_alive) = (scene.clone(), alive.clone());
         let spawned = std::thread::Builder::new().name("wilds-audio".to_owned()).spawn(move || run(thread_scene, thread_alive));
         if let Err(e) = spawned {
-            log::warn!("[mod wilds] no soundscape: {e}");
+            log::warn!(target: "horizon_mod_wilds", "[mod wilds] no soundscape: {e}");
         }
         Self { scene, alive }
     }
@@ -66,7 +66,7 @@ fn run(scene: Arc<Mutex<Scene>>, alive: Arc<AtomicBool>) {
                 Ok(s) => stream = Some(s),
                 Err(e) => {
                     static SAID: std::sync::Once = std::sync::Once::new();
-                    SAID.call_once(|| log::warn!("[mod wilds] no soundscape: {e}"));
+                    SAID.call_once(|| log::warn!(target: "horizon_mod_wilds", "[mod wilds] no soundscape: {e}"));
                     retry_at = now + Duration::from_secs(10);
                 }
             }
@@ -89,6 +89,7 @@ fn open(scene: Arc<Mutex<Scene>>, failed: Arc<AtomicBool>) -> Result<cpal::Strea
     }?;
     stream.play().map_err(|e| e.to_string())?;
     log::info!(
+        target: "horizon_mod_wilds",
         "[mod wilds] the soundscape plays on {} ({} Hz, {} channels, {format:?})",
         device.name().unwrap_or_else(|_| "the default device".to_owned()),
         config.sample_rate.0,
@@ -134,7 +135,7 @@ fn build<T: cpal::SizedSample + cpal::FromSample<f32>>(
                 }
             },
             move |e| {
-                log::debug!("[mod wilds] soundscape: {e}");
+                log::debug!(target: "horizon_mod_wilds", "[mod wilds] soundscape: {e}");
                 failed.store(true, Ordering::Relaxed);
             },
             None,

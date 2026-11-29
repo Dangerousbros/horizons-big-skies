@@ -67,6 +67,22 @@ impl Host for Game {
     }
 }
 
+/// What the game's world generation does as a player arrives: it builds the map's tiles under the land round them.
+/// Ranges' reader builds none and reads only those built (docs/modpack-synergy.md, section 6), so a test without a
+/// game builds them itself, on its own thread, before it asks: every tile within `reach` blocks of x z.
+fn worldgen_round(x: f64, z: f64, reach: f64) {
+    let map = horizon_client::game::ranges_glue::map::world(SEED);
+    // (a lattice finer than a tile, 16384 blocks, past the reach by more than the map's warp moves a point)
+    let r = reach + 1000.0;
+    let steps = (2.0 * r / 2048.0).ceil() as i32;
+    for j in 0..=steps {
+        for i in 0..=steps {
+            let (u, v) = (x - r + f64::from(i) * 2048.0, z - r + f64::from(j) * 2048.0);
+            map.cached_column(u.min(x + r) as i32, v.min(z + r) as i32);
+        }
+    }
+}
+
 fn main() {
     let out = std::path::PathBuf::from(std::env::args().nth(1).expect("the folder for the frames"));
     std::fs::create_dir_all(&out).unwrap();
@@ -88,6 +104,11 @@ fn main() {
     for scene in SCENES {
         let started = Instant::now();
         ranges::__test_seed(scene.land.then_some(SEED));
+        if scene.land {
+            // (the senses' 4.6 km and the floors' 8 km grid; the climate's cells further out stay the biomes' where
+            // no tile is built, as in the game until it builds them)
+            worldgen_round(f64::from(scene.at[0]), f64::from(scene.at[2]), 6000.0);
+        }
         let mut game = Game { at: scene.at, game_time: 20 * 4000 + ticks as i64, day_time: scene.day_time as i64 };
         let mut tick = |game: &mut Game, ticks: &mut u64| {
             let [x, y, z, yaw, pitch] = game.at;

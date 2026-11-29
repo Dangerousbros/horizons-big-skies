@@ -31,7 +31,9 @@ def find_src():
 
 
 # name, source (under src), start s, length s (None: to the end), crossfade s, [high-pass Hz, default 25]. A bed loops
-# by crossfading its ends.
+# by crossfading its ends, so a bed with voices in it (birds, insects) is at least 45 s long: anything shorter is
+# heard to repeat (the old cicadas and open-country birds were, at 30-43 s). Insects are one-shots (SHOTS), never a
+# bed, save the crickets' night chorus in temperate country.
 BEDS = [
     ("wind_alpine", "wind/454092_612689-hq.ogg", 30.0, 45.0, 3.0),
     # (leaves in a breeze, and the gusts through them; the high-pass keeps the leaves off the wind's own roar)
@@ -39,35 +41,43 @@ BEDS = [
     ("gusts_trees", "wind/573207_97550-hq.ogg", 20.0, 50.0, 3.0, 60.0),
     ("cave_air", "room-tones/164785_2104797-hq.ogg", 5.0, 50.0, 4.0),
     ("brook", "water/345104_1256155-hq.ogg", 1.0, 48.0, 3.0),
-    ("mountain_stream", "water/376192_3874114-hq.ogg", 1.0, 39.0, 3.0),
+    # (as long as the recording goes: the longer 401129 is far duller)
+    ("mountain_stream", "water/376192_3874114-hq.ogg", 0.5, 40.8, 3.0),
     ("shore_lapping", "water/484489_10119507-hq.ogg", 2.0, 50.0, 4.0),
-    ("snow_blizzard", "ice-snow/720876_15615043-hq.ogg", 2.0, 35.0, 3.0),
-    ("river_big", "water/516298_8992398-hq.ogg", 2.0, 44.0, 3.0),
+    ("snow_blizzard", "ice-snow/720876_15615043-hq.ogg", 0.5, 38.5, 3.0),
+    ("river_big", "water/516298_8992398-hq.ogg", 1.0, 46.5, 3.0),
     ("falls_near", "water/690224_9250976-hq.ogg", 0.0, None, 1.5),
-    ("falls_far", "water/507710_7207544-hq.ogg", 1.0, 33.0, 3.0),
+    ("falls_far", "water/507710_7207544-hq.ogg", 0.5, 34.2, 3.0),
     ("surf_rocky", "water/510896_4539960-hq.ogg", 60.0, 50.0, 4.0),
     ("rain_leaves", "rain/454147_612689-hq.ogg", 3.0, 50.0, 3.0),
     ("rain_rock", "rain/399279_3958938-hq.ogg", 3.0, 50.0, 3.0),
     ("spring_hiss", "geothermal/829623_9250976-hq.ogg", 0.0, None, 2.0),
-    ("spring_bubbles", "geothermal/343744_2978883-hq.ogg", 2.0, 32.0, 3.0),
+    ("spring_bubbles", "geothermal/343744_2978883-hq.ogg", 0.5, 35.2, 3.0),
     ("mud_bubbles", "geothermal/456806_9159316-hq.ogg", 0.0, None, 2.0),
     ("geyser_roar", "geothermal/441152_7522579-hq.ogg", 30.0, 22.0, 3.0),
     ("crickets", "insects/571206_97550-hq.ogg", 10.0, 50.0, 3.0),
-    ("cicadas", "insects/272169_3186672-hq.ogg", 1.0, 43.0, 3.0),
     ("frogs_marsh", "insects/447819_1224849-hq.ogg", 20.0, 50.0, 4.0),
     # (the recording has distant voices now and then: 80-130 s has the least in the speech band, by a scan, unheard)
     ("jungle_day", "room-tones/450535_612689-hq.ogg", 80.0, 50.0, 4.0),
     ("jungle_night", "room-tones/450537_612689-hq.ogg", 60.0, 50.0, 4.0),
-    ("taiga_quiet", "room-tones/776095_10924423-hq.ogg", 2.0, 36.0, 4.0),
+    ("taiga_quiet", "room-tones/776095_10924423-hq.ogg", 0.5, 39.5, 4.0),
     ("steppe_quiet", "room-tones/718301_1315742-hq.ogg", 20.0, 50.0, 4.0),
-    ("birds_ambient", "birds/birds-isaiah658.ogg", 0.0, None, 2.0),
     ("songbirds", "birds/794578_15082088-hq.ogg", 5.0, 60.0, 4.0),
     ("dawn_chorus", "birds/611453_13531950-hq.ogg", 5.0, 60.0, 4.0),
-    ("harbour_gulls", "birds/748894_12852457-hq.ogg", 0.0, None, 2.0),
     ("ice_fractures", "ice-snow/737896_13973196-hq.ogg", 0.0, None, 3.0),
+    # the desert: its still air (the rumble cut: what is left is the faint air of an empty place), and sand hissing
+    # over the dunes in the wind
+    ("desert_still", "desert/23143_85523-hq.ogg", 10.0, 60.0, 4.0, 120.0),
+    ("sand_hiss", "desert/825860_13973196-hq.ogg", 66.0, 56.0, 4.0, 150.0),
+    # the savanna: wind through its dry grass, its day (a watering hole in Kruger: birds far and near), and its
+    # dawn and dusk (Tarangire at first light)
+    ("savanna_grass", "savanna/666175_1661766-hq.ogg", 55.0, 60.0, 4.0, 80.0),
+    ("savanna_day", "savanna/70308_177850-hq.ogg", 28.0, 66.0, 4.0, 60.0),
+    ("savanna_dusk", "savanna/718412_6315426-hq.ogg", 33.0, 52.0, 4.0, 80.0),
 ]
 
-# name, source, how: ("whole",) the file; ("peaks", n, before, after) its n loudest moments, cut round each.
+# name, source, how, [fade s, default 0.008]: ("whole",) the file; ("peaks", n, before, after) its n loudest moments, cut
+# round each; ("chunks", n, seconds) n cuts spread evenly through a steady file. A longer fade swells a burst in and out.
 SHOTS = [
     ("calving", "ice-snow/271008_4119059-hq.ogg", ("peaks", 5, 0.25, 2.6)),
     ("blowhole", "water/222642_1431924-hq.ogg", ("peaks", 2, 0.4, 5.5)),
@@ -87,6 +97,26 @@ SHOTS = [
     *[(f"gull_{i}", f"birds/Seagull Ambient {i}.wav", ("whole",)) for i in range(1, 8)],
     ("gull_big_1", "birds/Seagull Big Ambient.wav", ("whole",)),
     ("gull_big_2", "birds/Seagull Big Ambient 2.wav", ("whole",)),
+    # (a harbour's gulls, once a bed of 24 s: now calls among the others)
+    ("gull_harbour", "birds/748894_12852457-hq.ogg", ("peaks", 4, 0.3, 2.5), 0.05),
+    # open country's birds (once a bed of 31 s, heard to repeat): calls cut from it
+    ("lark", "birds/birds-isaiah658.ogg", ("peaks", 8, 0.3, 2.2), 0.05),
+    # the desert: a hawk far off, a few birds at first light
+    ("hawk", "desert/875513_16682330-hq.ogg", ("peaks", 3, 0.2, 2.5), 0.05),
+    ("desert_bird", "desert/732076_13034863-hq.ogg", ("peaks", 3, 0.3, 2.5), 0.08),
+    # the savanna's birds
+    ("hornbill", "savanna/113120_1909897-hq.ogg", ("peaks", 2, 0.5, 3.0), 0.08),
+    ("hornbill_b", "savanna/875887_15895934-hq.ogg", ("whole",), 0.05),
+    ("guineafowl", "savanna/386985_2291325-hq.ogg", ("peaks", 3, 0.3, 3.0), 0.05),
+    ("spurfowl", "savanna/867600_15895934-hq.ogg", ("whole",), 0.05),
+    ("weaver", "savanna/535814_9159316-hq.ogg", ("peaks", 4, 0.5, 3.5), 0.4),
+    # insects, in bursts with gaps: cicadas swelling and dying away in the heat, a cricket's chirping at night, a
+    # katydid's rattle, and now and then a whole night on the Serengeti (an elephant's rumble in it)
+    ("cicada", "insects/493059_2058051-hq.ogg", ("peaks", 4, 1.5, 4.0), 0.7),
+    ("cicada_b", "insects/542230_9837480-hq.ogg", ("peaks", 2, 1.5, 3.5), 0.7),
+    ("chirp", "insects/328966_850678-hq.ogg", ("chunks", 4, 2.6), 0.2),
+    ("katydid", "insects/637065_6922646-hq.ogg", ("whole",), 0.2),
+    ("serengeti", "savanna/818986_676927-hq.ogg", ("whole",), 2.0),
 ]
 
 
@@ -109,7 +139,8 @@ def highpass(x, hz=25.0):
 def edges(x, ms=8.0):
     n = min(len(x) // 4, int(RATE * ms / 1000))
     if n:
-        ramp = np.linspace(0.0, 1.0, n)
+        # (a raised cosine: a long fade swells rather than ramps)
+        ramp = np.sin(np.linspace(0.0, np.pi / 2, n)) ** 2
         x[:n] *= ramp
         x[-n:] *= ramp[::-1]
     return x
@@ -132,6 +163,13 @@ def limit(x, ceiling=0.89, most_db=12.0):
     a = np.exp(-1.0 / (0.02 * RATE))
     smooth = lfilter([1 - a], [1.0, -a], held, zi=[held[0] * a])[0]
     return np.clip(x * np.minimum(g, smooth), -ceiling, ceiling)
+
+
+def chunks(x, n, seconds):
+    m = int(seconds * RATE)
+    if len(x) <= m:
+        return [x.copy()]
+    return [x[a: a + m].copy() for a in np.linspace(0, len(x) - m, n).astype(int)]
 
 
 def peaks(x, n, before, after):
@@ -179,11 +217,11 @@ def main():
         out = OUT / f"{name}.ogg"
         encode(x, out)
         rows.append((name, "bed", fade, len(x) / RATE, out.stat().st_size, path))
-    for name, path, how in SHOTS:
+    for name, path, how, *fade in SHOTS:
         x = highpass(decode(src / path))
-        cuts = [x] if how[0] == "whole" else peaks(x, *how[1:])
+        cuts = [x] if how[0] == "whole" else peaks(x, *how[1:]) if how[0] == "peaks" else chunks(x, *how[1:])
         for i, c in enumerate(cuts):
-            c = edges(c)
+            c = edges(c, 1000.0 * (fade[0] if fade else 0.008))
             c *= 0.89 / max(np.max(np.abs(c)), 1e-9)
             n = name if len(cuts) == 1 else f"{name}_{i + 1}"
             out = OUT / f"{n}.ogg"

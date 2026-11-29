@@ -10,31 +10,33 @@ to 44.1 kHz, filtered (a 25 Hz high-pass), normalised and encoded as OGG Vorbis 
 | `gusts_trees.ogg` | bed | 50.0 | `wind/573207_97550-hq.ogg` |
 | `cave_air.ogg` | bed | 50.0 | `room-tones/164785_2104797-hq.ogg` |
 | `brook.ogg` | bed | 48.0 | `water/345104_1256155-hq.ogg` |
-| `mountain_stream.ogg` | bed | 39.0 | `water/376192_3874114-hq.ogg` |
+| `mountain_stream.ogg` | bed | 40.8 | `water/376192_3874114-hq.ogg` |
 | `shore_lapping.ogg` | bed | 50.0 | `water/484489_10119507-hq.ogg` |
-| `snow_blizzard.ogg` | bed | 35.0 | `ice-snow/720876_15615043-hq.ogg` |
-| `river_big.ogg` | bed | 44.0 | `water/516298_8992398-hq.ogg` |
+| `snow_blizzard.ogg` | bed | 38.5 | `ice-snow/720876_15615043-hq.ogg` |
+| `river_big.ogg` | bed | 46.5 | `water/516298_8992398-hq.ogg` |
 | `falls_near.ogg` | bed | 25.0 | `water/690224_9250976-hq.ogg` |
-| `falls_far.ogg` | bed | 33.0 | `water/507710_7207544-hq.ogg` |
+| `falls_far.ogg` | bed | 34.2 | `water/507710_7207544-hq.ogg` |
 | `surf_rocky.ogg` | bed | 50.0 | `water/510896_4539960-hq.ogg` |
 | `rain_leaves.ogg` | bed | 50.0 | `rain/454147_612689-hq.ogg` |
 | `rain_rock.ogg` | bed | 50.0 | `rain/399279_3958938-hq.ogg` |
 | `spring_hiss.ogg` | bed | 30.0 | `geothermal/829623_9250976-hq.ogg` |
-| `spring_bubbles.ogg` | bed | 32.0 | `geothermal/343744_2978883-hq.ogg` |
+| `spring_bubbles.ogg` | bed | 35.2 | `geothermal/343744_2978883-hq.ogg` |
 | `mud_bubbles.ogg` | bed | 12.8 | `geothermal/456806_9159316-hq.ogg` |
 | `geyser_roar.ogg` | bed | 22.0 | `geothermal/441152_7522579-hq.ogg` |
 | `crickets.ogg` | bed | 50.0 | `insects/571206_97550-hq.ogg` |
-| `cicadas.ogg` | bed | 43.0 | `insects/272169_3186672-hq.ogg` |
 | `frogs_marsh.ogg` | bed | 50.0 | `insects/447819_1224849-hq.ogg` |
 | `jungle_day.ogg` | bed | 50.0 | `room-tones/450535_612689-hq.ogg` |
 | `jungle_night.ogg` | bed | 50.0 | `room-tones/450537_612689-hq.ogg` |
-| `taiga_quiet.ogg` | bed | 36.0 | `room-tones/776095_10924423-hq.ogg` |
+| `taiga_quiet.ogg` | bed | 39.5 | `room-tones/776095_10924423-hq.ogg` |
 | `steppe_quiet.ogg` | bed | 50.0 | `room-tones/718301_1315742-hq.ogg` |
-| `birds_ambient.ogg` | bed | 30.7 | `birds/birds-isaiah658.ogg` |
 | `songbirds.ogg` | bed | 60.0 | `birds/794578_15082088-hq.ogg` |
 | `dawn_chorus.ogg` | bed | 60.0 | `birds/611453_13531950-hq.ogg` |
-| `harbour_gulls.ogg` | bed | 24.5 | `birds/748894_12852457-hq.ogg` |
 | `ice_fractures.ogg` | bed | 58.1 | `ice-snow/737896_13973196-hq.ogg` |
+| `desert_still.ogg` | bed | 60.0 | `desert/23143_85523-hq.ogg` |
+| `sand_hiss.ogg` | bed | 56.0 | `desert/825860_13973196-hq.ogg` |
+| `savanna_grass.ogg` | bed | 60.0 | `savanna/666175_1661766-hq.ogg` |
+| `savanna_day.ogg` | bed | 66.0 | `savanna/70308_177850-hq.ogg` |
+| `savanna_dusk.ogg` | bed | 52.0 | `savanna/718412_6315426-hq.ogg` |
 | `calving_1.ogg` | shot | 2.9 | `ice-snow/271008_4119059-hq.ogg` |
 | `calving_2.ogg` | shot | 2.9 | `ice-snow/271008_4119059-hq.ogg` |
 | `calving_3.ogg` | shot | 2.9 | `ice-snow/271008_4119059-hq.ogg` |
@@ -82,6 +84,47 @@ to 44.1 kHz, filtered (a 25 Hz high-pass), normalised and encoded as OGG Vorbis 
 | `gull_7.ogg` | shot | 0.9 | `birds/Seagull Ambient 7.wav` |
 | `gull_big_1.ogg` | shot | 0.6 | `birds/Seagull Big Ambient.wav` |
 | `gull_big_2.ogg` | shot | 4.8 | `birds/Seagull Big Ambient 2.wav` |
+| `gull_harbour_1.ogg` | shot | 2.8 | `birds/748894_12852457-hq.ogg` |
+| `gull_harbour_2.ogg` | shot | 2.8 | `birds/748894_12852457-hq.ogg` |
+| `gull_harbour_3.ogg` | shot | 2.8 | `birds/748894_12852457-hq.ogg` |
+| `gull_harbour_4.ogg` | shot | 1.0 | `birds/748894_12852457-hq.ogg` |
+| `lark_1.ogg` | shot | 2.5 | `birds/birds-isaiah658.ogg` |
+| `lark_2.ogg` | shot | 2.5 | `birds/birds-isaiah658.ogg` |
+| `lark_3.ogg` | shot | 2.5 | `birds/birds-isaiah658.ogg` |
+| `lark_4.ogg` | shot | 2.5 | `birds/birds-isaiah658.ogg` |
+| `lark_5.ogg` | shot | 2.5 | `birds/birds-isaiah658.ogg` |
+| `lark_6.ogg` | shot | 2.5 | `birds/birds-isaiah658.ogg` |
+| `lark_7.ogg` | shot | 2.5 | `birds/birds-isaiah658.ogg` |
+| `lark_8.ogg` | shot | 2.5 | `birds/birds-isaiah658.ogg` |
+| `hawk_1.ogg` | shot | 2.6 | `desert/875513_16682330-hq.ogg` |
+| `hawk_2.ogg` | shot | 2.7 | `desert/875513_16682330-hq.ogg` |
+| `hawk_3.ogg` | shot | 2.7 | `desert/875513_16682330-hq.ogg` |
+| `desert_bird_1.ogg` | shot | 2.8 | `desert/732076_13034863-hq.ogg` |
+| `desert_bird_2.ogg` | shot | 2.8 | `desert/732076_13034863-hq.ogg` |
+| `desert_bird_3.ogg` | shot | 2.8 | `desert/732076_13034863-hq.ogg` |
+| `hornbill_1.ogg` | shot | 3.5 | `savanna/113120_1909897-hq.ogg` |
+| `hornbill_2.ogg` | shot | 3.5 | `savanna/113120_1909897-hq.ogg` |
+| `hornbill_b.ogg` | shot | 3.8 | `savanna/875887_15895934-hq.ogg` |
+| `guineafowl_1.ogg` | shot | 3.3 | `savanna/386985_2291325-hq.ogg` |
+| `guineafowl_2.ogg` | shot | 3.3 | `savanna/386985_2291325-hq.ogg` |
+| `guineafowl_3.ogg` | shot | 1.4 | `savanna/386985_2291325-hq.ogg` |
+| `spurfowl.ogg` | shot | 3.1 | `savanna/867600_15895934-hq.ogg` |
+| `weaver_1.ogg` | shot | 4.0 | `savanna/535814_9159316-hq.ogg` |
+| `weaver_2.ogg` | shot | 4.0 | `savanna/535814_9159316-hq.ogg` |
+| `weaver_3.ogg` | shot | 4.0 | `savanna/535814_9159316-hq.ogg` |
+| `weaver_4.ogg` | shot | 4.0 | `savanna/535814_9159316-hq.ogg` |
+| `cicada_1.ogg` | shot | 5.5 | `insects/493059_2058051-hq.ogg` |
+| `cicada_2.ogg` | shot | 5.5 | `insects/493059_2058051-hq.ogg` |
+| `cicada_3.ogg` | shot | 5.5 | `insects/493059_2058051-hq.ogg` |
+| `cicada_4.ogg` | shot | 5.5 | `insects/493059_2058051-hq.ogg` |
+| `cicada_b_1.ogg` | shot | 5.0 | `insects/542230_9837480-hq.ogg` |
+| `cicada_b_2.ogg` | shot | 1.7 | `insects/542230_9837480-hq.ogg` |
+| `chirp_1.ogg` | shot | 2.6 | `insects/328966_850678-hq.ogg` |
+| `chirp_2.ogg` | shot | 2.6 | `insects/328966_850678-hq.ogg` |
+| `chirp_3.ogg` | shot | 2.6 | `insects/328966_850678-hq.ogg` |
+| `chirp_4.ogg` | shot | 2.6 | `insects/328966_850678-hq.ogg` |
+| `katydid.ogg` | shot | 7.3 | `insects/637065_6922646-hq.ogg` |
+| `serengeti.ogg` | shot | 29.0 | `savanna/818986_676927-hq.ogg` |
 
 ---
 
@@ -176,6 +219,34 @@ Added 2026-11-28 after the BigSoundBank downloads were blocked. Same rules as th
 | birds | `748894_12852457-hq.ogg` | Whitby Harbour | gingernuts73 | <https://freesound.org/people/gingernuts73/sounds/748894/> | CC0 (preview) |
 | birds | `179344_544580-hq.ogg` | Duck Pond Sounds 2.wav | lolamadeus | <https://freesound.org/people/lolamadeus/sounds/179344/> | CC0 (preview) |
 | birds | `175273_1647825-hq.ogg` | city pond ducks yell.wav | mdsn | <https://freesound.org/people/mdsn/sounds/175273/> | CC0 (preview) |
+
+## Freesound previews: savanna, desert and insect bursts
+
+Added 2026-11-29. Same rules as the other Freesound tables: **CC0**, checked on each page at download time, and each file is the public lossy HQ preview (Ogg Vorbis), not the original upload.
+
+| Folder | File | Title (as listed on Freesound) | Author | Source page | Licence |
+|---|---|---|---|---|---|
+| savanna | `70308_177850-hq.ogg` | KrugerWateringHole.WAV | stomachache | <https://freesound.org/people/stomachache/sounds/70308/> | CC0 (preview) |
+| savanna | `718412_6315426-hq.ogg` | 2023-12-31 06.20.17 Tarangire national Park Tanzania,birds and animals | chechemtungi | <https://freesound.org/people/chechemtungi/sounds/718412/> | CC0 (preview) |
+| savanna | `202876_1934171-hq.ogg` | African savanna 2.wav | AugustSandberg | <https://freesound.org/people/AugustSandberg/sounds/202876/> | CC0 (preview) |
+| savanna | `818986_676927-hq.ogg` | Night in the Serengeti with elephant rumble | zachrau | <https://freesound.org/people/zachrau/sounds/818986/> | CC0 (preview) |
+| savanna | `113120_1909897-hq.ogg` | Hornbill flyby.mp3 | Laklop | <https://freesound.org/people/Laklop/sounds/113120/> | CC0 (preview) |
+| savanna | `386985_2291325-hq.ogg` | Guineafowl calls isolated - South Africa | EpicWizard | <https://freesound.org/people/EpicWizard/sounds/386985/> | CC0 (preview) |
+| savanna | `535814_9159316-hq.ogg` | Weaverbirds | Breviceps | <https://freesound.org/people/Breviceps/sounds/535814/> | CC0 (preview) |
+| savanna | `875887_15895934-hq.ogg` | Hornbills - Von der Decken&#x27;s Hornbill | TheKingOfGeeks360 | <https://freesound.org/people/TheKingOfGeeks360/sounds/875887/> | CC0 (preview) |
+| savanna | `867600_15895934-hq.ogg` | Fowl - Erckel&#x27;s Spurfowl; Bark-like Clucks | TheKingOfGeeks360 | <https://freesound.org/people/TheKingOfGeeks360/sounds/867600/> | CC0 (preview) |
+| savanna | `666175_1661766-hq.ogg` | Wind in dry tall grass bulrush type, close recording with muffled air sometimes, gust of wind, far away tree, recorded in Arivaca Road desert in Arizona | felix.blume | <https://freesound.org/people/felix.blume/sounds/666175/> | CC0 (preview) |
+| savanna | `845415_6998158-hq.ogg` | Dry Grasses in Wind | flumpytripod | <https://freesound.org/people/flumpytripod/sounds/845415/> | CC0 (preview) |
+| desert | `23143_85523-hq.ogg` | DMP-009007-SILENCE DESERT.wav | martypinso | <https://freesound.org/people/martypinso/sounds/23143/> | CC0 (preview) |
+| desert | `852882_3557494-hq.ogg` | Low wind guts vegetation | fran_marenco | <https://freesound.org/people/fran_marenco/sounds/852882/> | CC0 (preview) |
+| desert | `825860_13973196-hq.ogg` | Desert sand - Dune atmosphere | Vrymaa | <https://freesound.org/people/Vrymaa/sounds/825860/> | CC0 (preview) |
+| desert | `875513_16682330-hq.ogg` | Red Tailed Hawk Cries | loganzsound | <https://freesound.org/people/loganzsound/sounds/875513/> | CC0 (preview) |
+| desert | `830292_17876270-hq.ogg` | Red kite and magpie | farandjoun | <https://freesound.org/people/farandjoun/sounds/830292/> | CC0 (preview) |
+| desert | `732076_13034863-hq.ogg` | Birds Desert Morn | cyanidecup45 | <https://freesound.org/people/cyanidecup45/sounds/732076/> | CC0 (preview) |
+| insects | `493059_2058051-hq.ogg` | Male Cicada Close Up Mating Calls with Chorus in Background | heyheymaimai | <https://freesound.org/people/heyheymaimai/sounds/493059/> | CC0 (preview) |
+| insects | `637065_6922646-hq.ogg` | Katydid_rattle_insect_chorus.wav | lukewarm_sound | <https://freesound.org/people/lukewarm_sound/sounds/637065/> | CC0 (preview) |
+| insects | `542230_9837480-hq.ogg` | cigarras.wav | Alesofia | <https://freesound.org/people/Alesofia/sounds/542230/> | CC0 (preview) |
+| insects | `328966_850678-hq.ogg` | criquet 2.mp3 | Pierre Grandjean | <https://freesound.org/people/Pierre%20Grandjean/sounds/328966/> | CC0 (preview) |
 
 ## BigSoundBank (not downloaded; replaced by the swaps above)
 

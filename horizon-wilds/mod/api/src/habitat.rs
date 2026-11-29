@@ -129,13 +129,16 @@ pub fn habitat(name: &str) -> Habitat {
         return Habitat::new(Jungle, 0.9, 0.95).voices(1.0, 0.9, 0.7, 0.5, 0.1).air(0.5, 0.7, 0.7, 0.0);
     }
     if has("badlands") || has("mesa") {
-        return Habitat::new(Badlands, 1.0, 0.0).voices(0.1, 0.35, 0.5, 0.0, 0.05).air(0.2, 0.0, 0.0, 0.9);
+        // (the dry country sounds empty: a bird far off now and then, a few insects; Badlands as the desert)
+        return Habitat::new(Badlands, 1.0, 0.0).voices(0.35, 0.3, 0.15, 0.0, 0.05).air(0.2, 0.0, 0.0, 0.9);
     }
     if has("desert") || has("dune") {
-        return Habitat::new(Desert, 1.0, 0.0).voices(0.05, 0.3, 0.25, 0.0, 0.05).air(0.15, 0.0, 0.0, 1.0);
+        // (its birds are a hawk or crow far off, rarely; no cicadas; a cricket here and there at night)
+        return Habitat::new(Desert, 1.0, 0.0).voices(0.35, 0.25, 0.0, 0.0, 0.05).air(0.15, 0.0, 0.0, 1.0);
     }
     if has("savanna") || has("shrub") || has("steppe") {
-        return Habitat::new(Savanna, 0.9, 0.2).voices(0.5, 0.8, 1.0, 0.0, 0.1).air(0.5, 0.15, 0.3, 0.6);
+        // (birds through the day, cicadas in bursts in the heat, crickets and a katydid at night)
+        return Habitat::new(Savanna, 0.9, 0.2).voices(0.7, 0.7, 0.6, 0.0, 0.15).air(0.5, 0.15, 0.3, 0.6);
     }
     if has("frozen_ocean") || has("frozen_river") {
         return Habitat::new(Snowy, 0.0, 0.5).voices(0.05, 0.0, 0.0, 0.0, 0.0);

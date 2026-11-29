@@ -8,7 +8,7 @@
 //! - `tick` reads the place (the biome, the hour, the weather, the land round the player from a worker's scan of
 //!   the client's chunks) into an [`env::Env`], gives the soundscape its scene, and lets leaves and drops fall;
 //! - `frame` moves the motes and hands the renderer the frame;
-//! - the renderer's `world_drawn` draws the undergrowth, the motes and the heat shimmer (render.rs).
+//! - the renderer's `world_drawn` draws the undergrowth and the motes (render.rs; its heat shimmer is off for now).
 mod audio;
 mod bank;
 mod env;
@@ -48,6 +48,7 @@ const MAX_PLANTS: usize = 24_000;
 
 pub fn hooks() -> Box<dyn Hooks> {
     log::info!(
+        target: "horizon_mod_wilds",
         "[mod wilds] {} on: the soundscape, the undergrowth and the motes (with Ranges' map: {}; with Big Skies' weather: {})",
         env!("CARGO_PKG_VERSION"),
         if cfg!(feature = "ranges") { "yes" } else { "no" },
@@ -69,19 +70,22 @@ struct Wilds {
 #[derive(Clone, Copy, PartialEq)]
 struct Settings {
     on: bool,
-    /// The soundscape's loudness, 0 to 1.
+    /// The soundscape's loudness, 0 to 1 (times `soundscape::SOUND_SCALE`: kept as `sound`, a new key, so a loudness saved on the
+    /// old scale as `volume` isn't read on this one).
     volume: f32,
     /// How many motes, and how thick the undergrowth: 0 none, 1 as made, 2 twice that.
     motes: f32,
     flora: f32,
-    shimmer: bool,
     /// How far the undergrowth reaches, in blocks.
     reach: f32,
 }
 
+/// The setting's steps: a tenth each, from silence to full.
+const SOUND_STEP: f32 = 0.1;
+
 impl Default for Settings {
     fn default() -> Self {
-        Self { on: true, volume: 0.7, motes: 1.0, flora: 1.0, shimmer: true, reach: 48.0 }
+        Self { on: true, volume: soundscape::DEFAULT_SOUND, motes: 1.0, flora: 1.0, reach: 48.0 }
     }
 }
 
@@ -94,22 +98,25 @@ impl Settings {
         let flag = |key: &str, default: bool| host.setting(ID, key).map_or(default, |v| v.trim() != "off");
         Self {
             on: flag("on", d.on),
-            volume: number("volume", d.volume, 1.0),
+            volume: number("sound", d.volume, 1.0),
             motes: number("motes", d.motes, 2.0),
             flora: number("flora", d.flora, scan::MAX_DENSITY),
-            shimmer: flag("shimmer", d.shimmer),
             reach: number("reach", d.reach, 96.0).max(16.0),
         }
     }
     fn save(&self, host: &dyn Host) {
         let flag = |on: bool| if on { "on" } else { "off" };
         host.set_setting(ID, "on", flag(self.on));
-        host.set_setting(ID, "volume", &self.volume.to_string());
+        host.set_setting(ID, "sound", &self.volume.to_string());
         host.set_setting(ID, "motes", &self.motes.to_string());
         host.set_setting(ID, "flora", &self.flora.to_string());
-        host.set_setting(ID, "shimmer", flag(self.shimmer));
         host.set_setting(ID, "reach", &self.reach.to_string());
     }
+}
+
+/// The sound setting a step louder (`dir` 1) or quieter (-1), held between silence and full.
+fn step_sound(v: f32, dir: f32) -> f32 {
+    ((v / SOUND_STEP).round() + dir).clamp(0.0, 1.0 / SOUND_STEP) * SOUND_STEP
 }
 
 fn amount(v: f32) -> &'static str {
@@ -179,10 +186,19 @@ fn worker(jobs: Receiver<Job>, done: Sender<(u64, ChunkInfo)>) {
 
 // ---- the mod's state ------------------------------------------------------------------------------------------------
 
-struct Land<'a>(&'a HashMap<[i32; 2], Arc<ChunkInfo>>);
+/// The land as the motes see it: the client's chunks, and how the water runs (Ranges' flow round the player).
+struct Land<'a> {
+    chunks: &'a HashMap<[i32; 2], Arc<ChunkInfo>>,
+    #[cfg(feature = "ranges")]
+    flow: Option<&'a ranges::Flow>,
+}
 impl motes::Terrain for Land<'_> {
+    #[cfg(feature = "ranges")]
+    fn flow(&self, x: f64, z: f64) -> Option<[f32; 3]> {
+        self.flow?.at(x, z)
+    }
     fn column(&self, x: i32, z: i32) -> Option<motes::Column> {
-        let info = self.0.get(&[x >> 4, z >> 4])?;
+        let info = self.chunks.get(&[x >> 4, z >> 4])?;
         let c = info.column(x, z);
         (info.ground_top[c] != scan::NO_Y).then(|| motes::Column {
             ground_top: i32::from(info.ground_top[c]),
@@ -228,6 +244,9 @@ struct State {
     /// The newest thunder heard (Big Skies' clock), and how near the sea is (Ranges: for its fog).
     heard_at: f64,
     near_sea: f32,
+    /// The newest of Ranges' senses round the player (its flow, for the foam).
+    #[cfg(feature = "ranges")]
+    senses: Option<Arc<ranges::Senses>>,
     rng: u64,
 }
 
@@ -308,6 +327,8 @@ impl Default for State {
             game_volume: 1.0,
             heard_at: 0.0,
             near_sea: 0.0,
+            #[cfg(feature = "ranges")]
+            senses: None,
             rng: 0x853C_49E6_748F_EA9B,
         }
     }
@@ -460,7 +481,7 @@ impl State {
                 let (from_worker, done) = channel();
                 match std::thread::Builder::new().name("wilds-land".to_owned()).spawn(move || worker(for_worker, from_worker)) {
                     Ok(_) => (self.jobs, self.done) = (Some(jobs), Some(done)),
-                    Err(e) => log::warn!("[mod wilds] no worker to read the land: {e}"),
+                    Err(e) => log::warn!(target: "horizon_mod_wilds", "[mod wilds] no worker to read the land: {e}"),
                 }
             }
             if let (Some(jobs), Some(biomes)) = (&self.jobs, host.client_biomes()) {
@@ -514,10 +535,11 @@ impl State {
         let e = &mut self.env;
         let k = 0.1;
         let Some(s) = ranges::senses(eye[0], eye[2]) else {
-            for v in [&mut e.river, &mut e.far_falls, &mut e.surf, &mut e.springs, &mut e.geyser, &mut e.ice, &mut e.exposure, &mut e.arid, &mut e.salt, &mut e.still] {
+            for v in [&mut e.foam, &mut e.white, &mut e.breakers, &mut e.babble, &mut e.rush, &mut e.river, &mut e.far_falls, &mut e.surf, &mut e.springs, &mut e.geyser, &mut e.ice, &mut e.exposure, &mut e.arid, &mut e.salt, &mut e.still] {
                 *v *= 1.0 - k;
             }
             self.near_sea = 0.0;
+            self.senses = None;
             return;
         };
         let from = |x: f32, y: f32, z: f32| {
@@ -526,19 +548,11 @@ impl State {
             let dy = y - eye[1] as f32;
             ([d[0] / flat, d[1] / flat], (flat * flat + dy * dy).sqrt())
         };
-        let mut river = (0.0f32, [0.0f32; 2]);
-        for st in &s.streams {
-            // (a brook is the block scan's to hear; this is the big water)
-            let big = env::smoothstep(3.0, 14.0, st.width);
-            if big <= 0.0 {
-                continue;
-            }
-            let (dir, d) = from(st.x, st.y, st.z);
-            let heard = big * (0.55 + 0.45 * env::smoothstep(0.0, 1.5, st.speed)) / (1.0 + (d / (12.0 + 2.5 * st.width)).powi(2));
-            if heard > river.0 {
-                river = (heard, dir);
-            }
-        }
+        // every stream of the map, by its size and its current: babbling, rushing, roaring
+        let [babble, rush, river] = env::stream_voices(s.streams.iter().map(|st| {
+            let (dir, distance) = from(st.x, st.y, st.z);
+            env::Water { width: st.width, speed: st.speed, dir, distance }
+        }));
         let mut falls = (0.0f32, [0.0f32; 2]);
         for f in &s.falls {
             let power = env::smoothstep(8.0, 50.0, f.drop) * (0.4 + 0.6 * (f.width / 6.0).min(1.0));
@@ -584,6 +598,10 @@ impl State {
                 now[1] += (to[1] - now[1]) * k;
             }
         };
+        follow(&mut e.babble, babble.0.min(1.0));
+        turn(&mut e.babble_dir, babble.1, babble.0);
+        follow(&mut e.rush, rush.0.min(1.0));
+        turn(&mut e.rush_dir, rush.1, rush.0);
         follow(&mut e.river, river.0.min(1.0));
         turn(&mut e.river_dir, river.1, river.0);
         follow(&mut e.far_falls, falls.0.min(1.0));
@@ -606,6 +624,34 @@ impl State {
         follow(&mut e.salt, salt);
         follow(&mut e.still, s.still);
         self.near_sea = 1.0 / (1.0 + (s.to_sea / 300.0).powi(2));
+
+        // foam on the water: a stream's, the more of its water within reach and the rougher it runs; white water at
+        // the foot of the map's nearest fall, by its drop; surf where the waves break on a shore, the more on a
+        // cliffed coast and in a wind
+        let (mut foam, reach) = (0.0f32, f64::from(motes::RADIUS));
+        for (k, p) in s.flow.points.iter().enumerate() {
+            let Some([_, _, rough]) = p else { continue };
+            let (step, n) = (ranges::FLOW_STEP, ranges::FLOW_N);
+            let (x, z) = (f64::from(s.flow.corner[0] + (k % n) as i32 * step), f64::from(s.flow.corner[1] + (k / n) as i32 * step));
+            if (x - eye[0]).hypot(z - eye[2]) <= reach {
+                foam += 0.25 + rough;
+            }
+        }
+        follow(&mut e.foam, (foam / 12.0).min(1.0));
+        let fall = s.falls.iter().map(|f| (f, from(f.x, f.y, f.z).1)).filter(|(_, d)| *d < 48.0).min_by(|a, b| a.1.total_cmp(&b.1));
+        match fall {
+            Some((f, _)) => {
+                follow(&mut e.white, env::smoothstep(3.0, 25.0, f.drop) * (0.5 + 0.5 * (f.width / 6.0).min(1.0)));
+                (e.fall_at, e.fall_width) = ([f64::from(f.x), f64::from(f.y), f64::from(f.z)], f.width.max(1.0));
+            }
+            None => {
+                follow(&mut e.white, 0.0);
+                e.fall_width = 0.0;
+            }
+        }
+        let breakers = (0.3 + 0.7 * s.cliffs) / (1.0 + (s.to_sea / 24.0).powi(2)) * (0.45 + 0.55 * e.wind_speed.min(1.0));
+        follow(&mut e.breakers, breakers.min(1.0));
+        self.senses = Some(s);
     }
 
     /// Reads what is round the player's head at `eye` into the env's slower parts: the canopy and the rock overhead,
@@ -802,12 +848,14 @@ impl Hooks for Wilds {
         }
         let Ok(mut state) = self.state.lock() else { return };
         let s = state.settings(host);
+        // (a native mod's page has buttons only, no slider: "Volume: N%   +" and "Volume   -", a tenth a click; the game's own
+        // Ambient slider, under Music & Sounds, turns the wilds up and down too)
         event.buttons.extend([
-            format!("Sound: {:.0}%", s.volume * 100.0),
+            format!("Volume: {:.0}%   +", s.volume * 100.0),
+            "Volume   -".to_owned(),
             format!("Motes: {}", amount(s.motes)),
             format!("Undergrowth: {}", amount(s.flora)),
             format!("Undergrowth reach: {:.0} blocks", s.reach),
-            format!("Heat shimmer: {}", if s.shimmer { "On" } else { "Off" }),
         ]);
     }
 
@@ -818,11 +866,11 @@ impl Hooks for Wilds {
         let Ok(mut state) = self.state.lock() else { return };
         let mut s = state.settings(host);
         match event.button {
-            0 => s.volume = if s.volume >= 0.99 { 0.0 } else { ((s.volume * 10.0).round() + 1.0) / 10.0 },
-            1 => s.motes = next_amount(s.motes),
-            2 => s.flora = next_amount(s.flora),
-            3 => s.reach = if s.reach >= 80.0 { 32.0 } else { s.reach + 16.0 },
-            4 => s.shimmer = !s.shimmer,
+            0 => s.volume = step_sound(s.volume, 1.0),
+            1 => s.volume = step_sound(s.volume, -1.0),
+            2 => s.motes = next_amount(s.motes),
+            3 => s.flora = next_amount(s.flora),
+            4 => s.reach = if s.reach >= 80.0 { 32.0 } else { s.reach + 16.0 },
             _ => return,
         }
         s.save(host);
@@ -834,7 +882,7 @@ impl Hooks for Wilds {
         event.commands.push(COMMAND);
     }
 
-    /// `/wilds`, `/wilds on|off`, `/wilds sound|motes|undergrowth <0-200>`, `/wilds shimmer on|off`.
+    /// `/wilds`, `/wilds on|off`, `/wilds sound <0-100>`, `/wilds motes|undergrowth <0-200>`, `/wilds reach <16-96>`.
     fn command(&self, host: &mut dyn Host, event: &mut CommandEvent<'_>) -> Flow {
         let mut words = event.command.trim_start_matches('/').split_whitespace();
         if words.next() != Some(COMMAND) || !host.window() {
@@ -875,11 +923,7 @@ impl Hooks for Wilds {
                 s.reach = p.clamp(16.0, 96.0);
                 format!("Wilds undergrowth reach {:.0} blocks", s.reach)
             }
-            (Some("shimmer"), _, Some(on)) => {
-                s.shimmer = on;
-                format!("Wilds heat shimmer {}", if on { "on" } else { "off" })
-            }
-            _ => "/wilds [on|off|status] | sound|motes|undergrowth <0-200> | reach <16-96> | shimmer on|off".to_owned(),
+            _ => "/wilds [on|off|status] | sound <0-100> | motes|undergrowth <0-200> | reach <16-96>".to_owned(),
         };
         if Some(s) != state.settings {
             s.save(host);
@@ -976,7 +1020,7 @@ impl Hooks for Wilds {
             NativeScreenKind::Playing | NativeScreenKind::Chat => 1.0,
             _ => 0.6,
         };
-        let volume = settings.volume * state.game_volume * heard;
+        let volume = settings.volume * soundscape::SOUND_SCALE * state.game_volume * heard;
         if volume > 0.0 && state.audio.is_none() {
             state.audio = Some(audio::Audio::start());
         }
@@ -1004,7 +1048,12 @@ impl Hooks for Wilds {
         state.seconds = (state.seconds + dt) % 3600.0;
         let (yaw, pitch) = (camera.yaw.to_radians(), camera.pitch.to_radians());
         let look = [-yaw.sin() * pitch.cos(), -pitch.sin(), yaw.cos() * pitch.cos()];
-        state.motes.step(dt, camera.position, look, &state.env, settings.motes, &Land(&state.chunks));
+        let land = Land {
+            chunks: &state.chunks,
+            #[cfg(feature = "ranges")]
+            flow: state.senses.as_deref().map(|s| &s.flow),
+        };
+        state.motes.step(dt, camera.position, look, &state.env, settings.motes, &land);
         state.motes.draw(camera.position, &state.env, &mut state.drawn);
         // (in fog the far motes fade into it)
         let fog = state.env.fog;
@@ -1024,7 +1073,8 @@ impl Hooks for Wilds {
             frame.player = [player.x, player.y, player.z];
             // (and the undergrowth, nearer)
             frame.reach = settings.reach * (1.0 - 0.55 * env.fog.clamp(0.0, 1.0));
-            frame.shimmer = if settings.shimmer { env.shimmer() } else { 0.0 };
+            // (the heat shimmer is off for now: James's call, 2026-11-29; render.rs keeps it for when it returns)
+            frame.shimmer = 0.0;
         }
     }
 

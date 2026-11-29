@@ -1,8 +1,12 @@
 //! The soundscape, all of it recorded (`bank.rs`, `sampler.rs`; the files and their credits in `data/sounds`): looped
 //! beds that never repeat the same way (wind, leaves and gusts, a blizzard, a cave's air, brooks and mountain
 //! streams, falls near and far, a shore, a big river, surf on rock, hot springs and a geyser, glacier ice, rain on
-//! leaves and on rock, crickets, cicadas, frogs, and each place's birds) and one-shots placed round the listener
-//! (woodpeckers, crows, gulls, egrets, ducks, owls, drips in a cave, ice cracking and calving, a geyser's burst).
+//! leaves and on rock, a temperate night's crickets, frogs, a desert's still air and its sand on the wind, a
+//! savanna's grass in the wind, its day and its dusk, and each place's birds) and one-shots placed round the listener
+//! (woodpeckers, crows, gulls, egrets, ducks, larks, owls, a desert's hawk, a savanna's hornbills, guineafowl,
+//! spurfowl and weavers, cicadas in bursts, crickets and katydids at night, drips in a cave, ice cracking and
+//! calving, a geyser's burst). No bed with voices in it is under 45 s, and insects come in bursts with gaps: a
+//! short loop of them is heard at once, and grates.
 //! Every layer follows the `Scene` the game gives it many times a second, so the sound moves with the player: under
 //! the trees, out on the ridge, into the cave, without a seam. What's left here is the mix: the layers' levels, the
 //! echo of a cave, the muffle under water, and the loudness of it all.
@@ -43,12 +47,20 @@ pub struct Scene {
     pub temp: f32,
     /// The hour of the dawn chorus (0 to 1).
     pub dawn: f32,
+    /// The hour of dusk (0 to 1).
+    pub dusk: f32,
     /// Which birds sing here.
     pub birdsong: Birdsong,
     /// The listener's right-hand side in the world (x, z), a unit vector: sounds keep their place as the head turns.
     pub right: [f32; 2],
 
     // ---- heard through the pack's other mods (docs/modpack-synergy.md): 0 without them ----
+    /// The map's small streams babbling (the brook's bed) and its mid rivers rushing (the mountain stream's), and
+    /// where each is (-1 left .. 1 right): heard as well as what the blocks round about say (`brook`).
+    pub babble: f32,
+    pub babble_pan: f32,
+    pub rush: f32,
+    pub rush_pan: f32,
     /// A big river's deep roar, and where it is (-1 left .. 1 right).
     pub river: f32,
     pub river_pan: f32,
@@ -84,6 +96,11 @@ pub enum Birdsong {
     Jungle,
     /// Gulls.
     Coast,
+    /// Next to nothing: the still air, sand on the wind, a hawk or a crow far off now and then, a cricket at night.
+    Desert,
+    /// Grass in the wind, hornbills, guineafowl, spurfowl and weavers through the day, a chorus at dusk and dawn,
+    /// cicadas in the heat in bursts, crickets and a katydid at night.
+    Savanna,
 }
 
 /// A comb filter of the echo, with its own damping.
@@ -166,11 +183,12 @@ pub struct Synth {
 // ---- the recorded layers ----------------------------------------------------------------------------------------
 
 /// The beds, by the file each loops (`data/sounds`).
-const BEDS: [&str; 30] = [
+const BEDS: [&str; 32] = [
     "wind_alpine", "snow_blizzard", "falls_near", "falls_far", "river_big", "surf_rocky", "rain_leaves", "rain_rock",
     "spring_hiss", "spring_bubbles", "mud_bubbles", "geyser_roar", "ice_fractures", "crickets", "jungle_night",
-    "frogs_marsh", "birds_ambient", "jungle_day", "taiga_quiet", "steppe_quiet", "leaves_wind", "gusts_trees",
-    "cave_air", "brook", "mountain_stream", "shore_lapping", "cicadas", "songbirds", "dawn_chorus", "harbour_gulls",
+    "frogs_marsh", "desert_still", "jungle_day", "taiga_quiet", "steppe_quiet", "leaves_wind", "gusts_trees",
+    "cave_air", "brook", "mountain_stream", "shore_lapping", "sand_hiss", "songbirds", "dawn_chorus", "savanna_grass",
+    "savanna_day", "savanna_dusk",
 ];
 const WIND: usize = 0;
 const BLIZZARD: usize = 1;
@@ -188,7 +206,7 @@ const ICE: usize = 12;
 const CRICKETS: usize = 13;
 const JUNGLE_NIGHT: usize = 14;
 const FROGS: usize = 15;
-const BIRDS: usize = 16;
+const DESERT_STILL: usize = 16;
 const JUNGLE_DAY: usize = 17;
 const TAIGA: usize = 18;
 const STEPPE: usize = 19;
@@ -198,14 +216,20 @@ const CAVE: usize = 22;
 const BROOK: usize = 23;
 const STREAM: usize = 24;
 const SHORE: usize = 25;
-const CICADAS: usize = 26;
+const SAND: usize = 26;
 const SONGBIRDS: usize = 27;
 const DAWN: usize = 28;
-const HARBOUR: usize = 29;
+const GRASS: usize = 29;
+const SAVANNA_DAY: usize = 30;
+const SAVANNA_DUSK: usize = 31;
 
-/// The one-shots, by the takes each picks from (`gull` is `gull_1` .. `gull_7` and `gull_big_*`, `crow` the crow
-/// and `crow_call_*`, `drip` `drip_a_*` and `drip_b_*`).
-const POOLS: [&str; 10] = ["calving", "blowhole", "woodpecker", "crow", "egret", "gull", "duck", "owl", "drip", "crack"];
+/// The one-shots, by the takes each picks from (`gull` is `gull_1` .. `gull_7`, `gull_big_*` and `gull_harbour_*`,
+/// `crow` the crow and `crow_call_*`, `drip` `drip_a_*` and `drip_b_*`, `cicada` `cicada_*` and `cicada_b_*`,
+/// `hornbill` `hornbill_*` and `hornbill_b`).
+const POOLS: [&str; 21] = [
+    "calving", "blowhole", "woodpecker", "crow", "egret", "gull", "duck", "owl", "drip", "crack", "lark", "hawk",
+    "desert_bird", "hornbill", "guineafowl", "spurfowl", "weaver", "cicada", "chirp", "katydid", "serengeti",
+];
 const CALVING: usize = 0;
 const BLOWHOLE: usize = 1;
 const WOODPECKER: usize = 2;
@@ -216,6 +240,17 @@ const DUCK: usize = 6;
 const OWL: usize = 7;
 const DRIP: usize = 8;
 const CRACK: usize = 9;
+const LARK: usize = 10;
+const HAWK: usize = 11;
+const DESERT_BIRD: usize = 12;
+const HORNBILL: usize = 13;
+const GUINEAFOWL: usize = 14;
+const SPURFOWL: usize = 15;
+const WEAVER: usize = 16;
+const CICADA: usize = 17;
+const CHIRP: usize = 18;
+const KATYDID: usize = 19;
+const SERENGETI: usize = 20;
 
 /// The level each recorded layer plays at, full: the files are all one loudness (`tools/sounds.py`), so these are
 /// the mix, set to the generated layers' balance they replaced (the loudness test prints where each lands).
@@ -228,6 +263,8 @@ mod gain {
     pub const CAVE: f32 = 0.32;
     pub const FALLS: f32 = 1.06;
     pub const BROOK: f32 = 0.7;
+    /// A mid river's rush (the mountain stream's bed, played from the map's streams).
+    pub const RUSH: f32 = 0.9;
     pub const SHORE: f32 = 2.1;
     pub const RIVER: f32 = 1.5;
     pub const SURF: f32 = 1.06;
@@ -242,14 +279,29 @@ mod gain {
     pub const CALVING: f32 = 0.5;
     pub const CRACK: f32 = 0.3;
     pub const CRICKETS: f32 = 0.25;
-    pub const CICADAS: f32 = 0.3;
+    /// A burst of cicadas, a cricket's chirping, a katydid (one-shots, each as loud at its peak as the old beds were
+    /// all the time, so a burst stands out a little and then is gone).
+    pub const CICADAS: f32 = 0.5;
+    pub const CHIRPS: f32 = 0.35;
+    pub const KATYDID: f32 = 0.3;
+    /// A night on the Serengeti, now and then (a whole recording, far off).
+    pub const SERENGETI: f32 = 0.16;
     pub const FROGS: f32 = 0.13;
     pub const SONGBIRDS: f32 = 0.15;
-    pub const OPEN_BIRDS: f32 = 0.1;
+    /// Open country's larks and sparrows (one-shots now).
+    pub const LARKS: f32 = 0.55;
     pub const STEPPE: f32 = 0.075;
     pub const TAIGA: f32 = 0.06;
     pub const JUNGLE: f32 = 0.25;
-    pub const HARBOUR: f32 = 0.08;
+    /// The desert's still air, and its sand hissing in the wind.
+    pub const DESERT_STILL: f32 = 0.07;
+    pub const SAND: f32 = 0.42;
+    /// The savanna's dry grass in the wind, its day, its dusk and dawn.
+    pub const GRASS: f32 = 0.4;
+    pub const SAVANNA_DAY: f32 = 0.12;
+    pub const SAVANNA_DUSK: f32 = 0.14;
+    /// A hawk or crow over the desert: far off, so the more of it at the source.
+    pub const HAWK: f32 = 0.8;
     pub const CALLS: f32 = 0.45;
     /// (a crow is loud and near: less of it)
     pub const CROWS: f32 = 0.4;
@@ -304,7 +356,7 @@ struct Call {
     send: f32,
 }
 
-const CALLS: usize = 9;
+const CALLS: usize = 21;
 
 struct Sampled {
     dice: Dice,
@@ -317,7 +369,7 @@ struct Sampled {
     /// The recordings' fade-in once they're decoded (0 to 1 over two seconds).
     ready: f32,
     /// Each bird cast's share (`Birdsong`'s order), following the place over a couple of seconds.
-    cast: [f32; 5],
+    cast: [f32; 7],
     /// Seconds to each call's next.
     wait: [f32; CALLS],
     geyser: Onset,
@@ -337,7 +389,7 @@ impl Sampled {
             playing: [Bed::default(); BEDS.len()],
             shots: Shots::default(),
             ready: 0.0,
-            cast: [0.0; 5],
+            cast: [0.0; 7],
             wait,
             geyser: Onset::default(),
             bursts: 0,
@@ -374,11 +426,15 @@ impl Sampled {
             Birdsong::Northern => 2,
             Birdsong::Jungle => 3,
             Birdsong::Coast => 4,
+            Birdsong::Desert => 5,
+            Birdsong::Savanna => 6,
         };
         for (i, w) in self.cast.iter_mut().enumerate() {
             *w += (f32::from(u8::from(i == cast_now)) - *w) * follow;
         }
-        let [woods, open_country, northern, jungle, coast] = self.cast;
+        let [woods, open_country, northern, jungle, coast, desert, savanna] = self.cast;
+        // (the dry country's own insects are one-shots: no chorus bed there)
+        let dry = desert + savanna;
 
         // ---- the beds: how loud each is now, and from where
         let mut plays = [Play { l: 0.0, r: 0.0, wide: true, air: 0.0, send: 0.0, pitch: 1.0 }; BEDS.len()];
@@ -393,6 +449,12 @@ impl Sampled {
         let wind = now.wind.powf(1.5) * (0.3 + 0.7 * gust) * gain::WIND + now.howl * now.wind * now.wind * gust * gain::MOAN;
         plays[WIND] = Play { pitch: 0.94 + 0.12 * gust, ..around(wind * (0.25 + 0.75 * open)) };
         let leaves = now.leaves * now.wind.powf(1.2) * open;
+        // (the dry country: sand hissing over the desert, the savanna's tall dry grass, each in the wind and the
+        // gusts; the desert's still air under it all, so it is never quite silent)
+        let breeze = now.wind.powf(1.2) * (0.35 + 0.65 * gust) * open;
+        plays[SAND] = Play { pitch: 0.96 + 0.08 * gust, ..around(breeze * desert * gain::SAND) };
+        plays[GRASS] = Play { pitch: 0.97 + 0.06 * gust, ..around((0.15 + breeze) * savanna * gain::GRASS) };
+        plays[DESERT_STILL] = around(desert * open * gain::DESERT_STILL);
         plays[LEAVES] = around(leaves * (0.3 + 0.7 * (1.0 - gust * gust)) * gain::LEAVES);
         plays[GUSTS] = around(leaves * gust * gust * gain::GUSTS);
         plays[BLIZZARD] = Play { pitch: 0.96 + 0.08 * gust, ..around(now.blizzard * gain::BLIZZARD * (0.25 + 0.75 * open)) };
@@ -402,8 +464,21 @@ impl Sampled {
         let water_open = 0.35 + 0.65 * open;
         let brook = now.brook.powf(1.25) * gain::BROOK * water_open;
         let high = smooth(0.3, 0.7, now.howl);
-        plays[BROOK] = Play { air: 0.0, send: echo + 0.2 * now.enclosed, ..from(brook * (1.0 - high), now.water_pan, 1.0) };
-        plays[STREAM] = Play { air: 0.0, send: echo + 0.2 * now.enclosed, ..from(brook * high, now.water_pan, 1.0) };
+        // (the map's streams too: a small one babbles in the brook's bed, a mid river rushes in the mountain
+        // stream's; each bed one source, the two together at their summed power, where the louder is)
+        let both = |a: (f32, f32), b: (f32, f32)| {
+            let level = (a.0 * a.0 + b.0 * b.0).sqrt();
+            let pan = if level > 0.0 { (a.1 * a.0 * a.0 + b.1 * b.0 * b.0) / (level * level) } else { 0.0 };
+            (level, pan)
+        };
+        let babble = now.babble.powf(1.25) * gain::BROOK * water_open;
+        let rush = now.rush.powf(1.1) * gain::RUSH * water_open;
+        let (b, bp) = both((brook * (1.0 - high), now.water_pan), (babble, now.babble_pan));
+        let (r, rp) = both((brook * high, now.water_pan), (rush, now.rush_pan));
+        plays[BROOK] = Play { air: 0.0, send: echo + 0.2 * now.enclosed, ..from(b, bp, 1.0) };
+        // (a river's rush heard from off its bank is the duller the further)
+        let far = if brook * high >= rush { 1.0 } else { now.rush.max(0.3) };
+        plays[STREAM] = Play { send: echo + 0.2 * now.enclosed, ..from(r, rp, far) };
         let falls = now.falls.powf(1.1) * gain::FALLS * water_open;
         let near = smooth(0.25, 0.7, now.falls);
         plays[FALLS_NEAR] = Play { air: 0.0, ..from(falls * near, now.water_pan, now.falls) };
@@ -422,20 +497,21 @@ impl Sampled {
         // insects: crickets keep time by the warmth (a warm night's chirp is quicker, and a little higher); the
         // jungle has its own night; cicadas in the heat of the day
         let crickets = now.crickets * gain::CRICKETS * open;
-        plays[CRICKETS] = Play { pitch: 0.88 + 0.24 * now.temp, ..around(crickets * (1.0 - jungle)) };
+        plays[CRICKETS] = Play { pitch: 0.88 + 0.24 * now.temp, ..around(crickets * (1.0 - jungle - dry).max(0.0)) };
         plays[JUNGLE_NIGHT] = around(crickets * jungle);
-        plays[CICADAS] = around(now.cicadas * gain::CICADAS * open);
         plays[FROGS] = around(now.frogs * gain::FROGS * open);
-        // birds, by the place's cast: woodland songbirds (a dawn chorus at dawn), open country's chorus over a
-        // steppe's quiet, the taiga's quiet, the jungle's day, gulls over the water
+        // birds, by the place's cast: woodland songbirds (a dawn chorus at dawn), a steppe's quiet under open
+        // country's larks (calls, below), the taiga's quiet, the jungle's day, the savanna's day and its chorus at
+        // dusk and dawn; gulls over the water and the desert's few birds are calls only
         let birds = now.birds * open;
         plays[SONGBIRDS] = around(birds * woods * (1.0 - now.dawn) * gain::SONGBIRDS);
         plays[DAWN] = around(birds * woods * now.dawn * gain::SONGBIRDS);
-        plays[BIRDS] = around(birds * gain::OPEN_BIRDS * open_country);
         plays[STEPPE] = around(birds * gain::STEPPE * open_country);
         plays[TAIGA] = around(birds * gain::TAIGA * northern);
         plays[JUNGLE_DAY] = around(birds * gain::JUNGLE * jungle);
-        plays[HARBOUR] = around(birds * gain::HARBOUR * coast);
+        let twilight = now.dawn.max(now.dusk);
+        plays[SAVANNA_DAY] = around(birds * savanna * (1.0 - twilight) * gain::SAVANNA_DAY);
+        plays[SAVANNA_DUSK] = around(birds * savanna * twilight * gain::SAVANNA_DUSK);
         for ((bed, clip), play) in self.playing.iter_mut().zip(self.beds).zip(plays) {
             if let Some(clip) = clip {
                 bed.add(&bank.clips[usize::from(clip)], rate, play, &mut self.dice, left, right, send);
@@ -456,6 +532,24 @@ impl Sampled {
             Call { far: (3.0, 18.0), half: 10.0, send: 0.6, ..call(DRIP, now.drips, (0.8, 4.0), gain::DRIPS) },
             Call { far: (5.0, 40.0), half: 25.0, send: 0.3, ..call(CRACK, now.creak, (5.0, 18.0), gain::CRACK) },
             Call { far: (80.0, 300.0), half: 150.0, send: 0.4, ..call(CALVING, now.creak, (25.0, 70.0), gain::CALVING) },
+            // open country's larks and sparrows, here and there
+            call(LARK, birds * open_country, (3.0, 12.0), gain::LARKS),
+            // the desert: a hawk or a crow far off, rarely; a few birds at first light
+            Call { far: (60.0, 200.0), half: 70.0, send: 0.0, ..call(HAWK, birds * desert, (60.0, 160.0), gain::HAWK) },
+            Call { far: (50.0, 180.0), half: 70.0, send: 0.0, ..call(CROW, birds * desert, (80.0, 200.0), gain::HAWK) },
+            Call { far: (25.0, 90.0), half: 40.0, send: 0.0, ..call(DESERT_BIRD, birds * desert * now.dawn, (25.0, 60.0), gain::CALLS) },
+            // the savanna's birds through the day, each on its own time
+            Call { far: (20.0, 90.0), half: 40.0, ..call(HORNBILL, birds * savanna, (20.0, 60.0), gain::CALLS) },
+            Call { far: (15.0, 70.0), half: 35.0, ..call(GUINEAFOWL, birds * savanna, (25.0, 80.0), gain::CALLS) },
+            Call { far: (15.0, 60.0), half: 30.0, ..call(SPURFOWL, birds * savanna, (30.0, 90.0), gain::CALLS) },
+            Call { far: (10.0, 40.0), half: 25.0, ..call(WEAVER, birds * savanna * (1.0 - 0.6 * now.dusk), (12.0, 40.0), gain::CALLS) },
+            // insects in bursts with gaps: cicadas in the heat (wherever the place has them), a cricket's chirping
+            // and a katydid at night in the dry country (the temperate night's crickets are a bed), and now and
+            // then a whole night on the Serengeti
+            Call { far: (6.0, 35.0), half: 20.0, send: 0.0, ..call(CICADA, now.cicadas * open, (10.0, 35.0), gain::CICADAS) },
+            Call { far: (4.0, 25.0), half: 12.0, send: 0.0, ..call(CHIRP, now.crickets * dry * open, (4.0, 14.0), gain::CHIRPS) },
+            Call { far: (5.0, 30.0), half: 15.0, send: 0.0, ..call(KATYDID, now.crickets * savanna * open, (20.0, 60.0), gain::KATYDID) },
+            Call { far: (30.0, 60.0), half: 40.0, send: 0.0, ..call(SERENGETI, now.crickets * savanna * open, (90.0, 240.0), gain::SERENGETI) },
         ];
         for (k, c) in calls.iter().enumerate() {
             if c.level < 0.01 {
@@ -570,6 +664,11 @@ impl Synth {
             (&mut n.drips, scene.drips),
             (&mut n.temp, scene.temp),
             (&mut n.dawn, scene.dawn),
+            (&mut n.dusk, scene.dusk),
+            (&mut n.babble, scene.babble),
+            (&mut n.babble_pan, scene.babble_pan),
+            (&mut n.rush, scene.rush),
+            (&mut n.rush_pan, scene.rush_pan),
             (&mut n.river, scene.river),
             (&mut n.river_pan, scene.river_pan),
             (&mut n.surf, scene.surf),
@@ -731,6 +830,13 @@ mod tests {
             ("northern birds", Scene { birds: 0.8, birdsong: Birdsong::Northern, ..quiet }),
             ("jungle birds", Scene { birds: 0.8, birdsong: Birdsong::Jungle, ..quiet }),
             ("gulls", Scene { birds: 0.8, birdsong: Birdsong::Coast, ..quiet }),
+            ("the desert's still air", Scene { birdsong: Birdsong::Desert, ..quiet }),
+            ("sand on the wind", Scene { wind: 0.6, gust: 0.6, birdsong: Birdsong::Desert, ..quiet }),
+            ("a cricket in the desert", Scene { crickets: 0.8, birdsong: Birdsong::Desert, ..quiet }),
+            ("the savanna's grass", Scene { wind: 0.6, gust: 0.6, birdsong: Birdsong::Savanna, ..quiet }),
+            ("the savanna's day", Scene { birds: 0.8, birdsong: Birdsong::Savanna, ..quiet }),
+            ("the savanna's dusk", Scene { birds: 0.8, dusk: 1.0, birdsong: Birdsong::Savanna, ..quiet }),
+            ("the savanna's night", Scene { crickets: 0.8, birdsong: Birdsong::Savanna, ..quiet }),
         ] {
             let level = rms(&play(&scene, 8.0)[48_000 * 2..]);
             assert!(level > 0.0008, "{name}: {level}");
@@ -751,6 +857,8 @@ mod tests {
         for (name, scene, was) in [
             ("falls far off (0.3)", Scene { falls: 0.3, ..quiet }, 0.0182),
             ("river", Scene { river: 1.0, ..quiet }, 0.0),
+            ("a stream babbling (the map)", Scene { babble: 1.0, ..quiet }, 0.0),
+            ("a river rushing (the map)", Scene { rush: 1.0, ..quiet }, 0.0),
             ("surf", Scene { surf: 1.0, ..quiet }, 0.0),
             ("springs", Scene { springs: 1.0, ..quiet }, 0.0),
             ("geyser", Scene { geyser: 1.0, ..quiet }, 0.0),
@@ -760,7 +868,7 @@ mod tests {
             ("blizzard", Scene { blizzard: 1.0, ..quiet }, 0.0),
             ("brook", Scene { brook: 1.0, ..quiet }, 0.0498),
             ("shore", Scene { shore: 1.0, ..quiet }, 0.0750),
-            ("cicadas", Scene { cicadas: 1.0, ..quiet }, 0.0298),
+            ("cicadas (bursts)", Scene { cicadas: 1.0, ..quiet }, 0.0),
             ("owls", Scene { owls: 1.0, ..quiet }, 0.0174),
             ("drips (in the open)", Scene { drips: 1.0, ..quiet }, 0.0040),
             ("a cave", Scene { enclosed: 1.0, ..quiet }, 0.0462),
@@ -772,7 +880,10 @@ mod tests {
             ("crickets", Scene { crickets: 1.0, ..quiet }, 0.0228),
             ("frogs", Scene { frogs: 1.0, ..quiet }, 0.0123),
             ("birds, woodland", Scene { birds: 1.0, ..quiet }, 0.0158),
-            ("birds, open", Scene { birds: 1.0, birdsong: Birdsong::Open, ..quiet }, 0.0113),
+            ("birds, open (larks)", Scene { birds: 1.0, birdsong: Birdsong::Open, ..quiet }, 0.0),
+            ("the desert, a breeze", Scene { wind: 0.4, gust: 0.4, birds: 0.35, birdsong: Birdsong::Desert, ..quiet }, 0.0),
+            ("the savanna, a breeze", Scene { wind: 0.4, gust: 0.4, birds: 0.7, cicadas: 0.6, birdsong: Birdsong::Savanna, ..quiet }, 0.0),
+            ("the savanna at dusk", Scene { wind: 0.3, gust: 0.3, birds: 0.9, dusk: 1.0, crickets: 0.4, birdsong: Birdsong::Savanna, ..quiet }, 0.0),
             ("birds, northern", Scene { birds: 1.0, birdsong: Birdsong::Northern, ..quiet }, 0.0109),
             ("birds, jungle", Scene { birds: 1.0, birdsong: Birdsong::Jungle, ..quiet }, 0.0208),
             ("birds, coast", Scene { birds: 1.0, birdsong: Birdsong::Coast, ..quiet }, 0.0209),
@@ -807,6 +918,78 @@ mod tests {
         assert!(out.iter().all(|s| s.is_finite() && s.abs() < 1.0));
     }
 
+    /// No bed with voices in it (birds, insects, frogs, a place's air) loops in under 45 s: a shorter one is heard to
+    /// repeat. `--nocapture` prints every bed's length (the water's and the hot springs' shorter ones are noise, with
+    /// no voice to hear come round again).
+    #[test]
+    fn no_bed_with_voices_repeats_within_45_seconds() {
+        let bank = crate::bank::get();
+        let voices = [
+            // (the taiga's quiet, 39.5 s, is a room tone with next to nothing in it: its recording goes no longer)
+            "crickets", "jungle_night", "frogs_marsh", "desert_still", "jungle_day", "steppe_quiet",
+            "sand_hiss", "songbirds", "dawn_chorus", "savanna_grass", "savanna_day", "savanna_dusk",
+        ];
+        let mut short = Vec::new();
+        for name in BEDS {
+            let clip = &bank.clips[usize::from(bank.find(name).unwrap_or_else(|| panic!("{name} not in the bank")))];
+            let seconds = clip.pcm.len() as f32 / clip.rate;
+            println!("bed {name:<16} {seconds:5.1} s{}", if seconds < 45.0 { "  (under 45 s)" } else { "" });
+            if voices.contains(&name) && seconds < 45.0 {
+                short.push(name);
+            }
+        }
+        assert!(short.is_empty(), "beds with voices under 45 s: {short:?}");
+        assert!(bank.find("cicadas").is_none() && bank.find("birds_ambient").is_none(), "an old short loop still ships");
+    }
+
+    /// The savanna's insects come in bursts with gaps (never a drone), and the desert and the savanna sound apart:
+    /// the desert near silence, the savanna full of birds. `--nocapture` prints how each runs.
+    #[test]
+    fn insects_come_in_bursts_and_the_dry_country_sounds_apart() {
+        let quiet = Scene { master: 1.0, temp: 0.8, right: [1.0, 0.0], ..Scene::default() };
+        let seconds = 150.0;
+        let envelope = |scene: Scene| {
+            let out = play(&scene, seconds);
+            out[48_000 * 2 * 2..].chunks(48_000 * 2).map(rms).collect::<Vec<f32>>()
+        };
+        // cicadas in the heat, alone: bursts, then quiet
+        let e = envelope(Scene { cicadas: 0.6, birdsong: Birdsong::Savanna, ..quiet });
+        let top = e.iter().fold(0.0f32, |m, &v| m.max(v));
+        let gaps = e.iter().filter(|&&v| v < 0.1 * top).count() as f32 / e.len() as f32;
+        let bursts = e.windows(2).filter(|w| w[0] < 0.3 * top && w[1] >= 0.3 * top).count();
+        println!("cicadas: {bursts} bursts in {seconds} s, quiet {:.0}% of the time, at most {top:.4} rms", 100.0 * gaps);
+        assert!(gaps > 0.3, "cicadas without gaps: quiet only {:.0}% of the time", 100.0 * gaps);
+        assert!((2..=14).contains(&bursts), "{bursts} bursts of cicadas in {seconds} s");
+        // a day in each
+        let desert = Scene { wind: 0.35, gust: 0.4, birds: 0.35, birdsong: Birdsong::Desert, ..quiet };
+        let savanna = Scene { wind: 0.35, gust: 0.4, birds: 0.7, cicadas: 0.6, birdsong: Birdsong::Savanna, ..quiet };
+        let (d, s) = (envelope(desert), envelope(savanna));
+        let mean = |e: &[f32]| (e.iter().map(|v| v * v).sum::<f32>() / e.len() as f32).sqrt();
+        // (the wind blows in both alike: each place's own sound is what is over it)
+        let wind = mean(&envelope(Scene { wind: 0.35, gust: 0.4, birdsong: Birdsong::Woodland, ..quiet }));
+        let own = |e: &[f32]| (mean(e).powi(2) - wind * wind).max(0.0).sqrt();
+        // (how much it moves: the spread of its seconds' loudness)
+        let spread = |e: &[f32]| {
+            let mut v: Vec<f32> = e.iter().map(|x| 20.0 * x.max(1e-6).log10()).collect();
+            v.sort_by(f32::total_cmp);
+            v[v.len() * 9 / 10] - v[v.len() / 10]
+        };
+        println!("a day in the desert:  rms {:.4} ({:5.1} dBFS), its seconds spread {:.1} dB", mean(&d), 20.0 * mean(&d).log10(), spread(&d));
+        println!("a day on the savanna: rms {:.4} ({:5.1} dBFS), its seconds spread {:.1} dB", mean(&s), 20.0 * mean(&s).log10(), spread(&s));
+        println!("over the wind ({wind:.4}): the desert's own {:.4}, the savanna's own {:.4}", own(&d), own(&s));
+        assert!(own(&d) < 0.6 * own(&s), "the desert ({}) not much quieter than the savanna ({})", own(&d), own(&s));
+        assert!(own(&d) > 0.002, "the desert silent under its wind: {}", own(&d));
+        // a night in the desert: a cricket now and then, not a chorus
+        // (the crickets' own share: the night with them over the night without)
+        let crickets = |birdsong| {
+            let night = |crickets| Scene { wind: 0.2, gust: 0.3, crickets, birdsong, ..quiet };
+            (mean(&envelope(night(0.25))).powi(2) - mean(&envelope(night(0.0))).powi(2)).max(0.0).sqrt()
+        };
+        let (dry, chorus) = (crickets(Birdsong::Desert), crickets(Birdsong::Open));
+        println!("crickets at night: the desert's {dry:.4}; the same in open country (the chorus) {chorus:.4}");
+        assert!(dry < 0.7 * chorus, "the desert's night as full of crickets as the plains'");
+    }
+
     /// The geyser's burst plays once as its column goes up (the game's own block, through `geyser`), not while it
     /// plays on or rests.
     #[test]
@@ -834,6 +1017,31 @@ mod tests {
         run(&mut synth, Scene { geyser: 0.1, ..quiet }, 4);
         run(&mut synth, Scene { geyser: 0.0, ..quiet }, 4);
         assert_eq!(synth.sampled.bursts, 1, "as it fell back");
+    }
+
+    /// The default loudness is the old scale's 20% (the level players found right; the old default, 70%, was too
+    /// loud): 3.5 times quieter than the old default, 11 dB, with the game's own volumes full. `--nocapture` prints
+    /// where some places land at the default.
+    #[test]
+    fn the_default_plays_as_the_old_twenty_percent() {
+        let default = crate::soundscape::DEFAULT_SOUND * crate::soundscape::SOUND_SCALE;
+        assert!((default - 0.2).abs() < 1e-6, "the default plays at {default}, not the old 20%");
+        let quiet = Scene { temp: 0.6, right: [1.0, 0.0], ..Scene::default() };
+        let level = |scene: Scene| rms(&play(&scene, 16.0)[48_000 * 4..]);
+        for (name, scene) in [
+            ("a woodland in a breeze", Scene { wind: 0.6, gust: 0.8, leaves: 1.0, birds: 1.0, ..quiet }),
+            ("by a waterfall", Scene { falls: 1.0, ..quiet }),
+            ("a gale on a ridge", Scene { wind: 1.0, gust: 1.0, howl: 1.0, ..quiet }),
+        ] {
+            let (now, was) = (level(Scene { master: default, ..scene }), level(Scene { master: 0.7, ..scene }));
+            println!(
+                "loudness (rms) at the default: {name:<24} {now:.4} ({:5.1} dBFS), {:+.1} dB from the old default",
+                20.0 * now.log10(),
+                20.0 * (now / was).log10()
+            );
+            assert!(now < was * 0.4, "{name}: {now} against {was} at the old default");
+            assert!(now > 0.002, "{name} barely heard at the default: {now}");
+        }
     }
 
     /// A sound from the right is louder on the right, and turning round puts it on the left.

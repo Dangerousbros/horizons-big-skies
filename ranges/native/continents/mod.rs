@@ -43,6 +43,37 @@ use std::{
 };
 use tile::{N, SIZE, Tile};
 
+// ---- reading only what is built (the pack's reader, senses.rs) ---------------------------------------------------
+//
+// The other mods of the pack read the map on a thread of their own (Ranges' [api]). That thread must never compete
+// with the game's worldgen: it builds no tile and waits for none, and only reads the tiles worldgen has built. On a
+// thread marked `read_only`, `World::tile` hands back a tile only if it is built (an empty cell otherwise, which every
+// caller already takes as "no map here") and counts each miss, so the reader can tell a read that met an unbuilt
+// tile and throw it away. Such a thread takes no lock of the map's at all: it finds the built tiles in a list each is
+// put in once built (`World::built`), read without a lock. (A low-priority thread holding a lock that worldgen's
+// threads take for every column would stall them all whenever it is put aside: so it never holds one.)
+
+thread_local! {
+    static READ_ONLY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static MISSES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    /// The built tiles this reading thread has found (seed, tile): looked up in the list once each.
+    static SEEN: std::cell::RefCell<HashMap<(u64, i32, i32), Arc<OnceLock<Tile>>>> = std::cell::RefCell::new(HashMap::new());
+}
+
+/// From now on this thread reads only tiles already built (see above). Worldgen's threads never call it.
+pub fn read_only() {
+    READ_ONLY.set(true);
+}
+
+fn reading_only() -> bool {
+    READ_ONLY.get()
+}
+
+/// How many times this thread, reading only, met a tile not built (or one being built).
+pub fn misses() -> u64 {
+    MISSES.get()
+}
+
 /// Where tiles join the map is open sea: these values over the last EDGE blocks of each tile, easing in over BLEND.
 const EDGE: f64 = 300.0;
 const BLEND: f64 = 500.0;
@@ -261,14 +292,27 @@ pub struct World {
     seed: u64,
     tiles: Mutex<HashMap<(i32, i32), Arc<OnceLock<Tile>>>>,
     home: OnceLock<[f64; 2]>,
+    /// The tiles built, each put in the first free slot once built (and never taken out: the world is kept while the
+    /// program runs), for the threads reading only to find without a lock: reading a slot (`OnceLock::get`) never
+    /// waits. Only worldgen's threads fill them.
+    built: Box<[OnceLock<Built>]>,
 }
+
+/// A built tile in `World::built`: where, and the tile.
+type Built = ((i32, i32), Arc<OnceLock<Tile>>);
+
+/// How many built tiles the reading threads can find (each 16 km a side: 1024 of them are 512 km square).
+const BUILT_SLOTS: usize = 1024;
 
 static WORLDS: OnceLock<Mutex<HashMap<i64, Arc<World>>>> = OnceLock::new();
 
 /// The continents of a world seed (one map a seed, kept while the program runs).
 pub fn world(seed: i64) -> Arc<World> {
     let mut all = WORLDS.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner());
-    let new = || Arc::new(World { seed: seed as u64, tiles: Mutex::new(HashMap::new()), home: OnceLock::new() });
+    let new = || {
+        let built = (0..BUILT_SLOTS).map(|_| OnceLock::new()).collect();
+        Arc::new(World { seed: seed as u64, tiles: Mutex::new(HashMap::new()), home: OnceLock::new(), built })
+    };
     all.entry(seed).or_insert_with(new).clone()
 }
 
@@ -348,15 +392,82 @@ fn stream_bed(noise: f64, steep: bool, low: bool, temperature: f64, humidity: f6
 }
 
 impl World {
-    /// The tile at (tx, tz), made the first time any thread asks (the others wait for it).
+    /// The tile at (tx, tz), made the first time any thread asks (the others wait for it). On a thread reading only
+    /// (`read_only`), the tile if it is built, else an empty cell (and a miss counted): nothing built, nothing waited
+    /// for.
     pub fn tile(&self, tx: i32, tz: i32) -> Arc<OnceLock<Tile>> {
+        if reading_only() {
+            let cell = self.built_tile(tx, tz);
+            if cell.is_none() {
+                MISSES.set(MISSES.get() + 1);
+            }
+            return cell.unwrap_or_default();
+        }
         let cell = self.tiles.lock().unwrap_or_else(|e| e.into_inner()).entry((tx, tz)).or_default().clone();
-        cell.get_or_init(|| tile::generate(self.seed, tx, tz));
+        let mut made = false;
+        cell.get_or_init(|| {
+            made = true;
+            tile::generate(self.seed, tx, tz)
+        });
+        if made {
+            self.publish(tx, tz, &cell);
+        }
         cell
+    }
+
+    /// A tile just built, put in the list the reading threads look in.
+    fn publish(&self, tx: i32, tz: i32, cell: &Arc<OnceLock<Tile>>) {
+        let mut new = ((tx, tz), cell.clone());
+        for slot in &self.built {
+            match slot.set(new) {
+                Ok(()) => return,
+                // (taken: on to the next)
+                Err(back) => new = back,
+            }
+        }
+        // (every slot taken: the reading threads won't find this one, and read nothing on it)
+    }
+
+    /// The tile at (tx, tz) if it is built; None if not, or being built. No lock taken, nothing waited for.
+    fn built_tile(&self, tx: i32, tz: i32) -> Option<Arc<OnceLock<Tile>>> {
+        let key = (self.seed, tx, tz);
+        if let Some(c) = SEEN.with_borrow(|seen| seen.get(&key).cloned()) {
+            return Some(c);
+        }
+        for slot in &self.built {
+            // (slots fill in order: the first empty one ends the list; one being filled this moment reads as empty,
+            // and the tile is found next time)
+            let (at, cell) = slot.get()?;
+            if *at == (tx, tz) {
+                if reading_only() {
+                    SEEN.with_borrow_mut(|seen| seen.insert(key, cell.clone()));
+                }
+                return Some(cell.clone());
+            }
+        }
+        None
+    }
+
+    /// Whether every tile under the world square of `reach` blocks round column x z is built (the map's warp moves a
+    /// point under 200 blocks: a margin of 400 is kept). False until the first tile, which places the world, is.
+    pub fn built_round(&self, x: i32, z: i32, reach: f64) -> bool {
+        // (worldgen places the world as soon as the first tile is built: never this thread, which mustn't hold its
+        // OnceLock either)
+        let Some(&[hx, hz]) = self.home.get() else { return false };
+        let (px, pz) = (f64::from(x) + hx, f64::from(z) + hz);
+        let r = reach + 400.0;
+        let (t0x, t0z, _, _) = Self::locate(px - r, pz - r);
+        let (t1x, t1z, _, _) = Self::locate(px + r, pz + r);
+        (t0z..=t1z).all(|tz| (t0x..=t1x).all(|tx| self.built_tile(tx, tz).is_some()))
     }
 
     pub fn seed(&self) -> u64 {
         self.seed
+    }
+
+    /// How many tiles are built (waits for the tiles' table: not for a reading thread).
+    pub fn tiles_built(&self) -> usize {
+        self.tiles.lock().unwrap_or_else(|e| e.into_inner()).values().filter(|c| c.get().is_some()).count()
     }
 
     /// The open sea where tiles join.
@@ -915,8 +1026,12 @@ impl World {
             if e.0 == id && e.1 == x && e.2 == z {
                 return e.3;
             }
+            let missed = misses();
             let col = self.column(x, z);
-            cache[slot] = (id, x, z, col);
+            // (a column read past an unbuilt tile isn't the map's: not kept)
+            if misses() == missed {
+                cache[slot] = (id, x, z, col);
+            }
             col
         })
     }

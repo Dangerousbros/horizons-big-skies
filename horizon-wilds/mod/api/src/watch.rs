@@ -31,7 +31,7 @@ fn watch(who: &'static str) -> &'static Watch {
     *w = Some(new);
     let spawned = std::thread::Builder::new().name(format!("{who} watch")).spawn(move || look(new));
     if let Err(e) = spawned {
-        log::warn!("[{who} watch] no thread to watch from: {e}");
+        log::warn!(target: "horizon_mod_watch", "[{who} watch] no thread to watch from: {e}");
     }
     new
 }
@@ -46,12 +46,12 @@ fn look(w: &'static Watch) {
                 let s = at.elapsed().as_secs_f32();
                 // (said at once, then every five seconds while it lasts)
                 if long.is_none_or(|(h, said)| h != hook || s - said >= 5.0) {
-                    log::warn!("[{} watch] still in {hook} after {s:.1} s", w.who);
+                    log::warn!(target: "horizon_mod_watch", "[{} watch] still in {hook} after {s:.1} s", w.who);
                     long = Some((hook, s));
                 }
             }
             (None, Some((hook, s))) => {
-                log::warn!("[{} watch] {hook} came back (it ran over {s:.1} s)", w.who);
+                log::warn!(target: "horizon_mod_watch", "[{} watch] {hook} came back (it ran over {s:.1} s)", w.who);
                 long = None;
             }
             _ => {}
@@ -64,11 +64,11 @@ fn look(w: &'static Watch) {
         match stalled {
             None if gap >= 3.0 => {
                 let held = inside.map_or_else(|| "no hook of this mod's".to_owned(), |(h, _)| format!("in {h}"));
-                log::warn!("[{} watch] no frame or tick for {gap:.1} s ({held}): the game's loop is held (or the window is minimised)", w.who);
+                log::warn!(target: "horizon_mod_watch", "[{} watch] no frame or tick for {gap:.1} s ({held}): the game's loop is held (or the window is minimised)", w.who);
                 stalled = Some(gap);
             }
             Some(_) if gap < 1.0 => {
-                log::warn!("[{} watch] the game's loop runs again", w.who);
+                log::warn!(target: "horizon_mod_watch", "[{} watch] the game's loop runs again", w.who);
                 stalled = None;
             }
             _ => {}

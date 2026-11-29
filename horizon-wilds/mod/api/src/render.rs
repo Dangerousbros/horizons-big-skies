@@ -4,7 +4,7 @@
 //! 1. heat shimmer, when the air calls for it (the picture read back a little out of place);
 //! 2. the undergrowth, every plant an instance of two crossed quads sampling the game's own block textures (the
 //!    player's resource packs included), lit by the ground it stands on;
-//! 3. the motes, every one a quad facing the camera, from the sheet sprites.rs draws.
+//! 3. the motes, every one a quad facing the camera (foam lying flat on the water), from the sheet sprites.rs draws.
 //!
 //! The world's depth is read rather than attached (it may be smaller than the picture, when the world draws at a
 //! lower resolution), and a depth buffer of the passes' own sorts the plants among themselves.
@@ -331,7 +331,7 @@ impl RenderHooks for Renderer {
         };
         if stale {
             *slot = Some(Gpu::new(world.device, world.queue, format).map_err(|error| {
-                log::warn!("[mod wilds] nothing will be drawn: {error}");
+                log::warn!(target: "horizon_mod_wilds", "[mod wilds] nothing will be drawn: {error}");
                 format
             }));
         }
@@ -399,7 +399,7 @@ impl Gpu {
             .map(|m| Mote {
                 at: [(m.pos[0] - camera.x) as f32, (m.pos[1] - camera.y) as f32, (m.pos[2] - camera.z) as f32, m.size],
                 color: m.color,
-                more: [m.sprite, m.glow, m.spin, 0.0],
+                more: [m.sprite, m.glow, m.spin, m.flat],
             })
             .collect();
         if !motes.is_empty() {
@@ -819,7 +819,7 @@ mod tests {
                 });
             }
         }
-        let mote = |pos: [f64; 3], size: f32, sprite: f32, color: [f32; 4], glow: f32| Drawn { pos, size, sprite, color, glow, spin: 0.0 };
+        let mote = |pos: [f64; 3], size: f32, sprite: f32, color: [f32; 4], glow: f32| Drawn { pos, size, sprite, color, glow, spin: 0.0, flat: 0.0 };
         use crate::motes::sprite;
         let mut motes = vec![
             mote([-1.5, 1.4, 4.0], 0.3, sprite::WINGS_OPEN, [1.0, 0.62, 0.12, 1.0], 0.0),

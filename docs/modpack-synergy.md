@@ -131,10 +131,105 @@ lines in Ranges' `[api]`, Big Skies' glue and Wilds, each its own) is silent whi
   pack hook was running then, or "no hook of this mod's" when none was.
 
 Ranges' reader also logs a read that took a second or more (`[mod ranges] a climate grid round X Z read in N s (off
-the game's threads)`): the first time round a new place it builds the map's tiles, about 3 s each. Big Skies'
-climate grid reaches 14 km, so at a new world's spawn the reader builds the eight tiles round the first (about 25 s,
-measured at the playtest's spawn on seed 20261112), beside the game's own worldgen. It never waits on the game's
-threads, nor they on it, except where both want the same tile at once.
+the game's threads)`); since 2026-11-29 none should (section 6).
+
+The game's log keeps a mod's info and warning lines only under a target starting `horizon` (its logger,
+`horizon-client-render/src/logging.rs`): the api crates (`mod-ranges`, `mod-big-skies`, `mod-wilds`) log under
+`horizon_mod_ranges`, `horizon_mod_big_skies`, `horizon_mod_wilds` and `horizon_mod_watch`. Before that their lines,
+the watch's too, never reached the log.
 
 The playtest folder's `pack.cmd` switches each part off for a try (`pack.cmd skies|wilds|light|all off|on`), and
 `play.cmd -RangesOnly` starts the Ranges-only build in `pending\` on the same world.
+
+## 6. Ranges' reader never competes with worldgen
+
+James's bisect (2026-11-28/29) put the freeze after joining on Big Skies with Ranges. Skies' climate grid reaches
+14 km round the player, and the reader used to build every map tile its cells lay on: at the playtest's spawn the
+eight tiles round the first, about 25 s with up to half the cores, from the moment of joining, beside the game's own
+world generation. Now (`ranges/native/api/src/lib.rs`, `continents::read_only`):
+
+- the reader **builds no tile and waits for none**. It reads only tiles the game has already built for its own
+  terrain, found in a list each tile is put in once built (`World::built`), read without a lock. It **takes no lock
+  worldgen holds** at low priority: a lowest-priority thread holding the tiles' table, which worldgen takes for every
+  column, stalled every worldgen thread whenever it was put aside (seen in the first proof runs). The map of a seed
+  is looked up once, at normal priority;
+- what lies on a tile not built yet is left unread: a grid's cell None (Skies keeps the biomes' climate there), the
+  senses not yet. Both are asked again 5 s on. A read that met an unbuilt tile is thrown away, and the reader's thread
+  starts afresh so none of it stays in its caches;
+- it runs at `THREAD_PRIORITY_LOWEST`, on one thread, from the first ask (nothing on the join path).
+
+Proof, off the game (`ranges/tools/preview/tests/reader.rs`, release, 16 threads, seed 20261112, spawn 48 112):
+worldgen builds the first tile and 2401 chunks round spawn (every column read), the join waiting for the nearest 49,
+while a reader asks for the senses, the climate grid and the floors grid every 250 ms. Each run is a process of its
+own; three of each:
+
+| reader | join | all chunks | worldgen's own CPU | tiles built | reader's CPU | first answer |
+| --- | --- | --- | --- | --- | --- | --- |
+| off | 2.60-2.76 s | 2.91-3.08 s | 6.97-7.02 s | 1 | | |
+| on (read only) | 2.58-2.92 s | 2.88-3.23 s | 6.73-7.25 s | 1 | about 1 s | 3.8-4.3 s |
+| the old reader | 2.64 s | 2.92 s | | 9 | 29 s | 30 s |
+
+The read-only reader builds nothing and leaves the join, worldgen's throughput and worldgen's own work as they are
+(within the machine's noise); its first answer comes about a second after the first tile is built. At spawn 36 of the
+climate grid's 148 cells within reach are read (those on the first tile); the rest stay the biomes' until the game
+builds their tiles. The test fails if the reader builds a tile, slows the join by over 15 %, or worldgen's columns a
+second fall by over 15 %, or worldgen's own CPU time rises by over 10 %.
+
+## 7. Sound, rivers and foam (Horizon Wilds, 2026-11-29)
+
+- **Loudness.** The setting is kept as `sound` (a new key: the old `volume` isn't read) and scaled by 0.4
+  (`soundscape::SOUND_SCALE`): the new 50 % default is the old 20 %, about 10 dB under the old default of 70 %. The
+  test `the_default_plays_as_the_old_twenty_percent` checks it and prints where a woodland, a waterfall and a gale
+  land (-36.5, -36.9 and -27.1 dBFS). A native mod's settings page has buttons only (the pinned engine's
+  `native_rows`), so it has two buttons, "Volume: 50%   +" (the setting on its label) and "Volume   -", a tenth a click, and no slider; the game's own Ambient slider (Music
+  & Sounds) turns the wilds down too.
+- **Heat haze** is off for now: never drawn, no setting. Its shader stays for when it returns.
+- **Every stream heard.** Ranges' streams round the player (the 8 nearest channels) go by width and current
+  (`env::stream_voices`): small streams (under about 3 blocks) babble in the brook's bed, mid rivers (5 to 9) rush in
+  the mountain stream's, big ones (from 12) roar in the big river's. Each is the louder the wider and the faster, heard
+  from its bank (a brook over a few blocks, a big river far off). The block scan's own brook adds to it.
+- **Foam.** Ranges' senses carry the water's flow round the place (`Senses::flow`: a 4-block lattice 84 blocks
+  across, each stream point's current and roughness: how fast its surface falls downstream and how fast it runs).
+  Wilds draws three more mote kinds in the motes' one batch, lying flat on the water and stretched along their
+  heading: foam flecks drifting at the local current, more where the water runs rough; white water spreading from the
+  foot of the map's nearest fall (by its drop), and spray off it; and surf lines along a shore, washing in and
+  brightening as each wave breaks, more on a cliffed coast and in a wind. Up to 640 in all, within 28 blocks, fading
+  out from 21 and in the fog.
+- **The desert and the savanna** (James: "the grasshopper audio for the savannah ... is awful, grating, plays
+  endlessly in a short loop"). It was the cicadas bed (43 s, a hard buzz pulsing 3 to 7 times a second), at full all
+  day on the savanna and a quarter in the desert, with the crickets' chorus at night. Now each has its own cast
+  (`Birdsong::Desert`, `Birdsong::Savanna`, Badlands as the desert), from the CC0 previews downloaded 2026-11-29:
+  - desert: its still air (`desert_still`, 60 s), sand hissing on the wind (`sand_hiss`, 56 s), a hawk or a crow far
+    off every two to eight minutes, a few birds at first light, no cicadas, a cricket's chirp every half minute or so
+    at night;
+  - savanna: wind through its dry grass (`savanna_grass`, 60 s), its day (`savanna_day`, 66 s, a Kruger watering
+    hole), its dusk and dawn (`savanna_dusk`, 52 s, Tarangire at first light); hornbills, guineafowl, spurfowl and
+    weavers each on its own time; cicadas in bursts of about 5 s with gaps; at night crickets' chirps, a katydid,
+    and every few minutes a whole night on the Serengeti far off.
+  - Insects anywhere are now bursts with random gaps, pitch, gain, direction and distance; only the temperate
+    night's crickets stay a chorus (a 50 s bed). The open country's birds (a 31 s bed, heard to repeat) and the
+    harbour's gulls (24 s) are calls now. Beds with voices are all 45 s or more (test
+    `no_bed_with_voices_repeats_within_45_seconds`); the shorter beds left are noise with nothing to hear come round
+    (falls, springs, mud pots, the geyser, the blizzard, a mountain stream) and the taiga's near-empty room tone, each
+    as long as its recording goes. Longer recordings of falls near (25 s), a hot spring's hiss (30 s) and mud pots
+    (13 s) would be welcome.
+  - Loudness (`insects_come_in_bursts_and_the_dry_country_sounds_apart`, at full): over the same breeze, the
+    desert's own sound is 0.0088 rms against the savanna's 0.0192 (-7 dB); cicadas 5 bursts in 150 s, quiet 68 % of
+    the time; the desert's crickets at night 0.0025 against the open country's chorus 0.0057. Every layer of the
+    balance test is within 4 dB of the level it had.
+
+## 8. Natural Lighting: off by default
+
+Natural Lighting ships off by default (the playtest home's `pickedShaderPack:` is empty); `pack.cmd light on` turns it
+on. Its known bugs, not fixed because a fix can't be seen off the game:
+
+- **Shimmering streaks on blocks** (feedback 16): thin bright vertical lines on the side faces of stone in the sun,
+  crawling as the view moves. Most likely shadow acne on faces at a grazing angle to the light: `a_sun` moves the
+  shadow test a texel or two off the face (`n * 1.5 + l * 0.5` texels), too little where the light skims a side face,
+  and the per-pixel turned filter makes it noise.
+- **Flashing:** shadows flicker as the sun moves and the player walks. The shadow camera follows the player and the
+  sun every frame (the engine's), so the map's texels slide over the ground; snapping it to whole texels is the
+  engine's to do, and the pack can only soften it.
+- **Opaque leaves:** some leaves draw solid with the pack on. The pack returns the same alpha as the game's own
+  material, and the engine cuts out below 0.5 either way (`cutoutLeaves:true`, leaf culling off); nothing found in the
+  pack's code. A look in game at the same trees with the pack on and off would settle whether it is the pack.

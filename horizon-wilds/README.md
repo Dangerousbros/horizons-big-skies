@@ -23,7 +23,7 @@ ground and hidden by the wall, taking the light of the ground they stand on, and
 
 ## What you get
 
-**A soundscape of real recordings, following the place you stand in.** Every sound is a field recording (77 CC0
+**A soundscape of real recordings, following the place you stand in.** Every sound is a field recording (120 CC0
 files, cut and credited in `mod/api/data/sounds/NOTICE.md`), looped without a seam and mixed from moment to moment:
 
 - *Wind* that swells with the gusts and moans over high, bare ground; leaves rustling when there are trees round
@@ -31,11 +31,17 @@ files, cut and credited in `mod/api/data/sounds/NOTICE.md`), looped without a se
   field. Driving snow in a blizzard.
 - *Water*: a brook (a mountain stream up high), a waterfall's roar near or far, a shore lapping. It comes from where
   the water is, and turns as you turn.
-- *Crickets* from dusk through the night, quicker where it is warm; *cicadas* in the heat of the day; *frogs* near
-  water at night and in the rain.
+- *Crickets* from dusk through the night, quicker where it is warm; *cicadas* in the heat of the day, in bursts
+  with gaps (never a drone); *frogs* near water at night and in the rain. No bed with voices in it repeats in under
+  45 s.
 - *Birds* by day, with a dawn chorus at dawn: songbirds and woodpeckers in the woods, a chorus over the steppe's
   quiet in the open, crows in the north, the jungle's own day, gulls and egrets on the coast, ducks on still water.
   *Owls* at night.
+- *The dry country*, each its own: the **desert** near silence (its still air, sand hissing over the dunes in the
+  wind, a hawk or a crow far off now and then, a cricket here and there at night, no insects by day); the
+  **savanna** warm (wind through its dry grass, hornbills, guineafowl, spurfowl and weavers calling through the day,
+  cicadas in bursts in the heat, a chorus at dusk and dawn, crickets and a katydid at night, and now and then a whole
+  night on the Serengeti, an elephant's rumble in it).
 - *Caves*: the open-air layers fall away as rock closes overhead, the cave's own air takes their place, drops fall,
   and what is left echoes. Under water everything goes dull.
 - Rain hushes the birds and the crickets; a pause silences it all.
@@ -50,7 +56,7 @@ in. They are lit by the ground they stand on, whatever lights it: the sun, a tor
 flowers, gnats dancing over water at dusk, mist lying on a pond at daybreak, glints on sunlit snow, sand lifted by a
 desert wind, dust hanging in a cave. In a gust the trees let go a few more leaves, and after rain they drip.
 
-**Heat shimmer** over desert and badlands at midday, and in the Nether.
+**Heat shimmer** over desert and badlands is off for now (its shader is kept for when it returns).
 
 ## How it fits with Big Skies and Natural Lighting
 
@@ -86,11 +92,10 @@ Options > Mods > Horizon Wilds has the switches. In chat:
 | --- | --- |
 | `/wilds` | Says what it makes of where you stand: the habitat, the wind, how many plants and motes. |
 | `/wilds on`, `/wilds off` | Turns everything on or off. |
-| `/wilds sound <0-100>` | The soundscape's loudness. It also follows the game's Master and Ambient volumes. |
+| `/wilds sound <0-100>` | The soundscape's loudness (50 by default; the old scale's 20). It also follows the game's Master and Ambient sliders, and its settings page has "Volume: 50%   +" and "Volume   -", a tenth a click. |
 | `/wilds motes <0-200>` | How many motes (100 is as made). |
 | `/wilds undergrowth <0-200>` | How thick the undergrowth is. |
 | `/wilds reach <16-96>` | How far the undergrowth reaches, in blocks. |
-| `/wilds shimmer on\|off` | Heat shimmer. |
 
 ## How it works
 
@@ -99,7 +104,7 @@ tick ─┬─ the biome, the hour, the weather, the wind ──► Env ──�
       ├─ a worker scans the client's chunks ──► where plants stand, leaves hang, water meets a bank ──► Env
       └─ leaves and drops fall (vanilla's particles)
 frame ── the motes move ──► the renderer
-world_drawn ── heat shimmer ──► undergrowth ──► motes        (after the world, before the hand and the HUD)
+world_drawn ── undergrowth ──► motes                            (after the world, before the hand and the HUD)
 ```
 
 - `mod/api/src/env.rs`: one reading of the place (`Env`) that everything follows, so the crickets stop when the

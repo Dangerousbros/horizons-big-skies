@@ -41,6 +41,22 @@ impl Host for Game {
     }
 }
 
+/// What the game's world generation does as a player arrives: it builds the map's tiles under the land round them.
+/// Ranges' reader builds none and reads only those built (docs/modpack-synergy.md, section 6), so a test without a
+/// game builds them itself, on its own thread, before it asks: every tile within `reach` blocks of x z.
+fn worldgen_round(x: f64, z: f64, reach: f64) {
+    let map = horizon_client::game::ranges_glue::map::world(SEED);
+    // (a lattice finer than a tile, 16384 blocks, past the reach by more than the map's warp moves a point)
+    let r = reach + 1000.0;
+    let steps = (2.0 * r / 2048.0).ceil() as i32;
+    for j in 0..=steps {
+        for i in 0..=steps {
+            let (u, v) = (x - r + f64::from(i) * 2048.0, z - r + f64::from(j) * 2048.0);
+            map.cached_column(u.min(x + r) as i32, v.min(z + r) as i32);
+        }
+    }
+}
+
 fn until(what: &str, secs: u64, mut f: impl FnMut() -> bool) {
     let start = Instant::now();
     while !f() {
@@ -52,6 +68,8 @@ fn until(what: &str, secs: u64, mut f: impl FnMut() -> bool) {
 #[test]
 fn the_land_and_the_weather_are_one_for_the_whole_pack() {
     ranges::__test_seed(Some(SEED));
+    // (the senses read the land within 4.6 km: the vents, the falls)
+    worldgen_round(AT[0], AT[2], 4700.0);
     let senses = {
         let mut got = None;
         until("Ranges' senses", 600, || {
