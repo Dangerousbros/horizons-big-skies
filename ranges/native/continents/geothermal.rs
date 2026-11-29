@@ -887,7 +887,7 @@ fn bank(seed: u64, s: &Site, fx: f64, fz: f64) -> Option<i32> {
 /// The blocks for column x z of a site's patch, whose ground's top block is at y `g`: (y, block), set in this order.
 /// `sulfur`: sulfur caves lie under it (the rims and the ground take some sulfur). Where the ground stands over the
 /// banks about the pools (`bank`), it is cut down to them first.
-pub fn column(seed: u64, s: &Site, x: i32, z: i32, g: i32, sulfur: bool) -> Vec<(i32, &'static str)> {
+pub fn column(seed: u64, s: &Site, x: i32, z: i32, g: i32, sulfur: bool, to_water: f32) -> Vec<(i32, &'static str)> {
     let (fx, fz) = (f64::from(x) + 0.5, f64::from(z) + 0.5);
     let d = reach(seed, s, fx, fz);
     if d < 1.0
@@ -900,7 +900,7 @@ pub fn column(seed: u64, s: &Site, x: i32, z: i32, g: i32, sulfur: bool) -> Vec<
         let c = if s.pools.iter().any(|p| pool_out(seed, p, fx, fz) < 4.0) { c } else { c + (f64::from(g - c) * (1.0 - ease)).round() as i32 };
         if g > c {
             let mut out: Vec<(i32, &'static str)> = (c + 1..=g).rev().map(|y| (y, "minecraft:air")).collect();
-            let rest = column_on(seed, s, x, z, c, sulfur);
+            let rest = column_on(seed, s, x, z, c, sulfur, to_water);
             if rest.is_empty() {
                 // (the land about it showing through, cut down: its own kind of top)
                 out.push((c, if s.kind == Kind::DeadSea { "minecraft:sand" } else { "minecraft:grass_block" }));
@@ -909,10 +909,10 @@ pub fn column(seed: u64, s: &Site, x: i32, z: i32, g: i32, sulfur: bool) -> Vec<
             return out;
         }
     }
-    column_on(seed, s, x, z, g, sulfur)
+    column_on(seed, s, x, z, g, sulfur, to_water)
 }
 
-fn column_on(seed: u64, s: &Site, x: i32, z: i32, g: i32, sulfur: bool) -> Vec<(i32, &'static str)> {
+fn column_on(seed: u64, s: &Site, x: i32, z: i32, g: i32, sulfur: bool, to_water: f32) -> Vec<(i32, &'static str)> {
     let (fx, fz) = (f64::from(x) + 0.5, f64::from(z) + 0.5);
     let f = [fx, fz];
     let d = reach(seed, s, fx, fz);
@@ -1374,8 +1374,10 @@ fn column_on(seed: u64, s: &Site, x: i32, z: i32, g: i32, sulfur: bool) -> Vec<(
             return out;
         }
     } else if s.kind == Kind::Iceland && !in_zone(Zone::BlackSand) {
-        // the lava field lifting and falling a block or two
-        h = (1.7 * ops::fbm(seed ^ 0x6E0C, fx, fz, 18.0, 2)).round() as i32;
+        // the lava field lifting and falling a block or two; flush with the ground by a stream (the map's distance to
+        // its water less a block, at most), so its banks keep their height over the water
+        let near = (to_water - 1.0).floor().max(0.0) as i32;
+        h = ((1.7 * ops::fbm(seed ^ 0x6E0C, fx, fz, 18.0, 2)).round() as i32).clamp(-near, near);
     }
     if steam < 2.5 && s.kind == Kind::Iceland && top == base {
         top = if speck < 0.5 { "minecraft:gravel" } else { "minecraft:tuff" };

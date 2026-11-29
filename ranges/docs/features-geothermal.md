@@ -68,7 +68,9 @@ pools.
   as before).
 - **Hot pools / brine pools.** 2 to 4 plain pools, the hot ones bubbling in the middle; brine pools are flush with the
   salt.
-- **Lava field** (Iceland). Basalt, smooth basalt, blackstone and tuff ground lifting and falling a block or two;
+- **Lava field** (Iceland). Basalt, smooth basalt, blackstone and tuff ground lifting and falling a block or two (by
+  a stream or the sea no more than the map's distance to the water less a block, so a stream's banks keep their
+  height over it: the water probe's channels not full 32 back to 26);
   **moss blankets** and **black sand** (black concrete powder) flats are zones of it. **Lava fissures**: 2 to 4, lava a
   block under the ground with magma lips (the only open lava besides the continuous geysers' and ruined portals').
 - **The Dead Sea** (reworked after the first sheet, which showed a white disc with a tiny pool and an even beige

@@ -181,7 +181,8 @@ Water (water probe, 823 chunks on coasts, mouths and rivers, af98e45 to this): l
 channels not full 28 to 32; wood in a stream's water or on its bed 9 to 5 (the jams' logs lie on the surface, not in
 it); everything else the same. The channels not full went 26 to 32 with the geothermal merge, and all six are
 geothermal's (26 with `RANGES_GEOTHERMAL=off`): one stream crossing an Iceland patch at 5085 -5561, whose crust lays
-tuff and blackstone a block over the bank's grass (78 to 79), 2 over the water at 77. Not the detail.
+tuff and blackstone a block over the bank's grass (78 to 79), 2 over the water at 77. Not the detail. Since fixed in
+the kit (the lava field lies flush by the water: features-geothermal.md): 26 again.
 
 Log jams (preview `jam-km`, seed 20261112, the streams' length from a sample every 4 blocks): before, 380 jams on
 80.7 km of stream in four 4 km squares, 4.7 a km (one every 210 blocks), nearly all out of the woods; after, 7 on the

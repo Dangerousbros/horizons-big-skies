@@ -782,7 +782,8 @@ pub fn geothermal_plan(
                 out.push(([x, c, z], "minecraft:air"));
             }
             let Some(g) = found else { continue };
-            for (y, b) in continents::geothermal::column(world.seed(), s, x, z, g, sulfur) {
+            let to_water = world.cached_column(x, z).to_water;
+            for (y, b) in continents::geothermal::column(world.seed(), s, x, z, g, sulfur, to_water) {
                 out.push(([x, y, z], b));
             }
         }
