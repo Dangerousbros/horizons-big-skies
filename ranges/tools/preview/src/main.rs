@@ -201,6 +201,48 @@ fn run(args: &[String]) -> Result<(), Box<dyn Error>> {
                 println!("cone {x:.0} {z:.0}: h {h:.1} r {r:.1} dir {dx:.2} {dz:.2}; ground at apex {:.1} slope {:.2}", c.ground, c.slope);
             }
         }
+        [kind, seed, x0, z0, x1, z1] if *kind == "jam-km" => {
+            let world = continents::world(number(seed, "seed")?);
+            world.home();
+            let (x0, z0, x1, z1): (i32, i32, i32, i32) = (number(x0, "x0")?, number(z0, "z0")?, number(x1, "x1")?, number(z1, "z1")?);
+            let (km, n) = continents::rivers::jam_survey(&world, x0, z0, x1, z1);
+            for (x, z) in continents::rivers::jams_in(&world, x0.div_euclid(96), z0.div_euclid(96), x1.div_euclid(96), z1.div_euclid(96)) {
+                println!("jam {x} {z}");
+            }
+            println!(
+                "streams {:.1} km, small {:.1} km, small through a wood {:.1} km; {n} jams: {:.2} a km of stream, {:.2} a km of small stream, {:.2} a km of wooded small stream",
+                km[0], km[1], km[2], n as f64 / km[0], n as f64 / km[1].max(1e-9), n as f64 / km[2].max(1e-9)
+            );
+        }
+        [kind, seed, x0, z0, x1, z1] if *kind == "maybe-check" => {
+            let world = continents::world(number(seed, "seed")?);
+            world.home();
+            let (x0, z0, x1, z1): (i32, i32, i32, i32) = (number(x0, "x0")?, number(z0, "z0")?, number(x1, "x1")?, number(z1, "z1")?);
+            let (mut refused, mut wrong) = (0, 0);
+            for cz in (z0 >> 4)..(z1 >> 4) {
+                for cx in (x0 >> 4)..(x1 >> 4) {
+                    let (bx, bz) = (cx * 16, cz * 16);
+                    let pts = [(8, 8), (-24, -24), (40, -24), (-24, 40), (40, 40)];
+                    let pass = |cold: bool| pts.iter().any(|&(dx, dz)| {
+                        let c = world.cached_column(bx + dx, bz + dz);
+                        c.ground > 100.0 && (!cold || continents::ecology::class(&c) <= 2)
+                            && f64::from(c.ground) > continents::glaciers::ela(&world, bx + dx, bz + dz, &c) - 40.0
+                    });
+                    if pass(false) && !pass(true) {
+                        refused += 1;
+                        let ice = (-7..23).any(|dz| (-7..23).any(|dx| continents::glaciers::ice(&world, bx + dx, bz + dz).0 > 0.0));
+                        if ice || !continents::glaciers::lakes_near(&world, bx, bz, bx + 15, bz + 15).is_empty() {
+                            wrong += 1;
+                            println!("chunk {bx} {bz} refused but has ice or a lake near");
+                        }
+                    }
+                }
+            }
+            println!("chunks refused by the class test: {refused}, with ice or a lake near: {wrong}");
+        }
+        [kind] if *kind == "sizeof" => {
+            println!("Column {} bytes; a cache slot {}", std::mem::size_of::<continents::Column>(), std::mem::size_of::<(usize, i32, i32, continents::Column)>());
+        }
         [kind, seed] if *kind == "jam-stats" => {
             let world = continents::world(number(seed, "seed")?);
             let mut n = [0usize; 5];
@@ -215,7 +257,7 @@ fn run(args: &[String]) -> Result<(), Box<dyn Error>> {
                     }
                 }
             }
-            println!("streams {} too wide {} no grove {} wet bank {} high bank {}", n[0], n[1], n[2], n[3], n[4]);
+            println!("streams {} too wide {} bank wet or high {} no wood {} pass {}", n[0], n[1], n[2], n[3], n[4]);
             let v = continents::rivers::jams_in(&world, -40, -120, 40, -40);
             println!("jams in -1920..1920 x -5760..-1920: {} {:?}", v.len(), &v[..v.len().min(8)]);
         }

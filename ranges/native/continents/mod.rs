@@ -1010,13 +1010,13 @@ impl World {
 
     /// The column at (x, z), from a small per-thread cache: generation asks for each column's values many times.
     pub fn cached_column(self: &Arc<Self>, x: i32, z: i32) -> Column {
-        const SLOTS: usize = 16384;
+        const SLOTS: usize = 65536;
         thread_local! {
             static CACHE: RefCell<Vec<(usize, i32, i32, Column)>> = const { RefCell::new(Vec::new()) };
         }
         let id = Arc::as_ptr(self) as usize;
         let slot =
-            (((x as u32).wrapping_mul(0x9E37_79B1) ^ (z as u32).wrapping_mul(0x85EB_CA77)) >> 18) as usize % SLOTS;
+            (((x as u32).wrapping_mul(0x9E37_79B1) ^ (z as u32).wrapping_mul(0x85EB_CA77)) >> (32 - SLOTS.trailing_zeros())) as usize;
         CACHE.with(|cache| {
             let mut cache = cache.borrow_mut();
             if cache.is_empty() {

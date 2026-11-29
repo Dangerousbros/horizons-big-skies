@@ -408,7 +408,9 @@ pub fn lakes_near(world: &Arc<World>, x0: i32, z0: i32, x1: i32, z1: i32) -> Vec
 fn maybe(world: &Arc<World>, x0: i32, z0: i32) -> bool {
     [(8, 8), (-24, -24), (40, -24), (-24, 40), (40, 40)].iter().any(|&(dx, dz)| {
         let c = world.cached_column(x0 + dx, z0 + dz);
-        c.ground > 100.0 && f64::from(c.ground) > ela(world, x0 + dx, z0 + dz, &c) - 40.0
+        // (ice needs the cold country, class 1 or less; the class is read at the tier's height, so it changes
+        // slowly: a warm or hot sample has none within reach)
+        c.ground > 100.0 && super::ecology::class(&c) <= 2 && f64::from(c.ground) > ela(world, x0 + dx, z0 + dz, &c) - 40.0
     })
 }
 

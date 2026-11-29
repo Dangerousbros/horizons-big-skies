@@ -6,8 +6,10 @@
 //!   the shallows), and the inner bank's ground gravel for a few blocks up from the water.
 //! - Riffles: where the current runs fast over a shallow bed, its bed cobbles and stones standing on it under the water.
 //! - Driftwood: stripped logs stranded on the bars, along the flow.
-//! - Log jams: in a JAM.0 cell, half the time, where a narrow stream (JAM.1 wide at most) runs through a grove, a pile
-//!   of logs (the country's wood) lying on the water across it from bank to bank, a log or two crosswise on them.
+//! - Log jams: rare (a JAM.0 cell, JAM.2 of the time), on a small stream (JAM.1 wide at most) through a wood whose
+//!   trees stand on both banks: a fallen tree of the banks' wood lying on the water across the stream or slanting into
+//!   it, its torn-up root plate on its bank; where the channel narrows or bends, two or three logs caught together.
+//!   Moss, leaf litter or the crown's leaves on them. Nothing in the water: the stream runs on under them.
 //! - Margin ice in the cold country: the water's top frozen along the bank on the south of a stream (the bank shades
 //!   it from the sun) where the country is cold but not frozen over.
 use super::{Column, DRY, World, ecology, ops};
@@ -18,19 +20,23 @@ use std::{cell::RefCell, collections::HashMap, sync::Arc};
 const BEND: (f64, f64, f64) = (5.0, 0.12, 2.5);
 /// Riffles: the current's speed they need (blocks a second), and the depth at most.
 const RIFFLE: (f32, f32) = (0.55, 2.5);
-/// Log jams: the cell (blocks), the stream's width at most, the share of cells with one, the grove they need.
-const JAM: (i32, i32, f64, f32) = (48, 7, 0.5, 0.35);
+/// Log jams: the cell (blocks), the stream's width at most, the share of cells with one, the grove both banks need,
+/// and how far up and down the stream they need it.
+const JAM: (i32, i32, f64, f32, i32) = (96, 4, 0.45, 0.5, 10);
 
-/// A log jam: the stream column it lies across, the water's top there, the way across (unit), and the banks' reach
-/// either side (blocks).
+/// A log jam: the stream column it lies across, the water's top there, the way across (unit, on the nearer axis) and
+/// down the flow, the banks' distances either side (the first dry column), the banks' wood (its log), whether it is a
+/// pile (two or three logs: the channel narrows or bends there).
 #[derive(Clone, Copy)]
 struct Jam {
     x: i32,
     z: i32,
     wt: i32,
     across: [i32; 2],
+    along: [i32; 2],
     reach: (i32, i32),
-    spruce: bool,
+    log: &'static str,
+    pile: bool,
     seed: u64,
 }
 
@@ -38,7 +44,23 @@ thread_local! {
     static JAMS: RefCell<HashMap<(u64, i32, i32), Option<Jam>>> = RefCell::new(HashMap::new());
 }
 
+/// The log jam in cell i j, if any: its cell's find, unless a neighbouring cell's ranks above it and lies within a cell
+/// of it (so two never lie together).
 fn jam(world: &Arc<World>, i: i32, j: i32) -> Option<Jam> {
+    let q = found(world, i, j)?;
+    let rank = |i: i32, j: i32| unit(world.seed(), i, j, 23);
+    for (di, dj) in [(-1, -1), (0, -1), (1, -1), (-1, 0), (1, 0), (-1, 1), (0, 1), (1, 1)] {
+        if rank(i + di, j + dj) > rank(i, j)
+            && let Some(p) = found(world, i + di, j + dj)
+            && (p.x - q.x).abs().max((p.z - q.z).abs()) < JAM.0
+        {
+            return None;
+        }
+    }
+    Some(q)
+}
+
+fn found(world: &Arc<World>, i: i32, j: i32) -> Option<Jam> {
     let key = (world.seed(), i, j);
     if let Some(q) = JAMS.with_borrow(|m| m.get(&key).copied()) {
         return q;
@@ -53,52 +75,108 @@ fn jam(world: &Arc<World>, i: i32, j: i32) -> Option<Jam> {
     found
 }
 
+/// A stream column a jam may lie across: a small stream's, its banks dry and low (not far over the water). Its way
+/// across and its banks' distances.
+fn jam_spot(world: &Arc<World>, x: i32, z: i32) -> Option<([i32; 2], i32, i32)> {
+    let c = world.cached_column(x, z);
+    if !stream(&c) || ecology::class(&c) > 2 {
+        return None;
+    }
+    let (ac, a, b) = across(world, x, z, &c, JAM.1)?;
+    if a + b - 1 > JAM.1 {
+        return None;
+    }
+    let bank = |s: i32, d: i32| world.cached_column(x + s * d * ac[0], z + s * d * ac[1]);
+    let (ba, bb) = (bank(-1, a), bank(1, b));
+    (ba.water <= DRY && bb.water <= DRY && ba.ground <= c.water + 2.5 && bb.ground <= c.water + 2.5).then_some((ac, a, b))
+}
+
 fn find_jam(world: &Arc<World>, i: i32, j: i32) -> Option<Jam> {
     let seed = world.seed();
     if unit(seed, i, j, 20) > JAM.2 {
         return None;
     }
-    let mid = world.cached_column(i * JAM.0 + JAM.0 / 2, j * JAM.0 + JAM.0 / 2);
-    if mid.to_water > JAM.0 as f32 {
+    // (a stream near: one of the cell's sixteenths' middles within its reach of water)
+    let q = JAM.0 / 4;
+    if !(0..16).any(|k| world.cached_column(i * JAM.0 + (k % 4) * q + q / 2, j * JAM.0 + (k / 4) * q + q / 2).to_water < q as f32) {
         return None;
     }
-    for z in (j * JAM.0 + 2..(j + 1) * JAM.0).step_by(4) {
-        for x in (i * JAM.0 + 2..(i + 1) * JAM.0).step_by(4) {
+    // the spots, ranked by a hash with the narrows and bends first; the first few tried for a wood on both banks
+    let mut spots = Vec::new();
+    for z in (j * JAM.0 + 2..(j + 1) * JAM.0 - 2).step_by(3) {
+        for x in (i * JAM.0 + 2..(i + 1) * JAM.0 - 2).step_by(3) {
+            let Some((ac, a, b)) = jam_spot(world, x, z) else { continue };
             let c = world.cached_column(x, z);
-            if !stream(&c) || ecology::class(&c) > 2 {
-                continue;
-            }
-            let (ux, uz) = (f64::from(c.current[0]), f64::from(c.current[1]));
-            if ux.hypot(uz) < 1e-3 {
-                continue;
-            }
-            // across the flow, on the nearer axis
-            let across = if ux.abs() > uz.abs() { [0, 1] } else { [1, 0] };
-            let side = |s: i32| (1..=JAM.1).find(|&d| !stream(&world.cached_column(x + s * d * across[0], z + s * d * across[1])));
-            let (Some(a), Some(b)) = (side(-1), side(1)) else { continue };
-            // (in a wood: the stand a few blocks out past either bank; a stream's own banks are open)
-            let grove = |s: i32, d: i32| ecology::stand(world, x + s * d * across[0], z + s * d * across[1]).grove;
-            if a + b - 1 > JAM.1 || grove(-1, a + 4).max(grove(1, b + 4)) < JAM.3 {
-                continue;
-            }
-            // (dry banks, not far over the water)
-            let bank = |s: i32, d: i32| world.cached_column(x + s * d * across[0], z + s * d * across[1]);
-            let (ba, bb) = (bank(-1, a), bank(1, b));
-            if ba.water > DRY || bb.water > DRY || ba.ground > c.water + 2.5 || bb.ground > c.water + 2.5 {
-                continue;
-            }
-            return Some(Jam {
-                x,
-                z,
-                wt: c.water.ceil() as i32 - 1,
-                across,
-                reach: (a + 1, b + 1),
-                spruce: c.temperature < -0.1,
-                seed: ops::mix(&[seed, i as u64, j as u64, 0x7A]),
-            });
+            let pinch = a + b - 1 <= 2 || bend(world, x, z, &c).is_some();
+            spots.push((unit(seed, x, z, 21) + f64::from(u8::from(pinch)), x, z, ac, a, b, pinch, c.water));
         }
     }
+    spots.sort_by(|p, q| q.0.total_cmp(&p.0));
+    for &(_, x, z, across, a, b, pinch, water) in spots.iter().take(6) {
+        // (not in or by a geothermal patch: its trees are cleared there)
+        if super::detail::geo_near(world, x, z) && !super::geothermal::sites_near(world, x, z).is_empty() {
+            continue;
+        }
+        let Some(log) = wooded(world, x, z, across, a, b) else { continue };
+        // (and the wood along the stream either way, not a grove's edge or a clump)
+        let along = [across[1], across[0]];
+        let grove = |o: i32, s: i32, d: i32| {
+            let st = ecology::stand(world, x + o * along[0] + s * d * across[0], z + o * along[1] + s * d * across[1]);
+            st.grove >= JAM.3 && !st.burnt
+        };
+        if ![-JAM.4, JAM.4].iter().all(|&o| grove(o, -1, a + 2) && grove(o, 1, b + 2)) {
+            continue;
+        }
+        let s = ops::mix(&[seed, i as u64, j as u64, 0x7A]);
+        return Some(Jam {
+            x,
+            z,
+            wt: water.ceil() as i32 - 1,
+            across,
+            along,
+            reach: (a, b),
+            log,
+            pile: pinch && s % 5 < 3,
+            seed: s,
+        });
+    }
     None
+}
+
+/// A log's name with its axis ('x' or 'z'), stripped (weathered, its bark gone) or not.
+fn log_name(log: &str, stripped: bool, axis: char) -> &'static str {
+    let wood = log.trim_start_matches("minecraft:");
+    leak(format!("minecraft:{}{wood}[axis={axis}]", if stripped { "stripped_" } else { "" }))
+}
+
+/// One log of a jam, across the stream from `from` to `to` (blocks out from the jam's column across, negative the
+/// first bank), `off` blocks down the flow and slanting a block further down it every `slant` blocks (0 not at all;
+/// negative up the flow), `lift` over the water's top block. Its columns and their lifts.
+fn trunk(q: &Jam, from: i32, to: i32, off: i32, slant: i32, lift: i32) -> Vec<(i32, i32, i32)> {
+    let step = if to >= from { 1 } else { -1 };
+    let at = |d: i32, o: i32| (q.x + d * q.across[0] + o * q.along[0], q.z + d * q.across[1] + o * q.along[1]);
+    let mut v = Vec::new();
+    let mut prev = None;
+    let mut d = from;
+    loop {
+        let k = (d - from).abs();
+        let o = off + if slant != 0 { k / slant.abs() * slant.signum() } else { 0 };
+        // (at a jog the log's last column carried over too, so the log stays joined along its side)
+        if let Some(p) = prev
+            && p != o
+        {
+            let (x, z) = at(d, p);
+            v.push((x, z, lift));
+        }
+        let (x, z) = at(d, o);
+        v.push((x, z, lift));
+        prev = Some(o);
+        if d == to {
+            break;
+        }
+        d += step;
+    }
+    v
 }
 
 /// The log jams' blocks in the chunk at x0 z0.
@@ -110,47 +188,102 @@ fn jams(
     block: &mut dyn FnMut([i32; 3]) -> u8,
     out: &mut Vec<([i32; 3], &'static str)>,
 ) {
-    let pad = JAM.1 + 4;
+    let pad = JAM.1 + 6;
+    let inside = |x: i32, z: i32| (x0..x0 + 16).contains(&x) && (z0..z0 + 16).contains(&z);
     for j in (z0 - pad).div_euclid(JAM.0)..=(z0 + 15 + pad).div_euclid(JAM.0) {
         for i in (x0 - pad).div_euclid(JAM.0)..=(x0 + 15 + pad).div_euclid(JAM.0) {
             let Some(q) = jam(world, i, j) else { continue };
-            let wood = if q.spruce { "spruce" } else { "oak" };
-            let (along, name, cross) = if q.across[0] == 1 {
-                ([0, 1], format!("minecraft:{wood}_log[axis=x]"), format!("minecraft:{wood}_log[axis=z]"))
-            } else {
-                ([1, 0], format!("minecraft:{wood}_log[axis=z]"), format!("minecraft:{wood}_log[axis=x]"))
+            if (q.x - x0 - 8).abs() > 8 + pad || (q.z - z0 - 8).abs() > 8 + pad {
+                continue;
+            }
+            let r = |k: u64| ops::mix(&[q.seed, k]);
+            let axis = if q.across[0] == 1 { 'x' } else { 'z' };
+            // the fallen tree: its root end on one bank's first dry column (its root plate one out), across to the far
+            // bank's (or one out); or, a time in three, slanting into the stream from its bank and ending in the water
+            let root = if r(1) % 2 == 0 { -1 } else { 1 };
+            let (near, far) = if root < 0 { (q.reach.0, q.reach.1) } else { (q.reach.1, q.reach.0) };
+            let into = !q.pile && r(2) % 3 == 0;
+            let from = root * near;
+            let to = if into { -root * (far - 2).max(0) } else { -root * (far + (r(4) % 2) as i32) };
+            let slant = match (into, r(5) % 6) {
+                (true, k) => if k % 2 == 0 { 2 } else { -2 },
+                (false, 0 | 1) => 0,
+                (false, 2) => 2,
+                (false, 3) => -2,
+                (false, 4) => 3,
+                (false, _) => -3,
             };
-            let (name, cross): (&'static str, &'static str) = (leak(name), leak(cross));
-            // four to six logs across, side by side down the flow, each from a bank to the other and on up it a block
-            // or two (or a little short)
-            let n = 4 + (q.seed % 3) as i32;
-            for k in 0..n {
-                let s = ops::mix(&[q.seed, k as u64]);
-                let (lo, hi) = (-q.reach.0 - 1 + (s % 2) as i32, q.reach.1 + 1 - ((s >> 4) % 2) as i32);
-                for d in lo..=hi {
-                    let (x, z) = (q.x + d * q.across[0] + k * along[0], q.z + d * q.across[1] + k * along[1]);
-                    if !(x0..x0 + 16).contains(&x) || !(z0..z0 + 16).contains(&z) {
+            // (an old one, weathered: stripped, and its root plate mostly gone)
+            let old = r(7) % 4 == 0;
+            let mut logs = vec![(trunk(&q, from, to, 0, slant, 1), log_name(q.log, old, axis))];
+            if q.pile {
+                // a second log caught against it on its upstream side, from the far bank part way across; perhaps a
+                // third on the two, short, along the flow
+                let back = -root * (far + (r(8) % 2) as i32);
+                let reach = back + root * (q.reach.0 + q.reach.1 - 2).max(1);
+                logs.push((trunk(&q, back, reach, -1, 0, 1), log_name(q.log, r(9) % 2 == 0, axis)));
+                if r(10) % 2 == 0 {
+                    let d = (r(11) % 3) as i32 - 1;
+                    let a2 = if axis == 'x' { 'z' } else { 'x' };
+                    let top: Vec<_> = (-1..=0)
+                        .map(|o| (q.x + d * q.across[0] + o * q.along[0], q.z + d * q.across[1] + o * q.along[1], 2))
+                        .collect();
+                    logs.push((top, log_name(q.log, r(12) % 2 == 0, a2)));
+                }
+            }
+            // on the tree: moss, or leaf litter, or (a fresh fall) its crown's leaves at its far end
+            let leaves = leak(format!("{}[persistent=true]", q.log.replace("_log", "_leaves")));
+            let cover = r(13) % 3;
+            for (n, (cols, name)) in logs.iter().enumerate() {
+                for (k, &(x, z, lift)) in cols.iter().enumerate() {
+                    if !inside(x, z) {
                         continue;
                     }
-                    let c = world.cached_column(x, z);
-                    let y = if stream(&c) {
-                        q.wt + 1
-                    } else {
-                        match ground(x, z) {
-                            Some(g) if g <= q.wt + 2 && g >= q.wt - 2 => g + 1,
-                            _ => continue,
+                    let mut y = q.wt + lift;
+                    if !stream(&world.cached_column(x, z)) {
+                        // a bank: the log rests on it (a block up where the bank stands a block over the water), or
+                        // runs into it
+                        let Some(g) = ground(x, z) else { continue };
+                        if g >= y {
+                            if lift == 1 && g == y {
+                                y = g + 1;
+                            } else {
+                                continue;
+                            }
                         }
-                    };
-                    if block([x, y, z]) == 0 {
-                        out.push(([x, y, z], name));
+                        if g < y - 2 {
+                            continue;
+                        }
                     }
-                    // logs crosswise on the pile, down the flow, two or three across it
-                    let on = (0..3u64).any(|m| {
-                        let s = ops::mix(&[q.seed, 0xC0 + m]);
-                        m < 2 + q.seed % 2 && d == (s % (q.reach.0 + q.reach.1 - 1) as u64) as i32 - q.reach.0 + 1
-                    });
-                    if on && k < 4 && y == q.wt + 1 && block([x, y + 1, z]) == 0 {
-                        out.push(([x, y + 1, z], cross));
+                    if block([x, y, z]) != 0 {
+                        continue;
+                    }
+                    out.push(([x, y, z], name));
+                    if n == 0 && block([x, y + 1, z]) == 0 {
+                        let u = unit(q.seed, x, z, 22);
+                        if cover == 0 && u < 0.5 {
+                            out.push(([x, y + 1, z], "minecraft:moss_carpet"));
+                        } else if cover == 1 && u < 0.3 {
+                            out.push(([x, y + 1, z], "minecraft:leaf_litter[facing=north,segment_amount=3]"));
+                        } else if cover == 2 && !into && !old && k + 2 >= cols.len() {
+                            out.push(([x, y + 1, z], leaves));
+                        }
+                    }
+                }
+            }
+            // the root plate on the root end's bank: rooted dirt two high, a column out past the log
+            if !old || r(14) % 2 == 0 {
+                let d = from + root;
+                let (x, z) = (q.x + d * q.across[0], q.z + d * q.across[1]);
+                if inside(x, z)
+                    && !stream(&world.cached_column(x, z))
+                    && let Some(g) = ground(x, z)
+                    && g <= q.wt + 2
+                {
+                    for y in g + 1..=g + 2 {
+                        if block([x, y, z]) == 0 {
+                            out.push(([x, y, z], "minecraft:rooted_dirt"));
+                        }
                     }
                 }
             }
@@ -378,24 +511,27 @@ pub fn site(world: &Arc<World>, x: i32, z: i32) -> Option<&'static str> {
     (speed > RIFFLE.0 + 0.2 && depth <= RIFFLE.1 && depth >= 2.0).then_some("riffle")
 }
 
-/// For the scan: why stream columns fail a jam (width, grove, banks), as counts.
+/// For the scan: why stream columns fail a jam (no current or too wide, a bank wet or high, no wood on both banks;
+/// and those that pass), as counts.
 pub fn jam_stats(world: &Arc<World>, x: i32, z: i32, n: &mut [usize; 5]) {
     let c = world.cached_column(x, z);
     if !stream(&c) {
         return;
     }
     n[0] += 1;
-    let (ux, uz) = (f64::from(c.current[0]), f64::from(c.current[1]));
-    let across = if ux.abs() > uz.abs() { [0, 1] } else { [1, 0] };
-    let side = |s: i32| (1..=JAM.1).find(|&d| !stream(&world.cached_column(x + s * d * across[0], z + s * d * across[1])));
-    let (Some(a), Some(b)) = (side(-1), side(1)) else { n[1] += 1; return };
-    if a + b - 1 > JAM.1 { n[1] += 1; return; }
-    let grove = |s: i32, d: i32| ecology::stand(world, x + s * d * across[0], z + s * d * across[1]).grove;
-    if grove(-1, a + 4).max(grove(1, b + 4)) < JAM.3 { n[2] += 1; return; }
-    let bank = |s: i32, d: i32| world.cached_column(x + s * d * across[0], z + s * d * across[1]);
-    let (ba, bb) = (bank(-1, a), bank(1, b));
-    if ba.water > DRY || bb.water > DRY { n[3] += 1; return; }
-    if ba.ground > c.water + 2.5 || bb.ground > c.water + 2.5 { n[4] += 1; }
+    let Some((ac, a, b)) = across(world, x, z, &c, JAM.1) else {
+        n[1] += 1;
+        return;
+    };
+    if a + b - 1 > JAM.1 {
+        n[1] += 1;
+    } else if jam_spot(world, x, z).is_none() {
+        n[2] += 1;
+    } else if wooded(world, x, z, ac, a, b).is_none() {
+        n[3] += 1;
+    } else {
+        n[4] += 1;
+    }
 }
 
 /// For the scan: the log jams in the cells i0..i1 j0..j1.
@@ -409,4 +545,60 @@ pub fn jams_in(world: &Arc<World>, i0: i32, j0: i32, i1: i32, j1: i32) -> Vec<(i
         }
     }
     v
+}
+
+/// A stream column's way across the flow (on the nearer axis) and its banks' distances either side (the first dry
+/// column), if both lie within `max`.
+fn across(world: &Arc<World>, x: i32, z: i32, c: &Column, max: i32) -> Option<([i32; 2], i32, i32)> {
+    let (ux, uz) = (f64::from(c.current[0]), f64::from(c.current[1]));
+    if ux.hypot(uz) < 1e-3 {
+        return None;
+    }
+    let across = if ux.abs() > uz.abs() { [0, 1] } else { [1, 0] };
+    let side = |s: i32| (1..=max).find(|&d| !stream(&world.cached_column(x + s * d * across[0], z + s * d * across[1])));
+    Some((across, side(-1)?, side(1)?))
+}
+
+/// The wood standing on both banks of a stream (its log), if it is a wood: the stand a block or two past either bank
+/// a grove (so its trees stand there: ecology's stock_chance), neither burnt nor stony, and its biome a wood's (not a
+/// plain, a meadow or a savanna with a tree or two).
+fn wooded(world: &Arc<World>, x: i32, z: i32, across: [i32; 2], a: i32, b: i32) -> Option<&'static str> {
+    let mut log = None;
+    for (s, d) in [(-1, a), (1, b)] {
+        for k in [1, 3] {
+            let st = ecology::stand(world, x + s * (d + k) * across[0], z + s * (d + k) * across[1]);
+            let name = ecology::NAMES[st.biome?];
+            if st.grove < JAM.3 || st.burnt || st.stony || ["plains", "meadow", "savanna"].iter().any(|n| name.contains(n)) {
+                return None;
+            }
+            log = log.or(super::forest::wood(name).map(|w| w.0));
+        }
+    }
+    log
+}
+
+/// For the scan: the streams' length (km) in x0..x1 z0..z1, from a sample every 4 blocks (each stream column its
+/// share of the stream's width across): all of them, the small ones (JAM.1 wide at most), and the small ones through
+/// a wood (`wooded`); and the log jams lying there.
+pub fn jam_survey(world: &Arc<World>, x0: i32, z0: i32, x1: i32, z1: i32) -> ([f64; 3], usize) {
+    let mut km = [0.0; 3];
+    for z in (z0..z1).step_by(4) {
+        for x in (x0..x1).step_by(4) {
+            let c = world.cached_column(x, z);
+            if !stream(&c) {
+                continue;
+            }
+            let Some((ac, a, b)) = across(world, x, z, &c, 24).or(Some(([1, 0], 12, 13))) else { continue };
+            let w = a + b - 1;
+            km[0] += 16.0 / f64::from(w) / 1e3;
+            if w <= JAM.1 {
+                km[1] += 16.0 / f64::from(w) / 1e3;
+                if wooded(world, x, z, ac, a, b).is_some() {
+                    km[2] += 16.0 / f64::from(w) / 1e3;
+                }
+            }
+        }
+    }
+    let n = jams_in(world, x0.div_euclid(JAM.0), z0.div_euclid(JAM.0), x1.div_euclid(JAM.0), z1.div_euclid(JAM.0)).len();
+    (km, n)
 }

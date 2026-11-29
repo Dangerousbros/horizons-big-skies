@@ -183,7 +183,9 @@ fn ground_ok(world: &Arc<World>, x: f64, z: f64, reach: f64, steep: f32) -> Opti
             return None;
         }
     }
-    if super::geothermal::at(world, x as i32, z as i32).is_some() || super::glaciers::ice(world, x as i32, z as i32).0 > 0.0 {
+    if super::detail::geo_near(world, x as i32, z as i32) && super::geothermal::at(world, x as i32, z as i32).is_some()
+        || super::glaciers::ice(world, x as i32, z as i32).0 > 0.0
+    {
         return None;
     }
     Some(c)

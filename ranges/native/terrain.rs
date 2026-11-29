@@ -722,7 +722,8 @@ pub fn geothermal_blocks_tree(name: &str, seed: i64, [x, _, z]: [i32; 3]) -> boo
         return false;
     }
     let Some(world) = continents_world(seed) else { return false };
-    !continents::geothermal::tree_kept(&world, x, z)
+    // (most chunks lie far from any patch: no lookup of the sites for their trees)
+    continents::detail::geo_near(&world, x, z) && !continents::geothermal::tree_kept(&world, x, z)
 }
 
 /// For the measure: the chunks a geothermal patch was built in, and how many had sulfur caves under them.
