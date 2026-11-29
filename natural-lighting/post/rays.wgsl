@@ -3,13 +3,11 @@
 
 override sunrays: f32 = 0.7;
 
-// How much light a pixel gives the rays (x: bright sky only), and whether the world is in the way there (y: 1).
+// How much light the picture gives the rays about `uv` (x: bright sky only), and how much the world is in the way
+// there (y), from the half-size step (post/rays_source.wgsl): areas of a few pixels, filtered, so the rays hold still
+// as leaves move across the sun.
 fn a_ray_source(uv: vec2<f32>) -> vec2<f32> {
-    if (depth_at(uv) > 0.0) {
-        return vec2<f32>(0.0, 1.0);
-    }
-    let c = textureSampleLevel(previous, linear_sampler, uv, 0.0).rgb;
-    return vec2<f32>(smoothstep(0.6, 1.0, a_luma(c)), 0.0);
+    return textureSampleLevel(rays_half, linear_sampler, uv, 0.0).xy;
 }
 
 fn post(input: PostInput) -> vec4<f32> {

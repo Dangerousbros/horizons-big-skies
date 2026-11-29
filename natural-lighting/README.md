@@ -38,4 +38,11 @@ fog colours.
 horizon-shader check natural-lighting
 ```
 
+Off the game, on this machine's GPU (the pack's stages as Horizon composes them, a shadow map as Horizon's, frames
+measured against ray-cast light; see `natural-lighting-dev/src/main.rs`):
+
+```
+python natural-lighting-dev/run.py [label] [pack folder]
+```
+
 The pack stays inside the API's limits: 64 texture reads and 20000 expressions per stage. Its frame budget is 3 ms.

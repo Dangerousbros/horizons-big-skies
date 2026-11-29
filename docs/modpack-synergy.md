@@ -218,18 +218,37 @@ second fall by over 15 %, or worldgen's own CPU time rises by over 10 %.
     the time; the desert's crickets at night 0.0025 against the open country's chorus 0.0057. Every layer of the
     balance test is within 4 dB of the level it had.
 
-## 8. Natural Lighting: off by default
+## 8. Natural Lighting: fixed off the game, still off by default
 
 Natural Lighting ships off by default (the playtest home's `pickedShaderPack:` is empty); `pack.cmd light on` turns it
-on. Its known bugs, not fixed because a fix can't be seen off the game:
+on. Its three bugs from feedback 16, as drawn off the game on this machine's GPU (`natural-lighting-dev/`: the pack's
+own material and post stages composed as Horizon composes them, a shadow map placed, snapped every 8 blocks,
+turned and distorted as Horizon's, over stone terraces, a tree and a hedge, and measured against the light
+ray-cast through the same blocks; `python natural-lighting-dev/run.py`). Horizon's own check (naga) passes every stage.
 
-- **Shimmering streaks on blocks** (feedback 16): thin bright vertical lines on the side faces of stone in the sun,
-  crawling as the view moves. Most likely shadow acne on faces at a grazing angle to the light: `a_sun` moves the
-  shadow test a texel or two off the face (`n * 1.5 + l * 0.5` texels), too little where the light skims a side face,
-  and the per-pixel turned filter makes it noise.
-- **Flashing:** shadows flicker as the sun moves and the player walks. The shadow camera follows the player and the
-  sun every frame (the engine's), so the map's texels slide over the ground; snapping it to whole texels is the
-  engine's to do, and the pack can only soften it.
-- **Opaque leaves:** some leaves draw solid with the pack on. The pack returns the same alpha as the game's own
-  material, and the engine cuts out below 0.5 either way (`cutoutLeaves:true`, leaf culling off); nothing found in the
-  pack's code. A look in game at the same trees with the pack on and off would settle whether it is the pack.
+- **Shimmering streaks on blocks: fixed.** The cause: the shadow filter's taps lay across the light, so on a face
+  the light grazes (all day for north and south faces: the sun crosses east to west) half of them fell inside the
+  block behind the face, and the face shadowed itself in streaks a map texel wide, turned per screen pixel. Now the
+  taps lie in the face's own plane, lifted off it further the more the light grazes it, and are turned by a value
+  fixed to the world's 16th-of-a-block texels. Faces edge-on to the sun with nothing in the way were wrongly
+  dimmed at 8 to 26% of their pixels; now at 0 to 0.2% (3% in one low-sun view).
+- **Flashing: much less, not proven gone.** Three causes were measured, walking with the camera across the shadow
+  map's 8-block cell with the sun moving on, light compared texel by texel of the world from frame to frame:
+  - The soft edges' noise was per screen pixel, so it moved over the blocks with every step and turn. In an
+    ordinary frame, texels jumping by over 0.2 were 0.4 to 2.0% of those seen; now 0.05 to 0.12%.
+  - The filter was sized by the texel each point had this frame, which jumps when the map re-centres. It is now
+    sized by the largest texel the point can have anywhere in the cell. The frame at the cell's edge went from
+    0.6-3.7% of texels jumping to 0.26-0.69%.
+  - Sunrays through leaves summed single pixels, which flip between sky and leaf as the view moves. A half-size step
+    (`post/rays_source.wgsl`) now averages 4 x 4 pixels first. Rays flickering by over 3 of 255, where the picture
+    beneath holds still: 0.37-0.59% of pixels a frame before, 0.06-0.11% now.
+
+  What is left is a small jump each time the player walks into the next 8-block cell: the engine re-draws its
+  shadow map there at a new resolution under each point, and the pack can't change that. Whether this was the
+  flashing James saw can only be seen in game.
+- **Opaque leaves: not reproduced.** Drawn with the pack and with vanilla's material, a hedge of leaves covers the same
+  pixels (0 differ), in both the picture and the shadow map, whose cutouts are the engine's (the same test as
+  without a pack, after the pack's colour). `cutoutLeaves:true` is set. If leaves still look solid with the pack
+  on, it is outside the pack.
+
+So it stays off until James has looked: `pack.cmd light on`, then off again to compare (CHECKLIST MP15).

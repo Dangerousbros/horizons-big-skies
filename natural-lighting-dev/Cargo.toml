@@ -1,0 +1,23 @@
+# Development only: Natural Lighting drawn off the game on this machine's GPU, through the pack's own material
+# stage as Horizon composes it (`horizon-shader-api`), with a shadow map placed and distorted as Horizon places it.
+# `python natural-lighting-dev/run.py` builds it in horizon-wilds/dev's target (no build cache of its own) and runs it.
+[package]
+name = "natural-lighting-dev"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+horizon-shader-api = { path = "../../horizon-native-work/src-fdc87ae/crates/horizon-shader-api" }
+bytemuck = { version = "1.24", features = ["derive"] }
+glam = "0.30"
+pollster = "0.4"
+wgpu = "30.0.1"
+naga = { version = "30.0.1", features = ["wgsl-in"] }
+
+[workspace]
+
+# Horizon's own patches (its workspace root's): a path dependency doesn't bring them along.
+[patch.crates-io]
+wgpu-hal = { path = "../../horizon-native-work/src-fdc87ae/third_party/wgpu-hal" }
+naga = { path = "../../horizon-native-work/src-fdc87ae/third_party/naga" }

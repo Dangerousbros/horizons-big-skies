@@ -22,6 +22,12 @@ distance_option = "shadow_distance"
 option = "reflections"
 
 [[post]]
+file = "post/rays_source.wgsl"
+name = "Sunrays: what the sun shines through"
+output = "rays_half"
+scale = 0.5
+
+[[post]]
 file = "post/rays.wgsl"
 name = "Sunrays"
 

@@ -41,31 +41,65 @@ fn a_shadow_texel(pos: vec3<f32>) -> f32 {
     return frame.shadow_center_texel * pow((r * k + 1.0 - k) / max(1.0 - k, 0.05), 2.0);
 }
 
+// `a_shadow_texel` at its largest for wherever the map's centre may be: Horizon keeps the centre in the middle of
+// the 8-block cell the camera is in (up to 5.7 blocks off it across the ground), and moves it a whole cell when the
+// camera crosses into the next. Sizing the filter by this, not by the texel the point has this frame, keeps the
+// shadows' edges from jumping as the map moves under them.
+fn a_shadow_texel_bound(pos: vec3<f32>) -> f32 {
+    let m = frame.shadow_view_proj;
+    // the point's distance across the map from the camera, in the map's units (the translation cancels)
+    let across = (m * vec4<f32>(pos, 0.0)).xy;
+    let k = frame.shadow_distortion;
+    let r = length(across) + 5.7 / max(frame.shadow_distance, 1.0);
+    return frame.shadow_center_texel * pow((r * k + 1.0 - k) / max(1.0 - k, 0.05), 2.0);
+}
+
 fn a_in_map(s: vec3<f32>) -> bool {
     return s.x > 0.0 && s.y > 0.0 && s.x < 1.0 && s.y < 1.0 && s.z > 0.0 && s.z < 1.0;
 }
 
+// A value 0..1 fixed to a point of the world: the same each frame wherever the camera is, so a pattern drawn by it
+// stays on the blocks instead of crawling over them as the view turns or moves. It changes from one 16th of a block
+// to the next (a texel of a block's face), taken half a texel inside the face so its two sides never trade.
+fn a_world_noise(pos: vec3<f32>, n: vec3<f32>) -> f32 {
+    let c = vec3<i32>(floor((pos + frame.camera_position - n * (0.5 / 16.0)) * 16.0));
+    var h = (u32(c.x) * 0x8da6b343u) ^ (u32(c.y) * 0xd8163841u) ^ (u32(c.z) * 0xcb1ab31fu);
+    h ^= h >> 15u;
+    h *= 0x2c1b3c6du;
+    h ^= h >> 12u;
+    return f32(h & 0xffffu) / 65536.0;
+}
+
 // How much of the sun's (or moon's) light reaches the camera-relative `pos` on a face with normal `n`: soft edges,
 // softer the farther the shadow falls from what casts it (Shadow edges medium and high search the casters first).
+//
+// The filter's taps lie in the face's own plane, lifted off it along its normal: each is a point of the same face,
+// so none reaches into the block behind it however wide the filter or low the sun. (Taps laid across the light
+// instead go into the block whose face the light grazes, and the face shadows itself in streaks a texel wide.) The
+// lift grows as the light grazes the face, where a texel of the map spans more depth. The taps are turned by a
+// value fixed to the world's texels, not the screen's pixels, so soft edges hold still as the camera moves.
 fn a_sun(pos: vec3<f32>, n: vec3<f32>, pixel: vec2<f32>) -> f32 {
     if (!shadows || frame.has_shadow == 0u) {
         return 1.0;
     }
     let l = frame.light_direction;
-    let texel = max(a_shadow_texel(pos), 0.01);
-    // a texel or two off the surface, toward its normal and the light, so it never shadows itself
-    let p = pos + (n * 1.5 + l * 0.5) * texel;
+    let texel = max(a_shadow_texel_bound(pos), 0.01);
+    let facing = dot(n, l);
+    // the tangent of the light's angle from the normal, at most 4 (a face the light grazes)
+    let slope = min(sqrt(max(1.0 - facing * facing, 0.0)) / max(abs(facing), 0.25), 4.0);
+    let p = pos + n * (1.5 + slope) * texel + l * 0.5 * texel;
     let s = shadow_position(p);
     if (!a_in_map(s)) {
         return 1.0;
     }
-    // the filter's taps lie across the light, turned per pixel
-    let side = select(vec3<f32>(0.0, 1.0, 0.0), vec3<f32>(1.0, 0.0, 0.0), abs(l.y) > 0.9);
-    let u = normalize(cross(l, side));
-    let v = cross(l, u);
-    let angle = a_noise(pixel) * 6.2831853;
+    // the face's plane
+    let side = select(vec3<f32>(0.0, 1.0, 0.0), vec3<f32>(1.0, 0.0, 0.0), abs(n.y) > 0.9);
+    let u = normalize(cross(n, side));
+    let v = cross(n, u);
+    let angle = a_world_noise(pos, n) * 6.2831853;
     let turn = mat2x2<f32>(cos(angle), sin(angle), -sin(angle), cos(angle));
-    var radius = max(0.1, texel * 1.5) * shadow_softness;
+    let least = max(0.08, texel * 2.0);
+    var radius = least * shadow_softness;
     if (shadow_quality >= 1u) {
         let size = vec2<f32>(textureDimensions(shadow_map));
         var blockers = 0.0;
@@ -83,7 +117,7 @@ fn a_sun(pos: vec3<f32>, n: vec3<f32>, pixel: vec2<f32>) -> f32 {
         if (blockers < 0.5) {
             return 1.0;
         }
-        radius = clamp(gap / blockers * a_shadow_range() * 0.04, max(0.06, texel), 1.0) * shadow_softness;
+        radius = clamp(gap / blockers * a_shadow_range() * 0.04, least, 1.0) * shadow_softness;
     }
     var taps = 5;
     if (shadow_quality == 1u) {
