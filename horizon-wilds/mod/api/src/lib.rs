@@ -204,6 +204,7 @@ impl motes::Terrain for Land<'_> {
             ground_top: i32::from(info.ground_top[c]),
             ground: info.ground[c],
             water: info.flags[c] & scan::COLUMN_WATER != 0,
+            flowing: info.flags[c] & scan::COLUMN_FLOWING != 0,
         })
     }
 }
@@ -535,7 +536,7 @@ impl State {
         let e = &mut self.env;
         let k = 0.1;
         let Some(s) = ranges::senses(eye[0], eye[2]) else {
-            for v in [&mut e.foam, &mut e.white, &mut e.breakers, &mut e.babble, &mut e.rush, &mut e.river, &mut e.far_falls, &mut e.surf, &mut e.springs, &mut e.geyser, &mut e.ice, &mut e.exposure, &mut e.arid, &mut e.salt, &mut e.still] {
+            for v in [&mut e.sea, &mut e.foam, &mut e.white, &mut e.breakers, &mut e.babble, &mut e.rush, &mut e.river, &mut e.far_falls, &mut e.surf, &mut e.springs, &mut e.geyser, &mut e.ice, &mut e.exposure, &mut e.arid, &mut e.salt, &mut e.still] {
                 *v *= 1.0 - k;
             }
             self.near_sea = 0.0;
@@ -624,6 +625,11 @@ impl State {
         follow(&mut e.salt, salt);
         follow(&mut e.still, s.still);
         self.near_sea = 1.0 / (1.0 + (s.to_sea / 300.0).powi(2));
+        // (the sea in sight, for its swell and its whitecaps, and the way to it)
+        follow(&mut e.sea, 1.0 / (1.0 + (s.to_sea / 60.0).powi(2)));
+        if s.sea_dir != [0.0, 0.0] {
+            e.sea_way = s.sea_dir;
+        }
 
         // foam on the water: a stream's, the more of its water within reach and the rougher it runs; white water at
         // the foot of the map's nearest fall, by its drop; surf where the waves break on a shore, the more on a
@@ -988,6 +994,7 @@ impl Hooks for Wilds {
         }
         let e = &mut state.env;
         (e.sun, e.dawn, e.dusk) = (sun, dawn, dusk);
+        e.sun_dir = env::sun_dir(clock.map_or(6000, |c| c.day_time));
         e.rain += (rain - e.rain) * 0.05;
         e.thunder += (thunder - e.thunder) * 0.05;
         // wet at once in the rain, dry three minutes after it
@@ -1070,6 +1077,7 @@ impl Hooks for Wilds {
             std::mem::swap(&mut frame.motes, &mut state.drawn);
             frame.seconds = state.seconds;
             frame.wind = [env.wind[0], env.wind[1], env.wind_speed, env.gust];
+            frame.sun = [env.sun_dir[0], env.sun_dir[1], env.sun_dir[2], env.sun];
             frame.player = [player.x, player.y, player.z];
             // (and the undergrowth, nearer)
             frame.reach = settings.reach * (1.0 - 0.55 * env.fog.clamp(0.0, 1.0));

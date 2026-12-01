@@ -1,0 +1,709 @@
+//! Off-game scenes for the eye: the mod's real passes (render.rs) and its real motes (motes.rs) drawn on this
+//! machine's GPU over stand-ins for the world, each a place James reported on: a river running past a rock, a
+//! shore with the sea coming in, a hot spring by day and by night, and a meadow swaying in a strong wind. The
+//! pictures go to `target/scenes/` beside the manifest (a tag from `WILDS_FRAME_TAG` in front of each name, so a
+//! run before a change and one after can sit side by side), and the numbers that tell whether each is right are
+//! checked here.
+//!
+//! The stand-in world is drawn as the game draws its own (reversed depth, the world's colour multiplied by its
+//! light, the water writing depth), so the passes meet what they meet in the game. It is not the game.
+use super::{DEPTH, Frame, Gpu, Plant, Target};
+use crate::env::Env;
+use crate::motes::{self, Column, Drawn, Terrain};
+use crate::scan::class;
+use horizon_client::mod_api::wgpu;
+
+const SIZE: [u32; 2] = [1280, 720];
+/// The water's surface over a water block's top (8/9 of the block: vanilla's still water).
+const SURFACE: f32 = 8.0 / 9.0;
+
+/// A vertex of the stand-in world: where, what (`Kind`), its texture's u v (a tuft's), and whether it sways.
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+struct V {
+    pos: [f32; 3],
+    kind: f32,
+    uv: [f32; 2],
+    sway: f32,
+    pad: f32,
+}
+
+mod kind {
+    /// Grass in the sun east of x 0, in shade west of it (the meadow's test).
+    pub const LAWN_SPLIT: f32 = 0.0;
+    pub const ROCK: f32 = 1.0;
+    pub const WATER: f32 = 2.0;
+    pub const SAND: f32 = 3.0;
+    /// A vanilla grass tuft, drawn by the world (its texture, the biome's tint, the light).
+    pub const TUFT: f32 = 4.0;
+    pub const LAWN: f32 = 5.0;
+    pub const TRAVERTINE: f32 = 6.0;
+    pub const DIRT: f32 = 7.0;
+}
+
+const WORLD: &str = r#"
+    struct U { view_proj: mat4x4<f32>, eye: vec4<f32>, light: vec4<f32>, sky: vec4<f32>, wind: vec4<f32> }
+    @group(0) @binding(0) var<uniform> u: U;
+    struct V {
+        @builtin(position) p: vec4<f32>,
+        @location(0) at: vec3<f32>,
+        @location(1) @interpolate(flat) kind: f32,
+        @location(2) uv: vec2<f32>,
+    }
+    @vertex fn vs(@location(0) pos: vec4<f32>, @location(1) more: vec4<f32>) -> V {
+        var o: V;
+        var p = pos.xyz;
+        if more.z > 0.5 {
+            // (a vanilla tuft waving, as a shader pack's waving plants do: its top in the wind)
+            let top = more.y * more.y;
+            let wave = sin(u.eye.w * 2.6 + pos.x * 0.9 + pos.z * 0.4) * 0.5 + 0.5;
+            p += vec3<f32>(u.wind.x, 0.0, u.wind.y) * top * (0.1 + 0.35 * wave);
+        }
+        o.p = u.view_proj * vec4<f32>(p - u.eye.xyz, 1.0);
+        o.at = pos.xyz;
+        o.kind = pos.w;
+        o.uv = more.xy;
+        return o;
+    }
+    fn grain(at: vec2<f32>) -> f32 {
+        let texel = floor(at * 16.0);
+        return 0.9 + 0.2 * fract(sin(dot(texel, vec2<f32>(12.9898, 78.233))) * 43758.5453);
+    }
+    @fragment fn fs(i: V) -> @location(0) vec4<f32> {
+        var c = vec3<f32>(0.0);
+        let k = i.kind;
+        if k < 0.5 {
+            c = vec3<f32>(0.45, 0.62, 0.25) * grain(i.at.xz) * select(0.28, 1.0, i.at.x > 0.0);
+        } else if k < 1.5 {
+            c = vec3<f32>(0.42, 0.40, 0.38) * grain(i.at.xz + i.at.yy);
+        } else if k < 2.5 {
+            // water: deep blue-green, the sky in it at a glancing look, small ripples
+            let to = normalize(i.at - u.eye.xyz);
+            let fresnel = 0.04 + 0.6 * pow(1.0 - abs(to.y), 5.0);
+            let ripple = 0.94 + 0.06 * sin(i.at.x * 3.1 + i.at.z * 1.7) * sin(i.at.z * 2.3 - i.at.x * 0.8);
+            c = mix(vec3<f32>(0.11, 0.25, 0.36) * ripple, u.sky.rgb, fresnel);
+            return vec4<f32>(c * select(u.light.rgb, vec3<f32>(1.0), false), 1.0);
+        } else if k < 3.5 {
+            c = vec3<f32>(0.84, 0.78, 0.58) * grain(i.at.xz);
+        } else if k < 4.5 {
+            var tall = array<i32, 16>(5, 11, 8, 13, 3, 9, 14, 7, 12, 4, 10, 15, 6, 12, 9, 5);
+            let x = i32(clamp(floor(i.uv.x * 16.0), 0.0, 15.0));
+            let y = i32(clamp(floor((1.0 - i.uv.y) * 16.0), 0.0, 15.0));
+            if (x % 2 == 1 && x % 5 != 0) || y < 16 - tall[x] { discard; }
+            let shade = f32(150 + (x * 37 + y * 11) % 90) / 255.0;
+            c = vec3<f32>(0.45, 0.62, 0.25) * shade * select(0.28, 1.0, i.at.x > 0.0);
+        } else if k < 5.5 {
+            c = vec3<f32>(0.45, 0.62, 0.25) * grain(i.at.xz);
+        } else if k < 6.5 {
+            c = vec3<f32>(0.80, 0.68, 0.52) * grain(i.at.xz);
+        } else {
+            c = vec3<f32>(0.47, 0.34, 0.24) * grain(i.at.xz + i.at.yy);
+        }
+        return vec4<f32>(c * u.light.rgb, 1.0);
+    }
+"#;
+
+/// A stand-in world and how it is lit and looked at.
+struct Scene {
+    verts: Vec<V>,
+    eye: [f64; 3],
+    look: [f32; 3],
+    /// The world's light (its colour multiplied in), and the sky's colour.
+    light: [f32; 3],
+    sky: [f32; 3],
+    /// The world's clock, for the vanilla tufts' waving, and the wind they wave in (x, z).
+    seconds: f32,
+    wind: [f32; 2],
+}
+
+impl Scene {
+    fn new(eye: [f64; 3], look: [f32; 3]) -> Self {
+        Self { verts: Vec::new(), eye, look, light: [1.0; 3], sky: [0.5, 0.69, 0.95], seconds: 0.0, wind: [1.0, 0.0] }
+    }
+    fn quad(&mut self, corners: [[f32; 3]; 4], kind: f32) {
+        for i in [0, 1, 2, 0, 2, 3] {
+            self.verts.push(V { pos: corners[i], kind, uv: [0.0; 2], sway: 0.0, pad: 0.0 });
+        }
+    }
+    /// A level rectangle at `y`.
+    fn floor(&mut self, x: [f32; 2], z: [f32; 2], y: f32, kind: f32) {
+        self.quad([[x[0], y, z[0]], [x[1], y, z[0]], [x[1], y, z[1]], [x[0], y, z[1]]], kind);
+    }
+    /// A box (its four sides and its top).
+    fn cube(&mut self, lo: [f32; 3], hi: [f32; 3], kind: f32) {
+        let ([a, b, c], [d, e, f]) = (lo, hi);
+        self.quad([[a, b, c], [d, b, c], [d, e, c], [a, e, c]], kind);
+        self.quad([[a, b, f], [d, b, f], [d, e, f], [a, e, f]], kind);
+        self.quad([[a, b, c], [a, b, f], [a, e, f], [a, e, c]], kind);
+        self.quad([[d, b, c], [d, b, f], [d, e, f], [d, e, c]], kind);
+        self.floor([a, d], [c, f], e, kind);
+    }
+    /// A vanilla grass tuft standing at `foot`: two crossed planes, as the game draws one.
+    fn tuft(&mut self, foot: [f32; 3], height: f32, turn: f32, sway: bool) {
+        for q in 0..2 {
+            let t = turn + q as f32 * std::f32::consts::FRAC_PI_2;
+            let (dx, dz) = (t.cos() * 0.45, t.sin() * 0.45);
+            let corners = [
+                ([foot[0] - dx, foot[1], foot[2] - dz], [0.0, 0.0]),
+                ([foot[0] + dx, foot[1], foot[2] + dz], [1.0, 0.0]),
+                ([foot[0] + dx, foot[1] + height, foot[2] + dz], [1.0, 1.0]),
+                ([foot[0] - dx, foot[1] + height, foot[2] - dz], [0.0, 1.0]),
+            ];
+            for i in [0, 1, 2, 0, 2, 3] {
+                let (pos, uv) = corners[i];
+                self.verts.push(V { pos, kind: kind::TUFT, uv, sway: f32::from(u8::from(sway)), pad: 0.0 });
+            }
+        }
+    }
+}
+
+/// The GPU, the mod's passes, and a texture of a tuft for them, made once for all the scenes.
+struct Kit {
+    device: wgpu::Device,
+    queue: wgpu::Queue,
+    gpu: Gpu,
+    /// A second set of the passes, for the pictures without the plants: so the first keeps its plants' light from
+    /// frame to frame, as the game's does.
+    bare: Gpu,
+    world: wgpu::RenderPipeline,
+    tuft: wgpu::TextureView,
+    nearest: wgpu::Sampler,
+}
+
+impl Kit {
+    fn new() -> Option<Self> {
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        let adapter = pollster::block_on(instance.request_adapter(&Default::default())).ok()?;
+        eprintln!("scenes drawn on {}", adapter.get_info().name);
+        let (device, queue) = pollster::block_on(adapter.request_device(&Default::default())).ok()?;
+        let format = wgpu::TextureFormat::Rgba8Unorm;
+        let gpu = Gpu::new(&device, &queue, format).expect("the pipelines");
+        let bare = Gpu::new(&device, &queue, format).expect("the pipelines");
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: None, source: wgpu::ShaderSource::Wgsl(WORLD.into()) });
+        let attributes = wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x4];
+        let world = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: None,
+            layout: None,
+            vertex: wgpu::VertexState {
+                module: &module,
+                entry_point: Some("vs"),
+                compilation_options: Default::default(),
+                buffers: &[Some(wgpu::VertexBufferLayout { array_stride: 32, step_mode: wgpu::VertexStepMode::Vertex, attributes: &attributes })],
+            },
+            primitive: Default::default(),
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: DEPTH,
+                depth_write_enabled: Some(true),
+                depth_compare: Some(wgpu::CompareFunction::Greater),
+                stencil: Default::default(),
+                bias: Default::default(),
+            }),
+            multisample: Default::default(),
+            fragment: Some(wgpu::FragmentState { module: &module, entry_point: Some("fs"), compilation_options: Default::default(), targets: &[Some(format.into())] }),
+            multiview_mask: None,
+            cache: None,
+        });
+        // the tuft, grey for the tint, as the game's sprite arrays hold vanilla's short grass
+        let tuft_size = wgpu::Extent3d { width: 16, height: 16, depth_or_array_layers: 1 };
+        let tuft = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("tuft"),
+            size: tuft_size,
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let mut texels = vec![0u8; 16 * 16 * 4];
+        for x in 0..16usize {
+            let tall = [5, 11, 8, 13, 3, 9, 14, 7, 12, 4, 10, 15, 6, 12, 9, 5][x];
+            if x % 2 == 1 && x % 5 != 0 {
+                continue;
+            }
+            for y in 16 - tall..16 {
+                let shade = 150 + ((x * 37 + y * 11) % 90) as u8;
+                texels[(y * 16 + x) * 4..][..4].copy_from_slice(&[shade, shade, shade, 255]);
+            }
+        }
+        queue.write_texture(tuft.as_image_copy(), &texels, wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(64), rows_per_image: None }, tuft_size);
+        let tuft = tuft.create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::D2Array), ..Default::default() });
+        let nearest = device.create_sampler(&wgpu::SamplerDescriptor { address_mode_u: wgpu::AddressMode::Repeat, address_mode_v: wgpu::AddressMode::Repeat, ..Default::default() });
+        Some(Self { device, queue, gpu, bare, world, tuft, nearest })
+    }
+
+    /// `draw` with the second set of passes.
+    fn draw_bare(&mut self, scene: &Scene, frame: &Frame) -> Vec<u8> {
+        std::mem::swap(&mut self.gpu, &mut self.bare);
+        let picture = self.draw(scene, frame);
+        std::mem::swap(&mut self.gpu, &mut self.bare);
+        picture
+    }
+
+    /// Draws `scene`, then `frame` over it with the mod's passes; the picture, RGBA.
+    fn draw(&mut self, scene: &Scene, frame: &Frame) -> Vec<u8> {
+        let (device, queue) = (&self.device, &self.queue);
+        let format = wgpu::TextureFormat::Rgba8Unorm;
+        let extent = wgpu::Extent3d { width: SIZE[0], height: SIZE[1], depth_or_array_layers: 1 };
+        let texture = |label, format, usage| {
+            device.create_texture(&wgpu::TextureDescriptor { label: Some(label), size: extent, mip_level_count: 1, sample_count: 1, dimension: wgpu::TextureDimension::D2, format, usage, view_formats: &[] })
+        };
+        let color = texture("world", format, wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC | wgpu::TextureUsages::COPY_DST);
+        let depth = texture("world depth", DEPTH, wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING);
+        let (color_view, depth_view) = (color.create_view(&Default::default()), depth.create_view(&Default::default()));
+        let look = glam::Vec3::from(scene.look).normalize();
+        let view = glam::Mat4::look_to_rh(glam::Vec3::ZERO, look, glam::Vec3::Y);
+        let view_proj = glam::Mat4::perspective_rh(70f32.to_radians(), SIZE[0] as f32 / SIZE[1] as f32, 1000.0, 0.05) * view;
+        let eye = scene.eye;
+        // (the world's vertices from the camera's block, so f32 keeps them sharp)
+        let verts: Vec<V> = scene.verts.clone();
+        let buffer = |usage, bytes: &[u8]| {
+            let buffer = device.create_buffer(&wgpu::BufferDescriptor { label: None, size: bytes.len() as u64, usage: usage | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
+            queue.write_buffer(&buffer, 0, bytes);
+            buffer
+        };
+        let vertex_buffer = buffer(wgpu::BufferUsages::VERTEX, bytemuck::cast_slice(&verts));
+        let mut uniform = view_proj.to_cols_array().to_vec();
+        uniform.extend([eye[0] as f32, eye[1] as f32, eye[2] as f32, scene.seconds]);
+        uniform.extend([scene.light[0], scene.light[1], scene.light[2], 1.0]);
+        uniform.extend([scene.sky[0], scene.sky[1], scene.sky[2], 1.0]);
+        uniform.extend([scene.wind[0], scene.wind[1], 0.0, 0.0]);
+        let uniform = buffer(wgpu::BufferUsages::UNIFORM, bytemuck::cast_slice(&uniform));
+        let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: None,
+            layout: &self.world.get_bind_group_layout(0),
+            entries: &[wgpu::BindGroupEntry { binding: 0, resource: uniform.as_entire_binding() }],
+        });
+        let mut encoder = device.create_command_encoder(&Default::default());
+        {
+            let [r, g, b] = scene.sky.map(f64::from);
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: None,
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &color_view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color { r, g, b, a: 1.0 }), store: wgpu::StoreOp::Store },
+                })],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: &depth_view,
+                    depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(0.0), store: wgpu::StoreOp::Store }),
+                    stencil_ops: None,
+                }),
+                ..Default::default()
+            });
+            pass.set_pipeline(&self.world);
+            pass.set_bind_group(0, &group, &[]);
+            pass.set_vertex_buffer(0, vertex_buffer.slice(..));
+            pass.draw(0..verts.len() as u32, 0..1);
+        }
+        let validation = device.push_error_scope(wgpu::ErrorFilter::Validation);
+        self.gpu.draw(
+            frame,
+            Target {
+                device,
+                queue,
+                encoder: &mut encoder,
+                color: &color,
+                color_view: &color_view,
+                size: SIZE,
+                depth: &depth_view,
+                depth_size: SIZE,
+                view_proj,
+                camera: glam::DVec3::from(eye),
+                sprites: Some((&self.tuft, &self.nearest)),
+            },
+        );
+        let read = device.create_buffer(&wgpu::BufferDescriptor {
+            label: None,
+            size: u64::from(SIZE[0] * SIZE[1] * 4),
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        encoder.copy_texture_to_buffer(
+            color.as_image_copy(),
+            wgpu::TexelCopyBufferInfo { buffer: &read, layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(SIZE[0] * 4), rows_per_image: None } },
+            extent,
+        );
+        queue.submit([encoder.finish()]);
+        if let Some(error) = pollster::block_on(validation.pop()) {
+            panic!("the passes are refused: {error}");
+        }
+        read.slice(..).map_async(wgpu::MapMode::Read, |r| r.unwrap());
+        device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+        read.slice(..).get_mapped_range().unwrap().to_vec()
+    }
+}
+
+/// `target/scenes/<tag><name>`, the tag from `WILDS_FRAME_TAG` (e.g. `before-`).
+fn save(name: &str, width: usize, height: usize, rgba: &[u8]) {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target").join("scenes");
+    std::fs::create_dir_all(&dir).unwrap();
+    let tag = std::env::var("WILDS_FRAME_TAG").unwrap_or_default();
+    std::fs::write(dir.join(format!("{tag}{name}")), png(width, height, rgba)).unwrap();
+}
+
+fn png(width: usize, height: usize, rgba: &[u8]) -> Vec<u8> {
+    fn crc32(bytes: &[u8]) -> u32 {
+        let mut crc = !0u32;
+        for &b in bytes {
+            crc ^= u32::from(b);
+            for _ in 0..8 {
+                crc = (crc >> 1) ^ (0xEDB8_8320 & 0u32.wrapping_sub(crc & 1));
+            }
+        }
+        !crc
+    }
+    let mut raw = Vec::new();
+    for row in rgba.chunks(width * 4) {
+        raw.push(0);
+        raw.extend_from_slice(row);
+    }
+    let mut zlib = vec![0x78, 0x01];
+    let mut blocks = raw.chunks(65_535).peekable();
+    while let Some(block) = blocks.next() {
+        zlib.push(u8::from(blocks.peek().is_none()));
+        zlib.extend_from_slice(&(block.len() as u16).to_le_bytes());
+        zlib.extend_from_slice(&(!(block.len() as u16)).to_le_bytes());
+        zlib.extend_from_slice(block);
+    }
+    let (mut a, mut b) = (1u32, 0u32);
+    for &byte in &raw {
+        a = (a + u32::from(byte)) % 65_521;
+        b = (b + a) % 65_521;
+    }
+    zlib.extend_from_slice(&((b << 16) | a).to_be_bytes());
+    let mut out = vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
+    let mut header = Vec::new();
+    header.extend_from_slice(&(width as u32).to_be_bytes());
+    header.extend_from_slice(&(height as u32).to_be_bytes());
+    header.extend_from_slice(&[8, 6, 0, 0, 0]);
+    for (kind, data) in [(b"IHDR", &header[..]), (b"IDAT", &zlib[..]), (b"IEND", &[][..])] {
+        out.extend_from_slice(&(data.len() as u32).to_be_bytes());
+        let body: Vec<u8> = kind.iter().chain(data).copied().collect();
+        out.extend_from_slice(&body);
+        out.extend_from_slice(&crc32(&body).to_be_bytes());
+    }
+    out
+}
+
+static VERSION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+/// A frame of the mod's with `plants` and `motes`, at `seconds`, in `wind` (x, z, strength, gust).
+fn frame(plants: Vec<Plant>, motes: Vec<Drawn>, seconds: f32, wind: [f32; 4], player: [f64; 3]) -> Frame {
+    Frame {
+        on: true,
+        plants,
+        plants_version: VERSION.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+        anchor: [0, 0, 0],
+        motes,
+        seconds,
+        wind,
+        player,
+        reach: 48.0,
+        shimmer: 0.0,
+        sun: SUN,
+    }
+}
+
+/// An afternoon sun, low in the south-west behind the camera's left shoulder.
+const SUN: [f32; 4] = [-0.55, 0.5, -0.67, 1.0];
+
+/// The motes of `env` over `terrain` after `seconds`, seen from `eye` looking along `look`.
+fn simulate(env: &Env, terrain: &dyn Terrain, eye: [f64; 3], look: [f32; 3], seconds: f32) -> Vec<Drawn> {
+    let mut motes = motes::Motes::new();
+    let l = glam::Vec3::from(look).normalize();
+    for _ in 0..(seconds * 60.0) as usize {
+        motes.step(1.0 / 60.0, eye, l.into(), env, 1.0, terrain);
+    }
+    let mut drawn = Vec::new();
+    motes.draw(eye, env, &mut drawn);
+    drawn
+}
+
+// ---- the river ----------------------------------------------------------------------------------------------------
+
+/// A stream eight blocks wide (z 6 to 14) running east at 1.6 blocks a second, a rock standing in it (x 1 to 3,
+/// z 9 to 11), its water's top block at y 62; lawn either side, its top at 63. Its flow is read as Ranges' map gives
+/// it: the current at the nearest point of a lattice four blocks apart.
+struct River;
+const RIVER_Z: [i32; 2] = [6, 14];
+fn rock(x: i32, z: i32) -> bool {
+    (1..3).contains(&x) && (9..11).contains(&z)
+}
+impl Terrain for River {
+    fn column(&self, x: i32, z: i32) -> Option<Column> {
+        Some(if rock(x, z) {
+            Column { ground_top: 62, ground: class::SOLID, water: false, flowing: false }
+        } else if (RIVER_Z[0]..RIVER_Z[1]).contains(&z) {
+            Column { ground_top: 62, ground: class::WATER, water: true, flowing: false }
+        } else {
+            Column { ground_top: 62, ground: class::GROUND, water: false, flowing: false }
+        })
+    }
+    fn flow(&self, x: f64, z: f64) -> Option<[f32; 3]> {
+        // (Ranges' lattice: the point nearest, four blocks apart)
+        let (px, pz) = ((x / 4.0).round() * 4.0, (z / 4.0).round() * 4.0);
+        let (bx, bz) = (px.floor() as i32, pz.floor() as i32);
+        if !(RIVER_Z[0]..RIVER_Z[1]).contains(&bz) || rock(bx, bz) {
+            return None;
+        }
+        // (slower and rougher in the rock's wake)
+        let wake = (3.0..9.0).contains(&px) && (pz - 10.0).abs() < 3.0;
+        Some(if wake { [0.7, 0.0, 0.7] } else { [1.6, 0.0, 0.35] })
+    }
+}
+
+fn river_scene() -> Scene {
+    let mut s = Scene::new([-5.5, 66.2, 0.5], [0.45, -0.5, 1.0]);
+    let (z0, z1) = (RIVER_Z[0] as f32, RIVER_Z[1] as f32);
+    s.floor([-60.0, 80.0], [-30.0, z0], 63.0, kind::LAWN);
+    s.floor([-60.0, 80.0], [z1, 90.0], 63.0, kind::LAWN);
+    s.floor([-60.0, 80.0], [z0, z1], 62.0 + SURFACE, kind::WATER);
+    s.cube([1.0, 60.0, 9.0], [3.0, 63.4, 11.0], kind::ROCK);
+    s.quad([[-60.0, 60.0, z1], [80.0, 60.0, z1], [80.0, 63.0, z1], [-60.0, 63.0, z1]], kind::DIRT);
+    s
+}
+
+// ---- the shore ----------------------------------------------------------------------------------------------------
+
+/// The sea north of z 10 (its water's top block at y 62), a sand beach south of it (its top at 63).
+struct Shore;
+impl Terrain for Shore {
+    fn column(&self, _x: i32, z: i32) -> Option<Column> {
+        Some(if z >= 10 {
+            Column { ground_top: 62, ground: class::WATER, water: true, flowing: false }
+        } else {
+            Column { ground_top: 62, ground: class::GROUND + crate::habitat::Ground::Sand as u8, water: false, flowing: false }
+        })
+    }
+}
+
+fn shore_scene() -> Scene {
+    let mut s = Scene::new([0.5, 65.4, 1.0], [0.2, -0.3, 1.0]);
+    s.floor([-80.0, 80.0], [-30.0, 10.0], 63.0, kind::SAND);
+    s.floor([-80.0, 80.0], [10.0, 400.0], 62.0 + SURFACE, kind::WATER);
+    s
+}
+
+// ---- the hot spring -----------------------------------------------------------------------------------------------
+
+/// A pool (x -3 to 4, z 9 to 15) in a rim of travertine, lawn round it.
+struct Spring;
+fn pool(x: i32, z: i32) -> bool {
+    (-3..4).contains(&x) && (9..15).contains(&z)
+}
+impl Terrain for Spring {
+    fn column(&self, x: i32, z: i32) -> Option<Column> {
+        Some(if pool(x, z) {
+            Column { ground_top: 62, ground: class::WATER, water: true, flowing: false }
+        } else {
+            Column { ground_top: 62, ground: class::SOLID, water: false, flowing: false }
+        })
+    }
+}
+
+fn spring_scene() -> Scene {
+    let mut s = Scene::new([0.5, 64.9, -1.5], [0.0, -0.12, 1.0]);
+    s.floor([-80.0, 80.0], [-30.0, 8.0], 63.0, kind::LAWN);
+    s.floor([-80.0, 80.0], [16.0, 200.0], 63.0, kind::LAWN);
+    s.floor([-80.0, -4.0], [8.0, 16.0], 63.0, kind::LAWN);
+    s.floor([5.0, 80.0], [8.0, 16.0], 63.0, kind::LAWN);
+    // (the rim, a block wide)
+    s.floor([-4.0, 5.0], [8.0, 9.0], 63.0, kind::TRAVERTINE);
+    s.floor([-4.0, 5.0], [15.0, 16.0], 63.0, kind::TRAVERTINE);
+    s.floor([-4.0, -3.0], [9.0, 15.0], 63.0, kind::TRAVERTINE);
+    s.floor([4.0, 5.0], [9.0, 15.0], 63.0, kind::TRAVERTINE);
+    s.floor([-3.0, 4.0], [9.0, 15.0], 62.0 + SURFACE, kind::WATER);
+    s
+}
+
+fn spring_env(day: bool) -> Env {
+    Env {
+        sun_dir: [SUN[0], SUN[1], SUN[2]],
+        springs: 1.0,
+        vent: [0.5, 62.9, 12.0],
+        vent_size: 7.0,
+        sun: if day { 1.0 } else { 0.0 },
+        wind: [0.8, 0.6],
+        wind_speed: 0.25,
+        gust: 0.4,
+        ..Env::default()
+    }
+}
+
+// ---- the meadow ---------------------------------------------------------------------------------------------------
+
+const EYE: f64 = 1.62;
+
+/// Lawn at y 0, sunlit east of x 0: the mod's plants on most blocks, the game's own tufts (waving, as a shader pack
+/// waves them) on the rest; `sway` false holds the mod's plants still, to see whether their colour moves anyway.
+fn meadow(seconds: f32, sway: bool, tufts: bool) -> (Scene, Frame) {
+    let mut s = Scene::new([0.0, EYE, 0.0], [0.0, -0.2, 1.0]);
+    s.floor([-60.0, 60.0], [0.2, 120.0], 0.0, kind::LAWN_SPLIT);
+    s.seconds = seconds;
+    s.wind = [1.0, 0.0];
+    let mut plants = Vec::new();
+    for z in 1..40 {
+        for x in -20..20 {
+            let h = crate::scan::hash3(x, 0, z, 7);
+            let n = |shift: u32| ((h >> shift) & 255) as f32 / 255.0;
+            let foot = [x as f32 + 0.5 + (n(0) - 0.5) * 0.5, 0.0, z as f32 + 0.5 + (n(8) - 0.5) * 0.5];
+            if h % 100 >= 55 {
+                // (a vanilla tuft on the block: the mod plants none where the game has one)
+                if tufts {
+                    s.tuft(foot, 0.75, n(24) * 3.14, true);
+                }
+                continue;
+            }
+            plants.push(Plant {
+                at: [foot[0], 0.0, foot[2], 0.6 + 0.5 * n(16)],
+                tint: [115, 158, 64, if sway { 255 } else { 0 }],
+                ground: [115, 158, 64, 255],
+                more: [0.0, n(24) * 3.14, n(4), 0.0],
+            });
+        }
+    }
+    let f = frame(plants, Vec::new(), seconds, [1.0, 0.0, 0.9, 0.9], [-0.5, 0.0, -30.0]);
+    (s, f)
+}
+
+/// The mean colour (0 to 255) of the pixels where `with` differs from `without`, inside `area` (x0 y0 x1 y1), and how
+/// many there are.
+fn mean_changed(with: &[u8], without: &[u8], area: [usize; 4]) -> ([f32; 3], usize) {
+    let (mut sum, mut n) = ([0.0f32; 3], 0usize);
+    for y in area[1]..area[3] {
+        for x in area[0]..area[2] {
+            let i = (y * SIZE[0] as usize + x) * 4;
+            if with[i..i + 3] != without[i..i + 3] {
+                for c in 0..3 {
+                    sum[c] += f32::from(with[i + c]);
+                }
+                n += 1;
+            }
+        }
+    }
+    (sum.map(|s| s / n.max(1) as f32), n)
+}
+
+/// A strip of the same `area` of several pictures, each enlarged `zoom` times, side by side.
+fn strip(pictures: &[Vec<u8>], area: [usize; 4], zoom: usize) -> (usize, usize, Vec<u8>) {
+    let (w, h) = ((area[2] - area[0]) * zoom, (area[3] - area[1]) * zoom);
+    let gap = 6;
+    let width = pictures.len() * (w + gap) - gap;
+    let mut out = vec![255u8; width * h * 4];
+    for (k, p) in pictures.iter().enumerate() {
+        for y in 0..h {
+            for x in 0..w {
+                let (sx, sy) = (area[0] + x / zoom, area[1] + y / zoom);
+                let i = (sy * SIZE[0] as usize + sx) * 4;
+                let o = (y * width + k * (w + gap) + x) * 4;
+                out[o..o + 4].copy_from_slice(&p[i..i + 4]);
+            }
+        }
+    }
+    (width, h, out)
+}
+
+#[test]
+fn scenes_for_the_eye() {
+    let Some(mut kit) = Kit::new() else {
+        eprintln!("no GPU here: the scenes were not drawn");
+        return;
+    };
+    let w = SIZE[0] as usize;
+    let h = SIZE[1] as usize;
+
+    // the river: foam riding the current past the rock, eddies in its wake
+    let scene = river_scene();
+    let env = Env { foam: 1.0, sun: 1.0, wind: [0.0, 1.0], wind_speed: 0.3, ..Env::default() };
+    let drawn = simulate(&env, &River, scene.eye, scene.look, 20.0);
+    let bare = kit.draw(&scene, &frame(Vec::new(), Vec::new(), 20.0, [0.0, 1.0, 0.3, 0.4], [0.0; 3]));
+    let full = kit.draw(&scene, &frame(Vec::new(), drawn.clone(), 20.0, [0.0, 1.0, 0.3, 0.4], [0.0; 3]));
+    save("river.png", w, h, &full);
+    let (river_color, river_px) = mean_changed(&full, &bare, [0, 0, w, h]);
+    eprintln!("river: {} motes, {river_px} pixels changed, mean {river_color:?}", drawn.len());
+
+    // the shore: a wave breaking along the beach and washing up it, then drawing back; the swell coming in
+    let scene = shore_scene();
+    let env = Env { breakers: 0.9, sea: 1.0, sea_way: [0.0, 1.0], sun: 1.0, wind: [0.0, -1.0], wind_speed: 0.6, gust: 0.6, ..Env::default() };
+    for (name, seconds) in [("shore.png", 15.6), ("shore-drawing-back.png", 19.0)] {
+        let drawn = simulate(&env, &Shore, scene.eye, scene.look, seconds);
+        let bare = kit.draw(&scene, &frame(Vec::new(), Vec::new(), seconds, [0.0, -1.0, 0.6, 0.6], [0.0; 3]));
+        let full = kit.draw(&scene, &frame(Vec::new(), drawn.clone(), seconds, [0.0, -1.0, 0.6, 0.6], [0.0; 3]));
+        save(name, w, h, &full);
+        let (color, px) = mean_changed(&full, &bare, [0, 0, w, h]);
+        eprintln!("{name}: {} motes, {px} pixels changed, mean {color:?}", drawn.len());
+    }
+
+    // the hot spring, by day and by night
+    for (name, day) in [("spring-day.png", true), ("spring-night.png", false)] {
+        let mut scene = spring_scene();
+        if !day {
+            scene.light = [0.09, 0.11, 0.2];
+            scene.sky = [0.02, 0.03, 0.07];
+        }
+        let env = spring_env(day);
+        let drawn = simulate(&env, &Spring, scene.eye, scene.look, 25.0);
+        let lit = |mut f: Frame| {
+            if !day {
+                f.sun = [0.55, -0.5, 0.67, 0.0];
+            }
+            f
+        };
+        let bare = kit.draw(&scene, &lit(frame(Vec::new(), Vec::new(), 25.0, [0.8, 0.6, 0.25, 0.4], [0.0; 3])));
+        let full = kit.draw(&scene, &lit(frame(Vec::new(), drawn.clone(), 25.0, [0.8, 0.6, 0.25, 0.4], [0.0; 3])));
+        save(name, w, h, &full);
+        let (color, px) = mean_changed(&full, &bare, [0, 0, w, h]);
+        eprintln!("{name}: {} motes, {px} pixels changed, mean {color:?}", drawn.len());
+    }
+
+    // the meadow in a strong wind, drawn frame after frame (60 a second, as the game draws it): the mod's plants
+    // beside the game's own tufts, which wave too (as a shader pack waves them)
+    let sunlit = [250, 380, 550, 560];
+    let moments: Vec<usize> = (0..6).map(|k| 30 + k * 22).collect();
+    let sequence = |kit: &mut Kit, sway: bool, tufts: bool, version: u64| {
+        let mut kept = Vec::new();
+        for n in 0..=*moments.last().unwrap() {
+            let t = 12.0 + n as f32 / 60.0;
+            let (scene, mut f) = meadow(t, sway, tufts);
+            f.plants_version = version;
+            let full = kit.draw(&scene, &f);
+            if moments.contains(&n) {
+                let bare = kit.draw_bare(&scene, &frame(Vec::new(), Vec::new(), t, f.wind, f.player));
+                kept.push((full, bare, t));
+            }
+        }
+        kept
+    };
+    let swaying = sequence(&mut kit, true, true, 1 << 40);
+    let pictures: Vec<Vec<u8>> = swaying.iter().map(|(full, _, _)| full.clone()).collect();
+    let (sw, sh, picture) = strip(&pictures, sunlit, 2);
+    save("plants-sway.png", sw, sh, &picture);
+    save("plants.png", w, h, &pictures[0]);
+    for (k, (full, bare, t)) in swaying.iter().enumerate() {
+        let (c, n) = mean_changed(full, bare, sunlit);
+        // (the game's own tufts in the same stretch, beside them: the colour to match)
+        let (scene, _) = meadow(*t, true, false);
+        let no_tufts = kit.draw_bare(&scene, &frame(Vec::new(), Vec::new(), *t, [1.0, 0.0, 0.9, 0.9], [0.0; 3]));
+        let (v, vn) = mean_changed(bare, &no_tufts, sunlit);
+        eprintln!("plants at moment {k}: {n} pixels of the mod's, mean {c:?}; the game's tufts beside them {vn} pixels, mean {v:?}");
+    }
+    // the same, the mod's plants held still and nothing waving in front of them: only what their light reads could
+    // move their colour now
+    let still = sequence(&mut kit, false, false, 2 << 40);
+    let mine = |k: usize| {
+        let (with, without, _) = &still[k];
+        (0..w * h).map(|i| with[i * 4..i * 4 + 3] != without[i * 4..i * 4 + 3]).collect::<Vec<bool>>()
+    };
+    let every: Vec<bool> = (0..6).map(mine).fold(vec![true; w * h], |a, b| a.iter().zip(b).map(|(x, y)| *x && y).collect());
+    let (mut moved, mut most, mut count) = (0usize, 0i32, 0usize);
+    for i in (0..w * h).filter(|&i| every[i]) {
+        count += 1;
+        let first = &still[0].0[i * 4..i * 4 + 3];
+        let worst = (1..6).map(|k| (0..3).map(|c| (i32::from(still[k].0[i * 4 + c]) - i32::from(first[c])).abs()).max().unwrap()).max().unwrap();
+        most = most.max(worst);
+        moved += usize::from(worst > 4);
+    }
+    eprintln!("plants held still: {moved} of {count} of their pixels changed colour by more than 4/255 (the most {most})");
+}

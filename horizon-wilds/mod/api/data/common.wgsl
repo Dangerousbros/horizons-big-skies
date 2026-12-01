@@ -15,6 +15,10 @@ struct Globals {
     right: vec4<f32>,
     // xyz: the camera's up
     up: vec4<f32>,
+    // xyz: the way to the sun (a unit vector); w: daylight, 0 at night to 1 by day
+    sun: vec4<f32>,
+    // x: how many plants there are
+    extra: vec4<f32>,
 }
 @group(0) @binding(0) var<uniform> g: Globals;
 // the world's picture as it was before the wilds drew (a copy), and its depth, reversed: 1 near, 0 the sky

@@ -93,6 +93,12 @@ pub struct Env {
     pub salt: f32,
     /// Still water round about (a lake, a marsh): midges dance over it.
     pub still: f32,
+    /// The sea near enough to be seen (Ranges' map: 0 none, 1 at it), and the way to it (a unit vector x z, zero
+    /// when none is near): its swell rolls in from there.
+    pub sea: f32,
+    pub sea_way: [f32; 2],
+    /// The way to the sun (a unit vector, x east, y up), for what the sun lights (steam).
+    pub sun_dir: [f32; 3],
 }
 
 impl Default for Env {
@@ -147,6 +153,9 @@ impl Default for Env {
             arid: 0.0,
             salt: 0.0,
             still: 0.0,
+            sea: 0.0,
+            sea_way: [0.0, 0.0],
+            sun_dir: [0.0, 1.0, 0.0],
         }
     }
 }
@@ -194,6 +203,13 @@ pub fn stream_voices(streams: impl IntoIterator<Item = Water>) -> [(f32, [f32; 2
 pub fn smoothstep(a: f32, b: f32, x: f32) -> f32 {
     let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
+}
+
+/// The way to the sun at `day_time` ticks: rising in the east (x), overhead at noon, setting in the west.
+pub fn sun_dir(day_time: i64) -> [f32; 3] {
+    let t = day_time.rem_euclid(24_000) as f32;
+    let a = (t + 500.0) / 24_000.0 * std::f32::consts::TAU;
+    [a.cos(), a.sin(), 0.0]
 }
 
 /// The sun's share of the day at `day_time` ticks (0 sunrise, 6000 noon): `(sun, dawn, dusk)`.
@@ -355,6 +371,17 @@ impl Env {
         let blow = smoothstep(0.3, 0.65, self.wind_speed * (0.75 + 0.5 * self.exposure + 0.5 * self.gust));
         snowy * blow * (1.0 - 0.6 * self.rain * (1.0 - self.snow)) * self.open() * self.above_water()
     }
+    /// How thick a spring's steam stands in this air, 0.1 to 1: thick in cold air, at night and in damp or foggy
+    /// weather, thinned by a wind that carries it off, and mostly gone on a hot, dry, sunny day (the vapour
+    /// condenses only where the air is cooler than the water).
+    pub fn steam_density(&self) -> f32 {
+        // (the habitat's warmth: 0 frozen, 0.5 temperate, 1 scorching)
+        let cold = 1.0 - smoothstep(0.15, 0.85, self.habitat.temp);
+        let damp = self.wetness.max(self.rain).max(self.fog).max(self.habitat.wet * 0.5);
+        let calm = 1.0 - 0.45 * self.wind_speed.clamp(0.0, 1.0);
+        ((0.22 + 0.75 * cold + 0.3 * (1.0 - self.sun) + 0.35 * damp) * calm).clamp(0.1, 1.0)
+    }
+
     /// Steam drifting off a hot spring or vent close by.
     pub fn steam(&self) -> f32 {
         (self.springs * 1.6).min(1.0).max(self.geyser) * self.above_water()
