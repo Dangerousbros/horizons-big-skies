@@ -12,9 +12,9 @@ pieces, started together from one launcher, each of which works on its own and t
 | **Smooth far terrain** | `engine/` | The far view drawn as smooth, shaded slopes instead of block columns | `farTerrain:blocky` in the game home's `horizon-graphics.txt` |
 | **Aurora** | `engine/` | The game's own shader, built into the engine: soft sun and moon shadows, smooth torchlight, water with waves, reflections and caustics, sunrays and a soft bloom. Like a normal shader on its own; with Skies on, its light follows Skies' clouds and its water reflects Skies' sky | `aurora=off` in `settings.txt` (`play.cmd noaurora` for one start); `aurora_quality=low`, `medium` or `high` |
 
-**On plain Horizon** (Nightly 2026-11-08 and later, no fork): Aurora is also a standalone shader pack, Natural Lighting, in `natural-lighting/`
-(see [its README](natural-lighting/README.md)), and Skies builds as a native mod (`skies/tools/build_native.py`), which gives the
-pack its cloud light. The rest of the pack still needs the fork for now.
+**On plain Horizon** (Nightly 2026-11-08 and later, no fork): Skies builds as a native mod (`skies/tools/build_native.py`). No shader
+pack is shipped: Natural Lighting, the standalone shader-pack form of Aurora, is deprecated (`deprecated/`, kept for reference); a
+player's own shader pack is their choice (docs/modpack-synergy.md, section 8). The rest of the pack still needs the fork for now.
 
 ![Ranges seen from y 320](ranges/preview.png)
 

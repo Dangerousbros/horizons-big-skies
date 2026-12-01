@@ -221,7 +221,7 @@ bindings = [
   { name = "ran", ty = "&mut bool", value = "&mut *ran" },
 ]
 
-# What the sky lets through, for a Horizon shader pack (Natural Lighting reads it as frame.mods[0..3]).
+# What the sky lets through, for a player's Horizon shader pack (it reads it as frame.mods[0..3]).
 [[injection]]
 id = "shader_params"
 hook = "shader_params"

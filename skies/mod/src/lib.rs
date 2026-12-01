@@ -89,7 +89,7 @@ struct Skies {
     /// The rain-cover map on its way: its corner, and the tick it was asked; and the corner of the one the shader has.
     cover_asked: Option<(i32, i32, u64)>,
     cover_at: Option<(i32, i32)>,
-    /// What the game's own lighting (a shader pack such as Natural Lighting) was last told about the sky (`render.set-lighting`), eased toward the
+    /// What the game's own lighting (a player's shader pack, if any) was last told about the sky (`render.set-lighting`), eased toward the
     /// sky now so a passing cloud dims the sun over a second or so: direct light, then the horizon's and zenith's
     /// colours.
     lit: Option<[f32; 7]>,
@@ -334,7 +334,7 @@ impl Skies {
         (-a.sin(), a.cos())
     }
 
-    /// Tells the game's own lighting (a shader pack such as Natural Lighting, when one is on) about the sky: how much of the sun's (or
+    /// Tells the game's own lighting (a player's shader pack, when one is on) about the sky: how much of the sun's (or
     /// the moon's) light gets through the clouds between it and the player, and the sky's colours for what water
     /// reflects. Without this it would go by vanilla's rain, which follows the sky overhead only roughly.
     fn push_lighting(&mut self) {

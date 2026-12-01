@@ -1,4 +1,4 @@
-# Modpack synergy: Ranges, Big Skies, Horizon Wilds and Natural Lighting on one Nightly
+# Modpack synergy: Ranges, Big Skies and Horizon Wilds on one Nightly
 
 Branch `claude/modpack-synergy`. Everything here runs on the official Horizon Nightly 2026-11-08 (`fdc87ae`), built
 from the read-only source `horizon-native-work/src-fdc87ae`. Nothing is pushed or merged.
@@ -10,7 +10,6 @@ from the read-only source `horizon-native-work/src-fdc87ae`. Nothing is pushed o
 | **Ranges** | mixin bundle | `ranges/tools/build_native.py --bundle DIR` | `continents.rs` into `horizon-core` (`horizon_core::ranges_continents`, pub), `terrain.rs` into `horizon-world`, `flow.rs` into `horizon-client-render`, `glue.rs` into `horizon-client`'s `game` module; 24 injections (14 raw targets in worldgen and the far terrain, the rest catalog hooks). |
 | **Big Skies** | mixin bundle + `[[crate]]` | `skies/tools/build_native.py --bundle DIR` | the mod's own code (`skies/mod/src`, unchanged) as the crate `horizon-skies` on a native SDK; `glue.rs` into `game`, `post.rs` into `horizon-client-render`; 15 catalog hooks plus a HEAD on `Renderer::render`. |
 | **Horizon Wilds** | trait mod (`[api]`) | `horizon-wilds/tools/build.py` | a crate (`mod-wilds`) that implements `mod_api::Hooks` and `RenderHooks`; no injections, nothing in the game's source. |
-| **Natural Lighting** | shader pack (API 0.1) | none: a folder in `shaderpacks/` | reads `frame.mods[0..2]` (Skies) and could read `[4..5]` (Wilds). Applies on the Nightly as it is. |
 
 The terrain session builds a client by hand, not with the launcher: `horizon-mixins apply --workspace src-fdc87ae
 --mods DIR --out stage-features`, then `cargo build --profile fast -p horizon-client` in the stage with the target
@@ -31,7 +30,7 @@ workspace, runs `cargo metadata --offline` to put the path packages in the lock,
 | Render passes | none | `world_drawn`: the sky, clouds, fog, rain (a post pass over the world) | `world_drawn`: shimmer, undergrowth, motes | **order matters**: catalog mixins (Skies) run before trait render hooks (Wilds), so Wilds' plants and motes draw over Skies' fog and haze. Wilds' passes read the scene depth, not Skies' fog, so distant motes would sit in front of fog. Fixed: with Skies' fog round the player, Wilds fades its far motes and draws its undergrowth less far (see 4). |
 | `frame.mods` | – | `[0..2]` | `[4..5]` | disjoint |
 | Sound | none | thunder as vanilla's `entity.lightning_bolt.thunder` events at the strike, delayed by distance | its own cpal stream: recorded beds and one-shots (`data/sounds`, CC0), nothing synthesised | Wilds must not add thunder (it would double Skies'). Vanilla's rain sounds play under both (Skies syncs vanilla's weather). |
-| Sky and fog | none | its own sky and fog: the game's Clouds, Fog and Weather options off | none | Natural Lighting fogs by the game's fog colours when Skies is absent; with Skies it reads `mods[1].w == 1`. |
+| Sky and fog | none | its own sky and fog: the game's Clouds, Fog and Weather options off | none | (no shader pack is shipped: section 8. A player's own pack can read `mods[1].w == 1` to know Skies draws the sky.) |
 | Vanilla thunderstorms | – | `weather thunder` when a storm is overhead | – | vanilla then strikes its own random lightning with its own thunder too: noted, not changed (it is gameplay: fires, charged creepers). |
 
 ## 3. Can native mods share state on the Nightly?
@@ -112,11 +111,8 @@ checks it against a waterfall up close (the loudest layer before), and everythin
 (`tools/modpack/examples/skies_frames.rs`: the real bridge, Big Skies run headless, the game's `ModPost` over a
 raycast stand-in scene), `--install DIR` copies the game into a playtest folder).
 
-Natural Lighting goes with it unchanged: it draws no sky of its own (its sunrays, bloom and grade run after Big
-Skies' pass, and it takes Skies' sky colours and light from `frame.mods`), so the two don't fight over the sky. The
-playtest home has it in `shaderpacks/natural-lighting`, picked in `horizon-graphics.txt`
-(`pickedShaderPack:horizon:natural_lighting`). See `ranges-playtest-5/CHECKLIST.txt` (MODPACK) for where
-to see each in game.
+The pack ships no shader pack (section 8). See `ranges-playtest-5/CHECKLIST.txt` (MODPACK) for where to see each
+in game.
 
 ## 5. Finding a stall from the log
 
@@ -218,40 +214,36 @@ second fall by over 15 %, or worldgen's own CPU time rises by over 10 %.
     the time; the desert's crickets at night 0.0025 against the open country's chorus 0.0057. Every layer of the
     balance test is within 4 dB of the level it had.
 
-## 8. Natural Lighting: fixed off the game, still off by default
+## 8. No shader pack: Natural Lighting deprecated (2026-12-01)
 
-Natural Lighting ships off by default (the playtest home's `pickedShaderPack:` is empty); `pack.cmd light on` turns it
-on. Its three bugs from feedback 16, as drawn off the game on this machine's GPU (`natural-lighting-dev/`: the pack's
-own material and post stages composed as Horizon composes them, a shadow map placed, snapped every 8 blocks,
-turned and distorted as Horizon's, over stone terraces, a tree and a hedge, and measured against the light
-ray-cast through the same blocks; `python natural-lighting-dev/run.py`). Horizon's own check (naga) passes every stage.
+James: "forget natural light, lets deprecate it from the project. The visuals should stand without shaders and we'll
+leave using shaders up the user." So the pack ships **no shader pack**: Ranges, Big Skies and Horizon Wilds must look
+right on the game's own lighting, and any shader pack is the player's own choice.
 
-- **Shimmering streaks on blocks: fixed.** The cause: the shadow filter's taps lay across the light, so on a face
-  the light grazes (all day for north and south faces: the sun crosses east to west) half of them fell inside the
-  block behind the face, and the face shadowed itself in streaks a map texel wide, turned per screen pixel. Now the
-  taps lie in the face's own plane, lifted off it further the more the light grazes it, and are turned by a value
-  fixed to the world's 16th-of-a-block texels. Faces edge-on to the sun with nothing in the way were wrongly
-  dimmed at 8 to 26% of their pixels; now at 0 to 0.2% (3% in one low-sun view).
-- **Flashing: much less, not proven gone.** Three causes were measured, walking with the camera across the shadow
-  map's 8-block cell with the sun moving on, light compared texel by texel of the world from frame to frame:
-  - The soft edges' noise was per screen pixel, so it moved over the blocks with every step and turn. In an
-    ordinary frame, texels jumping by over 0.2 were 0.4 to 2.0% of those seen; now 0.05 to 0.12%.
-  - The filter was sized by the texel each point had this frame, which jumps when the map re-centres. It is now
-    sized by the largest texel the point can have anywhere in the cell. The frame at the cell's edge went from
-    0.6-3.7% of texels jumping to 0.26-0.69%.
-  - Sunrays through leaves summed single pixels, which flip between sky and leaf as the view moves. A half-size step
-    (`post/rays_source.wgsl`) now averages 4 x 4 pixels first. Rays flickering by over 3 of 255, where the picture
-    beneath holds still: 0.37-0.59% of pixels a frame before, 0.06-0.11% now.
+- Natural Lighting and its off-game harness are moved to `deprecated/natural-lighting` and
+  `deprecated/natural-lighting-dev` (kept for reference: nothing builds, ships or installs them; `deprecated/README.md`).
+  Their last state and measures (the streaks, the flashing, the leaves, commit 66e18cc) are in this section's history.
+- The playtest folder no longer has it (`home/shaderpacks/natural-lighting` removed, `pickedShaderPack:` empty,
+  `pack.cmd light` gone, CHECKLIST MP15 gone).
 
-  What is left is a small jump each time the player walks into the next 8-block cell: the engine re-draws its
-  shadow map there at a new resolution under each point, and the pack can't change that. Whether this was the
-  flashing James saw can only be seen in game.
-- **Opaque leaves: not reproduced.** Drawn with the pack and with vanilla's material, a hedge of leaves covers the same
-  pixels (0 differ), in both the picture and the shadow map, whose cutouts are the engine's (the same test as
-  without a pack, after the pack's colour). `cutoutLeaves:true` is set. If leaves still look solid with the pack
-  on, it is outside the pack.
+**A player's own shader pack** still works with the mods. What is known of how they sit together (the pinned
+engine's order in a frame, `horizon-client-render/src/gfx.rs`):
 
-So it stays off until James has looked: `pack.cmd light on`, then off again to compare (CHECKLIST MP15).
+- **Big Skies' sky** is a mod post pass over the world (`skies/native/post.rs`); a shader pack's post-processing then
+  takes Skies' picture in place of the world's. So the pack's own post-processing (its bloom, its grade) runs over
+  Skies' sky, and a pack that draws its own sky or fog would draw over the game's (off with Skies) rather than
+  Skies'. Skies tells packs what the sky lets through, through the game's `render.set-lighting` (`frame.mods[0]`
+  the sun's light through the clouds here and its colour, `[1]` the sky's colour at the horizon and 1 (Skies is
+  here), `[2]` the sky's colour overhead): kept, as any pack may read it.
+- **Horizon Wilds** draws after it all (`world_drawn`: after the world, the mods' post passes and a pack's
+  post-processing, before the hand and the HUD). Its plants and motes are not touched by a pack's post-processing
+  (no bloom or grade on them), but the plants take their light from the ground they stand on as the picture shows it
+  (`light.wgsl`), so they follow a pack's shadows and colours. Wilds gives packs the wind and the wetness
+  (`frame.mods[4]`, `[5]`): kept.
+- **Ranges** is terrain only: any pack shades it as it shades vanilla's.
+
+Nothing in Big Skies or Wilds existed only for Natural Lighting: the lighting hand-over (`render.set-lighting`,
+`frame.mods`) is the game's own interface for any pack, so it stays; only its comments named Natural Lighting.
 
 ## 9. The freeze on a new world: Big Skies' climate answer on the server thread (2026-12-01)
 

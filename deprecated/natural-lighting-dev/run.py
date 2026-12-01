@@ -1,6 +1,6 @@
 """Builds and runs Natural Lighting's off-game drawing (natural-lighting-dev/src/main.rs) on this machine's GPU.
 
-    python natural-lighting-dev/run.py [label] [pack folder]
+    python deprecated/natural-lighting-dev/run.py [label] [pack folder]
 
 The crate is built in horizon-wilds/dev's target (Horizons/horizon-wilds/dev/target), which already holds wgpu and
 Horizon's shader API: no build cache of its own. Its Cargo.toml names Horizon's source relative to the main
@@ -31,5 +31,5 @@ pack = Path(sys.argv[2]) if len(sys.argv) > 2 else here.parent / "natural-lighti
 env = dict(os.environ, CARGO_TARGET_DIR=str(target), NL_PACK=str(pack), NL_OUT=str(crate / "out"), NL_LABEL=label)
 sys.exit(subprocess.call(
     # (horizon-wilds/tools/cargo.cmd: cargo with the MSVC build tools' environment)
-    ["cmd", "/c", str(here.parent / "horizon-wilds" / "tools" / "cargo.cmd"), "run", "--offline", "--quiet"],
+    ["cmd", "/c", str(here.parent.parent / "horizon-wilds" / "tools" / "cargo.cmd"), "run", "--offline", "--quiet"],
     cwd=crate, env=env))

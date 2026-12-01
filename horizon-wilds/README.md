@@ -7,8 +7,8 @@ your feet, and the small things in the air. It adds no blocks, items, mobs or ru
 your client only, on any world or server.
 
 A native mod for the official Horizon launcher (Nightly 2026-11-08 and later), on Horizon's hook points alone: no
-fork, nothing of the game's source changed. A companion to [Big Skies](https://github.com/Dangerousbros/big-skies)
-and Natural Lighting, and fine without them.
+fork, nothing of the game's source changed. A companion to [Big Skies](https://github.com/Dangerousbros/big-skies),
+and fine without it. It needs no shader pack, and works under a player's own.
 
 > **Status: 0.1, built and tested off the game, not yet played.** The mod compiles against the Nightly's source and
 > its own tests pass (the land scan, the motes, the soundscape on its recordings, and a frame drawn through its real passes on a GPU over
@@ -66,13 +66,14 @@ sun and dim at night, thick in cold or damp still air and nearly gone on a hot d
 
 **Heat shimmer** over desert and badlands is off for now (its shader is kept for when it returns).
 
-## How it fits with Big Skies and Natural Lighting
+## How it fits with Big Skies and shader packs
 
 - Vanilla's weather drives the wilds, and Big Skies keeps vanilla's weather in step with its sky (`/skies sync`),
   so a Skies storm overhead freshens the wind, hushes the birds and wets the leaves.
 - Wilds draws on the same render hook as Skies (after the world, before the hand), and each keeps to itself.
-- The undergrowth reads its light off the picture, so under Natural Lighting it takes the pack's shadows, colours
-  and fog without knowing the pack.
+- Wilds draws after a shader pack's post-processing (none ships with it: the plants and motes look right on the
+  game's own lighting). The undergrowth reads its light off the ground in the picture, so under a player's pack it
+  takes the pack's shadows and colours without knowing the pack.
 - For shader packs: Wilds gives the wind (direction x and z, strength, the gust of the moment) as `frame.mods[4]`
   and wetness, canopy overhead, rock overhead and 1 as `frame.mods[5]` (Skies writes `[0]` to `[2]`).
 

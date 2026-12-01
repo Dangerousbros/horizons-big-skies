@@ -873,7 +873,7 @@ mod watch {
 
 /// The `shader_params` hook: what the sky lets through, for a Horizon shader pack (`render.set-lighting` as the
 /// mod gives it): [0] how much of the sun's light gets through the clouds here, and its colour; [1] the sky's colour
-/// at the horizon, and 1 (Skies is here); [2] the sky's colour overhead. Natural Lighting reads them as `frame.mods`.
+/// at the horizon, and 1 (Skies is here); [2] the sky's colour overhead. A pack reads them as `frame.mods`.
 pub(super) fn shader_params(game: &Game<'_>, params: &mut [[f32; 4]; 8]) {
     if !game.native_window() || !game.native_on(ID) {
         return;
