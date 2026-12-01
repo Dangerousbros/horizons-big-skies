@@ -21,6 +21,9 @@ pub fn weather() -> Option<Weather> {
 }
 
 pub fn hooks() -> Box<dyn Hooks> {
+    // the server half's climate answer reads Ranges' map only where it is built (no tile built on the server thread)
+    #[cfg(feature = "ranges")]
+    let _ = horizon_client::game::skies_glue::READ_BUILT.set(ranges::read_built);
     log::info!(
         target: "horizon_mod_big_skies",
         "[mod big_skies] the pack's face is on: the weather for Horizon Wilds (with Ranges' land: {})",

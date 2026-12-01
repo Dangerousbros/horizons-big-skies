@@ -92,6 +92,20 @@ pub fn client_seed() -> Option<i64> {
     *CLIENT_SEED.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// For another mod's work on the server thread (Big Skies' climate answer, through Ranges' `[api]`): `read` at
+/// column x z of the world of `seed`. In a Continents world it runs only where the map round the column is built,
+/// reading only (`World::read_if_built`): no tile is built on the server thread, none waited for. False where it
+/// didn't run, or met an unbuilt tile (what it read is then not the map's). Any other world: run as it is.
+pub fn read_built(seed: i64, x: i32, z: i32, read: &mut dyn FnMut()) -> bool {
+    match horizon_world::worldgen::ranges_terrain::continents_world(seed) {
+        Some(world) => world.read_if_built(x, z, read),
+        None => {
+            read();
+            true
+        }
+    }
+}
+
 /// The fall-back fill's state, for the world open on this server.
 static FILL: Mutex<Option<Fill>> = Mutex::new(None);
 /// The server's answers to `/ranges`, for the window's chat: (line, an error).

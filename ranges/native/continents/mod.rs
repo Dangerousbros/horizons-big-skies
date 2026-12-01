@@ -65,6 +65,27 @@ pub fn read_only() {
     READ_ONLY.set(true);
 }
 
+/// `read` on this thread reading only (as `read_only`), the thread put back as it was after; and whether it met no
+/// unbuilt tile. For a thread that also does other work, such as the server's (Big Skies' climate answer: never a
+/// tile built on the server thread).
+pub fn read_only_in(read: impl FnOnce()) -> bool {
+    struct Back(bool);
+    impl Drop for Back {
+        fn drop(&mut self) {
+            READ_ONLY.set(self.0);
+        }
+    }
+    let _back = Back(READ_ONLY.replace(true));
+    let missed = misses();
+    read();
+    misses() == missed
+}
+
+/// How far round a column every tile must be built before `World::read_if_built` reads there: past the map's warp
+/// and the sites a column looks at (arches, cirques, vents), so that a read there never meets an unbuilt tile, and
+/// nothing a thread keeps in its caches comes from one.
+pub const READ_MARGIN: f64 = 1024.0;
+
 fn reading_only() -> bool {
     READ_ONLY.get()
 }
@@ -459,6 +480,13 @@ impl World {
         let (t0x, t0z, _, _) = Self::locate(px - r, pz - r);
         let (t1x, t1z, _, _) = Self::locate(px + r, pz + r);
         (t0z..=t1z).all(|tz| (t0x..=t1x).all(|tx| self.built_tile(tx, tz).is_some()))
+    }
+
+    /// `read` at column x z only if every tile within READ_MARGIN of it is built, and then reading only
+    /// (`read_only_in`): true if it ran and met no unbuilt tile. Builds nothing, waits for nothing, takes no lock: for
+    /// the server thread (Big Skies' climate answer).
+    pub fn read_if_built(&self, x: i32, z: i32, read: impl FnOnce()) -> bool {
+        self.built_round(x, z, READ_MARGIN) && read_only_in(read)
     }
 
     pub fn seed(&self) -> u64 {

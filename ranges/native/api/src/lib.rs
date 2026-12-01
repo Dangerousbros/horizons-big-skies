@@ -305,6 +305,13 @@ fn with<T>(f: impl FnOnce(&mut Service, i64) -> T) -> Option<T> {
     Some(f(s, seed))
 }
 
+/// For a mod's work on the server thread: `read` at column x z of the world of `seed` only where Ranges' map round it
+/// is built, reading only (a Continents world), so that no map tile is ever built on the server thread nor waited
+/// for; true if it ran and read the map's own. Any other world: run as it is. (Big Skies' climate answer.)
+pub fn read_built(seed: i64, x: i32, z: i32, read: &mut dyn FnMut()) -> bool {
+    glue::read_built(seed, x, z, read)
+}
+
 /// What the map says round block x z (asked for afresh once the place has moved 10 blocks, or a few seconds on while
 /// the tiles round it aren't built): the newest answer, which may be for a place a little way back; None before the
 /// first, and off a Continents world.

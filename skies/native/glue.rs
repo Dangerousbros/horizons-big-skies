@@ -39,6 +39,15 @@ thread_local! {
 /// `/skies …` heard on the server thread (`horizon-ctl command`): the mod runs on the window's.
 static SERVER_COMMANDS: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
+/// With Ranges in the game: how the server half reads the world's generator at a column without building any of
+/// Ranges' map (`ranges::read_built`, set by Big Skies' `[api]` at start: api/src/lib.rs). In a Continents world it
+/// runs the read only where the map round the column is built, and says whether it did; None without Ranges.
+/// (The climate grid's points lie 2 km apart over 98 km: read straight, a new world's first answer built some 49 of
+/// the map's 16 km tiles on the server thread, one after another, and the game's loop waited on it.)
+pub static READ_BUILT: std::sync::OnceLock<fn(i64, i32, i32, &mut dyn FnMut()) -> bool> = std::sync::OnceLock::new();
+/// The server thread's time each level tick for the climate's answers: their points are read a slice a tick.
+const CLIMATE_BUDGET: std::time::Duration = std::time::Duration::from_micros(400);
+
 // ---- the client half's state ------------------------------------------------------------------------------------
 
 #[derive(Default)]
@@ -466,6 +475,19 @@ struct Server {
     work: BTreeMap<u128, VecDeque<Vec<u8>>>,
     /// Answers waiting for the channel, by player.
     answers: BTreeMap<u128, VecDeque<Vec<u8>>>,
+    /// Climate reads under way, a slice each level tick (CLIMATE_BUDGET).
+    climate: VecDeque<ClimateJob>,
+}
+
+/// A `world.read-climate` being answered: the biome at each column, read so far.
+struct ClimateJob {
+    player: u128,
+    dimension: String,
+    tag: u32,
+    offset: u32,
+    total: u32,
+    columns: Vec<(i32, i32)>,
+    found: Vec<Option<String>>,
 }
 
 /// The `net_from_client` hook: a player's request, kept for the tick of their level.
@@ -500,6 +522,9 @@ pub(super) fn level_tick(game: &mut Game<'_>, dimension: &str) {
             }
         }
     }
+    // the climate, a slice a tick (the reads of players gone dropped)
+    SERVER.with(|s| s.borrow_mut().climate.retain(|j| players.iter().any(|p| p.uuid == j.player)));
+    climate_slices(game, dimension);
     // answers leave as the channel allows, the rest next tick
     let ids: Vec<u128> = SERVER.with(|s| s.borrow().answers.keys().copied().collect());
     for player in ids {
@@ -586,39 +611,102 @@ fn serve(game: &mut Game<'_>, player: u128, host_player: bool, dimension: &str, 
         5 => {
             let (tag, offset, total) = (r.u32()?, r.u32()?, r.u32()?);
             let columns = r.columns()?;
-            let (names, info, biome_of) = climate(game, &columns);
-            // u16::MAX: none
-            let mut w = Writer::new(12);
-            w.u32(tag);
-            w.u32(offset);
-            w.u32(total);
-            w.strs(&names);
-            for (t, d) in info {
-                w.f32(t);
-                w.f32(d);
-            }
-            w.u32(biome_of.len() as u32);
-            for b in biome_of {
-                w.0.extend_from_slice(&b.unwrap_or(u16::MAX).to_le_bytes());
-            }
-            answer(player, w.0);
+            // read a slice a tick (climate_slices); the same read asked again takes the old one's place
+            SERVER.with(|s| {
+                let mut s = s.borrow_mut();
+                s.climate.retain(|j| !(j.player == player && j.tag == tag && j.offset == offset));
+                s.climate.push_back(ClimateJob {
+                    player,
+                    dimension: dimension.to_owned(),
+                    tag,
+                    offset,
+                    total,
+                    found: Vec::with_capacity(columns.len()),
+                    columns,
+                });
+            });
         }
         _ => return None,
     }
     Some(())
 }
 
+/// The climate reads of the players in this level, a slice of their points this tick (CLIMATE_BUDGET, at least one
+/// point), each answered once all its points are read.
+fn climate_slices(game: &Game<'_>, dimension: &str) {
+    let started = std::time::Instant::now();
+    let seed = game.native_world_seed();
+    let read_built = READ_BUILT.get().copied();
+    loop {
+        let Some(mut job) = SERVER.with(|s| {
+            let mut s = s.borrow_mut();
+            let at = s.climate.iter().position(|j| j.dimension == dimension)?;
+            s.climate.remove(at)
+        }) else {
+            return;
+        };
+        let Some(terrain) = game.end.locator() else {
+            // (no generator: none anywhere)
+            job.found.resize(job.columns.len(), None);
+            climate_answer(game, job);
+            continue;
+        };
+        while job.found.len() < job.columns.len() {
+            let (x, z) = job.columns[job.found.len()];
+            let quart = [x >> 2, 63 >> 2, z >> 2];
+            let mut got = None;
+            let mut read = || got = terrain.noise_biomes(std::slice::from_ref(&quart)).pop().flatten();
+            // (with Ranges, a Continents map is read only where it is built: none here yet is none, asked again)
+            let mine = match (read_built, seed) {
+                (Some(f), Some(seed)) => f(seed, x, z, &mut read),
+                _ => {
+                    read();
+                    true
+                }
+            };
+            job.found.push(got.filter(|_| mine));
+            if started.elapsed() >= CLIMATE_BUDGET {
+                break;
+            }
+        }
+        if job.found.len() < job.columns.len() {
+            SERVER.with(|s| s.borrow_mut().climate.push_front(job));
+            return;
+        }
+        climate_answer(game, job);
+        if started.elapsed() >= CLIMATE_BUDGET {
+            return;
+        }
+    }
+}
+
+/// A climate read's answer (kind 12): the biomes met, each one's temperature and downfall, and the biome of each
+/// column (u16::MAX: none).
+fn climate_answer(game: &Game<'_>, job: ClimateJob) {
+    let (names, info, biome_of) = climate(game, job.found);
+    let mut w = Writer::new(12);
+    w.u32(job.tag);
+    w.u32(job.offset);
+    w.u32(job.total);
+    w.strs(&names);
+    for (t, d) in info {
+        w.f32(t);
+        w.f32(d);
+    }
+    w.u32(biome_of.len() as u32);
+    for b in biome_of {
+        w.0.extend_from_slice(&b.unwrap_or(u16::MAX).to_le_bytes());
+    }
+    answer(job.player, w.0);
+}
+
 /// The fork's `world.read-climate`: the biome of each column at sea level from the level's generator (loaded or not,
-/// as a map's preview reads it), with each biome's temperature and downfall; none where the level has none.
-fn climate(game: &Game<'_>, columns: &[(i32, i32)]) -> (Vec<String>, Vec<(f32, f32)>, Vec<Option<u16>>) {
+/// as a map's preview reads it; read by `climate_slices`), with each biome's temperature and downfall; none where
+/// the level has none, or Ranges' map isn't built yet.
+fn climate(game: &Game<'_>, found: Vec<Option<String>>) -> (Vec<String>, Vec<(f32, f32)>, Vec<Option<u16>>) {
     let mut names = Vec::new();
     let mut info = Vec::new();
-    let mut out = vec![None; columns.len()];
-    let Some(terrain) = game.end.locator() else {
-        return (names, info, out);
-    };
-    let quarts: Vec<[i32; 3]> = columns.iter().map(|&(x, z)| [x >> 2, 63 >> 2, z >> 2]).collect();
-    let found = terrain.noise_biomes(&quarts);
+    let mut out = vec![None; found.len()];
     let biomes = game.res.biomes();
     let mut seen: BTreeMap<String, u16> = BTreeMap::new();
     for (slot, name) in out.iter_mut().zip(found) {

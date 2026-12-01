@@ -1,7 +1,8 @@
 """Build the pack's combined game: Ranges (terrain), Big Skies (weather) and Horizon Wilds (ambience) on official
 Horizon Nightly fdc87ae, as the Horizon launcher would build it from the three bundles (docs/modpack-synergy.md).
 
-    python tools/build_modpack.py [--without wilds,big_skies,ranges] [--probe] [--test] [--frames DIR] [--install DIR] [--session NAME]
+    python tools/build_modpack.py [--without wilds,big_skies,ranges] [--probe] [--server-tick [SECONDS]] [--test] [--frames DIR]
+                                  [--install DIR] [--session NAME]
 
 Steps, the launcher's own (launcher/src/native_mods.rs and native_mods/api.rs of the pinned source):
 1. each mod's bundle (its tools/build*.py) into a scratch folder;
@@ -17,6 +18,9 @@ with the session's name and the time) and waits if another session holds a lock 
 deletes a lock it doesn't hold. The pinned source is only read.
 
 --probe also builds and runs Ranges' features_probe (vanilla worlds unchanged: 24 of 24) in the same stage.
+--server-tick also builds and runs tools/modpack/probe/server_tick.rs in the same stage: the server thread's tick
+while a new Continents world generates round spawn, with Big Skies' server half off, as it was and as it is (each
+a process of its own, SECONDS each, 60 by default; docs/modpack-synergy.md section 9).
 --test runs the pack's own tests (tools/modpack/tests, staged into crates/native-game/tests) in the same crates the game
 links: the land, the weather and a geyser's eruption are one for all three mods.
 --frames DIR draws Big Skies' pass offscreen over stand-in scenes of Ranges' ground (tools/modpack/examples/skies_frames.rs):
@@ -52,6 +56,8 @@ MODS = [
 ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
 ap.add_argument("--without", default="", help="mods to leave out, by id (comma-separated)")
 ap.add_argument("--probe", action="store_true", help="also run Ranges' features_probe (vanilla unchanged)")
+ap.add_argument("--server-tick", nargs="?", const=60, type=int, metavar="SECONDS",
+                help="also run the server-tick probe (Big Skies' server half off, old, new)")
 ap.add_argument("--test", action="store_true", help="also run the pack's tests (tools/modpack/tests) in the combined build")
 ap.add_argument("--frames", metavar="DIR", help="also draw Big Skies' pass offscreen into DIR (PNGs)")
 ap.add_argument("--install", metavar="DIR", help="copy the game into DIR/bin (DIR/pending while its game runs)")
@@ -299,6 +305,13 @@ def main():
                 shutil.copy(HERE / "ranges" / "tools" / "probe" / f, examples / f)
             cargo("build", "--offline", "--profile", "fast", "-p", "horizon-world", "--example", "features_probe")
             run([TARGET / "fast" / "examples" / "features_probe.exe", RESOURCES], cwd=STAGE)
+        if args.server_tick:
+            examples = STAGE / "crates" / "horizon-world" / "examples"
+            examples.mkdir(exist_ok=True)
+            shutil.copy(HERE / "tools" / "modpack" / "probe" / "server_tick.rs", examples / "server_tick.rs")
+            cargo("build", "--offline", "--profile", "fast", "-p", "horizon-world", "--example", "server_tick")
+            for mode in ("off", "old", "new"):
+                run([TARGET / "fast" / "examples" / "server_tick.exe", RESOURCES, mode, str(args.server_tick)], cwd=STAGE)
         if args.test and order:
             tests = STAGE / "crates" / "native-game" / "tests"
             tests.mkdir(exist_ok=True)

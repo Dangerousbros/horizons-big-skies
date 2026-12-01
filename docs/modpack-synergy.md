@@ -252,3 +252,40 @@ ray-cast through the same blocks; `python natural-lighting-dev/run.py`). Horizon
   on, it is outside the pack.
 
 So it stays off until James has looked: `pack.cmd light on`, then off again to compare (CHECKLIST MP15).
+
+## 9. The freeze on a new world: Big Skies' climate answer on the server thread (2026-12-01)
+
+James's run of cf01fdc still froze, but only while a **new** world first generated with Big Skies on (Skies off at
+the start and turned on later was fine). The log: the game's loop held from about a minute after the join, the
+server thread not answering for 10 s (`smoothed tick 230.2 ms`).
+
+**The cause.** Big Skies' window asks the world for its climate 5 s after the join and every 2.5 minutes: a grid of
+48 x 48 points 2 km apart (98 km a side), each the biome at sea level from the world's generator. Its server half
+answered that on the server thread in one call (`terrain.noise_biomes`), and on a Continents world a biome is
+Ranges' map: each point on a map tile not built yet built that tile (16 km a side, about 3.5 s each), there and then.
+A new world has one tile, so the first answer built some 49 of them one after another, all on the server thread.
+(Turned on later, most of the grid's tiles had been built by then by the far decoration, and the rest were few.)
+
+**The fix** (skies/native/glue.rs, ranges/native/continents/mod.rs, glue.rs and api):
+- the server half reads each point through Ranges' `read_built` (set by Big Skies' `[api]` at start, as a function
+  in the glue's `READ_BUILT`): on a Continents world a point is read only if every tile within 1024 blocks of it is
+  built, and then reading only (`World::read_if_built`, `read_only_in`): **no tile is ever built on the server thread,
+  none waited for**. A point on an unbuilt tile is left unread (the sky keeps the biomes' climate there);
+- the points are read a slice each level tick, 400 us of it (`CLIMATE_BUDGET`), not all in one tick;
+- the window asks again in 30 s while some cells were unread (else 2.5 minutes), and gives the answer 2 minutes.
+Any other world (vanilla, or the game without Ranges) is read as before, a slice a tick.
+
+**Proof** (`python tools/build_modpack.py --server-tick`, tools/modpack/probe/server_tick.rs, the game's own
+generator in the stage, seed 20261112, spawn 56 102): the server builds the first tile; 14 threads generate the 2401
+chunks round spawn; the server thread ticks at 20 a second for 60 s and from tick 100 serves the climate read as
+the glue did (`old`) and does (`new`), or not at all (`off`). Each a process of its own:
+
+| Big Skies' server half | Skies' work a tick | ticks over 50 ms | tiles built | worldgen's 2401 chunks |
+| --- | --- | --- | --- | --- |
+| off | max 0.04 ms | 0 | 1 | 2.82 s |
+| old | one tick still running after 60 s (19 tiles built in it so far) | the server stopped | 19 by 60 s | 2401 done |
+| new | mean 0.02 ms, p99 0.75 ms, max 3.8 ms | 0 | 1 | 3.26 s |
+
+New: the answer comes 6 s after the join with the 36 cells on the built tile, asked again every 30 s. A single
+point on a built tile can take up to 3.8 ms (one tick once in the minute: the server thread's caches of the map
+cold); the budget can't split a point.

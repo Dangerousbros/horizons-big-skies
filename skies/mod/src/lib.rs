@@ -83,6 +83,8 @@ struct Skies {
     climate_asked: Option<(f64, f64, u64)>,
     /// The tick the climate was last asked for.
     climate_at: u64,
+    /// The last climate had cells the world couldn't say yet (Ranges' map not built there): asked again sooner.
+    climate_partial: bool,
     falls: falls::Falls,
     /// The rain-cover map on its way: its corner, and the tick it was asked; and the corner of the one the shader has.
     cover_asked: Option<(i32, i32, u64)>,
@@ -629,10 +631,12 @@ impl Skies {
             }
             let Some((ox, oz, _)) = self.climate_asked.take() else { continue };
             self.sim.climate = sim::Climate::from_answer((ox, oz), &ans.biomes, &ans.temperatures, &ans.downfalls, &ans.columns);
+            self.climate_partial = ans.columns.iter().any(Option::is_none);
             self.raster();
         }
         if let Some((_, _, at)) = self.climate_asked {
-            if self.ticks.saturating_sub(at) < 400 {
+            // (the server reads the grid a slice a tick: give it two minutes)
+            if self.ticks.saturating_sub(at) < 2400 {
                 return;
             }
             // never answered
@@ -641,7 +645,9 @@ impl Skies {
         let Some((px, _, pz)) = self.player else { return };
         let since = self.ticks.saturating_sub(self.climate_at);
         let far = self.sim.climate.centre().is_none_or(|(cx, cz)| (px - cx).abs().max((pz - cz).abs()) > 16_000.0);
-        if !(far && since > 100 || since > 3000) {
+        // (cells the world couldn't say yet: again in 30 s)
+        let again = if self.climate_partial { 600 } else { 3000 };
+        if !(far && since > 100 || since > again) {
             return;
         }
         let (n, c) = (sim::CLIMATE_N, sim::CLIMATE_CELL);
@@ -813,6 +819,7 @@ impl Mod for Skies {
             snowy: 0.0,
             climate_asked: None,
             climate_at: 0,
+            climate_partial: false,
             falls: falls::Falls::default(),
             cover_asked: None,
             cover_at: None,
