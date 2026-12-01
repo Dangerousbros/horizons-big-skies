@@ -113,6 +113,17 @@ pub trait Terrain {
     }
 }
 
+/// Whether `x z`, on water running `cx cz`, is in the slack water by a bank: land within a block and a half across
+/// the current.
+fn by_bank(terrain: &dyn Terrain, x: f64, z: f64, cx: f32, cz: f32) -> bool {
+    let speed = cx.hypot(cz);
+    if speed < 0.05 {
+        return false;
+    }
+    let (px, pz) = (f64::from(-cz / speed), f64::from(cx / speed));
+    [1.5, -1.5].iter().any(|r| !terrain.column((x + px * r).floor() as i32, (z + pz * r).floor() as i32).is_some_and(|c| c.water))
+}
+
 /// How the water runs at x z, as the foam rides it: Ranges' current, read round the point and blended (its lattice
 /// is four blocks apart and gives the point nearest, so a stream narrower than that would have its current only
 /// here and there across it); where the map says nothing, the game's own running water, from its neighbours.
@@ -240,10 +251,10 @@ fn budget(kind: Kind) -> (f32, f32) {
         Kind::Dust => (130.0, 9.0),
         Kind::Spindrift => (280.0, 18.0),
         Kind::Steam => (150.0, 24.0),
-        Kind::Foam => (380.0, 24.0),
+        Kind::Foam => (260.0, 24.0),
         Kind::WhiteWater => (220.0, 24.0),
         Kind::Surf => (380.0, 24.0),
-        Kind::Eddy => (40.0, 24.0),
+        Kind::Eddy => (16.0, 24.0),
         Kind::Rapids => (110.0, 24.0),
         Kind::Swell => (46.0, 26.0),
         Kind::Whitecap => (90.0, 26.0),
@@ -423,10 +434,13 @@ impl Motes {
                     }
                 }
                 Kind::Foam | Kind::Rapids => {
-                    // carried at the current where it is, turning a little in the eddies; on still water it slows
+                    // carried at the current where it is, turning a little in the eddies, slower in the slack water
+                    // by a bank; on still water it slows
                     match current(terrain, m.pos[0], m.pos[2]) {
                         Some([cx, cz, rough]) => {
                             let eddy = (0.12 + 0.3 * rough) * if m.kind == Kind::Rapids { 1.6 } else { 1.0 };
+                            let slack = if by_bank(terrain, m.pos[0], m.pos[2], cx, cz) { 0.55 } else { 1.0 };
+                            let (cx, cz) = (cx * slack, cz * slack);
                             let target = [cx + eddy * (time * 1.3 + s).sin(), 0.0, cz + eddy * (time * 1.1 + s * 1.7).cos()];
                             for i in [0, 2] {
                                 m.vel[i] += (target[i] - m.vel[i]) * (dt * 2.5).min(1.0);
@@ -629,21 +643,28 @@ impl Motes {
         match kind {
             Kind::Foam => {
                 // on a stream's water, the more the rougher it runs
+                // (gathering in the slack water along the banks; out in the stream only where it runs rough)
                 let Some([cx, cz, rough]) = current(terrain, x, z) else { return false };
-                if rng.unit() > 0.3 + 0.7 * rough {
+                let speed = cx.hypot(cz).max(1e-3);
+                let (ux, uz) = (f64::from(cx / speed), f64::from(cz / speed));
+                let behind = !water(-ux * 1.5, -uz * 1.5) || !water(-ux * 3.0, -uz * 3.0);
+                let keep = if behind || by_bank(terrain, x, z, cx, cz) { 0.9 } else { 0.3 + 0.7 * rough };
+                if rng.unit() > keep {
                     return false;
                 }
-                let (life, size) = (rng.range(4.0, 9.0), rng.range(0.22, 0.45) * (1.0 + 0.5 * rough));
+                let (life, size) = (rng.range(4.0, 9.0), rng.range(0.6, 1.0) * (1.0 + 0.4 * rough));
                 self.list.push(new(kind, [x, y, z], [cx, 0.0, cz], [x, y, z], life, size, seed, [0.0; 2]));
                 true
             }
             Kind::Rapids => {
                 // churned white water where it runs rough
+                // (the roughness is the surface's fall downstream and the current's speed: white water only on a
+                // steep or fast stretch, the more the steeper and faster)
                 let Some([cx, cz, rough]) = current(terrain, x, z) else { return false };
-                if rough < 0.45 || rng.unit() > (rough - 0.4) * 1.3 {
+                if rough < 0.55 || rng.unit() > (rough - 0.5) * 2.0 {
                     return false;
                 }
-                let (life, size) = (rng.range(1.0, 2.4), rng.range(0.35, 0.8) * (0.7 + 0.6 * rough));
+                let (life, size) = (rng.range(0.8, 2.0), rng.range(0.25, 0.55) * (0.7 + 0.6 * rough));
                 self.list.push(new(kind, [x, y, z], [cx, 0.0, cz], [x, y, z], life, size, seed, [0.0; 2]));
                 true
             }
@@ -652,12 +673,13 @@ impl Motes {
                 // on fast water, or where it turns (a bend, two streams meeting)
                 let Some([cx, cz, rough]) = current(terrain, x, z) else { return false };
                 let speed = cx.hypot(cz);
-                if speed < 0.25 {
+                if speed < 0.35 {
                     return false;
                 }
                 let (ux, uz) = (f64::from(cx / speed), f64::from(cz / speed));
-                let wake = !water(-ux * 1.5, -uz * 1.5) || !water(-ux * 2.5, -uz * 2.5);
-                let shear = rough > 0.35 && (!water(-uz * 1.3, ux * 1.3) || !water(uz * 1.3, -ux * 1.3));
+                // (just behind it: a short wake, not a blanket)
+                let wake = !water(-ux * 1.2, -uz * 1.2) || !water(-ux * 2.0, -uz * 2.0);
+                let shear = rough > 0.5 && (!water(-uz * 1.3, ux * 1.3) || !water(uz * 1.3, -ux * 1.3));
                 let turn = current(terrain, x + ux * 3.0, z + uz * 3.0).is_some_and(|[a, b, _]| {
                     let s = a.hypot(b).max(1e-3);
                     (a * cx + b * cz) / (s * speed) < 0.9
@@ -666,7 +688,7 @@ impl Motes {
                     return false;
                 }
                 let sense = if rng.unit() < 0.5 { -1.0 } else { 1.0 };
-                let (life, size) = (rng.range(3.0, 6.5), rng.range(0.9, 1.8) * (0.8 + 0.4 * speed.min(2.0)));
+                let (life, size) = (rng.range(2.5, 5.0), rng.range(0.6, 1.1) * (0.8 + 0.4 * speed.min(2.0)));
                 let more = [sense * (1.3 + 1.6 * rough), rng.unit() * std::f32::consts::TAU];
                 self.list.push(new(kind, [x, y, z], [cx * 0.3, 0.0, cz * 0.3], [x, y, z], life, size, seed, more));
                 true
@@ -739,7 +761,9 @@ impl Motes {
             let far = 1.0 - ((dist - FADE_FROM) / (RADIUS - FADE_FROM)).clamp(0.0, 1.0);
             let t = m.age / m.life;
             // in over the first tenth of its life, out over the last quarter
-            let envelope = (t / 0.1).min(1.0) * ((1.0 - t) / 0.25).min(1.0) * far;
+            // (and gone before it reaches the camera: a speck at your eye would fill the view)
+            let near = crate::env::smoothstep(0.35, 1.4, dist);
+            let envelope = (t / 0.1).min(1.0) * ((1.0 - t) / 0.25).min(1.0) * far * near;
             if envelope <= 0.003 {
                 continue;
             }
@@ -818,28 +842,49 @@ impl Motes {
                     out.push(Drawn { pos: m.pos, size: m.size, sprite: sprite::SPARKLE, color: [1.0, 1.0, 1.0, flash * far], glow: light::OWN, spin: s * 1.5, flat: 0.0 });
                 }
                 Kind::Foam => {
-                    // a fleck or a streak along the way it drifts, the longer the faster
+                    // a small soft fleck, a short line of bubbles, or a faint thin streak drawn out the way it drifts
+                    // (the longer the faster): each its own size and strength, so none line up as scratches
                     let speed = m.vel[0].hypot(m.vel[2]);
                     let heading = m.vel[2].atan2(m.vel[0]);
-                    if m.seed % 3 == 0 {
-                        out.push(foam(0.85, sprite::FOAM, heading + s * 3.0, 1.0));
-                    } else {
-                        out.push(Drawn { size: m.size * 0.8, ..foam(0.85, sprite::STREAK, heading, 1.8 + 1.8 * speed.min(2.0)) });
+                    let (a, b) = (((m.seed >> 8) & 255) as f32 / 255.0, ((m.seed >> 16) & 255) as f32 / 255.0);
+                    let strength = 0.4 + 0.4 * a;
+                    match m.seed % 5 {
+                        0 | 1 => out.push(Drawn {
+                            size: m.size * (0.3 + 0.25 * b),
+                            ..foam(strength + 0.15, sprite::FOAM, heading + s * 3.0, 1.0 + 0.6 * b)
+                        }),
+                        2 => {
+                            let (c, d) = (heading.cos(), heading.sin());
+                            for k in 0..3 {
+                                let step = m.size * (0.22 + 0.1 * b) * (k as f32 - 1.0);
+                                let pos = [m.pos[0] + f64::from(c * step), m.pos[1], m.pos[2] + f64::from(d * step)];
+                                let size = m.size * (0.1 + 0.06 * ((k + 1) as f32 * 7.3 * a).fract());
+                                out.push(Drawn { pos, size, ..foam(strength, sprite::FOAM, s * 5.0 + k as f32, 1.0) });
+                            }
+                        }
+                        _ => {
+                            let long = (2.5 + 4.0 * b) * (0.7 + 0.5 * speed.min(2.0));
+                            out.push(Drawn { size: m.size * (0.14 + 0.1 * a), ..foam(strength, sprite::STREAK, heading + (b - 0.5) * 0.25, long) });
+                        }
                     }
                 }
                 Kind::Rapids => {
                     let heading = m.vel[2].atan2(m.vel[0]);
-                    out.push(Drawn { size: m.size * (1.0 + 0.5 * t), ..foam(0.75, sprite::FOAM, heading + s * 6.0, 1.6) });
+                    let a = ((m.seed >> 8) & 255) as f32 / 255.0;
+                    out.push(Drawn { size: m.size * (1.0 + 0.4 * t), ..foam(0.5 + 0.3 * s, sprite::FOAM, heading + (a - 0.5) * 0.5, 1.8 + 1.6 * a) });
+                    if m.seed % 2 == 0 {
+                        out.push(Drawn { size: m.size * 0.3, ..foam(0.55, sprite::STREAK, heading, 5.0 + 4.0 * a) });
+                    }
                 }
                 Kind::Eddy => {
                     // the swirl itself, and three flecks riding round it so its turning shows
                     let turn = m.more[1];
-                    out.push(foam(0.7, sprite::SWIRL, turn, 1.0));
+                    out.push(foam(0.45, sprite::SWIRL, turn, 1.0));
                     for k in 0..3 {
                         let a = turn + k as f32 * 2.094 + s;
                         let r = m.size * (0.22 + 0.08 * k as f32);
                         let pos = [m.pos[0] + f64::from(a.cos() * r), m.pos[1], m.pos[2] + f64::from(a.sin() * r)];
-                        out.push(Drawn { pos, size: m.size * 0.22, ..foam(0.85, sprite::STREAK, a + std::f32::consts::FRAC_PI_2 * m.more[0].signum(), 2.2) });
+                        out.push(Drawn { pos, size: m.size * 0.14, ..foam(0.6, sprite::STREAK, a + std::f32::consts::FRAC_PI_2 * m.more[0].signum(), 2.6) });
                     }
                 }
                 Kind::WhiteWater if m.home[1] > m.pos[1] => {

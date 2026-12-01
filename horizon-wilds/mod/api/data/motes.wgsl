@@ -91,7 +91,11 @@ fn vapour_light(at: vec3<f32>, corner: vec2<f32>) -> vec3<f32> {
     let sheet_uv = vec2<f32>((cell + within.x) / CELLS, within.y);
     let smooth_texel = textureSampleLevel(sheet, scene_sampler, sheet_uv, 0.0);
     let sharp_texel = textureSampleLevel(sheet, sheet_sharp, sheet_uv, 0.0);
-    let texel = select(sharp_texel, smooth_texel, soft);
+    var texel = select(sharp_texel, smooth_texel, soft);
+    if cell == 0.0 {
+        // (a speck: round and soft-edged, never a square however near)
+        texel.a *= 1.0 - smoothstep(0.55, 1.0, length(in.corner));
+    }
     let uv = in.position.xy / g.screen.xy;
     let lying = in.more.z > 0.0;
     // fading where it meets the world, rather than cut by it. What lies on the water is on the water's own

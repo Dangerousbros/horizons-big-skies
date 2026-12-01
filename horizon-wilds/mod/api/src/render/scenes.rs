@@ -44,6 +44,8 @@ mod kind {
 const WORLD: &str = r#"
     struct U { view_proj: mat4x4<f32>, eye: vec4<f32>, light: vec4<f32>, sky: vec4<f32>, wind: vec4<f32> }
     @group(0) @binding(0) var<uniform> u: U;
+    @group(0) @binding(1) var tuft: texture_2d_array<f32>;
+    @group(0) @binding(2) var tuft_sampler: sampler;
     struct V {
         @builtin(position) p: vec4<f32>,
         @location(0) at: vec3<f32>,
@@ -86,12 +88,10 @@ const WORLD: &str = r#"
         } else if k < 3.5 {
             c = vec3<f32>(0.84, 0.78, 0.58) * grain(i.at.xz);
         } else if k < 4.5 {
-            var tall = array<i32, 16>(5, 11, 8, 13, 3, 9, 14, 7, 12, 4, 10, 15, 6, 12, 9, 5);
-            let x = i32(clamp(floor(i.uv.x * 16.0), 0.0, 15.0));
-            let y = i32(clamp(floor((1.0 - i.uv.y) * 16.0), 0.0, 15.0));
-            if (x % 2 == 1 && x % 5 != 0) || y < 16 - tall[x] { discard; }
-            let shade = f32(150 + (x * 37 + y * 11) % 90) / 255.0;
-            c = vec3<f32>(0.45, 0.62, 0.25) * shade * select(0.28, 1.0, i.at.x > 0.0);
+            // (the same texture as the mod's plants are given, cut out where it is clear, mipmapped as the game's is)
+            let texel = textureSample(tuft, tuft_sampler, vec2<f32>(i.uv.x, 1.0 - i.uv.y), 0);
+            if texel.a < 0.5 { discard; }
+            c = vec3<f32>(0.45, 0.62, 0.25) * texel.rgb * select(0.28, 1.0, i.at.x > 0.0);
         } else if k < 5.5 {
             c = vec3<f32>(0.45, 0.62, 0.25) * grain(i.at.xz);
         } else if k < 6.5 {
@@ -157,6 +157,80 @@ impl Scene {
     }
 }
 
+/// A grass tuft's texture, drawn here (not vanilla's, which isn't the mod's to ship): grey blades on clear, each
+/// digit a shade, for the biome's tint to colour.
+const BLADES: [&str; 16] = [
+    "................",
+    "......7.........",
+    "......7.....8...",
+    "..6...76....8...",
+    "..6...67...87...",
+    "..56..67...7....",
+    "...6..56..77..7.",
+    "...65.56..76..7.",
+    "7..55.45.66..76.",
+    "6..45.45.56..6..",
+    "65.44.44.55.65..",
+    "55.34.34.45.55.6",
+    "45.34.33.44.45.5",
+    "34334.3334434445",
+    "3333433333433344",
+    "2333322333332333",
+];
+
+/// `BLADES` as RGBA texels, and its mip levels: each the mean colour of what is solid under it, its alpha set so it
+/// covers as much as the full texture does (as the game's own mip levels of a cut-out texture keep their coverage).
+fn tuft_levels() -> Vec<Vec<u8>> {
+    let mut level: Vec<[f32; 4]> = BLADES
+        .iter()
+        .flat_map(|row| row.bytes())
+        .map(|b| match b {
+            b'0'..=b'9' => {
+                let v = (120.0 + 16.0 * f32::from(b - b'0')) / 255.0;
+                [v, v, v, 1.0]
+            }
+            _ => [0.0; 4],
+        })
+        .collect();
+    let coverage = level.iter().filter(|t| t[3] >= 0.5).count() as f32 / 256.0;
+    let bytes = |l: &[[f32; 4]]| l.iter().flat_map(|t| t.map(|c| (c.clamp(0.0, 1.0) * 255.0).round() as u8)).collect::<Vec<u8>>();
+    let mut out = vec![bytes(&level)];
+    let mut side = 16;
+    while side > 1 {
+        side /= 2;
+        let mut next = vec![[0.0f32; 4]; side * side];
+        for y in 0..side {
+            for x in 0..side {
+                let mut sum = [0.0f32; 4];
+                for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+                    let t = level[(2 * y + dy) * side * 2 + 2 * x + dx];
+                    for c in 0..3 {
+                        sum[c] += t[c] * t[3];
+                    }
+                    sum[3] += t[3];
+                }
+                let a = sum[3] / 4.0;
+                next[y * side + x] = if sum[3] > 0.0 { [sum[0] / sum[3], sum[1] / sum[3], sum[2] / sum[3], a] } else { [0.0; 4] };
+            }
+        }
+        // (the alpha scaled so as many texels pass the cut as the full texture's share)
+        let (mut lo, mut hi) = (0.5f32, 8.0f32);
+        for _ in 0..24 {
+            let mid = 0.5 * (lo + hi);
+            let share = next.iter().filter(|t| t[3] * mid >= 0.5).count() as f32 / (side * side) as f32;
+            if share < coverage {
+                lo = mid;
+            } else {
+                hi = mid;
+            }
+        }
+        let scaled: Vec<[f32; 4]> = next.iter().map(|t| [t[0], t[1], t[2], (t[3] * hi).min(1.0)]).collect();
+        out.push(bytes(&scaled));
+        level = next;
+    }
+    out
+}
+
 /// The GPU, the mod's passes, and a texture of a tuft for them, made once for all the scenes.
 struct Kit {
     device: wgpu::Device,
@@ -203,31 +277,31 @@ impl Kit {
             multiview_mask: None,
             cache: None,
         });
-        // the tuft, grey for the tint, as the game's sprite arrays hold vanilla's short grass
+        // the tuft, grey for the tint, as the game's sprite arrays hold vanilla's short grass: blades cut out of a
+        // 16 by 16 texture, with its mip levels
+        let levels = tuft_levels();
         let tuft_size = wgpu::Extent3d { width: 16, height: 16, depth_or_array_layers: 1 };
         let tuft = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("tuft"),
             size: tuft_size,
-            mip_level_count: 1,
+            mip_level_count: levels.len() as u32,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
             format,
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
             view_formats: &[],
         });
-        let mut texels = vec![0u8; 16 * 16 * 4];
-        for x in 0..16usize {
-            let tall = [5, 11, 8, 13, 3, 9, 14, 7, 12, 4, 10, 15, 6, 12, 9, 5][x];
-            if x % 2 == 1 && x % 5 != 0 {
-                continue;
-            }
-            for y in 16 - tall..16 {
-                let shade = 150 + ((x * 37 + y * 11) % 90) as u8;
-                texels[(y * 16 + x) * 4..][..4].copy_from_slice(&[shade, shade, shade, 255]);
-            }
+        for (level, texels) in levels.iter().enumerate() {
+            let side = 16u32 >> level;
+            queue.write_texture(
+                wgpu::TexelCopyTextureInfo { texture: &tuft, mip_level: level as u32, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
+                texels,
+                wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(side * 4), rows_per_image: None },
+                wgpu::Extent3d { width: side, height: side, depth_or_array_layers: 1 },
+            );
         }
-        queue.write_texture(tuft.as_image_copy(), &texels, wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(64), rows_per_image: None }, tuft_size);
         let tuft = tuft.create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::D2Array), ..Default::default() });
+        // (as the game's sprite sampler: nearest, mip levels nearest)
         let nearest = device.create_sampler(&wgpu::SamplerDescriptor { address_mode_u: wgpu::AddressMode::Repeat, address_mode_v: wgpu::AddressMode::Repeat, ..Default::default() });
         Some(Self { device, queue, gpu, bare, world, tuft, nearest })
     }
@@ -272,7 +346,11 @@ impl Kit {
         let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: None,
             layout: &self.world.get_bind_group_layout(0),
-            entries: &[wgpu::BindGroupEntry { binding: 0, resource: uniform.as_entire_binding() }],
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: uniform.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&self.tuft) },
+                wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::Sampler(&self.nearest) },
+            ],
         });
         let mut encoder = device.create_command_encoder(&Default::default());
         {
@@ -423,17 +501,31 @@ fn simulate(env: &Env, terrain: &dyn Terrain, eye: [f64; 3], look: [f32; 3], sec
 
 // ---- the river ----------------------------------------------------------------------------------------------------
 
-/// A stream eight blocks wide (z 6 to 14) running east at 1.6 blocks a second, a rock standing in it (x 1 to 3,
-/// z 9 to 11), its water's top block at y 62; lawn either side, its top at 63. Its flow is read as Ranges' map gives
-/// it: the current at the nearest point of a lattice four blocks apart.
-struct River;
+/// A stream eight blocks wide (z 6 to 14) running east at `speed` blocks a second, its surface falling `fall` a
+/// block (steeper below `steep_below`, x), maybe a rock standing in it (x 1 to 3, z 9 to 11); its water's top block
+/// at y 62, lawn either side, its top at 63. Its flow is read as Ranges' map gives it: the current at the nearest
+/// point of a lattice four blocks apart, and the roughness as Ranges works it out (senses.rs: the surface's fall
+/// downstream and the current's speed).
+struct River {
+    speed: f32,
+    fall: f32,
+    rock: bool,
+    /// West of this the stream falls steeply (0.15 a block): the run below a fall.
+    steep_below: f64,
+}
+/// A calm lowland river, a boulder in it.
+const CALM: River = River { speed: 1.1, fall: 0.0, rock: true, steep_below: f64::MIN };
 const RIVER_Z: [i32; 2] = [6, 14];
 fn rock(x: i32, z: i32) -> bool {
     (1..3).contains(&x) && (9..11).contains(&z)
 }
+/// Ranges' roughness (senses.rs `flow_at`).
+fn roughness(fall: f32, speed: f32) -> f32 {
+    (crate::env::smoothstep(0.02, 0.2, fall) + 0.6 * crate::env::smoothstep(0.8, 2.2, speed)).min(1.0)
+}
 impl Terrain for River {
     fn column(&self, x: i32, z: i32) -> Option<Column> {
-        Some(if rock(x, z) {
+        Some(if self.rock && rock(x, z) {
             Column { ground_top: 62, ground: class::SOLID, water: false, flowing: false }
         } else if (RIVER_Z[0]..RIVER_Z[1]).contains(&z) {
             Column { ground_top: 62, ground: class::WATER, water: true, flowing: false }
@@ -445,23 +537,39 @@ impl Terrain for River {
         // (Ranges' lattice: the point nearest, four blocks apart)
         let (px, pz) = ((x / 4.0).round() * 4.0, (z / 4.0).round() * 4.0);
         let (bx, bz) = (px.floor() as i32, pz.floor() as i32);
-        if !(RIVER_Z[0]..RIVER_Z[1]).contains(&bz) || rock(bx, bz) {
+        if !(RIVER_Z[0]..RIVER_Z[1]).contains(&bz) || self.rock && rock(bx, bz) {
             return None;
         }
-        // (slower and rougher in the rock's wake)
-        let wake = (3.0..9.0).contains(&px) && (pz - 10.0).abs() < 3.0;
-        Some(if wake { [0.7, 0.0, 0.7] } else { [1.6, 0.0, 0.35] })
+        // (slower in the rock's wake)
+        let wake = self.rock && (3.0..7.0).contains(&px) && (pz - 10.0).abs() < 2.5;
+        let speed = if wake { self.speed * 0.45 } else { self.speed };
+        let fall = if px < self.steep_below { 0.15 } else { self.fall };
+        Some([speed, 0.0, roughness(fall, speed)])
     }
 }
 
-fn river_scene() -> Scene {
+fn river_scene(rock: bool) -> Scene {
     let mut s = Scene::new([-5.5, 66.2, 0.5], [0.45, -0.5, 1.0]);
     let (z0, z1) = (RIVER_Z[0] as f32, RIVER_Z[1] as f32);
     s.floor([-60.0, 80.0], [-30.0, z0], 63.0, kind::LAWN);
     s.floor([-60.0, 80.0], [z1, 90.0], 63.0, kind::LAWN);
     s.floor([-60.0, 80.0], [z0, z1], 62.0 + SURFACE, kind::WATER);
-    s.cube([1.0, 60.0, 9.0], [3.0, 63.4, 11.0], kind::ROCK);
+    if rock {
+        s.cube([1.0, 60.0, 9.0], [3.0, 63.4, 11.0], kind::ROCK);
+    }
     s.quad([[-60.0, 60.0, z1], [80.0, 60.0, z1], [80.0, 63.0, z1], [-60.0, 63.0, z1]], kind::DIRT);
+    s
+}
+
+/// The river below a fall: a cliff west of x -2 (its top at 70), the water falling down its face into the stream,
+/// looked at from downstream.
+fn fall_scene() -> Scene {
+    let mut s = river_scene(false);
+    s.eye = [14.0, 66.6, 2.5];
+    s.look = [-0.85, -0.3, 0.42];
+    s.cube([-30.0, 60.0, -30.0], [-2.0, 70.0, 90.0], kind::ROCK);
+    let (z0, z1) = (RIVER_Z[0] as f32, RIVER_Z[1] as f32);
+    s.quad([[-1.98, 62.9, z0], [-1.98, 62.9, z1], [-1.98, 70.0, z1], [-1.98, 70.0, z0]], kind::WATER);
     s
 }
 
@@ -614,15 +722,35 @@ fn scenes_for_the_eye() {
     let w = SIZE[0] as usize;
     let h = SIZE[1] as usize;
 
-    // the river: foam riding the current past the rock, eddies in its wake
-    let scene = river_scene();
-    let env = Env { foam: 1.0, sun: 1.0, wind: [0.0, 1.0], wind_speed: 0.3, ..Env::default() };
-    let drawn = simulate(&env, &River, scene.eye, scene.look, 20.0);
-    let bare = kit.draw(&scene, &frame(Vec::new(), Vec::new(), 20.0, [0.0, 1.0, 0.3, 0.4], [0.0; 3]));
-    let full = kit.draw(&scene, &frame(Vec::new(), drawn.clone(), 20.0, [0.0, 1.0, 0.3, 0.4], [0.0; 3]));
-    save("river.png", w, h, &full);
-    let (river_color, river_px) = mean_changed(&full, &bare, [0, 0, w, h]);
-    eprintln!("river: {} motes, {river_px} pixels changed, mean {river_color:?}", drawn.len());
+    // the rivers: a calm lowland river round a boulder (a little foam riding the current, gathering by the banks,
+    // a short wake behind the boulder); a fast steep stream (rapids); the foot of a fall (white water)
+    let fall_env = Env { foam: 1.0, white: 1.0, fall_at: [-1.5, 63.0, 10.0], fall_width: 8.0, sun: 1.0, ..Env::default() };
+    let fast = River { speed: 2.4, fall: 0.08, rock: false, steep_below: f64::MIN };
+    let below = River { speed: 1.4, fall: 0.0, rock: false, steep_below: 5.0 };
+    let rivers: [(&str, Scene, &River); 3] = [("river.png", river_scene(true), &CALM), ("river-fast.png", river_scene(false), &fast), ("river-fall.png", fall_scene(), &below)];
+    for (name, scene, terrain) in rivers {
+        // (the foam's reading of a stream, as lib.rs makes it: its points in reach, the rougher the more)
+        let mut foam = 0.0f32;
+        for i in -6..=6 {
+            for j in -6..=6 {
+                if let Some([_, _, rough]) = terrain.flow(scene.eye[0] + f64::from(i * 4), scene.eye[2] + f64::from(j * 4)) {
+                    foam += 0.2 + 0.8 * rough;
+                }
+            }
+        }
+        let env = Env { foam: (foam / 10.0).min(1.0), ..if name == "river-fall.png" { fall_env } else { Env { sun: 1.0, wind: [0.0, 1.0], wind_speed: 0.3, ..Env::default() } } };
+        let drawn = simulate(&env, terrain, scene.eye, scene.look, 20.0);
+        let bare = kit.draw(&scene, &frame(Vec::new(), Vec::new(), 20.0, [0.0, 1.0, 0.3, 0.4], [0.0; 3]));
+        let full = kit.draw(&scene, &frame(Vec::new(), drawn.clone(), 20.0, [0.0, 1.0, 0.3, 0.4], [0.0; 3]));
+        save(name, w, h, &full);
+        // (how much of the water shows foam: its pixels that are the water's in the bare picture)
+        let (water, foamy) = (0..w * h).fold((0usize, 0usize), |(n, f), i| {
+            let (p, q) = (&bare[i * 4..i * 4 + 3], &full[i * 4..i * 4 + 3]);
+            let is_water = p[2] > p[0] + 25 && p[2] > p[1] && i / w > 160;
+            (n + usize::from(is_water), f + usize::from(is_water && q.iter().zip(p).any(|(a, b)| a.abs_diff(*b) > 24)))
+        });
+        eprintln!("{name}: env foam {:.2}, {} motes; {foamy} of {water} water pixels show foam ({:.1}%)", env.foam, drawn.len(), 100.0 * foamy as f32 / water.max(1) as f32);
+    }
 
     // the shore: a wave breaking along the beach and washing up it, then drawing back; the swell coming in
     let scene = shore_scene();
@@ -688,6 +816,14 @@ fn scenes_for_the_eye() {
         let no_tufts = kit.draw_bare(&scene, &frame(Vec::new(), Vec::new(), *t, [1.0, 0.0, 0.9, 0.9], [0.0; 3]));
         let (v, vn) = mean_changed(bare, &no_tufts, sunlit);
         eprintln!("plants at moment {k}: {n} pixels of the mod's, mean {c:?}; the game's tufts beside them {vn} pixels, mean {v:?}");
+    }
+    // close by: the blades cut out of the texture, as the game's are, lit by their ground
+    {
+        let (mut scene, f) = meadow(12.0, true, true);
+        scene.look = [0.2, -0.75, 1.0];
+        let _ = kit.draw(&scene, &f);
+        let close = kit.draw(&scene, &f);
+        save("plants-close.png", w, h, &close);
     }
     // the same, the mod's plants held still and nothing waving in front of them: only what their light reads could
     // move their colour now

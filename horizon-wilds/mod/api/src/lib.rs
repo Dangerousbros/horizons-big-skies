@@ -640,10 +640,11 @@ impl State {
             let (step, n) = (ranges::FLOW_STEP, ranges::FLOW_N);
             let (x, z) = (f64::from(s.flow.corner[0] + (k % n) as i32 * step), f64::from(s.flow.corner[1] + (k / n) as i32 * step));
             if (x - eye[0]).hypot(z - eye[2]) <= reach {
-                foam += 0.25 + rough;
+                // (a calm stream shows a little foam, a rough one a lot)
+                foam += 0.2 + 0.8 * rough;
             }
         }
-        follow(&mut e.foam, (foam / 12.0).min(1.0));
+        follow(&mut e.foam, (foam / 10.0).min(1.0));
         let fall = s.falls.iter().map(|f| (f, from(f.x, f.y, f.z).1)).filter(|(_, d)| *d < 48.0).min_by(|a, b| a.1.total_cmp(&b.1));
         match fall {
             Some((f, _)) => {
