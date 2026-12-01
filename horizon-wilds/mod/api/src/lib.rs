@@ -22,6 +22,7 @@ mod soundscape;
 mod sprites;
 mod synth;
 mod watch;
+mod water;
 
 use env::Env;
 use habitat::{Ground, SPECIES};
@@ -79,6 +80,9 @@ struct Settings {
     flora: f32,
     /// How far the undergrowth reaches, in blocks.
     reach: f32,
+    /// The water drawn moving (water.rs, render.rs): waves on the sea and lakes breaking on the shore, ripples and
+    /// foam on running water. Off, the game's own water is left as it is, with the motes' light foam on it.
+    waves: bool,
 }
 
 /// The setting's steps: a tenth each, from silence to full.
@@ -86,7 +90,7 @@ const SOUND_STEP: f32 = 0.1;
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { on: true, volume: soundscape::DEFAULT_SOUND, motes: 1.0, flora: 1.0, reach: 48.0 }
+        Self { on: true, volume: soundscape::DEFAULT_SOUND, motes: 1.0, flora: 1.0, reach: 48.0, waves: true }
     }
 }
 
@@ -103,6 +107,7 @@ impl Settings {
             motes: number("motes", d.motes, 2.0),
             flora: number("flora", d.flora, scan::MAX_DENSITY),
             reach: number("reach", d.reach, 96.0).max(16.0),
+            waves: flag("waves", d.waves),
         }
     }
     fn save(&self, host: &dyn Host) {
@@ -112,6 +117,7 @@ impl Settings {
         host.set_setting(ID, "motes", &self.motes.to_string());
         host.set_setting(ID, "flora", &self.flora.to_string());
         host.set_setting(ID, "reach", &self.reach.to_string());
+        host.set_setting(ID, "waves", flag(self.waves));
     }
 }
 
@@ -198,6 +204,11 @@ impl motes::Terrain for Land<'_> {
     fn flow(&self, x: f64, z: f64) -> Option<[f32; 3]> {
         self.flow?.at(x, z)
     }
+    fn bed(&self, x: i32, z: i32) -> Option<i32> {
+        let info = self.chunks.get(&[x >> 4, z >> 4])?;
+        let y = info.bed[info.column(x, z)];
+        (y != scan::NO_Y).then_some(i32::from(y))
+    }
     fn column(&self, x: i32, z: i32) -> Option<motes::Column> {
         let info = self.chunks.get(&[x >> 4, z >> 4])?;
         let c = info.column(x, z);
@@ -237,6 +248,16 @@ struct State {
     plants_anchor: [i32; 3],
     plants_version: u64,
     plants_count: usize,
+    /// The water round the player as last given to the renderer (water.rs), where and with what wind it was made,
+    /// how long ago (seconds), and whether the land has changed since.
+    water: Option<Arc<water::WaterMap>>,
+    water_at: [i32; 2],
+    water_wind: [f32; 2],
+    water_age: f32,
+    water_stale: bool,
+    water_version: u64,
+    /// A map being made on a thread of its own (it reads a few thousand columns and the current at each).
+    water_job: Option<std::sync::mpsc::Receiver<water::WaterMap>>,
     motes: motes::Motes,
     drawn: Vec<motes::Drawn>,
     seconds: f32,
@@ -326,6 +347,13 @@ impl Default for State {
             plants_anchor: [0; 3],
             plants_version: 0,
             plants_count: 0,
+            water: None,
+            water_at: [0; 2],
+            water_wind: [1.0, 0.0],
+            water_age: 0.0,
+            water_stale: true,
+            water_version: 0,
+            water_job: None,
             motes: motes::Motes::new(),
             drawn: Vec::new(),
             seconds: 0.0,
@@ -396,6 +424,12 @@ impl State {
         self.snapshot = None;
         self.motes.clear();
         self.plants_stale = true;
+        self.water = None;
+        self.water_stale = true;
+        self.water_job = None;
+        if let Ok(mut frame) = render::FRAME.lock() {
+            frame.water = None;
+        }
         self.env = Env::default();
         self.flight = flight::Flight::default();
         self.biomes = flight::Biomes::default();
@@ -456,6 +490,7 @@ impl State {
                 if level == self.level {
                     self.chunks.insert(info.pos, Arc::new(info));
                     self.plants_stale = true;
+                    self.water_stale = true;
                 }
             }
         }
@@ -874,6 +909,7 @@ impl Hooks for Wilds {
             format!("Motes: {}", amount(s.motes)),
             format!("Undergrowth: {}", amount(s.flora)),
             format!("Undergrowth reach: {:.0} blocks", s.reach),
+            format!("Waves: {}", if s.waves { "On" } else { "Off" }),
         ]);
     }
 
@@ -889,6 +925,7 @@ impl Hooks for Wilds {
             2 => s.motes = next_amount(s.motes),
             3 => s.flora = next_amount(s.flora),
             4 => s.reach = if s.reach >= 80.0 { 32.0 } else { s.reach + 16.0 },
+            5 => s.waves = !s.waves,
             _ => return,
         }
         s.save(host);
@@ -900,7 +937,8 @@ impl Hooks for Wilds {
         event.commands.push(COMMAND);
     }
 
-    /// `/wilds`, `/wilds on|off`, `/wilds sound <0-100>`, `/wilds motes|undergrowth <0-200>`, `/wilds reach <16-96>`.
+    /// `/wilds`, `/wilds on|off`, `/wilds sound <0-100>`, `/wilds motes|undergrowth <0-200>`, `/wilds reach <16-96>`,
+    /// `/wilds waves on|off`.
     fn command(&self, host: &mut dyn Host, event: &mut CommandEvent<'_>) -> Flow {
         let mut words = event.command.trim_start_matches('/').split_whitespace();
         if words.next() != Some(COMMAND) || !host.window() {
@@ -937,11 +975,15 @@ impl Hooks for Wilds {
                 s.flora = (p / 100.0).clamp(0.0, scan::MAX_DENSITY);
                 format!("Wilds undergrowth {:.0}%", s.flora * 100.0)
             }
+            (Some("waves"), _, Some(on)) => {
+                s.waves = on;
+                format!("Wilds waves {}", if on { "on" } else { "off" })
+            }
             (Some("reach"), Some(p), _) => {
                 s.reach = p.clamp(16.0, 96.0);
                 format!("Wilds undergrowth reach {:.0} blocks", s.reach)
             }
-            _ => "/wilds [on|off|status] | sound <0-100> | motes|undergrowth <0-200> | reach <16-96>".to_owned(),
+            _ => "/wilds [on|off|status] | sound <0-100> | motes|undergrowth <0-200> | reach <16-96> | waves on|off".to_owned(),
         };
         if Some(s) != state.settings {
             s.save(host);
@@ -1106,7 +1148,61 @@ impl Hooks for Wilds {
             #[cfg(feature = "ranges")]
             flow: state.senses.as_deref().map(|s| &s.flow),
         };
+        state.env.waves = settings.waves;
         state.motes.step(dt, camera.position, look, &state.env, settings.motes, &land);
+        // the water round the player, for the waves: made again, on a thread of its own, when the land has changed,
+        // the player has gone a way or the wind has turned (not more than once a second, so a stream of new chunks
+        // doesn't make it over and over)
+        state.water_age += event.elapsed.as_secs_f32().min(1.0);
+        let mut new_water = false;
+        if let Some(job) = &state.water_job {
+            match job.try_recv() {
+                Ok(map) => {
+                    state.water = Some(Arc::new(map));
+                    state.water_version += 1;
+                    state.water_job = None;
+                    new_water = true;
+                }
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => state.water_job = None,
+                Err(std::sync::mpsc::TryRecvError::Empty) => {}
+            }
+        }
+        if settings.waves {
+            let here = [player.x.floor() as i32, player.z.floor() as i32];
+            let wind = state.env.wind;
+            let moved = (here[0] - state.water_at[0]).abs().max((here[1] - state.water_at[1]).abs()) >= 12;
+            let turned = wind[0] * state.water_wind[0] + wind[1] * state.water_wind[1] < 0.94;
+            let due = state.water.is_none() || ((state.water_stale || moved || turned) && state.water_age >= 1.0);
+            if due && state.water_job.is_none() {
+                // (the chunks the map covers, and Ranges' current, handed to the thread)
+                let reach = water::SIDE as i32 / 32 + 1;
+                let chunks: HashMap<[i32; 2], Arc<ChunkInfo>> = state
+                    .chunks
+                    .iter()
+                    .filter(|(k, _)| (k[0] - (here[0] >> 4)).abs() <= reach && (k[1] - (here[1] >> 4)).abs() <= reach)
+                    .map(|(k, v)| (*k, v.clone()))
+                    .collect();
+                #[cfg(feature = "ranges")]
+                let senses = state.senses.clone();
+                let (send, receive) = std::sync::mpsc::channel();
+                let started = std::thread::Builder::new().name("wilds water".to_owned()).spawn(move || {
+                    let land = Land {
+                        chunks: &chunks,
+                        #[cfg(feature = "ranges")]
+                        flow: senses.as_deref().map(|s| &s.flow),
+                    };
+                    let _ = send.send(water::WaterMap::build(&land, here, wind));
+                });
+                if started.is_ok() {
+                    state.water_job = Some(receive);
+                    (state.water_at, state.water_wind, state.water_age, state.water_stale) = (here, wind, 0.0, false);
+                }
+            }
+        } else if state.water.is_some() || state.water_job.is_some() {
+            state.water = None;
+            state.water_job = None;
+            new_water = true;
+        }
         state.motes.draw(camera.position, &state.env, &mut state.drawn);
         // (in fog the far motes fade into it)
         let fog = state.env.fog;
@@ -1129,6 +1225,25 @@ impl Hooks for Wilds {
             frame.reach = settings.reach * (1.0 - 0.55 * env.fog.clamp(0.0, 1.0));
             // (the heat shimmer is off for now: James's call, 2026-11-29; render.rs keeps it for when it returns)
             frame.shimmer = 0.0;
+            frame.waves = settings.waves;
+            if new_water {
+                frame.water = state.water.clone();
+                frame.water_version = state.water_version;
+            }
+            // what moves the water: the wind and the storm (Big Skies', or the game's own weather), the sea near
+            // (Ranges'), the fall near; and the camera under the water, where none is drawn
+            let eye = camera.position;
+            let under = state.water.as_ref().and_then(|m| m.at(eye[0].floor() as i32, eye[2].floor() as i32)).is_some_and(|(a, b)| {
+                (b[3] == water::kind::STILL || b[3] == water::kind::RUNNING) && (eye[1] as f32) < a[0] && (eye[1] as f32) > a[0] - 64.0
+            });
+            let falling = if env.fall_width > 0.0 { env.white } else { 0.0 };
+            frame.sea = render::Sea {
+                wind: [env.wind[0], env.wind[1], env.wind_speed, (env.thunder + 0.4 * env.rain).min(1.0)],
+                swell: env.sea,
+                fall: [env.fall_at[0], env.fall_at[1], env.fall_at[2], f64::from(falling)],
+                pool: env.fall_width * 0.6 + 1.0,
+                under,
+            };
         }
     }
 

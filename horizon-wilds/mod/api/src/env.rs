@@ -97,6 +97,8 @@ pub struct Env {
     /// when none is near): its swell rolls in from there.
     pub sea: f32,
     pub sea_way: [f32; 2],
+    /// The waves are drawn (the setting): the foam on the water is theirs, and the motes leave it be.
+    pub waves: bool,
     /// The way to the sun (a unit vector, x east, y up), for what the sun lights (steam).
     pub sun_dir: [f32; 3],
 
@@ -164,6 +166,7 @@ impl Default for Env {
             still: 0.0,
             sea: 0.0,
             sea_way: [0.0, 0.0],
+            waves: false,
             sun_dir: [0.0, 1.0, 0.0],
             flight: 0.0,
             aloft: 0.0,

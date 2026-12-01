@@ -5,14 +5,18 @@
 //! 2. the undergrowth, every plant an instance of two crossed quads sampling the game's own block textures (the
 //!    player's resource packs included), lit by the ground it stands on: that light read once a frame for every plant
 //!    by a small compute pass (light.wgsl) and kept from frame to frame, so it holds steady while things sway;
-//! 3. the motes, every one a quad facing the camera (foam lying flat on the water), from the sheet sprites.rs draws.
+//! 3. the motes, every one a quad facing the camera (foam lying flat on the water), from the sheet sprites.rs draws;
+//! 4. the waves, when they are on: running water's ripples, standing waves and foam over the game's own surface
+//!    (river.wgsl), and still water drawn again as a moving surface of its own, the sea's swell shoaling, breaking
+//!    and running up the beach (sea.wgsl), both from a map of the water round the player (water.rs). Nothing of the
+//!    game's water changes: with the waves off nothing of theirs is drawn at all.
 //!
 //! The world's depth is read rather than attached (it may be smaller than the picture, when the world draws at a
 //! lower resolution), and a depth buffer of the passes' own sorts the plants among themselves.
 use crate::motes::Drawn;
 use bytemuck::{Pod, Zeroable};
 use horizon_client::mod_api::{RenderHooks, RenderNeedsEvent, WorldDrawnEvent, wgpu};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 /// A plant as the undergrowth's shader takes it (flora.wgsl's `Plant`).
 #[repr(C)]
@@ -51,6 +55,32 @@ struct Globals {
     extra: [f32; 4],
 }
 
+/// What moves the water (render.rs's side of it; the map is `Frame::water`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Sea {
+    /// The wind over the water: the way it blows (x, z), how hard (0 to 1), and the storm (0 to 1).
+    pub wind: [f32; 4],
+    /// How strongly the sea's swell comes in, 0 to 1 (with none, any wide water still has a little).
+    pub swell: f32,
+    /// The foot of the nearest fall (x, y, z), how hard it falls (0 none), and its pool's radius.
+    pub fall: [f64; 4],
+    pub pool: f32,
+    /// The camera under the water: no waves are drawn.
+    pub under: bool,
+}
+
+pub const CALM: Sea = Sea { wind: [1.0, 0.0, 0.0, 0.0], swell: 0.0, fall: [0.0; 4], pool: 0.0, under: false };
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct WaterUniform {
+    map: [f32; 4],
+    wind: [f32; 4],
+    sea: [f32; 4],
+    fall: [f32; 4],
+    more: [f32; 4],
+}
+
 /// What the game's thread gives the renderer's: the latest of everything to draw.
 pub struct Frame {
     /// Nothing is drawn while this is false (the mod is off, no world is shown).
@@ -70,6 +100,12 @@ pub struct Frame {
     pub shimmer: f32,
     /// The way to the sun (a unit vector) and the daylight, 0 to 1: what lights the steam.
     pub sun: [f32; 4],
+    /// The waves (the setting), the water round the player they move (uploaded again when `water_version`
+    /// changes), and what moves it.
+    pub waves: bool,
+    pub water: Option<Arc<crate::water::WaterMap>>,
+    pub water_version: u64,
+    pub sea: Sea,
 }
 
 pub static FRAME: Mutex<Frame> = Mutex::new(Frame {
@@ -84,6 +120,10 @@ pub static FRAME: Mutex<Frame> = Mutex::new(Frame {
     reach: 48.0,
     shimmer: 0.0,
     sun: [0.0, 1.0, 0.0, 1.0],
+    waves: false,
+    water: None,
+    water_version: 0,
+    sea: CALM,
 });
 
 pub const COMMON: &str = include_str!("../data/common.wgsl");
@@ -91,6 +131,9 @@ pub const FLORA: &str = include_str!("../data/flora.wgsl");
 pub const MOTES: &str = include_str!("../data/motes.wgsl");
 pub const SHIMMER: &str = include_str!("../data/shimmer.wgsl");
 pub const LIGHT: &str = include_str!("../data/light.wgsl");
+pub const WATER: &str = include_str!("../data/water.wgsl");
+pub const SEA: &str = include_str!("../data/sea.wgsl");
+pub const RIVER: &str = include_str!("../data/river.wgsl");
 
 const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 
@@ -101,7 +144,14 @@ struct Gpu {
     flora_layout: wgpu::BindGroupLayout,
     motes_layout: wgpu::BindGroupLayout,
     light_layout: wgpu::BindGroupLayout,
+    /// With the water's map and what moves it (water.wgsl).
+    water_layout: wgpu::BindGroupLayout,
     shimmer: wgpu::RenderPipeline,
+    sea: wgpu::RenderPipeline,
+    river: wgpu::RenderPipeline,
+    water_uniform: wgpu::Buffer,
+    /// The water's map as last uploaded (its version, and its two halves).
+    water_map: Option<(u64, wgpu::TextureView, wgpu::TextureView)>,
     /// Reads the light on every plant's ground into `lights` (light.wgsl).
     light: wgpu::ComputePipeline,
     flora: wgpu::RenderPipeline,
@@ -187,6 +237,24 @@ impl Gpu {
             .chain([storage(4, true), storage(5, false)])
             .collect();
         let light_layout = layout("Wilds undergrowth light", &light_entries);
+        let map = wgpu::TextureSampleType::Float { filterable: false };
+        let water_entries: Vec<wgpu::BindGroupLayoutEntry> = base
+            .iter()
+            .copied()
+            .chain([
+                texture(4, map, wgpu::TextureViewDimension::D2),
+                texture(5, map, wgpu::TextureViewDimension::D2),
+                entry(
+                    6,
+                    wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                ),
+            ])
+            .collect();
+        let water_layout = layout("Wilds water", &water_entries);
         let module = |label: &'static str, source: &str| {
             device.create_shader_module(wgpu::ShaderModuleDescriptor {
                 label: Some(label),
@@ -244,6 +312,8 @@ impl Gpu {
             })
         };
         let shimmer = pipeline("Wilds shimmer", &base_layout, SHIMMER, &[], None, None);
+        let sea = pipeline("Wilds sea", &water_layout, &format!("{WATER}\n{SEA}"), &[], None, Some(true));
+        let river = pipeline("Wilds river", &water_layout, &format!("{WATER}\n{RIVER}"), &[], None, Some(false));
         let flora = pipeline(
             "Wilds undergrowth",
             &flora_layout,
@@ -315,6 +385,16 @@ impl Gpu {
         let gpu = Self {
             format,
             shimmer,
+            sea,
+            river,
+            water_uniform: device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("Wilds water"),
+                size: size_of::<WaterUniform>() as u64,
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            }),
+            water_map: None,
+            water_layout,
             light,
             flora,
             motes,
@@ -465,7 +545,35 @@ impl Gpu {
             queue.write_buffer(&gpu.motes_buffer, 0, bytes);
         }
         let shimmer = frame.shimmer;
-        if gpu.plants_count == 0 && motes.is_empty() && shimmer < 0.01 {
+        let water = frame.water.as_ref().filter(|m| frame.waves && !frame.sea.under && m.wet);
+        if let Some(map) = water
+            && gpu.water_map.as_ref().is_none_or(|m| m.0 != frame.water_version)
+        {
+            let side = crate::water::SIDE as u32;
+            let extent = wgpu::Extent3d { width: side, height: side, depth_or_array_layers: 1 };
+            let half = |label, texels: &[[f32; 4]]| {
+                let texture = device.create_texture(&wgpu::TextureDescriptor {
+                    label: Some(label),
+                    size: extent,
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: wgpu::TextureDimension::D2,
+                    format: wgpu::TextureFormat::Rgba32Float,
+                    usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                    view_formats: &[],
+                });
+                queue.write_texture(
+                    texture.as_image_copy(),
+                    bytemuck::cast_slice(texels),
+                    wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(side * 16), rows_per_image: None },
+                    extent,
+                );
+                texture.create_view(&Default::default())
+            };
+            gpu.water_map = Some((frame.water_version, half("Wilds water a", &map.a), half("Wilds water b", &map.b)));
+        }
+        let waves = water.is_some() && gpu.water_map.is_some();
+        if gpu.plants_count == 0 && motes.is_empty() && shimmer < 0.01 && !waves {
             return;
         }
 
@@ -493,6 +601,28 @@ impl Gpu {
             extra: [if world.sprites.is_some() { gpu.plants_count as f32 } else { 0.0 }, 0.0, 0.0, 0.0],
         };
         queue.write_buffer(&gpu.globals, 0, bytemuck::bytes_of(&globals));
+        if let Some(map) = water {
+            let sea = &frame.sea;
+            let uniform = WaterUniform {
+                map: [
+                    (f64::from(map.origin[0]) - camera.x) as f32,
+                    (f64::from(map.origin[1]) - camera.z) as f32,
+                    camera.y as f32,
+                    crate::water::SIDE as f32,
+                ],
+                wind: sea.wind,
+                // (the map's corner, wrapped, for the noise: so it keeps its place in the world as the map moves)
+                sea: [map.origin[0].rem_euclid(1024) as f32, map.origin[1].rem_euclid(1024) as f32, sea.swell, frame.seconds],
+                fall: [
+                    (sea.fall[0] - camera.x) as f32,
+                    (sea.fall[1] - camera.y) as f32,
+                    (sea.fall[2] - camera.z) as f32,
+                    sea.fall[3] as f32,
+                ],
+                more: [sea.pool, 1.0, frame.sun[3], 0.0],
+            };
+            queue.write_buffer(&gpu.water_uniform, 0, bytemuck::bytes_of(&uniform));
+        }
 
         // the picture as it is now, to read, and a depth of the passes' own
         let size = world.size;
@@ -564,7 +694,7 @@ impl Gpu {
             pass.draw(0..3, 0..1);
         }
         let plants = if world.sprites.is_none() { 0 } else { gpu.plants_count };
-        if plants == 0 && motes.is_empty() {
+        if plants == 0 && motes.is_empty() && !waves {
             return;
         }
         if plants > 0 {
@@ -584,6 +714,13 @@ impl Gpu {
         }
         let flora_group = world.sprites.filter(|_| plants > 0).map(|sprites| group("Wilds undergrowth", &gpu.flora_layout, Some(sprites)));
         let motes_group = (!motes.is_empty()).then(|| group("Wilds motes", &gpu.motes_layout, Some((&gpu.sheet, &gpu.sharp))));
+        let water_group = gpu.water_map.as_ref().filter(|_| waves).map(|(_, a, b)| {
+            let mut entries = base.to_vec();
+            entries.push(wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(a) });
+            entries.push(wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::TextureView(b) });
+            entries.push(wgpu::BindGroupEntry { binding: 6, resource: gpu.water_uniform.as_entire_binding() });
+            device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("Wilds water"), layout: &gpu.water_layout, entries: &entries })
+        });
         let attachments = color(world.color_view);
         let mut pass = world.encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("Wilds"),
@@ -595,6 +732,16 @@ impl Gpu {
             }),
             ..Default::default()
         });
+        if let Some(group) = &water_group {
+            // running water over the game's own (no depth of its own), then still water drawn again, moving: a grid
+            // of half-block cells over the whole map, made in the vertex shader
+            pass.set_bind_group(0, group, &[]);
+            pass.set_pipeline(&gpu.river);
+            pass.draw(0..3, 0..1);
+            pass.set_pipeline(&gpu.sea);
+            let cells = (crate::water::SIDE * 2) as u32;
+            pass.draw(0..cells * cells * 6, 0..1);
+        }
         if let Some(group) = &flora_group {
             pass.set_pipeline(&gpu.flora);
             pass.set_bind_group(0, group, &[]);
@@ -623,7 +770,8 @@ mod tests {
     /// world with nothing drawn.
     #[test]
     fn the_shaders_validate() {
-        for (name, source) in [("flora", FLORA), ("motes", MOTES), ("shimmer", SHIMMER), ("light", LIGHT)] {
+        let (sea, river) = (format!("{WATER}\n{SEA}"), format!("{WATER}\n{RIVER}"));
+        for (name, source) in [("flora", FLORA), ("motes", MOTES), ("shimmer", SHIMMER), ("light", LIGHT), ("sea", &sea), ("river", &river)] {
             let module = naga::front::wgsl::parse_str(&format!("{COMMON}\n{source}"))
                 .unwrap_or_else(|e| panic!("{name}.wgsl: {}", e.emit_to_string(&format!("{COMMON}\n{source}"))));
             naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::empty())
@@ -926,6 +1074,10 @@ mod tests {
             reach: 48.0,
             shimmer,
             sun: [0.5, 0.8, 0.3, 1.0],
+            waves: false,
+            water: None,
+            water_version: 0,
+            sea: CALM,
         }
     }
 
@@ -960,6 +1112,7 @@ mod tests {
         assert_eq!(size_of::<Plant>(), 40);
         assert_eq!(size_of::<Mote>(), 48);
         assert_eq!(size_of::<Globals>(), 256);
+        assert_eq!(size_of::<WaterUniform>(), 80);
         // (motes.wgsl's cells are the sheet's)
         assert!(MOTES.contains(&format!("const CELLS: f32 = {}.0;", crate::sprites::CELLS)));
         assert!(MOTES.contains(&format!("const SOFT_FROM: f32 = {}.0;", crate::sprites::SOFT_FROM)));

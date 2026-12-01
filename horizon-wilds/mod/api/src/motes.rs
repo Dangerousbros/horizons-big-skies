@@ -111,6 +111,10 @@ pub trait Terrain {
     fn flow(&self, _x: f64, _z: f64) -> Option<[f32; 3]> {
         None
     }
+    /// The y of the top block under a column's water (its bed), where it is known.
+    fn bed(&self, _x: i32, _z: i32) -> Option<i32> {
+        None
+    }
 }
 
 /// Whether `x z`, on water running `cx cz`, is in the slack water by a bank: land within a block and a half across
@@ -262,6 +266,10 @@ fn budget(kind: Kind) -> (f32, f32) {
 }
 
 fn activity(kind: Kind, env: &Env) -> f32 {
+    // (with the waves drawn, the foam on the water and the surf are theirs; the spray off a fall is still the motes')
+    if env.waves && (on_water(kind) || kind == Kind::Surf) {
+        return 0.0;
+    }
     match kind {
         Kind::Pollen => env.pollen(),
         Kind::Fluff => env.fluff(),
@@ -933,6 +941,19 @@ impl Motes {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// With the waves drawn, the foam on the water and the surf are theirs: none of those motes; the spray off a fall
+    /// is still the motes'. With them off, the motes' light foam is back.
+    #[test]
+    fn the_waves_take_the_foam_on_the_water() {
+        let wet = Env { foam: 1.0, white: 1.0, fall_width: 6.0, breakers: 1.0, sea: 1.0, wind_speed: 1.0, ..Env::default() };
+        let waves = Env { waves: true, ..wet };
+        for kind in [Kind::Foam, Kind::Eddy, Kind::Rapids, Kind::Surf, Kind::Swell, Kind::Whitecap] {
+            assert!(activity(kind, &wet) > 0.0, "{kind:?}");
+            assert_eq!(activity(kind, &waves), 0.0, "{kind:?}");
+        }
+        assert!(activity(Kind::WhiteWater, &waves) > 0.0);
+    }
     use crate::habitat::{Ground, habitat};
 
     struct Lawn(u8, bool);
