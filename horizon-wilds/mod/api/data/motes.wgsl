@@ -1,16 +1,24 @@
 // The motes: every one a small picture facing the camera, but foam, which lies flat on the water, stretched along
-// the way it drifts. Those that give no light of their own (pollen, dust, a butterfly, foam) are lit by the picture
-// behind them, so they shine in a sunbeam and vanish in the dark; those that do (a firefly, a glint) are added to it.
+// the way it drifts. How each is lit (`more.y`, motes.rs's `light`):
+//   0  by the picture behind it, so it shines in a sunbeam and vanishes in the dark (pollen, dust, a butterfly);
+//   1  its own light, added to the picture (a firefly, a glint);
+//   2  vapour, by the sun and the sky: bright on its side toward the sun, silvered when it stands against the sun,
+//      soft and dim at night (steam, spray);
+//   3  foam: white in the light falling on the water (the dark water behind it says too little of that light).
 @group(0) @binding(4) var sheet: texture_2d<f32>;
 @group(0) @binding(5) var sheet_sharp: sampler;
+
+// the sheet's cells (sprites.rs), and the first soft one past the glow
+const CELLS: f32 = 12.0;
+const SOFT_FROM: f32 = 7.0;
 
 struct Mote {
     // xyz: where it is from the camera; w: its width in blocks
     @location(0) at: vec4<f32>,
     @location(1) color: vec4<f32>,
-    // x: its cell of the sheet; y: 0 lit by the scene, 1 its own light; z: its turn about the view, radians (lying
-    // flat, the way it points: radians from east toward south); w: 0 facing the camera, above 0 lying flat, that
-    // many times longer than wide
+    // x: its cell of the sheet; y: how it is lit (above); z: its turn about the view, radians (lying flat, the way
+    // it points: radians from east toward south); w: 0 facing the camera, above 0 lying flat, that many times longer
+    // than wide
     @location(2) more: vec4<f32>,
 }
 struct Stage {
@@ -20,6 +28,9 @@ struct Stage {
     @location(2) @interpolate(flat) more: vec3<f32>,
     // how far it is from the camera
     @location(3) away: f32,
+    // where it is from the camera, and (facing the camera) which way its corner is: the vapour's shape
+    @location(4) at: vec3<f32>,
+    @location(5) corner: vec2<f32>,
 }
 
 @vertex fn vs_main(@builtin(vertex_index) index: u32, mote: Mote) -> Stage {
@@ -45,34 +56,76 @@ struct Stage {
     out.color = mote.color;
     out.more = vec3<f32>(mote.more.xy, mote.more.w);
     out.away = length(p);
+    out.at = mote.at.xyz;
+    out.corner = (corner - 0.5) * 2.0;
     return out;
 }
 
+// The light of the sky and the sun on vapour at `at` (from the camera), its face's corner `corner` (-1 to 1 across
+// it, as it faces the camera): it is lit like a soft ball, its side toward the sun the brighter, and seen against
+// the sun the light shines through its edges.
+fn vapour_light(at: vec3<f32>, corner: vec2<f32>) -> vec3<f32> {
+    let day = clamp(g.sun.w, 0.0, 1.0);
+    let sun = normalize(g.sun.xyz);
+    let toward = -normalize(at);
+    let bulge = sqrt(max(1.0 - dot(corner, corner) * 0.6, 0.0));
+    let normal = normalize(g.right.xyz * corner.x * 0.8 + g.up.xyz * corner.y * 0.8 + toward * bulge);
+    // (low sun: warmer)
+    let low = 1.0 - smoothstep(0.0, 0.35, sun.y);
+    let sun_color = mix(vec3<f32>(1.0, 0.97, 0.9), vec3<f32>(1.0, 0.72, 0.48), low);
+    let sky = mix(vec3<f32>(0.1, 0.12, 0.19), vec3<f32>(0.74, 0.8, 0.9), day);
+    let lit_side = clamp(dot(normal, sun) * 0.6 + 0.4, 0.0, 1.0);
+    let through = pow(max(dot(normalize(at), sun), 0.0), 8.0) * (1.0 - bulge * 0.5);
+    let up_face = 0.75 + 0.25 * normal.y;
+    let sunlit = day * smoothstep(-0.05, 0.1, sun.y);
+    return sky * up_face + sun_color * sunlit * (0.55 * lit_side + 0.9 * through);
+}
+
 @fragment fn fs_main(in: Stage) -> @location(0) vec4<f32> {
-    // the soft cells (a glow, mist) are sampled smooth, the pixel art sharp
-    let soft = in.more.x == 1.0 || in.more.x == 7.0;
+    let cell = in.more.x;
+    let mode = in.more.y;
+    // the soft cells (a glow, mist, foam, steam, a swirl) are sampled smooth, the pixel art sharp
+    let soft = cell == 1.0 || cell >= SOFT_FROM;
     // (half a texel in from the cell's edges, so a smooth sample never reaches into the next cell)
     let within = clamp(in.uv, vec2<f32>(0.5 / 16.0), vec2<f32>(1.0 - 0.5 / 16.0));
-    let sheet_uv = vec2<f32>((in.more.x + within.x) / 8.0, within.y);
+    let sheet_uv = vec2<f32>((cell + within.x) / CELLS, within.y);
     let smooth_texel = textureSampleLevel(sheet, scene_sampler, sheet_uv, 0.0);
     let sharp_texel = textureSampleLevel(sheet, sheet_sharp, sheet_uv, 0.0);
-    let texel = select(sharp_texel, smooth_texel, soft);
+    var texel = select(sharp_texel, smooth_texel, soft);
+    if cell == 0.0 {
+        // (a speck: round and soft-edged, never a square however near)
+        texel.a *= 1.0 - smoothstep(0.55, 1.0, length(in.corner));
+    }
     let uv = in.position.xy / g.screen.xy;
-    // fading where it meets the world, rather than cut by it (foam lies on the water's surface: a little of it
-    // behind what is there is let be)
     let lying = in.more.z > 0.0;
-    let clear = clamp((length(seen_at(uv)) - in.away + select(0.0, 0.3, lying)) / select(0.12, 1.2, soft), 0.0, 1.0);
+    // fading where it meets the world, rather than cut by it. What lies on the water is on the water's own
+    // surface (the world's depth there): it shows in full on it and fades only where something stands in front;
+    // the rest fade as they near what is behind them, the soft ones (mist, steam) softly over a block or so
+    let room = length(seen_at(uv)) - in.away;
+    var clear = clamp(room / select(0.12, 1.2, soft), 0.0, 1.0);
+    if lying {
+        clear = clamp((room + 0.25 + 0.004 * in.away) / 0.25, 0.0, 1.0);
+    }
     let alpha = texel.a * in.color.a * clear;
     if alpha < 0.004 {
         discard;
     }
     let behind = textureSampleLevel(scene, scene_sampler, uv, 0.0).rgb;
     let bright = dot(behind, vec3<f32>(0.3, 0.6, 0.1));
-    // (foam is whiter than the water it lies on, as lit as it is)
-    let lift = select(vec2<f32>(0.12, 1.7), vec2<f32>(0.25, 2.2), lying);
-    let lit = texel.rgb * in.color.rgb * clamp(lift.x + lift.y * bright, 0.0, select(1.1, 1.15, lying));
-    let own = texel.rgb * in.color.rgb;
-    let color = mix(lit, own, in.more.y);
+    var color = texel.rgb * in.color.rgb * clamp(0.12 + 1.7 * bright, 0.0, 1.1);
+    if mode > 2.5 {
+        // foam: as white as the light on the water allows; the day's light, and the picture's for a shadow
+        let day = clamp(g.sun.w, 0.0, 1.0);
+        let ambient = mix(0.07, 0.62, day);
+        color = texel.rgb * in.color.rgb * clamp(ambient + 1.5 * bright, 0.0, 1.05);
+    } else if mode > 1.5 {
+        // vapour, by the sun and the sky; dimmed a little where the picture is in shadow
+        let shade = mix(1.0, clamp(bright * 3.0, 0.45, 1.0), 0.35);
+        color = texel.rgb * in.color.rgb * min(vapour_light(in.at, in.corner) * shade, vec3<f32>(1.1));
+    } else if mode > 0.5 {
+        color = texel.rgb * in.color.rgb;
+    }
     // (premultiplied: what glows is added, what doesn't covers)
-    return vec4<f32>(color * alpha, alpha * (1.0 - in.more.y));
+    let own = select(1.0, 0.0, mode > 0.5 && mode < 1.5);
+    return vec4<f32>(color * alpha, alpha * own);
 }

@@ -50,11 +50,19 @@ files, cut and credited in `mod/api/data/sounds/NOTICE.md`), looped without a se
 leaves bare, by biome. They are drawn, not placed: no block is there, so you build, walk and aim through them, and
 they are gone from where you put a block. They use the game's own textures (your resource pack's), take the biome's
 colour, sway in the wind, lean away from your feet, and rise out of the ground as you approach rather than popping
-in. They are lit by the ground they stand on, whatever lights it: the sun, a torch, a shader pack's shadows.
+in. They are lit by the ground they stand on, whatever lights it: the sun, a torch, a shader pack's shadows. That
+light is read once a frame for each plant and kept from frame to frame, so a plant keeps its colour while it sways.
 
 **Motes.** Pollen in the daylight, seed fluff on a breezy meadow, fireflies on warm nights, butterflies near
 flowers, gnats dancing over water at dusk, mist lying on a pond at daybreak, glints on sunlit snow, sand lifted by a
 desert wind, dust hanging in a cave. In a gust the trees let go a few more leaves, and after rain they drip.
+
+**Water.** Foam flecks and streaks ride a river's current at its own speed and direction (Ranges' flow where it
+has it, the game's running water where it doesn't), more of them where it runs rough; eddies turn behind rocks, at
+bends and where streams meet; white water spreads from the foot of a fall. On the coast, surf washes up the beach
+as each wave breaks and draws back as lace; out at sea, crests roll in and whitecaps come up with the wind. Hot
+springs steam in several plumes of their own strength that rise, curl, thin and drift on the wind, white in the
+sun and dim at night, thick in cold or damp still air and nearly gone on a hot dry day (geysers erupt as before).
 
 **Heat shimmer** over desert and badlands is off for now (its shader is kept for when it returns).
 
@@ -104,7 +112,7 @@ tick ─┬─ the biome, the hour, the weather, the wind ──► Env ──�
       ├─ a worker scans the client's chunks ──► where plants stand, leaves hang, water meets a bank ──► Env
       └─ leaves and drops fall (vanilla's particles)
 frame ── the motes move ──► the renderer
-world_drawn ── undergrowth ──► motes                            (after the world, before the hand and the HUD)
+world_drawn ── the plants' light ──► undergrowth ──► motes      (after the world, before the hand and the HUD)
 ```
 
 - `mod/api/src/env.rs`: one reading of the place (`Env`) that everything follows, so the crickets stop when the
@@ -117,7 +125,9 @@ world_drawn ── undergrowth ──► motes                            (after
   moment has to be mixed as it is heard). `bank.rs` decodes the recordings, `sampler.rs` loops and places them,
   `synth.rs` mixes them. `tools/sounds.py` cuts them from the sources (docs/wilds-sample-playback-plan.md).
 - `motes.rs`, `sprites.rs`: the motes and their sprite sheet (drawn in code, not shipped).
-- `render.rs`, `mod/api/data/*.wgsl`: the three passes.
+- `render.rs`, `mod/api/data/*.wgsl`: the passes (the plants' light, a compute pass; the undergrowth; the motes).
+  `render/scenes.rs` draws stand-in scenes through them on the GPU for a look (a river, a shore, a hot spring by day
+  and night, a swaying meadow), into `target/scenes`.
 
 ## What hasn't been checked
 

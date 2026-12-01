@@ -148,6 +148,8 @@ pub const NO_Y: i16 = i16::MIN;
 pub const COLUMN_WATER: u8 = 1;
 /// Leaves or branches hang over the column's ground.
 pub const COLUMN_CANOPY: u8 = 2;
+/// The column's water is running water (the game's flowing water, not a source).
+pub const COLUMN_FLOWING: u8 = 4;
 
 /// What one chunk holds for the wilds.
 #[derive(Clone, Debug)]
@@ -309,6 +311,9 @@ pub fn scan_chunk<W: World>(
                     if is_water(c) {
                         info.flags[column] |= COLUMN_WATER;
                     }
+                    if c == FLOWING {
+                        info.flags[column] |= COLUMN_FLOWING;
+                    }
                     if over >= 1 {
                         info.flags[column] |= COLUMN_CANOPY;
                     }
@@ -347,7 +352,31 @@ pub fn scan_chunk<W: World>(
                     let ground = Ground::from_index(c - GROUND);
                     if let Some(b) = world.biome([x, y + 1, z]) {
                         let facts = biome(b, [x, z]);
-                        if let Some(flora) = grow(x, y + 1, z, ground, over == 2, &facts, seed) {
+                        if let Some(mut flora) = grow(x, y + 1, z, ground, over == 2, &facts, seed) {
+                            // (the grass colour blended over the blocks round it, as the game blends the grass
+                            // beside it: the biome's own would stand out wherever two biomes meet)
+                            if flora.tint == facts.grass || flora.ground_tint == facts.grass {
+                                let mut sum = [0u32; 3];
+                                for dz in [-2, 0, 2] {
+                                    for dx in [-2, 0, 2] {
+                                        let g = if dx == 0 && dz == 0 {
+                                            facts.grass
+                                        } else {
+                                            world.biome([x + dx, y + 1, z + dz]).map_or(facts.grass, |b| biome(b, [x + dx, z + dz]).grass)
+                                        };
+                                        for (c, total) in sum.iter_mut().enumerate() {
+                                            *total += (g >> (16 - 8 * c)) & 255;
+                                        }
+                                    }
+                                }
+                                let blended = ((sum[0] + 4) / 9) << 16 | ((sum[1] + 4) / 9) << 8 | (sum[2] + 4) / 9;
+                                if flora.tint == facts.grass {
+                                    flora.tint = blended;
+                                }
+                                if flora.ground_tint == facts.grass {
+                                    flora.ground_tint = blended;
+                                }
+                            }
                             info.flora.push(flora);
                         }
                     }

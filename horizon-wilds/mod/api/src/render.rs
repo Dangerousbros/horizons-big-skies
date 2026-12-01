@@ -3,7 +3,8 @@
 //!
 //! 1. heat shimmer, when the air calls for it (the picture read back a little out of place);
 //! 2. the undergrowth, every plant an instance of two crossed quads sampling the game's own block textures (the
-//!    player's resource packs included), lit by the ground it stands on;
+//!    player's resource packs included), lit by the ground it stands on: that light read once a frame for every plant
+//!    by a small compute pass (light.wgsl) and kept from frame to frame, so it holds steady while things sway;
 //! 3. the motes, every one a quad facing the camera (foam lying flat on the water), from the sheet sprites.rs draws.
 //!
 //! The world's depth is read rather than attached (it may be smaller than the picture, when the world draws at a
@@ -46,6 +47,8 @@ struct Globals {
     screen: [f32; 4],
     right: [f32; 4],
     up: [f32; 4],
+    sun: [f32; 4],
+    extra: [f32; 4],
 }
 
 /// What the game's thread gives the renderer's: the latest of everything to draw.
@@ -65,6 +68,8 @@ pub struct Frame {
     /// How far the undergrowth reaches, in blocks.
     pub reach: f32,
     pub shimmer: f32,
+    /// The way to the sun (a unit vector) and the daylight, 0 to 1: what lights the steam.
+    pub sun: [f32; 4],
 }
 
 pub static FRAME: Mutex<Frame> = Mutex::new(Frame {
@@ -78,12 +83,14 @@ pub static FRAME: Mutex<Frame> = Mutex::new(Frame {
     player: [0.0; 3],
     reach: 48.0,
     shimmer: 0.0,
+    sun: [0.0, 1.0, 0.0, 1.0],
 });
 
 pub const COMMON: &str = include_str!("../data/common.wgsl");
 pub const FLORA: &str = include_str!("../data/flora.wgsl");
 pub const MOTES: &str = include_str!("../data/motes.wgsl");
 pub const SHIMMER: &str = include_str!("../data/shimmer.wgsl");
+pub const LIGHT: &str = include_str!("../data/light.wgsl");
 
 const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 
@@ -93,7 +100,10 @@ struct Gpu {
     base_layout: wgpu::BindGroupLayout,
     flora_layout: wgpu::BindGroupLayout,
     motes_layout: wgpu::BindGroupLayout,
+    light_layout: wgpu::BindGroupLayout,
     shimmer: wgpu::RenderPipeline,
+    /// Reads the light on every plant's ground into `lights` (light.wgsl).
+    light: wgpu::ComputePipeline,
     flora: wgpu::RenderPipeline,
     motes: wgpu::RenderPipeline,
     globals: wgpu::Buffer,
@@ -104,6 +114,9 @@ struct Gpu {
     plants_room: u64,
     plants_count: u32,
     plants_version: u64,
+    /// The light on each plant's ground, kept from frame to frame: four floats a plant, an instance buffer of the
+    /// undergrowth's as well.
+    lights: wgpu::Buffer,
     motes_buffer: wgpu::Buffer,
     motes_room: u64,
     /// The copy of the world's picture the passes read, and the passes' own depth, at the picture's size.
@@ -114,9 +127,15 @@ fn instances(device: &wgpu::Device, label: &str, bytes: u64) -> wgpu::Buffer {
     device.create_buffer(&wgpu::BufferDescriptor {
         label: Some(label),
         size: bytes.max(64),
-        usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+        // (and read by the light's compute pass)
+        usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::STORAGE,
         mapped_at_creation: false,
     })
+}
+
+/// The light buffer for `plants_room` bytes of plants.
+fn lights_for(device: &wgpu::Device, plants_room: u64) -> wgpu::Buffer {
+    instances(device, "Wilds undergrowth light", (plants_room / size_of::<Plant>() as u64 + 1) * 16)
 }
 
 impl Gpu {
@@ -156,6 +175,18 @@ impl Gpu {
         let base_layout = layout("Wilds", &base);
         let flora_layout = layout("Wilds undergrowth", &with([texture(4, float, wgpu::TextureViewDimension::D2Array), sampler(5)]));
         let motes_layout = layout("Wilds motes", &with([texture(4, float, wgpu::TextureViewDimension::D2), sampler(5)]));
+        let storage = |binding, read_only| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: wgpu::ShaderStages::COMPUTE,
+            ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Storage { read_only }, has_dynamic_offset: false, min_binding_size: None },
+            count: None,
+        };
+        let light_entries: Vec<wgpu::BindGroupLayoutEntry> = base
+            .iter()
+            .map(|e| wgpu::BindGroupLayoutEntry { visibility: wgpu::ShaderStages::COMPUTE, ..*e })
+            .chain([storage(4, true), storage(5, false)])
+            .collect();
+        let light_layout = layout("Wilds undergrowth light", &light_entries);
         let module = |label: &'static str, source: &str| {
             device.create_shader_module(wgpu::ShaderModuleDescriptor {
                 label: Some(label),
@@ -163,11 +194,12 @@ impl Gpu {
             })
         };
         let plant_attributes = wgpu::vertex_attr_array![0 => Float32x4, 1 => Unorm8x4, 2 => Unorm8x4, 3 => Float32x4];
+        let light_attributes = wgpu::vertex_attr_array![4 => Float32x4];
         let mote_attributes = wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x4, 2 => Float32x4];
         let pipeline = |label: &'static str,
                         group: &wgpu::BindGroupLayout,
                         source: &str,
-                        attributes: Option<(u64, &[wgpu::VertexAttribute])>,
+                        attributes: &[(u64, &[wgpu::VertexAttribute])],
                         blend: Option<wgpu::BlendState>,
                         depth: Option<bool>| {
             let module = module(label, source);
@@ -211,12 +243,12 @@ impl Gpu {
                 cache: None,
             })
         };
-        let shimmer = pipeline("Wilds shimmer", &base_layout, SHIMMER, None, None, None);
+        let shimmer = pipeline("Wilds shimmer", &base_layout, SHIMMER, &[], None, None);
         let flora = pipeline(
             "Wilds undergrowth",
             &flora_layout,
             FLORA,
-            Some((size_of::<Plant>() as u64, &plant_attributes)),
+            &[(size_of::<Plant>() as u64, &plant_attributes), (16, &light_attributes)],
             None,
             Some(true),
         );
@@ -224,11 +256,27 @@ impl Gpu {
             "Wilds motes",
             &motes_layout,
             MOTES,
-            Some((size_of::<Mote>() as u64, &mote_attributes)),
+            &[(size_of::<Mote>() as u64, &mote_attributes)],
             Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
             Some(false),
         );
 
+        let light = {
+            let module = module("Wilds undergrowth light", LIGHT);
+            let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("Wilds undergrowth light"),
+                bind_group_layouts: &[Some(&light_layout)],
+                ..Default::default()
+            });
+            device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                label: Some("Wilds undergrowth light"),
+                layout: Some(&pipeline_layout),
+                module: &module,
+                entry_point: Some("cs_main"),
+                compilation_options: Default::default(),
+                cache: None,
+            })
+        };
         let filter = |label, filter| {
             device.create_sampler(&wgpu::SamplerDescriptor {
                 label: Some(label),
@@ -267,6 +315,7 @@ impl Gpu {
         let gpu = Self {
             format,
             shimmer,
+            light,
             flora,
             motes,
             globals: device.create_buffer(&wgpu::BufferDescriptor {
@@ -282,12 +331,14 @@ impl Gpu {
             plants_room: 64,
             plants_count: 0,
             plants_version: u64::MAX,
+            lights: lights_for(device, 64),
             motes_buffer: instances(device, "Wilds motes", 0),
             motes_room: 64,
             targets: None,
             base_layout,
             flora_layout,
             motes_layout,
+            light_layout,
         };
         let validation = pollster::block_on(validation.pop());
         let internal = pollster::block_on(internal.pop());
@@ -387,8 +438,11 @@ impl Gpu {
             if bytes.len() as u64 > gpu.plants_room {
                 gpu.plants_room = (bytes.len() as u64).next_power_of_two();
                 gpu.plants = instances(device, "Wilds undergrowth", gpu.plants_room);
+                gpu.lights = lights_for(device, gpu.plants_room);
             }
             queue.write_buffer(&gpu.plants, 0, bytes);
+            // (other plants now: their light is read afresh)
+            world.encoder.clear_buffer(&gpu.lights, 0, None);
             gpu.plants_count = frame.plants.len() as u32;
             gpu.plants_version = frame.plants_version;
         }
@@ -435,6 +489,8 @@ impl Gpu {
             screen: [world.size[0] as f32, world.size[1] as f32, world.depth_size[0] as f32, world.depth_size[1] as f32],
             right: [right.x, right.y, right.z, shimmer],
             up: [up.x, up.y, up.z, 0.0],
+            sun: frame.sun,
+            extra: [if world.sprites.is_some() { gpu.plants_count as f32 } else { 0.0 }, 0.0, 0.0, 0.0],
         };
         queue.write_buffer(&gpu.globals, 0, bytemuck::bytes_of(&globals));
 
@@ -511,6 +567,21 @@ impl Gpu {
         if plants == 0 && motes.is_empty() {
             return;
         }
+        if plants > 0 {
+            // the light on every plant's ground, read off the picture before anything is drawn over it
+            let mut entries = base.to_vec();
+            entries.push(wgpu::BindGroupEntry { binding: 4, resource: gpu.plants.as_entire_binding() });
+            entries.push(wgpu::BindGroupEntry { binding: 5, resource: gpu.lights.as_entire_binding() });
+            let light_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("Wilds undergrowth light"),
+                layout: &gpu.light_layout,
+                entries: &entries,
+            });
+            let mut pass = world.encoder.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("Wilds undergrowth light"), timestamp_writes: None });
+            pass.set_pipeline(&gpu.light);
+            pass.set_bind_group(0, &light_group, &[]);
+            pass.dispatch_workgroups(plants.div_ceil(64), 1, 1);
+        }
         let flora_group = world.sprites.filter(|_| plants > 0).map(|sprites| group("Wilds undergrowth", &gpu.flora_layout, Some(sprites)));
         let motes_group = (!motes.is_empty()).then(|| group("Wilds motes", &gpu.motes_layout, Some((&gpu.sheet, &gpu.sharp))));
         let attachments = color(world.color_view);
@@ -528,6 +599,7 @@ impl Gpu {
             pass.set_pipeline(&gpu.flora);
             pass.set_bind_group(0, group, &[]);
             pass.set_vertex_buffer(0, gpu.plants.slice(..));
+            pass.set_vertex_buffer(1, gpu.lights.slice(..));
             pass.draw(0..12, 0..plants);
         }
         if let Some(group) = &motes_group {
@@ -540,6 +612,9 @@ impl Gpu {
 }
 
 #[cfg(test)]
+mod scenes;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use wgpu::naga;
@@ -548,13 +623,14 @@ mod tests {
     /// world with nothing drawn.
     #[test]
     fn the_shaders_validate() {
-        for (name, source) in [("flora", FLORA), ("motes", MOTES), ("shimmer", SHIMMER)] {
+        for (name, source) in [("flora", FLORA), ("motes", MOTES), ("shimmer", SHIMMER), ("light", LIGHT)] {
             let module = naga::front::wgsl::parse_str(&format!("{COMMON}\n{source}"))
                 .unwrap_or_else(|e| panic!("{name}.wgsl: {}", e.emit_to_string(&format!("{COMMON}\n{source}"))));
             naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::empty())
                 .validate(&module)
                 .unwrap_or_else(|e| panic!("{name}.wgsl: {e:?}"));
-            for stage in ["vs_main", "fs_main"] {
+            let stages: &[&str] = if name == "light" { &["cs_main"] } else { &["vs_main", "fs_main"] };
+            for &stage in stages {
                 assert!(module.entry_points.iter().any(|e| e.name == stage), "{name}.wgsl has no {stage}");
             }
         }
@@ -849,6 +925,7 @@ mod tests {
             player: [-0.5, 0.0, 3.2],
             reach: 48.0,
             shimmer,
+            sun: [0.5, 0.8, 0.3, 1.0],
         }
     }
 
@@ -882,6 +959,9 @@ mod tests {
     fn the_instances_are_laid_out_as_the_shaders_read_them() {
         assert_eq!(size_of::<Plant>(), 40);
         assert_eq!(size_of::<Mote>(), 48);
-        assert_eq!(size_of::<Globals>(), 224);
+        assert_eq!(size_of::<Globals>(), 256);
+        // (motes.wgsl's cells are the sheet's)
+        assert!(MOTES.contains(&format!("const CELLS: f32 = {}.0;", crate::sprites::CELLS)));
+        assert!(MOTES.contains(&format!("const SOFT_FROM: f32 = {}.0;", crate::sprites::SOFT_FROM)));
     }
 }

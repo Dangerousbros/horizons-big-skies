@@ -1,10 +1,11 @@
 //! The small things in the air: pollen in the daylight, seed fluff on the wind, fireflies, butterflies, gnats over
 //! water, mist lying on a pond at daybreak, glints on snow, blown sand, dust in a cave (and over the arid country),
-//! snow blown off the ice in a wind, steam drifting off a hot spring; and on the water (with Ranges' map), foam
-//! drifting down a stream at its current, white water spreading from the foot of a fall, surf foam washing in along
-//! a shore where the waves break. A few hundred to a couple of
-//! thousand of them live around the camera; each kind is as many as the place and the hour call for (`Env`), and
-//! each moves in its own way. They are simulated here and drawn as one batch of sprites (render.rs).
+//! snow blown off the ice in a wind, steam rising off a hot spring in plumes; and on the water, foam: flecks and
+//! streaks drifting down a stream at its current (Ranges' map, or the game's own running water), eddies turning
+//! behind a rock, at a bend and where streams meet, white water on a rapid and at the foot of a fall, surf washing
+//! up a shore wave by wave, and out on the sea the swell rolling in and whitecaps in a wind. A few hundred to a
+//! couple of thousand of them live around the camera; each kind is as many as the place and the hour call for
+//! (`Env`), and each moves in its own way. They are simulated here and drawn as one batch of sprites (render.rs).
 //!
 //! Nothing here touches the game: the ground is a trait.
 use crate::env::Env;
@@ -23,15 +24,24 @@ pub enum Kind {
     Sand = 7,
     Dust = 8,
     Spindrift = 9,
+    /// A puff of a spring's steam, rising in one of its columns, curling and thinning, carried by the wind.
     Steam = 10,
-    /// Flecks of foam on a stream, drifting at its current: the more, the rougher it runs (Ranges' flow).
+    /// Flecks and streaks of foam on a stream, drifting at its current: the more, the rougher it runs.
     Foam = 11,
     /// White water at the foot of a fall: spreading over its pool, and spray rising off it.
     WhiteWater = 12,
-    /// Lines of foam along a shore where the waves break, washing in.
+    /// Foam along a shore where the waves break, washing up and drawing back with each wave.
     Surf = 13,
+    /// An eddy turning on a stream: behind a rock, at a bend, where streams meet.
+    Eddy = 14,
+    /// Churned white water on a rapid, riding the current.
+    Rapids = 15,
+    /// The swell on the open sea: a long, faint crest rolling in toward the shore.
+    Swell = 16,
+    /// A whitecap on the open sea in a wind: a patch of foam that breaks and fades.
+    Whitecap = 17,
 }
-const KINDS: usize = 14;
+const KINDS: usize = 18;
 const ALL: [Kind; KINDS] = [
     Kind::Pollen,
     Kind::Fluff,
@@ -47,6 +57,10 @@ const ALL: [Kind; KINDS] = [
     Kind::Foam,
     Kind::WhiteWater,
     Kind::Surf,
+    Kind::Eddy,
+    Kind::Rapids,
+    Kind::Swell,
+    Kind::Whitecap,
 ];
 
 /// The cells of the sprite sheet (sprites.rs).
@@ -59,6 +73,22 @@ pub mod sprite {
     pub const WINGS_SHUT: f32 = 5.0;
     pub const SPARKLE: f32 = 6.0;
     pub const MIST: f32 = 7.0;
+    pub const FOAM: f32 = 8.0;
+    pub const STREAK: f32 = 9.0;
+    pub const PLUME: f32 = 10.0;
+    pub const SWIRL: f32 = 11.0;
+}
+
+/// How a mote is lit (`Drawn::glow`, motes.wgsl).
+pub mod light {
+    /// By the picture behind it: it shines in a sunbeam and vanishes in the dark.
+    pub const SCENE: f32 = 0.0;
+    /// Its own light, added to the picture (a firefly, a glint).
+    pub const OWN: f32 = 1.0;
+    /// Vapour lit by the sun and the sky: bright on the sun's side, silvered against the sun, soft at night.
+    pub const VAPOUR: f32 = 2.0;
+    /// Foam: white in the light falling on the water, which its picture (dark water) understates.
+    pub const FOAM: f32 = 3.0;
 }
 
 /// A column of the land, as the motes need it.
@@ -69,6 +99,8 @@ pub struct Column {
     /// The class of that block (scan.rs).
     pub ground: u8,
     pub water: bool,
+    /// Its water is the game's running water (not a source): it flows, whichever way its neighbours say.
+    pub flowing: bool,
 }
 
 pub trait Terrain {
@@ -81,17 +113,75 @@ pub trait Terrain {
     }
 }
 
+/// Whether `x z`, on water running `cx cz`, is in the slack water by a bank: land within a block and a half across
+/// the current.
+fn by_bank(terrain: &dyn Terrain, x: f64, z: f64, cx: f32, cz: f32) -> bool {
+    let speed = cx.hypot(cz);
+    if speed < 0.05 {
+        return false;
+    }
+    let (px, pz) = (f64::from(-cz / speed), f64::from(cx / speed));
+    [1.5, -1.5].iter().any(|r| !terrain.column((x + px * r).floor() as i32, (z + pz * r).floor() as i32).is_some_and(|c| c.water))
+}
+
+/// How the water runs at x z, as the foam rides it: Ranges' current, read round the point and blended (its lattice
+/// is four blocks apart and gives the point nearest, so a stream narrower than that would have its current only
+/// here and there across it); where the map says nothing, the game's own running water, from its neighbours.
+pub fn current(terrain: &dyn Terrain, x: f64, z: f64) -> Option<[f32; 3]> {
+    let (mut sum, mut weight) = ([0.0f32; 3], 0.0f32);
+    for (dx, dz, w) in [(0.0, 0.0, 2.0), (1.6, 0.0, 1.0), (-1.6, 0.0, 1.0), (0.0, 1.6, 1.0), (0.0, -1.6, 1.0)] {
+        if let Some(f) = terrain.flow(x + dx, z + dz) {
+            for i in 0..3 {
+                sum[i] += f[i] * w;
+            }
+            weight += w;
+        }
+    }
+    if weight > 0.0 {
+        return Some(sum.map(|v| v / weight));
+    }
+    engine_flow(terrain, x.floor() as i32, z.floor() as i32)
+}
+
+/// The game's running water at block column x z: it runs away from still (source) water beside it, toward running
+/// water and lower water beside it, and off an edge where the ground drops away (a fall). None for still water.
+fn engine_flow(terrain: &dyn Terrain, x: i32, z: i32) -> Option<[f32; 3]> {
+    let here = terrain.column(x, z).filter(|c| c.water && c.flowing)?;
+    let mut v = [0.0f32; 2];
+    let mut drop = 0.0f32;
+    for (dx, dz) in [(1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (1, -1), (-1, 1), (-1, -1)] {
+        let Some(n) = terrain.column(x + dx, z + dz) else { continue };
+        let len = ((dx * dx + dz * dz) as f32).sqrt();
+        let push = if n.water {
+            1.5 * (here.ground_top - n.ground_top) as f32 + if n.flowing { 0.3 } else { -0.6 }
+        } else if n.ground_top < here.ground_top {
+            drop = drop.max(1.0);
+            1.0
+        } else {
+            0.0
+        };
+        v[0] += dx as f32 / len * push;
+        v[1] += dz as f32 / len * push;
+    }
+    let speed = v[0].hypot(v[1]);
+    (speed > 0.05).then(|| [v[0] / speed * 1.1, v[1] / speed * 1.1, 0.45 + 0.4 * drop])
+}
+
 #[derive(Clone, Copy, Debug)]
 struct Mote {
     kind: Kind,
     pos: [f64; 3],
     vel: [f32; 3],
-    /// Where it belongs: a gnat's swarm, a firefly's or a butterfly's height.
+    /// Where it belongs: a gnat's swarm, a firefly's or a butterfly's height, a surf line's place on the water, the
+    /// foot of a steam column.
     home: [f64; 3],
     age: f32,
     life: f32,
     size: f32,
     seed: u32,
+    /// Two numbers of the kind's own: for surf the way inland (x, z); for an eddy its turn rate and its turn so far;
+    /// for steam its spin rate and its column's strength; for the swell the way it rolls (x, z).
+    more: [f32; 2],
 }
 
 /// A mote as it is drawn this frame.
@@ -103,7 +193,7 @@ pub struct Drawn {
     pub sprite: f32,
     /// Its colour and how solid it is, each 0 to 1.
     pub color: [f32; 4],
-    /// 0: lit by the scene around it. 1: gives its own light.
+    /// How it is lit (`light`).
     pub glow: f32,
     /// A turn about the view, in radians; for one lying flat, the way it points (radians from east toward south).
     pub spin: f32,
@@ -131,9 +221,21 @@ impl Rng {
     }
 }
 
+/// 0 to 1 from three integers and a salt.
+fn hashed(x: i64, z: i64, salt: u64) -> f32 {
+    let mut h = (x as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ (z as u64).wrapping_mul(0xC2B2_AE3D_27D4_EB4F) ^ salt;
+    h ^= h >> 31;
+    h = h.wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    h ^= h >> 29;
+    (h & 0xFF_FFFF) as f32 / 16_777_216.0
+}
+
 /// How far from the camera motes live, and where they start to fade.
 pub const RADIUS: f32 = 28.0;
 const FADE_FROM: f32 = 21.0;
+
+/// The seconds a wave takes to come in, break, wash up and draw back.
+const WAVE: f32 = 7.5;
 
 /// How many of a kind there are at full activity and the default amount, and how far out they spawn.
 fn budget(kind: Kind) -> (f32, f32) {
@@ -148,10 +250,14 @@ fn budget(kind: Kind) -> (f32, f32) {
         Kind::Sand => (240.0, 18.0),
         Kind::Dust => (130.0, 9.0),
         Kind::Spindrift => (280.0, 18.0),
-        Kind::Steam => (36.0, 24.0),
+        Kind::Steam => (150.0, 24.0),
         Kind::Foam => (260.0, 24.0),
-        Kind::WhiteWater => (180.0, 24.0),
-        Kind::Surf => (200.0, 24.0),
+        Kind::WhiteWater => (220.0, 24.0),
+        Kind::Surf => (380.0, 24.0),
+        Kind::Eddy => (16.0, 24.0),
+        Kind::Rapids => (110.0, 24.0),
+        Kind::Swell => (46.0, 26.0),
+        Kind::Whitecap => (90.0, 26.0),
     }
 }
 
@@ -167,11 +273,30 @@ fn activity(kind: Kind, env: &Env) -> f32 {
         Kind::Sand => env.sand(),
         Kind::Dust => env.dust(),
         Kind::Spindrift => env.spindrift(),
-        Kind::Steam => env.steam() * (env.vent_size > 0.0) as u8 as f32,
-        Kind::Foam => env.foam,
+        Kind::Steam => env.steam() * env.steam_density() * (env.vent_size > 0.0) as u8 as f32,
+        Kind::Foam | Kind::Eddy | Kind::Rapids => env.foam,
         Kind::WhiteWater => env.white * (env.fall_width > 0.0) as u8 as f32,
         Kind::Surf => env.breakers,
+        Kind::Swell => env.sea * (0.45 + 0.55 * env.wind_speed.min(1.0)),
+        Kind::Whitecap => env.sea * crate::env::smoothstep(0.3, 0.85, env.wind_speed),
     }
+}
+
+/// Whether the kind lies on the water and fades out when it drifts off it.
+fn on_water(kind: Kind) -> bool {
+    matches!(kind, Kind::Foam | Kind::Eddy | Kind::Rapids | Kind::Swell | Kind::Whitecap)
+}
+
+/// A wave's moment at a place on a shore, 0 to 1 (0 as it breaks): the same along a stretch of shore, so a wave
+/// comes in along it together, a little apart from the next stretch.
+fn wave_phase(time: f32, x: f64, z: f64) -> f32 {
+    let stretch = hashed((x / 7.0).floor() as i64, (z / 7.0).floor() as i64, 0x5EA);
+    (time / WAVE + 0.15 * stretch).fract()
+}
+
+/// How far up the shore a wave has washed at `phase`: it runs up fast, then draws back slowly.
+fn wash(phase: f32) -> f32 {
+    if phase < 0.3 { (phase / 0.3 * std::f32::consts::FRAC_PI_2).sin() } else { 1.0 - crate::env::smoothstep(0.3, 0.95, phase) }
 }
 
 pub struct Motes {
@@ -286,11 +411,20 @@ impl Motes {
                     }
                 }
                 Kind::Steam => {
-                    // rising off the water, slowing as it cools, carried off by the wind
+                    // rising off the water in its column, slowing as it cools; curling as it goes (the turbulence
+                    // swirls with height and time), and the higher it gets the more the wind takes it
                     let t = m.age / m.life;
-                    let target = [wind[0] * 1.6 + 0.12 * (time * 0.7 + s).sin(), 1.1 * (1.0 - 0.6 * t), wind[1] * 1.6 + 0.12 * (time * 0.6 + s).cos()];
+                    let h = ((m.pos[1] - m.home[1]) as f32).max(0.0);
+                    let strength = m.more[1];
+                    let rise = (0.75 + 0.75 * strength) * (1.0 - 0.6 * t);
+                    let curl = [
+                        0.32 * (h * 1.3 + time * 0.9 + s).sin() + 0.14 * (time * 0.37 + s * 2.0).sin(),
+                        0.32 * (h * 1.1 - time * 0.7 + s * 2.0).cos() + 0.14 * (time * 0.29 + s * 3.0).cos(),
+                    ];
+                    let carried = (0.35 + 0.3 * h.min(7.0)) * gust;
+                    let target = [wind[0] * carried + curl[0], rise, wind[1] * carried + curl[1]];
                     for i in 0..3 {
-                        m.vel[i] += (target[i] - m.vel[i]) * (dt * 1.2).min(1.0);
+                        m.vel[i] += (target[i] - m.vel[i]) * (dt * 1.6).min(1.0);
                     }
                 }
                 Kind::Sand => {
@@ -299,17 +433,33 @@ impl Motes {
                         m.vel[i] += (target[i] - m.vel[i]) * (dt * 3.0).min(1.0);
                     }
                 }
-                Kind::Foam => {
-                    // carried at the current where it is, turning a little in the eddies; gone off the stream
-                    match terrain.flow(m.pos[0], m.pos[2]) {
+                Kind::Foam | Kind::Rapids => {
+                    // carried at the current where it is, turning a little in the eddies, slower in the slack water
+                    // by a bank; on still water it slows
+                    match current(terrain, m.pos[0], m.pos[2]) {
                         Some([cx, cz, rough]) => {
-                            let eddy = 0.15 + 0.35 * rough;
+                            let eddy = (0.12 + 0.3 * rough) * if m.kind == Kind::Rapids { 1.6 } else { 1.0 };
+                            let slack = if by_bank(terrain, m.pos[0], m.pos[2], cx, cz) { 0.55 } else { 1.0 };
+                            let (cx, cz) = (cx * slack, cz * slack);
                             let target = [cx + eddy * (time * 1.3 + s).sin(), 0.0, cz + eddy * (time * 1.1 + s * 1.7).cos()];
                             for i in [0, 2] {
                                 m.vel[i] += (target[i] - m.vel[i]) * (dt * 2.5).min(1.0);
                             }
                         }
-                        None => m.age = m.age.max(m.life - 0.4),
+                        None => {
+                            for i in [0, 2] {
+                                m.vel[i] *= 1.0 - (dt * 0.6).min(1.0);
+                            }
+                        }
+                    }
+                }
+                Kind::Eddy => {
+                    // turning where it is, and drifting off downstream slowly
+                    m.more[1] += m.more[0] * dt;
+                    if let Some([cx, cz, _]) = current(terrain, m.pos[0], m.pos[2]) {
+                        for (i, c) in [(0, cx), (2, cz)] {
+                            m.vel[i] += (c * 0.3 - m.vel[i]) * (dt * 1.0).min(1.0);
+                        }
                     }
                 }
                 Kind::WhiteWater => {
@@ -325,10 +475,24 @@ impl Motes {
                         m.vel[2] *= 1.0 - (dt * 0.5).min(1.0);
                     }
                 }
-                Kind::Surf => {}
+                Kind::Surf => {
+                    // up the shore and back with the waves, from its place on the water
+                    let reach = 1.2 + 1.6 * ((m.seed >> 8) & 255) as f32 / 255.0;
+                    let w = wash(wave_phase(time, m.home[0], m.home[2])) * reach;
+                    m.pos[0] = m.home[0] + f64::from(m.more[0] * w);
+                    m.pos[2] = m.home[2] + f64::from(m.more[1] * w);
+                    m.vel = [0.0; 3];
+                }
+                Kind::Swell => {
+                    let speed = 1.4 + 0.8 * env.wind_speed;
+                    m.vel = [m.more[0] * speed, 0.0, m.more[1] * speed];
+                }
+                Kind::Whitecap => {
+                    m.vel = [wind[0] * 0.6, 0.0, wind[1] * 0.6];
+                }
             }
-            // (foam keeps to the water: what washes onto land or off what is known fades out)
-            if matches!(m.kind, Kind::Foam | Kind::Surf) || m.kind == Kind::WhiteWater && m.home[1] <= m.pos[1] {
+            // (what keeps to the water fades out when it drifts onto land or off what is known)
+            if on_water(m.kind) || m.kind == Kind::WhiteWater && m.home[1] <= m.pos[1] {
                 let at = terrain.column(m.pos[0].floor() as i32, m.pos[2].floor() as i32);
                 if !at.is_some_and(|c| c.water) {
                     m.age = m.age.max(m.life - 0.3);
@@ -355,9 +519,10 @@ impl Motes {
                 self.owed[k] = 0.0;
                 continue;
             }
-            // (sand and glints come and go fast; the rest take their time)
+            // (sand, glints and the water's foam come and go fast; the rest take their time)
             let rate = match kind {
                 Kind::Sand | Kind::Glint => want * 1.5,
+                Kind::Foam | Kind::Rapids | Kind::Surf | Kind::Whitecap | Kind::Steam => want * 0.6,
                 _ => (want * 0.25).max(4.0),
             };
             self.owed[k] = (self.owed[k] + rate * dt).min(want - have);
@@ -385,11 +550,12 @@ impl Motes {
             off = [-off[0], -off[1]];
         }
         let (x, z) = (eye[0] + f64::from(off[0]), eye[2] + f64::from(off[1]));
+        let new = |kind, pos: [f64; 3], vel, home, life, size, seed, more| Mote { kind, pos, vel, home, age: 0.0, life, size, seed, more };
         if kind == Kind::Dust {
             // anywhere in the still air round the camera
             let y = eye[1] + f64::from(rng.range(-3.0, 4.0));
             let (life, size, seed) = (rng.range(8.0, 16.0), rng.range(0.025, 0.045), rng.next());
-            self.list.push(Mote { kind, pos: [x, y, z], vel: [0.0; 3], home: [x, y, z], age: 0.0, life, size, seed });
+            self.list.push(new(kind, [x, y, z], [0.0; 3], [x, y, z], life, size, seed, [0.0; 2]));
             return true;
         }
         if kind == Kind::WhiteWater {
@@ -411,24 +577,36 @@ impl Motes {
             let (vel, y, life, size) = if spray {
                 ([a.cos() * 0.3, 0.6, a.sin() * 0.3], surface + f64::from(rng.range(0.1, 0.8)), rng.range(2.0, 4.0), rng.range(1.0, 2.2))
             } else {
-                ([a.cos() * push, 0.0, a.sin() * push], surface, rng.range(1.5, 4.0), rng.range(0.15, 0.35))
+                ([a.cos() * push, 0.0, a.sin() * push], surface, rng.range(1.5, 4.0), rng.range(0.35, 0.8))
             };
             // (spray's home is far over it, a fleck's under it: so each keeps its own way of moving)
             let home = [x, if spray { 1.0e9 } else { y - 1.0 }, z];
-            self.list.push(Mote { kind, pos: [x, y, z], vel, home, age: 0.0, life, size, seed });
+            self.list.push(new(kind, [x, y, z], vel, home, life, size, seed, [0.0; 2]));
             return true;
         }
         if kind == Kind::Steam {
-            // off the vent nearest (env.vent), over its water
-            let r = 0.5 * env.vent_size.min(24.0) + 1.0;
-            let (a, d) = (rng.unit() * std::f32::consts::TAU, r * rng.unit().sqrt());
-            let pos = [env.vent[0] + f64::from(a.cos() * d), env.vent[1] + f64::from(rng.range(0.2, 1.2)), env.vent[2] + f64::from(a.sin() * d)];
+            // from one of the vent's columns (the same few every time, each as strong as it is), on its water
+            let spread = 0.5 * env.vent_size.min(24.0);
+            let columns = (3.0 + env.vent_size / 3.0).min(8.0) as u32;
+            let (vx, vz) = (env.vent[0].floor() as i64, env.vent[2].floor() as i64);
+            let k = u64::from(rng.next() % columns);
+            let strength = 0.3 + 0.7 * hashed(vx, vz, 0x57EA ^ k);
+            if rng.unit() > strength {
+                return false;
+            }
+            let (a, d) = (hashed(vx, vz, 0xA9 ^ k) * std::f32::consts::TAU, spread * hashed(vx, vz, 0xD1 ^ k).sqrt());
+            let (j, jd) = (rng.unit() * std::f32::consts::TAU, rng.range(0.0, 0.45 + 0.25 * strength));
+            let foot = [env.vent[0] + f64::from(a.cos() * d), env.vent[1] + 0.1, env.vent[2] + f64::from(a.sin() * d)];
+            let pos = [foot[0] + f64::from(j.cos() * jd), foot[1] + f64::from(rng.range(0.0, 0.3)), foot[2] + f64::from(j.sin() * jd)];
             let off = [(pos[0] - eye[0]) as f32, (pos[1] - eye[1]) as f32, (pos[2] - eye[2]) as f32];
             if off[0] * off[0] + off[1] * off[1] + off[2] * off[2] > RADIUS * RADIUS {
                 return false;
             }
-            let (life, size, seed) = (rng.range(4.0, 8.0), rng.range(1.2, 2.6), rng.next());
-            self.list.push(Mote { kind, pos, vel: [0.0; 3], home: pos, age: 0.0, life, size, seed });
+            let dense = env.steam_density();
+            let life = rng.range(4.0, 7.5) * (0.7 + 0.6 * dense);
+            let (size, seed) = (rng.range(0.8, 1.4) * (0.7 + 0.5 * strength), rng.next());
+            let spin = rng.range(-0.35, 0.35);
+            self.list.push(new(kind, pos, [0.0, 0.6, 0.0], foot, life, size, seed, [spin, strength]));
             return true;
         }
         let Some(col) = terrain.column(x.floor() as i32, z.floor() as i32) else {
@@ -453,57 +631,129 @@ impl Motes {
             }
             Kind::Sand if sandy => (top + f64::from(rng.range(0.05, 0.7)), rng.range(0.8, 1.8), rng.range(0.03, 0.05)),
             // (on the water's surface; the rest is worked out below)
-            Kind::Foam | Kind::Surf if col.water => (top + ON_WATER, 0.0, 0.0),
+            Kind::Foam | Kind::Surf | Kind::Eddy | Kind::Rapids | Kind::Swell | Kind::Whitecap if col.water => (top + ON_WATER, 0.0, 0.0),
             _ => return false,
         };
         // (not far above or below the camera: a cliff's top or a valley's floor is out of sight)
         if (y - eye[1]).abs() > 16.0 {
             return false;
         }
-        if kind == Kind::Foam {
-            // on a stream's water, the more the rougher it runs
-            let Some([cx, cz, rough]) = terrain.flow(x, z) else { return false };
-            if rng.unit() > 0.25 + 0.75 * rough {
-                return false;
-            }
-            let (life, size, seed) = (rng.range(3.0, 8.0), rng.range(0.12, 0.3) * (1.0 + 0.5 * rough), rng.next());
-            self.list.push(Mote { kind, pos: [x, y, z], vel: [cx, 0.0, cz], home: [x, y, z], age: 0.0, life, size, seed });
-            return true;
-        }
-        if kind == Kind::Surf {
-            // where the water meets the shore: the land the nearest of four ways, two blocks off
-            let (bx, bz) = (x.floor() as i32, z.floor() as i32);
-            let shore = [(2, 0), (-2, 0), (0, 2), (0, -2)]
-                .into_iter()
-                .find(|&(dx, dz)| terrain.column(bx + dx, bz + dz).is_some_and(|c| !c.water && c.ground_top >= col.ground_top));
-            let Some((dx, dz)) = shore else { return false };
-            let inland = [dx as f32 / 2.0, dz as f32 / 2.0];
-            let wash = rng.range(0.25, 0.6);
-            let (life, size, seed) = (rng.range(2.0, 5.0), rng.range(0.3, 0.6), rng.next());
-            // (its heading along the shore, kept in `home`'s y as the angle: it doesn't move off the line)
-            let along = inland[1].atan2(inland[0]) + std::f32::consts::FRAC_PI_2;
-            let pos = [x, y, z];
-            self.list.push(Mote { kind, pos, vel: [inland[0] * wash, 0.0, inland[1] * wash], home: [x, f64::from(along), z], age: 0.0, life, size, seed });
-            return true;
-        }
         let seed = rng.next();
-        let mote = Mote { kind, pos: [x, y, z], vel: [0.0; 3], home: [x, y, z], age: 0.0, life, size, seed };
-        if kind == Kind::Gnat {
-            // a swarm at a time
-            for _ in 0..18 {
-                let seed = rng.next();
-                self.list.push(Mote { seed, life: life + rng.range(-2.0, 2.0), ..mote });
+        let water = |dx: f64, dz: f64| terrain.column((x + dx).floor() as i32, (z + dz).floor() as i32).is_some_and(|c| c.water);
+        match kind {
+            Kind::Foam => {
+                // on a stream's water, the more the rougher it runs
+                // (gathering in the slack water along the banks; out in the stream only where it runs rough)
+                let Some([cx, cz, rough]) = current(terrain, x, z) else { return false };
+                let speed = cx.hypot(cz).max(1e-3);
+                let (ux, uz) = (f64::from(cx / speed), f64::from(cz / speed));
+                let behind = !water(-ux * 1.5, -uz * 1.5) || !water(-ux * 3.0, -uz * 3.0);
+                let keep = if behind || by_bank(terrain, x, z, cx, cz) { 0.9 } else { 0.3 + 0.7 * rough };
+                if rng.unit() > keep {
+                    return false;
+                }
+                let (life, size) = (rng.range(4.0, 9.0), rng.range(0.6, 1.0) * (1.0 + 0.4 * rough));
+                self.list.push(new(kind, [x, y, z], [cx, 0.0, cz], [x, y, z], life, size, seed, [0.0; 2]));
+                true
             }
-        } else {
-            self.list.push(mote);
+            Kind::Rapids => {
+                // churned white water where it runs rough
+                // (the roughness is the surface's fall downstream and the current's speed: white water only on a
+                // steep or fast stretch, the more the steeper and faster)
+                let Some([cx, cz, rough]) = current(terrain, x, z) else { return false };
+                if rough < 0.55 || rng.unit() > (rough - 0.5) * 2.0 {
+                    return false;
+                }
+                let (life, size) = (rng.range(0.8, 2.0), rng.range(0.25, 0.55) * (0.7 + 0.6 * rough));
+                self.list.push(new(kind, [x, y, z], [cx, 0.0, cz], [x, y, z], life, size, seed, [0.0; 2]));
+                true
+            }
+            Kind::Eddy => {
+                // where the current breaks: behind something standing in it (no water just upstream), beside a bank
+                // on fast water, or where it turns (a bend, two streams meeting)
+                let Some([cx, cz, rough]) = current(terrain, x, z) else { return false };
+                let speed = cx.hypot(cz);
+                if speed < 0.35 {
+                    return false;
+                }
+                let (ux, uz) = (f64::from(cx / speed), f64::from(cz / speed));
+                // (just behind it: a short wake, not a blanket)
+                let wake = !water(-ux * 1.2, -uz * 1.2) || !water(-ux * 2.0, -uz * 2.0);
+                let shear = rough > 0.5 && (!water(-uz * 1.3, ux * 1.3) || !water(uz * 1.3, -ux * 1.3));
+                let turn = current(terrain, x + ux * 3.0, z + uz * 3.0).is_some_and(|[a, b, _]| {
+                    let s = a.hypot(b).max(1e-3);
+                    (a * cx + b * cz) / (s * speed) < 0.9
+                });
+                if !(wake || turn || shear) || rng.unit() > 0.6 + 0.4 * rough {
+                    return false;
+                }
+                let sense = if rng.unit() < 0.5 { -1.0 } else { 1.0 };
+                let (life, size) = (rng.range(2.5, 5.0), rng.range(0.6, 1.1) * (0.8 + 0.4 * speed.min(2.0)));
+                let more = [sense * (1.3 + 1.6 * rough), rng.unit() * std::f32::consts::TAU];
+                self.list.push(new(kind, [x, y, z], [cx * 0.3, 0.0, cz * 0.3], [x, y, z], life, size, seed, more));
+                true
+            }
+            Kind::Surf => {
+                // where the water meets the shore: the land the nearest of eight ways, up to three blocks off
+                let (bx, bz) = (x.floor() as i32, z.floor() as i32);
+                let mut shore = None;
+                'look: for r in 1..=3 {
+                    for (dx, dz) in [(1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (1, -1), (-1, 1), (-1, -1)] {
+                        if terrain.column(bx + dx * r, bz + dz * r).is_some_and(|c| !c.water && c.ground_top >= col.ground_top) {
+                            shore = Some((dx, dz, r));
+                            break 'look;
+                        }
+                    }
+                }
+                let Some((dx, dz, _)) = shore else { return false };
+                let len = ((dx * dx + dz * dz) as f32).sqrt();
+                let inland = [dx as f32 / len, dz as f32 / len];
+                // (a little further out than where it was found, so its wash ends on the beach)
+                let back = f64::from(rng.range(0.0, 1.5));
+                let (hx, hz) = (x - f64::from(inland[0]) * back * 0.5, z - f64::from(inland[1]) * back * 0.5);
+                let (life, size) = (rng.range(2.0, 4.0) * WAVE, rng.range(0.55, 1.0));
+                self.list.push(new(kind, [hx, y, hz], [0.0; 3], [hx, y, hz], life, size, seed, inland));
+                true
+            }
+            Kind::Swell | Kind::Whitecap => {
+                // the open sea: still water (no current), no shore within a few blocks
+                if current(terrain, x, z).is_some() || !(water(3.0, 0.0) && water(-3.0, 0.0) && water(0.0, 3.0) && water(0.0, -3.0)) {
+                    return false;
+                }
+                if kind == Kind::Swell {
+                    let way = env.sea_way;
+                    let len = way[0].hypot(way[1]);
+                    // (rolling in from the sea: against the way to it; with no sea known, with the wind)
+                    let roll = if len > 0.1 { [-way[0] / len, -way[1] / len] } else { env.wind };
+                    let (life, size) = (rng.range(6.0, 11.0), rng.range(1.1, 1.8));
+                    self.list.push(new(kind, [x, y, z], [0.0; 3], [x, y, z], life, size, seed, roll));
+                } else {
+                    let (life, size) = (rng.range(1.4, 3.0), rng.range(0.5, 1.2) * (0.7 + 0.6 * env.wind_speed));
+                    self.list.push(new(kind, [x, y, z], [0.0; 3], [x, y, z], life, size, seed, [0.0; 2]));
+                }
+                true
+            }
+            _ => {
+                let mote = new(kind, [x, y, z], [0.0; 3], [x, y, z], life, size, seed, [0.0; 2]);
+                if kind == Kind::Gnat {
+                    // a swarm at a time
+                    for _ in 0..18 {
+                        let seed = rng.next();
+                        self.list.push(Mote { seed, life: life + rng.range(-2.0, 2.0), ..mote });
+                    }
+                } else {
+                    self.list.push(mote);
+                }
+                true
+            }
         }
-        true
     }
 
     /// The motes as sprites, into `out` (cleared first). `eye` is the camera.
     pub fn draw(&self, eye: [f64; 3], env: &Env, out: &mut Vec<Drawn>) {
         out.clear();
         let time = self.time;
+        let dense = env.steam_density();
         for m in &self.list {
             let s = m.seed as f32 * (1.0 / 4_294_967_296.0);
             let d = [(m.pos[0] - eye[0]) as f32, (m.pos[1] - eye[1]) as f32, (m.pos[2] - eye[2]) as f32];
@@ -511,7 +761,9 @@ impl Motes {
             let far = 1.0 - ((dist - FADE_FROM) / (RADIUS - FADE_FROM)).clamp(0.0, 1.0);
             let t = m.age / m.life;
             // in over the first tenth of its life, out over the last quarter
-            let envelope = (t / 0.1).min(1.0) * ((1.0 - t) / 0.25).min(1.0) * far;
+            // (and gone before it reaches the camera: a speck at your eye would fill the view)
+            let near = crate::env::smoothstep(0.35, 1.4, dist);
+            let envelope = (t / 0.1).min(1.0) * ((1.0 - t) / 0.25).min(1.0) * far * near;
             if envelope <= 0.003 {
                 continue;
             }
@@ -520,10 +772,12 @@ impl Motes {
                 size: m.size,
                 sprite,
                 color: [color[0], color[1], color[2], alpha * envelope],
-                glow: 0.0,
+                glow: light::SCENE,
                 spin: 0.0,
                 flat: 0.0,
             };
+            const WHITE: [f32; 3] = [0.97, 0.98, 0.98];
+            let foam = |alpha: f32, sprite: f32, spin: f32, flat: f32| Drawn { glow: light::FOAM, spin, flat, ..plain(WHITE, alpha, sprite) };
             match m.kind {
                 Kind::Pollen => {
                     // (each catches the light now and then as it turns)
@@ -541,8 +795,8 @@ impl Motes {
                     let lit = (pulse * (1.0 - pulse) * 4.0).powf(0.8) * envelope;
                     if lit > 0.01 {
                         let color = [0.78, 1.0, 0.3];
-                        out.push(Drawn { pos: m.pos, size: m.size * 6.0, sprite: sprite::SOFT, color: [color[0], color[1], color[2], 0.3 * lit], glow: 1.0, spin: 0.0, flat: 0.0 });
-                        out.push(Drawn { pos: m.pos, size: m.size, sprite: sprite::SOLID, color: [0.93, 1.0, 0.6, lit], glow: 1.0, spin: 0.0, flat: 0.0 });
+                        out.push(Drawn { pos: m.pos, size: m.size * 6.0, sprite: sprite::SOFT, color: [color[0], color[1], color[2], 0.3 * lit], glow: light::OWN, spin: 0.0, flat: 0.0 });
+                        out.push(Drawn { pos: m.pos, size: m.size, sprite: sprite::SOLID, color: [0.93, 1.0, 0.6, lit], glow: light::OWN, spin: 0.0, flat: 0.0 });
                     } else {
                         // (the insect itself, barely seen)
                         out.push(plain([0.12, 0.12, 0.08], 0.5, sprite::SOLID));
@@ -571,30 +825,105 @@ impl Motes {
                 }
                 Kind::Spindrift => out.push(plain([0.96, 0.98, 1.0], 0.7, sprite::SOLID)),
                 Kind::Steam => {
-                    // (it spreads as it rises, and thins)
-                    out.push(Drawn { size: m.size * (1.0 + 1.6 * t), spin: s * 6.0 + time * 0.1, ..plain([0.95, 0.96, 0.97], 0.16 * (1.0 - 0.5 * t), sprite::MIST) });
+                    // a wisp that spreads as it rises and thins out, turning slowly; quick to show at the water,
+                    // the thicker the colder and stiller the air
+                    let strength = m.more[1];
+                    let born = (m.age / 0.6).min(1.0);
+                    let alpha = 0.8 * (0.45 + 0.55 * dense) * (0.55 + 0.45 * strength) * (1.0 - t).powf(1.3) * born / envelope.max(1e-3) * far;
+                    out.push(Drawn {
+                        size: m.size * (1.0 + 2.8 * t.sqrt()),
+                        spin: s * 6.0 + m.more[0] * m.age,
+                        glow: light::VAPOUR,
+                        ..plain([1.0, 1.0, 1.0], alpha.min(1.0), sprite::PLUME)
+                    });
                 }
                 Kind::Glint => {
                     let flash = (t * std::f32::consts::PI).sin();
-                    out.push(Drawn { pos: m.pos, size: m.size, sprite: sprite::SPARKLE, color: [1.0, 1.0, 1.0, flash * far], glow: 1.0, spin: s * 1.5, flat: 0.0 });
+                    out.push(Drawn { pos: m.pos, size: m.size, sprite: sprite::SPARKLE, color: [1.0, 1.0, 1.0, flash * far], glow: light::OWN, spin: s * 1.5, flat: 0.0 });
                 }
                 Kind::Foam => {
-                    // a streak along the way it drifts, the longer the faster
+                    // a small soft fleck, a short line of bubbles, or a faint thin streak drawn out the way it drifts
+                    // (the longer the faster): each its own size and strength, so none line up as scratches
                     let speed = m.vel[0].hypot(m.vel[2]);
-                    let spin = m.vel[2].atan2(m.vel[0]);
-                    out.push(Drawn { spin, flat: 1.6 + 1.4 * speed.min(2.0), ..plain([0.94, 0.96, 0.96], 0.8, sprite::SOFT) });
+                    let heading = m.vel[2].atan2(m.vel[0]);
+                    let (a, b) = (((m.seed >> 8) & 255) as f32 / 255.0, ((m.seed >> 16) & 255) as f32 / 255.0);
+                    let strength = 0.4 + 0.4 * a;
+                    match m.seed % 5 {
+                        0 | 1 => out.push(Drawn {
+                            size: m.size * (0.3 + 0.25 * b),
+                            ..foam(strength + 0.15, sprite::FOAM, heading + s * 3.0, 1.0 + 0.6 * b)
+                        }),
+                        2 => {
+                            let (c, d) = (heading.cos(), heading.sin());
+                            for k in 0..3 {
+                                let step = m.size * (0.22 + 0.1 * b) * (k as f32 - 1.0);
+                                let pos = [m.pos[0] + f64::from(c * step), m.pos[1], m.pos[2] + f64::from(d * step)];
+                                let size = m.size * (0.1 + 0.06 * ((k + 1) as f32 * 7.3 * a).fract());
+                                out.push(Drawn { pos, size, ..foam(strength, sprite::FOAM, s * 5.0 + k as f32, 1.0) });
+                            }
+                        }
+                        _ => {
+                            let long = (2.5 + 4.0 * b) * (0.7 + 0.5 * speed.min(2.0));
+                            out.push(Drawn { size: m.size * (0.14 + 0.1 * a), ..foam(strength, sprite::STREAK, heading + (b - 0.5) * 0.25, long) });
+                        }
+                    }
+                }
+                Kind::Rapids => {
+                    let heading = m.vel[2].atan2(m.vel[0]);
+                    let a = ((m.seed >> 8) & 255) as f32 / 255.0;
+                    out.push(Drawn { size: m.size * (1.0 + 0.4 * t), ..foam(0.5 + 0.3 * s, sprite::FOAM, heading + (a - 0.5) * 0.5, 1.8 + 1.6 * a) });
+                    if m.seed % 2 == 0 {
+                        out.push(Drawn { size: m.size * 0.3, ..foam(0.55, sprite::STREAK, heading, 5.0 + 4.0 * a) });
+                    }
+                }
+                Kind::Eddy => {
+                    // the swirl itself, and three flecks riding round it so its turning shows
+                    let turn = m.more[1];
+                    out.push(foam(0.45, sprite::SWIRL, turn, 1.0));
+                    for k in 0..3 {
+                        let a = turn + k as f32 * 2.094 + s;
+                        let r = m.size * (0.22 + 0.08 * k as f32);
+                        let pos = [m.pos[0] + f64::from(a.cos() * r), m.pos[1], m.pos[2] + f64::from(a.sin() * r)];
+                        out.push(Drawn { pos, size: m.size * 0.14, ..foam(0.6, sprite::STREAK, a + std::f32::consts::FRAC_PI_2 * m.more[0].signum(), 2.6) });
+                    }
                 }
                 Kind::WhiteWater if m.home[1] > m.pos[1] => {
-                    out.push(Drawn { size: m.size * (1.0 + t), spin: s * 6.0, ..plain([0.95, 0.97, 0.98], 0.14 * (1.0 - 0.6 * t), sprite::MIST) });
+                    out.push(Drawn { size: m.size * (1.0 + t), spin: s * 6.0, glow: light::VAPOUR, ..plain([1.0, 1.0, 1.0], 0.22 * (1.0 - 0.6 * t), sprite::PLUME) });
                 }
                 Kind::WhiteWater => {
                     let spin = m.vel[2].atan2(m.vel[0]);
-                    out.push(Drawn { spin, flat: 2.0, ..plain([0.96, 0.97, 0.97], 0.9, sprite::SOFT) });
+                    out.push(foam(0.95, sprite::FOAM, spin + s * 4.0, 1.2));
                 }
                 Kind::Surf => {
-                    // a line along the shore, brightening as each wave breaks on it
-                    let wave = (time * 0.9 + s * 6.0).sin().max(0.0);
-                    out.push(Drawn { spin: m.home[1] as f32, flat: 5.0, ..plain([0.95, 0.96, 0.96], 0.35 + 0.55 * wave * wave, sprite::SOFT) });
+                    // a line along the shore: bright as the wave breaks on it, spreading and thinning to lace as it
+                    // washes up, and fading as it draws back
+                    let phase = wave_phase(time, m.home[0], m.home[2]);
+                    let breaking = crate::env::smoothstep(0.0, 0.06, phase) * (1.0 - crate::env::smoothstep(0.2, 0.85, phase));
+                    let along = m.more[1].atan2(m.more[0]) + std::f32::consts::FRAC_PI_2;
+                    let alpha = (0.15 + 0.85 * breaking) * envelope;
+                    if alpha < 0.02 {
+                        continue;
+                    }
+                    let mut d = foam(1.0, if m.seed % 4 == 0 { sprite::FOAM } else { sprite::STREAK }, along, if m.seed % 4 == 0 { 1.6 } else { 4.5 });
+                    // (the lace left as it draws back: broken up, the line no longer whole)
+                    if phase > 0.4 && m.seed % 3 == 1 {
+                        d.sprite = sprite::FOAM;
+                        d.flat = 1.6;
+                    }
+                    d.color[3] = alpha;
+                    d.size = m.size * (1.0 + 0.6 * phase);
+                    out.push(d);
+                }
+                Kind::Swell => {
+                    // a long faint crest across the way it rolls, a little lighter than the water
+                    let across = m.more[1].atan2(m.more[0]) + std::f32::consts::FRAC_PI_2;
+                    let rise = (t * std::f32::consts::PI).sin();
+                    out.push(Drawn { spin: across, flat: 9.0, ..plain([0.9, 0.95, 1.0], 0.22 * rise, sprite::STREAK) });
+                }
+                Kind::Whitecap => {
+                    // it breaks white and fades to lace
+                    let bell = (t * std::f32::consts::PI).sin().powf(0.6);
+                    out.push(Drawn { size: m.size * (0.8 + 0.6 * t), ..foam(0.9 * bell, sprite::FOAM, s * 6.0, 1.4) });
                 }
             }
         }
@@ -609,7 +938,7 @@ mod tests {
     struct Lawn(u8, bool);
     impl Terrain for Lawn {
         fn column(&self, _x: i32, _z: i32) -> Option<Column> {
-            Some(Column { ground_top: 63, ground: self.0, water: self.1 })
+            Some(Column { ground_top: 63, ground: self.0, water: self.1, flowing: false })
         }
     }
 
@@ -632,7 +961,7 @@ mod tests {
     }
     impl Terrain for River {
         fn column(&self, _x: i32, z: i32) -> Option<Column> {
-            Some(Column { ground_top: 63, ground: class::GROUND, water: (0..8).contains(&z) })
+            Some(Column { ground_top: 63, ground: class::GROUND, water: (0..8).contains(&z), flowing: false })
         }
         fn flow(&self, x: f64, z: f64) -> Option<[f32; 3]> {
             (0.0..8.0).contains(&z).then_some([self.speed, 0.0, if x < 0.0 { self.west } else { self.rough }])
@@ -719,9 +1048,109 @@ mod tests {
         let (motes, drawn) = run(&shore, &River { speed: 0.0, rough: 0.0, west: 0.0 }, 8.0);
         let surf: Vec<&Mote> = motes.list.iter().filter(|m| m.kind == Kind::Surf).collect();
         assert!(surf.len() > 20, "{}", surf.len());
-        // (only along the banks, and lying along them: the river runs east, its banks too)
-        assert!(surf.iter().all(|m| m.pos[2] < 2.5 || m.pos[2] > 5.5));
-        assert!(drawn.iter().filter(|d| d.flat >= 5.0).all(|d| d.spin.cos().abs() > 0.99));
+        // (each washing toward the bank nearest it, and lying along it: the river runs east, its banks too)
+        assert!(surf.iter().all(|m| (m.more[1] < 0.0) == (m.home[2] < 4.0) && m.more[0].abs() < 0.01));
+        assert!(drawn.iter().filter(|d| d.flat == 4.5).count() > 10);
+        assert!(drawn.iter().filter(|d| d.flat == 4.5).all(|d| d.spin.cos().abs() > 0.99));
+    }
+
+    /// Surf washes up the shore as a wave breaks and draws back after: the same line, further in and then out.
+    #[test]
+    fn surf_comes_in_with_the_waves() {
+        assert!(wash(0.0) < 0.01 && wash(0.3) > 0.99 && wash(0.97) < 0.01);
+        let shore = Env { breakers: 1.0, ..Env::default() };
+        let (mut motes, _) = run(&shore, &River { speed: 0.0, rough: 0.0, west: 0.0 }, 6.0);
+        let eye = [0.5, 65.6, 0.5];
+        let mut furthest = 0.0f64;
+        let mut least = f64::MAX;
+        for _ in 0..(WAVE * 60.0) as usize {
+            motes.step(1.0 / 60.0, eye, [0.0, 0.0, 1.0], &shore, 1.0, &River { speed: 0.0, rough: 0.0, west: 0.0 });
+            let m = motes.list.iter().find(|m| m.kind == Kind::Surf).copied().unwrap();
+            let inland = (m.pos[0] - m.home[0]) * f64::from(m.more[0]) + (m.pos[2] - m.home[2]) * f64::from(m.more[1]);
+            furthest = furthest.max(inland);
+            least = least.min(inland);
+        }
+        assert!(furthest > 1.0 && least < 0.05, "washed from {least} to {furthest}");
+    }
+
+    /// Eddies turn behind a rock standing in a stream, and not on smooth open water away from anything.
+    #[test]
+    fn eddies_turn_behind_a_rock() {
+        /// A wide stream running east, a rock at x 0..2, z 4..6.
+        struct Rocky(bool);
+        impl Terrain for Rocky {
+            fn column(&self, x: i32, z: i32) -> Option<Column> {
+                let rock = self.0 && (0..2).contains(&x) && (4..6).contains(&z);
+                Some(Column { ground_top: 63, ground: class::GROUND, water: !rock && (-20..30).contains(&z), flowing: false })
+            }
+            fn flow(&self, _x: f64, z: f64) -> Option<[f32; 3]> {
+                (-20.0..30.0).contains(&z).then_some([1.4, 0.0, 0.3])
+            }
+        }
+        let env = Env { foam: 1.0, ..Env::default() };
+        let (motes, drawn) = run(&env, &Rocky(true), 10.0);
+        let eddies: Vec<&Mote> = motes.list.iter().filter(|m| m.kind == Kind::Eddy).collect();
+        assert!(!eddies.is_empty());
+        // (each just downstream of the rock: in its wake; turning)
+        assert!(eddies.iter().all(|m| m.pos[0] > 1.0 && (m.pos[2] - 5.0).abs() < 4.0), "{:?}", eddies.iter().map(|m| m.pos).collect::<Vec<_>>());
+        assert!(eddies.iter().all(|m| m.more[0].abs() > 1.0));
+        assert!(drawn.iter().any(|d| d.sprite == sprite::SWIRL));
+        let (motes, _) = run(&env, &Rocky(false), 10.0);
+        assert_eq!(count(&motes, Kind::Eddy), 0);
+    }
+
+    /// The current is read across a stream narrower than Ranges' lattice, and the game's running water flows away
+    /// from its source.
+    #[test]
+    fn the_current_is_known_across_a_narrow_stream_and_on_running_water() {
+        /// Ranges' lattice (points four blocks apart, the nearest given) over a brook two blocks wide running
+        /// north-east, so most points of the lattice miss it.
+        struct Brook;
+        fn wet(x: f64, z: f64) -> bool {
+            (z - 0.6 * x - 4.0).abs() < 1.0
+        }
+        impl Terrain for Brook {
+            fn column(&self, x: i32, z: i32) -> Option<Column> {
+                Some(Column { ground_top: 63, ground: class::GROUND, water: wet(f64::from(x) + 0.5, f64::from(z) + 0.5), flowing: false })
+            }
+            fn flow(&self, x: f64, z: f64) -> Option<[f32; 3]> {
+                let (px, pz) = ((x / 4.0).round() * 4.0, (z / 4.0).round() * 4.0);
+                wet(px, pz).then_some([0.86, 0.51, 0.2])
+            }
+        }
+        let along: Vec<(f64, f64)> = (0..80).map(|i| (i as f64 * 0.5, 0.6 * i as f64 * 0.5 + 4.0)).collect();
+        let nearest = along.iter().filter(|(x, z)| Brook.flow(*x, *z).is_some()).count();
+        let read = along.iter().filter(|(x, z)| current(&Brook, *x, *z).is_some()).count();
+        assert!(read > nearest && read >= 72, "{read} of 80 read, {nearest} by the nearest point alone");
+        /// A source at x 0, running water east of it.
+        struct Spill;
+        impl Terrain for Spill {
+            fn column(&self, x: i32, _z: i32) -> Option<Column> {
+                Some(Column { ground_top: 63, ground: class::WATER, water: true, flowing: x > 0 })
+            }
+        }
+        let [cx, cz, _] = current(&Spill, 1.5, 0.5).unwrap();
+        assert!(cx > 0.9 && cz.abs() < 0.1, "{cx} {cz}");
+        assert!(current(&Spill, -3.5, 0.5).is_none());
+    }
+
+    /// Steam stands thick in cold still air and is mostly gone on a hot dry day; it rises in plumes, carried
+    /// downwind.
+    #[test]
+    fn steam_is_thick_in_the_cold_and_thin_in_the_heat() {
+        let cold = Env { habitat: habitat("minecraft:snowy_plains"), sun: 0.0, wind_speed: 0.05, ..Env::default() };
+        let hot = Env { habitat: habitat("minecraft:desert"), sun: 1.0, wind_speed: 0.3, ..Env::default() };
+        assert!(cold.steam_density() > 0.9 && hot.steam_density() < 0.25, "{} {}", cold.steam_density(), hot.steam_density());
+        let spring = |e: Env| Env { springs: 1.0, vent: [6.0, 63.0, 4.0], vent_size: 8.0, ..e };
+        let (thick, _) = run(&spring(cold), &Lawn(class::GROUND, false), 10.0);
+        let (thin, _) = run(&spring(hot), &Lawn(class::GROUND, false), 10.0);
+        assert!(count(&thick, Kind::Steam) > 3 * count(&thin, Kind::Steam), "{} {}", count(&thick, Kind::Steam), count(&thin, Kind::Steam));
+        let windy = spring(Env { wind: [1.0, 0.0], wind_speed: 0.7, ..cold });
+        let (motes, drawn) = run(&windy, &Lawn(class::GROUND, false), 10.0);
+        let high: Vec<&Mote> = motes.list.iter().filter(|m| m.kind == Kind::Steam && m.pos[1] > 65.0).collect();
+        assert!(!high.is_empty());
+        assert!(high.iter().map(|m| m.pos[0] - m.home[0]).sum::<f64>() / high.len() as f64 > 0.5);
+        assert!(drawn.iter().filter(|d| d.sprite == sprite::PLUME).all(|d| d.glow == light::VAPOUR));
     }
 
     #[test]

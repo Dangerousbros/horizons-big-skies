@@ -1,11 +1,13 @@
-//! The motes' sprite sheet, drawn here rather than shipped: eight 16 by 16 cells in a row, white and grey so each
+//! The motes' sprite sheet, drawn here rather than shipped: twelve 16 by 16 cells in a row, white and grey so each
 //! mote tints its own. The hard-edged cells are pixel art at the game's own grain (16 texels to a block); the soft
-//! ones (a firefly's halo, mist) are smooth and sampled smooth.
+//! ones (a firefly's halo, mist, foam, steam, a swirl) are smooth and sampled smooth.
 //!
 //! Nothing here touches the game.
 
 pub const CELL: usize = 16;
-pub const CELLS: usize = 8;
+pub const CELLS: usize = 12;
+/// The first of the soft cells past the glow (mist, foam, a streak, a plume, a swirl): motes.wgsl samples these smooth.
+pub const SOFT_FROM: usize = 7;
 pub const WIDTH: usize = CELL * CELLS;
 pub const HEIGHT: usize = CELL;
 
@@ -150,6 +152,41 @@ pub fn sheet() -> Vec<u8> {
             pixels[i..i + 4].copy_from_slice(&[255, 255, 255, (puff.clamp(0.0, 1.0) * 255.0) as u8]);
         }
     }
+    // 8: a patch of foam, lacy (holes through it), soft at its edge; 9: a streak of foam, long along x, lumpy;
+    // 10: a plume of steam, wisps in it; 11: a swirl, an arc winding in toward its middle
+    for y in 0..CELL {
+        for x in 0..CELL {
+            let (dx, dy) = ((x as f32 + 0.5) / CELL as f32 * 2.0 - 1.0, (y as f32 + 0.5) / CELL as f32 * 2.0 - 1.0);
+            let r = (dx * dx + dy * dy).sqrt();
+            let noise = |scale: i32, salt: i32| {
+                0.55 * hash(x as i32 / scale + salt, y as i32 / scale) + 0.3 * hash(x as i32 / (scale / 2).max(1) + salt * 3, y as i32 / (scale / 2).max(1) + 7) + 0.15 * hash(x as i32 + salt, y as i32 - salt)
+            };
+            let edge = |r: f32| ((1.0 - r) / 0.35).clamp(0.0, 1.0);
+            let lace = ((noise(3, 11) - 0.3) * 2.6).clamp(0.0, 1.0);
+            let foam = edge(r * 1.06) * (0.35 + 0.65 * lace);
+            let long = (dx * dx + (dy / 0.42) * (dy / 0.42)).sqrt();
+            let streak = edge(long * 1.04) * (0.45 + 0.55 * ((noise(2, 23) - 0.25) * 2.2).clamp(0.0, 1.0));
+            let wisp = 0.5 + 0.5 * ((dx * 5.0 + 2.0 * (dy * 4.0).sin()).sin() * (dy * 3.0 + dx * 2.0).cos());
+            let plume = ((1.0 - r * 1.08).clamp(0.0, 1.0)).powf(1.2) * (0.35 + 0.4 * noise(4, 31) + 0.35 * wisp);
+            let angle = dy.atan2(dx).rem_euclid(std::f32::consts::TAU);
+            let mut swirl = 0.0f32;
+            for turn in 0..2 {
+                let a = angle + turn as f32 * std::f32::consts::TAU;
+                // (the arc's radius falls from the rim in toward the middle over a turn and a half)
+                let along = a / (1.5 * std::f32::consts::TAU);
+                if along <= 1.0 {
+                    let arc = 0.82 - 0.62 * along;
+                    let band = (-((r - arc) / 0.11).powi(2)).exp();
+                    swirl = swirl.max(band * (1.0 - along * 0.7));
+                }
+            }
+            swirl *= edge(r * 1.05) * (0.6 + 0.4 * noise(2, 41));
+            for (cell, a) in [(8, foam), (9, streak), (10, plume), (11, swirl)] {
+                let i = (y * WIDTH + cell * CELL + x) * 4;
+                pixels[i..i + 4].copy_from_slice(&[255, 255, 255, (a.clamp(0.0, 1.0) * 255.0) as u8]);
+            }
+        }
+    }
     stamp(&mut pixels, 2, &FLUFF);
     stamp(&mut pixels, 3, &WINGS_OPEN);
     stamp(&mut pixels, 4, &WINGS_HALF);
@@ -170,7 +207,7 @@ mod tests {
             let lit = (0..CELL * CELL).filter(|i| pixels[((i / CELL) * WIDTH + cell * CELL + i % CELL) * 4 + 3] > 0).count();
             assert!(lit > 8, "cell {cell}");
         }
-        for cell in [1, 7] {
+        for cell in [1, 7, 8, 9, 10, 11] {
             for k in 0..CELL {
                 for (x, y) in [(k, 0), (k, CELL - 1), (0, k), (CELL - 1, k)] {
                     assert!(pixels[(y * WIDTH + cell * CELL + x) * 4 + 3] < 24, "cell {cell} at {x}, {y}");

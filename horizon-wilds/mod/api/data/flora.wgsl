@@ -4,7 +4,9 @@
 // A plant has no light of its own to go by (the game's lightmap and a shader pack's shadows are not the mod's to
 // read), so it takes its light from the ground it stands on: the picture's colour there, divided by what that
 // ground looks like in plain light, is the light falling on it, whatever made it (the sun, a torch, a pack's
-// shadows and grading, the fog). A grass tuft on grass comes out exactly the colour of its ground.
+// shadows and grading, the fog). A grass tuft on grass comes out exactly the colour of its ground. That light is
+// read once a frame for each plant, steadily (light.wgsl), and comes in here as `light`: nothing a plant does as it
+// sways changes its colour, and nor does anything swaying over its ground.
 @group(0) @binding(4) var sprites: texture_2d_array<f32>;
 @group(0) @binding(5) var sprite_sampler: sampler;
 
@@ -17,12 +19,17 @@ struct Plant {
     @location(2) ground: vec4<f32>,
     // x: its texture's layer; y: its turn about the vertical, radians; z: a number of its own, 0 to 1
     @location(3) more: vec4<f32>,
+    // rgb: the light on its ground (light.wgsl); w: above 0 once read
+    @location(4) light: vec4<f32>,
 }
 struct Stage {
     @builtin(position) position: vec4<f32>,
     @location(0) uv: vec2<f32>,
     @location(1) @interpolate(flat) layer: u32,
     @location(2) @interpolate(flat) color: vec3<f32>,
+    // the texture's mip level, from the plant's size on the picture as it stands (not as it bends: a bend that
+    // changed the level would change its colour)
+    @location(3) @interpolate(flat) lod: f32,
 }
 
 @vertex fn vs_main(@builtin(vertex_index) index: u32, plant: Plant) -> Stage {
@@ -59,29 +66,12 @@ struct Stage {
         p += vec3<f32>(aside.x, -0.25, aside.y) * (1.0 - gap / 1.3) * 0.4 * top;
     }
 
-    // the light on its ground, read off the picture at four points round its foot (those in view and not hidden)
-    var light = vec3<f32>(0.0);
-    var seen = 0.0;
-    var round = array<vec2<f32>, 4>(vec2<f32>(0.3, 0.1), vec2<f32>(-0.1, 0.3), vec2<f32>(-0.3, -0.1), vec2<f32>(0.1, -0.3));
-    for (var i = 0; i < 4; i++) {
-        let spot = project(foot + vec3<f32>(round[i].x, 0.01, round[i].y));
-        let on_screen = spot.w > 0.0 && all(spot.xy > vec2<f32>(0.0)) && all(spot.xy < vec2<f32>(1.0));
-        // (hidden when the world there is nearer than the ground: a trunk, a wall)
-        if on_screen && depth_at(spot.xy) < spot.z * 1.03 {
-            light += textureSampleLevel(scene, scene_sampler, spot.xy, 0.0).rgb;
-            seen += 1.0;
-        }
-    }
-    let ground = max(plant.ground.rgb, vec3<f32>(0.04));
-    // (none of its ground in view: the picture straight behind it is the best guess)
-    var lit = vec3<f32>(1.0);
-    if seen > 0.0 {
-        lit = clamp(light / seen / ground, vec3<f32>(0.0), vec3<f32>(3.0));
-    } else {
-        let here = project(foot + vec3<f32>(0.0, 0.3 * plant.at.w, 0.0));
-        let behind = textureSampleLevel(scene, scene_sampler, clamp(here.xy, vec2<f32>(0.0), vec2<f32>(1.0)), 0.0).rgb;
-        lit = vec3<f32>(clamp(dot(behind, vec3<f32>(0.3, 0.6, 0.1)) / max(dot(ground, vec3<f32>(0.3, 0.6, 0.1)), 0.04), 0.0, 2.0));
-    }
+    let lit = select(vec3<f32>(1.0), plant.light.rgb, plant.light.w > 0.0);
+    let base = project(foot);
+    let crown = project(foot + vec3<f32>(0.0, plant.at.w, 0.0));
+    let tall = length((crown.xy - base.xy) * g.screen.xy);
+    let texels = f32(textureDimensions(sprites).y);
+    let lod = select(0.0, max(log2(texels / max(tall, 0.5)), 0.0), base.w > 0.0 && crown.w > 0.0);
 
     var out: Stage;
     out.position = g.view_proj * vec4<f32>(p, 1.0);
@@ -89,11 +79,12 @@ struct Stage {
     out.uv = vec2<f32>(select(u, 1.0 - u, plant.more.z > 0.5), 1.0 - v);
     out.layer = u32(plant.more.x);
     out.color = plant.tint.rgb * lit;
+    out.lod = lod;
     return out;
 }
 
 @fragment fn fs_main(in: Stage) -> @location(0) vec4<f32> {
-    let texel = textureSample(sprites, sprite_sampler, in.uv, in.layer);
+    let texel = textureSampleLevel(sprites, sprite_sampler, in.uv, in.layer, in.lod);
     if texel.a < 0.5 {
         discard;
     }
