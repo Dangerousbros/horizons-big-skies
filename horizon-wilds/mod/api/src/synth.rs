@@ -80,6 +80,12 @@ pub struct Scene {
     pub patter_rock: f32,
     /// Snow driving on the wind (Big Skies' snow).
     pub blizzard: f32,
+    /// Flying (0 on foot, 1 aloft), how high over the ground (0 near, 1 far above) and how fast through the air (0
+    /// still, 1 at 40 blocks a second): the air rushing past by the speed, the place below faded by the height and
+    /// dulled under it.
+    pub flight: f32,
+    pub aloft: f32,
+    pub airspeed: f32,
 }
 
 /// The cast of birds a place has.
@@ -183,12 +189,14 @@ pub struct Synth {
 // ---- the recorded layers ----------------------------------------------------------------------------------------
 
 /// The beds, by the file each loops (`data/sounds`).
-const BEDS: [&str; 32] = [
+const BEDS: [&str; 34] = [
     "wind_alpine", "snow_blizzard", "falls_near", "falls_far", "river_big", "surf_rocky", "rain_leaves", "rain_rock",
     "spring_hiss", "spring_bubbles", "mud_bubbles", "geyser_roar", "ice_fractures", "crickets", "jungle_night",
     "frogs_marsh", "desert_still", "jungle_day", "taiga_quiet", "steppe_quiet", "leaves_wind", "gusts_trees",
     "cave_air", "brook", "mountain_stream", "shore_lapping", "sand_hiss", "songbirds", "dawn_chorus", "savanna_grass",
     "savanna_day", "savanna_dusk",
+    // (flying: the air rushing past, the wind's bed again higher by the speed, and the snow's hiss as the air's edge)
+    "wind_alpine", "snow_blizzard",
 ];
 const WIND: usize = 0;
 const BLIZZARD: usize = 1;
@@ -222,6 +230,8 @@ const DAWN: usize = 28;
 const GRASS: usize = 29;
 const SAVANNA_DAY: usize = 30;
 const SAVANNA_DUSK: usize = 31;
+const AIR_RUSH: usize = 32;
+const AIR_HISS: usize = 33;
 
 /// The one-shots, by the takes each picks from (`gull` is `gull_1` .. `gull_7`, `gull_big_*` and `gull_harbour_*`,
 /// `crow` the crow and `crow_call_*`, `drip` `drip_a_*` and `drip_b_*`, `cicada` `cicada_*` and `cicada_b_*`,
@@ -260,6 +270,9 @@ mod gain {
     pub const LEAVES: f32 = 0.36;
     pub const GUSTS: f32 = 0.36;
     pub const BLIZZARD: f32 = 0.9;
+    /// Flying: the rush at full speed about a gale's wind on the ground, the hiss over it.
+    pub const AIR_RUSH: f32 = 1.3;
+    pub const AIR_HISS: f32 = 0.55;
     pub const CAVE: f32 = 0.32;
     pub const FALLS: f32 = 1.06;
     pub const BROOK: f32 = 0.7;
@@ -512,6 +525,21 @@ impl Sampled {
         let twilight = now.dawn.max(now.dusk);
         plays[SAVANNA_DAY] = around(birds * savanna * (1.0 - twilight) * gain::SAVANNA_DAY);
         plays[SAVANNA_DUSK] = around(birds * savanna * twilight * gain::SAVANNA_DUSK);
+        // flying: the place below fades with the height and is dulled under the air rushing past, which grows with
+        // the speed (a little of it hovering high up)
+        let (below, dull) = aloft(&now);
+        for (k, play) in plays.iter_mut().enumerate() {
+            if !matches!(k, WIND | BLIZZARD) {
+                play.l *= below;
+                play.r *= below;
+                play.air = dulled(play.air, dull);
+            }
+        }
+        let flying = now.flight * open.max(0.3);
+        let rush = flying * (0.15 + 0.85 * now.airspeed.powf(1.3)) * gain::AIR_RUSH;
+        plays[AIR_RUSH] = Play { send: 0.0, pitch: 0.85 + 0.4 * now.airspeed, ..around(rush) };
+        let hiss = flying * now.airspeed * now.airspeed * gain::AIR_HISS;
+        plays[AIR_HISS] = Play { send: 0.0, pitch: 1.05 + 0.25 * now.airspeed, ..around(hiss) };
         for ((bed, clip), play) in self.playing.iter_mut().zip(self.beds).zip(plays) {
             if let Some(clip) = clip {
                 bed.add(&bank.clips[usize::from(clip)], rate, play, &mut self.dice, left, right, send);
@@ -569,9 +597,9 @@ impl Sampled {
                 clip,
                 pitch: self.dice.range(0.93, 1.07),
                 // (plus or minus 3 dB)
-                gain: c.gain * c.level.min(1.0) * reach.sqrt() * self.dice.range(0.71, 1.41) * fade_in,
+                gain: c.gain * c.level.min(1.0) * reach.sqrt() * self.dice.range(0.71, 1.41) * fade_in * below,
                 place: Place::World([angle.cos(), angle.sin()]),
-                air: air(reach),
+                air: dulled(air(reach), dull),
                 send: c.send + echo,
             };
             self.shots.fire(&bank.clips, rate, fire);
@@ -592,9 +620,9 @@ impl Sampled {
                     let fire = Fire {
                         clip,
                         pitch: self.dice.range(0.92, 1.04),
-                        gain: g * gain::BURST * (0.45 + 0.55 * open) * fade_in,
+                        gain: g * gain::BURST * (0.45 + 0.55 * open) * fade_in * below,
                         place: Place::Pan(now.geyser_pan),
-                        air: air(g.max(0.3)),
+                        air: dulled(air(g.max(0.3)), dull),
                         send: echo,
                     };
                     self.shots.fire(&bank.clips, rate, fire);
@@ -604,6 +632,23 @@ impl Sampled {
         }
         onset.last = g;
         self.shots.add(&bank.clips, now.right, open, left, right, send);
+    }
+}
+
+/// Flying, how much of the place below is heard (1 on foot, fading with the height to none far above) and the
+/// treble it keeps (Hz; 0 on foot, none taken): dulled under the rush even low down.
+fn aloft(now: &Scene) -> (f32, f32) {
+    let below = lerp(1.0, (1.0 - now.aloft).powi(2), now.flight);
+    let dull = if now.flight > 0.01 { lerp(18_000.0, 900.0, now.flight * (0.45 + 0.55 * now.aloft)) } else { 0.0 };
+    (below, dull)
+}
+
+/// A sound's treble cut (`Play::air`, 0 for none) with the flight's on it.
+fn dulled(air: f32, dull: f32) -> f32 {
+    match (air > 0.0, dull > 0.0) {
+        (true, true) => air.min(dull),
+        (false, true) => dull,
+        _ => air,
     }
 }
 
@@ -680,6 +725,9 @@ impl Synth {
             (&mut n.patter_leaves, scene.patter_leaves),
             (&mut n.patter_rock, scene.patter_rock),
             (&mut n.blizzard, scene.blizzard),
+            (&mut n.flight, scene.flight),
+            (&mut n.aloft, scene.aloft),
+            (&mut n.airspeed, scene.airspeed),
         ] {
             *now += (to - *now) * k;
         }
@@ -1042,6 +1090,33 @@ mod tests {
             assert!(now < was * 0.4, "{name}: {now} against {was} at the old default");
             assert!(now > 0.002, "{name} barely heard at the default: {now}");
         }
+    }
+
+    /// Flying: the air's rush grows with the speed (a gale's loudness at full speed, not past it), and the place
+    /// below fades with the height: low down still heard (dulled), far above gone.
+    #[test]
+    fn flying_rushes_with_the_speed_and_leaves_the_land_below() {
+        let quiet = Scene { master: 0.2, temp: 0.6, right: [1.0, 0.0], ..Scene::default() };
+        let level = |scene: Scene| rms(&play(&scene, 12.0)[48_000 * 4..]);
+        let woods = Scene { wind: 0.3, gust: 0.5, leaves: 1.0, birds: 1.0, ..quiet };
+        let gale = level(Scene { wind: 1.0, gust: 1.0, howl: 1.0, ..quiet });
+        let slow = level(Scene { flight: 1.0, airspeed: 0.1, ..quiet });
+        let fast = level(Scene { flight: 1.0, airspeed: 1.0, ..quiet });
+        let db = |a: f32, b: f32| 20.0 * (a / b).log10();
+        println!("flying: slow {:+.1} dB, fast {:+.1} dB against a gale on a ridge", db(slow, gale), db(fast, gale));
+        assert!(fast > 2.0 * slow, "the rush grows with the speed: {slow} to {fast}");
+        assert!(db(fast, gale) > -6.0 && db(fast, gale) < 3.0, "full speed about a gale: {:+.1} dB", db(fast, gale));
+        let ground = level(woods);
+        // (the woods' own part: what flying alone, the rush and the wind, adds taken off as energy)
+        let below = |aloft: f32| {
+            let with = level(Scene { flight: 1.0, aloft, ..woods });
+            let air = level(Scene { flight: 1.0, aloft, ..Scene { wind: woods.wind, gust: woods.gust, ..quiet } });
+            (with * with - air * air).max(0.0).sqrt()
+        };
+        let (low, high) = (below(0.1), below(1.0));
+        println!("the woods below: low {:+.1} dB, far above {:+.1} dB", db(low, ground), db(high, ground));
+        assert!(low > 0.3 * ground && low < ground, "low down the woods still heard, dulled");
+        assert!(high < 0.35 * ground, "far above the woods all but gone (what is left is the rush and the wind)");
     }
 
     /// A sound from the right is louder on the right, and turning round puts it on the left.

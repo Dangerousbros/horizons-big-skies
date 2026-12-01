@@ -12,6 +12,7 @@
 mod audio;
 mod bank;
 mod env;
+mod flight;
 mod habitat;
 mod motes;
 mod render;
@@ -248,6 +249,10 @@ struct State {
     #[cfg(feature = "ranges")]
     senses: Option<Arc<ranges::Senses>>,
     rng: u64,
+    /// Flying (high or fast), and the biome heard, by a vote held a few seconds (flight.rs).
+    flight: flight::Flight,
+    biomes: flight::Biomes,
+    habitat_to: Option<habitat::Habitat>,
 }
 
 /// What Wilds made of the pack's land and sky, for the pack's own test (tools/modpack/tests): its inputs read
@@ -330,6 +335,9 @@ impl Default for State {
             #[cfg(feature = "ranges")]
             senses: None,
             rng: 0x853C_49E6_748F_EA9B,
+            flight: flight::Flight::default(),
+            biomes: flight::Biomes::default(),
+            habitat_to: None,
         }
     }
 }
@@ -388,6 +396,9 @@ impl State {
         self.motes.clear();
         self.plants_stale = true;
         self.env = Env::default();
+        self.flight = flight::Flight::default();
+        self.biomes = flight::Biomes::default();
+        self.habitat_to = None;
     }
 
     /// What the game's resources say of blocks and textures: each block state's class, each plant's texture layer,
@@ -961,8 +972,41 @@ impl Hooks for Wilds {
         let feet = [player.x, player.y, player.z];
         let eye = host.camera().map_or([feet[0], feet[1] + 1.62, feet[2]], |c| c.position);
         let block = [feet[0].floor() as i32, eye[1].floor() as i32, feet[2].floor() as i32];
-        if let Some(biome) = host.biome(block) {
-            state.env.habitat = habitat::habitat(&biome);
+        // flying: high over the ground (its top under the feet, as the scan read it) or fast
+        let ground = state.chunks.get(&[block[0] >> 4, block[2] >> 4]).and_then(|info| {
+            let top = info.sky_top[info.column(block[0], block[2])];
+            (top != scan::NO_Y).then_some(i32::from(top))
+        });
+        let teleported = state.flight.tick(feet, ground);
+        // the biome heard: a vote of the land round about every half second, held a few seconds before it changes
+        // (a teleport, a new world: at once); the place's amounts glide to it
+        if state.ticks % 10 == 1 || teleported || state.habitat_to.is_none() {
+            let r = flight::ring(state.flight.height) as f64;
+            let y = ground.map_or(block[1], |g| g.max(block[1] - 256));
+            let mut samples = Vec::with_capacity(9);
+            for k in 0..9 {
+                let (dx, dz, w) = if k == 0 {
+                    (0.0, 0.0, 2.0)
+                } else {
+                    let a = (k - 1) as f64 * std::f64::consts::FRAC_PI_4;
+                    (a.cos() * r, a.sin() * r, 1.0)
+                };
+                let at = [(feet[0] + dx).floor() as i32, y, (feet[2] + dz).floor() as i32];
+                if let Some(b) = host.biome(at) {
+                    samples.push((b, w));
+                }
+            }
+            let at_once = teleported || state.habitat_to.is_none();
+            if let Some(name) = state.biomes.vote(&samples, 0.5, at_once) {
+                let h = habitat::habitat(&name);
+                if at_once {
+                    state.env.habitat = h;
+                }
+                state.habitat_to = Some(h);
+            }
+        }
+        if let Some(to) = state.habitat_to {
+            flight::glide(&mut state.env.habitat, &to);
         }
         let sky = state.env.habitat.overworld();
         let (sun, dawn, dusk) = if sky { env::day_parts(clock.map_or(6000, |c| c.day_time)) } else { (0.0, 0.0, 0.0) };
@@ -993,6 +1037,7 @@ impl Hooks for Wilds {
         // wet at once in the rain, dry three minutes after it
         e.wetness = if e.rain > e.wetness { e.rain } else { (e.wetness - 1.0 / 3600.0).max(e.rain) };
         (e.wind, e.gust, e.altitude) = (wind, gust, altitude);
+        (e.flight, e.aloft, e.airspeed) = (state.flight.flight, state.flight.aloft(), state.flight.airspeed());
         e.wind_speed = if sky { speed } else { 0.0 };
         #[cfg(feature = "ranges")]
         state.read_land(&*host, eye, game_time as f64 / 20.0);

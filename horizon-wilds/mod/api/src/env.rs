@@ -93,6 +93,15 @@ pub struct Env {
     pub salt: f32,
     /// Still water round about (a lake, a marsh): midges dance over it.
     pub still: f32,
+
+    // ---- flying (lib.rs `Flight`) ----
+    /// Flying, 0 on foot to 1 aloft: high over the ground or fast (creative flight, an elytra, a minecart, a boat),
+    /// eased over a few seconds either way.
+    pub flight: f32,
+    /// How high over the ground: 0 up to 24 blocks, 1 at 96 and over. Flying, the place below fades and dulls.
+    pub aloft: f32,
+    /// How fast through the air: 0 still, 1 at 40 blocks a second and over.
+    pub airspeed: f32,
 }
 
 impl Default for Env {
@@ -147,6 +156,9 @@ impl Default for Env {
             arid: 0.0,
             salt: 0.0,
             still: 0.0,
+            flight: 0.0,
+            aloft: 0.0,
+            airspeed: 0.0,
         }
     }
 }

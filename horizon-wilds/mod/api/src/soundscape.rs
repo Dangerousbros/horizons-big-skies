@@ -72,6 +72,9 @@ pub fn scene(env: &Env, volume: f32, yaw: f32) -> Scene {
         patter_rock: env.rain * (1.0 - env.trees) * (1.0 - env.canopy) * (0.4 + 0.6 * env.exposure.max(env.altitude)) * (1.0 - env.snow),
         // (snow on the wind: a hiss and a roar, the harder the more it blows; none of it heard in a cave)
         blizzard: env.snow * (0.3 + 0.7 * env.wind_speed.min(1.0)) * (1.0 - env.enclosed),
+        flight: env.flight,
+        aloft: env.aloft,
+        airspeed: env.airspeed,
         right,
     }
 }

@@ -289,3 +289,25 @@ the glue did (`old`) and does (`new`), or not at all (`off`). Each a process of 
 New: the answer comes 6 s after the join with the 36 cells on the built tile, asked again every 30 s. A single
 point on a built tile can take up to 3.8 ms (one tick once in the minute: the server thread's caches of the map
 cold); the budget can't split a point.
+
+## 10. Flying, and the place held steady (Horizon Wilds, 2026-12-01)
+
+James: flying in creative, the sound changed too often as biomes passed under him. Now (horizon-wilds/mod/api/src
+flight.rs, synth.rs):
+
+- **Flying** is high over the ground (over 28 blocks above the top of what is under the feet, as the scan read it)
+  or fast (over 10 blocks a second): creative flight, an elytra, a minecart, a boat. It goes off only below 20
+  blocks and 7 blocks a second (between, it stays as it was: no flicker), and eases in and out over 3 s. A move of
+  over 32 blocks in a tick is a teleport, not a speed.
+- **The flying bed:** the air rushing past, the wind's own recording again, higher and louder with the speed (a
+  little of it hovering), and the snow's hiss over it at speed (both CC0, already in the bank); 4.3 dB under a gale
+  on a ridge at 40 blocks a second, 18 dB under slow. The place below fades with the height (gone at 96 blocks up)
+  and is dulled under the rush even low down, its calls too.
+- **Biomes:** the place heard is a vote of the land round about every half second (the player's column, twice, and
+  eight points on a ring 24 blocks out, wider the higher up to 60), and a new winner must hold 4 s before it is
+  heard; the place's amounts (birds, insects, frogs) then glide over 3 s, and the bird casts crossfade over 2 s as
+  before. A small patch of another biome crossed changes nothing. A teleport or a new world is heard at once.
+
+Tests (the preview, 41): walking and sprinting are never flying; high or fast is, eased; hovering at the edge never
+flickers; a teleport is no speed; a patch crossed isn't heard, a new biome is after 4 s; the rush grows with the
+speed and the woods below fade with the height (-2.7 dB low down, gone far above).

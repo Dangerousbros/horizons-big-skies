@@ -6,6 +6,9 @@
 mod bank;
 #[path = "../../mod/api/src/env.rs"]
 mod env;
+#[path = "../../mod/api/src/flight.rs"]
+#[allow(dead_code)]
+mod flight;
 #[path = "../../mod/api/src/habitat.rs"]
 mod habitat;
 #[path = "../../mod/api/src/motes.rs"]
