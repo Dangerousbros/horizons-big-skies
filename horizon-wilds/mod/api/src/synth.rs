@@ -13,6 +13,7 @@
 //!
 //! Nothing here touches the game or the sound card: `render` fills a buffer, and the tests and the preview tool
 //! listen to it.
+use crate::env::smoothstep;
 use crate::sampler::{Bed, Dice, Fire, Place, Play, Shots, air, ears};
 use std::f32::consts::TAU;
 
@@ -262,6 +263,12 @@ const CHIRP: usize = 18;
 const KATYDID: usize = 19;
 const SERENGETI: usize = 20;
 
+/// A strong wind held down: 1 up to a fresh breeze (`wind` 0.35, about 6 m/s), easing to `gain::STRONG_FLOOR` by
+/// 0.85 (about 15 m/s; a gale is 1). The same curve on flying's airspeed (1 at FULL_SPEED).
+pub(crate) fn strong(x: f32) -> f32 {
+    1.0 - (1.0 - gain::STRONG_FLOOR) * smoothstep(0.35, 0.85, x)
+}
+
 /// The level each recorded layer plays at, full: the files are all one loudness (`tools/sounds.py`), so these are
 /// the mix, set to the generated layers' balance they replaced (the loudness test prints where each lands).
 mod gain {
@@ -273,6 +280,9 @@ mod gain {
     /// Flying: the rush at full speed about a gale's wind on the ground, the hiss over it.
     pub const AIR_RUSH: f32 = 1.3;
     pub const AIR_HISS: f32 = 0.55;
+    /// How far a strong wind's beds (and flying's rush at speed) are held under the level above: James found the
+    /// wind loud at 15 m/s (2026-12-03). 0.52 is -5.7 dB at 15 m/s and a gale, nothing in a light breeze (`strong`).
+    pub const STRONG_FLOOR: f32 = 0.52;
     pub const CAVE: f32 = 0.32;
     pub const FALLS: f32 = 1.06;
     pub const BROOK: f32 = 0.7;
@@ -459,17 +469,19 @@ impl Sampled {
         };
         // wind: its roar (and moan on a ridge), the leaves in it and the gusts through them, snow driving on it
         let gust = now.gust;
-        let wind = now.wind.powf(1.5) * (0.3 + 0.7 * gust) * gain::WIND + now.howl * now.wind * now.wind * gust * gain::MOAN;
+        // (the roar, the gusts through the trees and the dry country's hiss, held down in a strong wind)
+        let tame = strong(now.wind);
+        let wind = tame * (now.wind.powf(1.5) * (0.3 + 0.7 * gust) * gain::WIND + now.howl * now.wind * now.wind * gust * gain::MOAN);
         plays[WIND] = Play { pitch: 0.94 + 0.12 * gust, ..around(wind * (0.25 + 0.75 * open)) };
         let leaves = now.leaves * now.wind.powf(1.2) * open;
         // (the dry country: sand hissing over the desert, the savanna's tall dry grass, each in the wind and the
         // gusts; the desert's still air under it all, so it is never quite silent)
-        let breeze = now.wind.powf(1.2) * (0.35 + 0.65 * gust) * open;
+        let breeze = tame * now.wind.powf(1.2) * (0.35 + 0.65 * gust) * open;
         plays[SAND] = Play { pitch: 0.96 + 0.08 * gust, ..around(breeze * desert * gain::SAND) };
         plays[GRASS] = Play { pitch: 0.97 + 0.06 * gust, ..around((0.15 + breeze) * savanna * gain::GRASS) };
         plays[DESERT_STILL] = around(desert * open * gain::DESERT_STILL);
         plays[LEAVES] = around(leaves * (0.3 + 0.7 * (1.0 - gust * gust)) * gain::LEAVES);
-        plays[GUSTS] = around(leaves * gust * gust * gain::GUSTS);
+        plays[GUSTS] = around(tame * leaves * gust * gust * gain::GUSTS);
         plays[BLIZZARD] = Play { pitch: 0.96 + 0.08 * gust, ..around(now.blizzard * gain::BLIZZARD * (0.25 + 0.75 * open)) };
         // a cave's own air, the more of it the deeper in
         plays[CAVE] = Play { send: 0.3, ..around(now.enclosed * gain::CAVE) };
@@ -536,6 +548,7 @@ impl Sampled {
             }
         }
         let flying = now.flight * open.max(0.3);
+        let flying = flying * strong(now.airspeed);
         let rush = flying * (0.15 + 0.85 * now.airspeed.powf(1.3)) * gain::AIR_RUSH;
         plays[AIR_RUSH] = Play { send: 0.0, pitch: 0.85 + 0.4 * now.airspeed, ..around(rush) };
         let hiss = flying * now.airspeed * now.airspeed * gain::AIR_HISS;
@@ -895,6 +908,35 @@ mod tests {
     /// is louder than twice a waterfall up close; the recorded layers that replaced generated ones are within 4 dB
     /// of the level the generated one had (`was`, measured on it before it went); and everything at once still fits
     /// under full scale. `cargo test -- --nocapture` prints where each lands.
+    /// A strong wind is held 4-6 dB under where it was (James, 2026-12-03: loud at 15 m/s), a light breeze as it
+    /// was; flying fast likewise, hovering as it was. `was`: the levels measured before (365e903 + the waves merge).
+    #[test]
+    fn a_strong_wind_is_held_down_and_a_breeze_left_alone() {
+        let quiet = Scene { master: 1.0, temp: 0.6, right: [1.0, 0.0], ..Scene::default() };
+        let level = |scene: Scene| rms(&play(&scene, 24.0)[48_000 * 4..]);
+        let db = |a: f32, b: f32| 20.0 * (a / b).log10();
+        // 15 m/s on open ground (sky_wind: 0.83), gusting; a gale; a gale on a ridge; the curve itself
+        assert!((-6.0..=-4.0).contains(&db(strong(crate::env::sky_wind([1.0, 0.0], 15.0, 0.0, 0.0).1), 1.0)));
+        assert!(db(strong(crate::env::sky_wind([1.0, 0.0], 6.0, 0.0, 0.0).1), 1.0) > -0.2, "a light breeze");
+        assert_eq!(strong(0.2), 1.0);
+        for (name, scene, was) in [
+            ("wind (full)", Scene { wind: 1.0, gust: 1.0, ..quiet }, 0.1182),
+            ("wind on a ridge (full)", Scene { wind: 1.0, gust: 1.0, howl: 1.0, ..quiet }, 0.1449),
+        ] {
+            let d = db(level(scene), was);
+            println!("strong wind: {name:<24} {d:+.1} dB from before");
+            assert!((-6.5..=-4.0).contains(&d), "{name}: {d:+.1} dB");
+        }
+        // a breeze (0.6, gusting 0.6: about 11 m/s) a little down; the woods in a breeze (0.35) not at all
+        let d = db(level(Scene { wind: 0.6, gust: 0.6, ..quiet }), 0.0460);
+        println!("strong wind: {:<24} {d:+.1} dB from before", "wind (0.6, gusting 0.6)");
+        assert!((-3.0..=-1.0).contains(&d), "a fresh wind: {d:+.1} dB");
+        assert_eq!(strong(0.35), 1.0);
+        // flying: the rush at full speed held down, hovering as it was
+        assert!((-6.0..=-4.0).contains(&db(strong(1.0), 1.0)));
+        assert_eq!(strong(0.2), 1.0, "slow flight");
+    }
+
     #[test]
     fn the_pack_layers_are_balanced_with_the_rest() {
         let quiet = Scene { master: 1.0, temp: 0.6, right: [1.0, 0.0], ..Scene::default() };
@@ -921,10 +963,11 @@ mod tests {
             ("drips (in the open)", Scene { drips: 1.0, ..quiet }, 0.0040),
             ("a cave", Scene { enclosed: 1.0, ..quiet }, 0.0462),
             ("wind in leaves (0.6, 0.8)", Scene { wind: 0.6, gust: 0.8, leaves: 1.0, ..quiet }, 0.0553),
-            ("wind in leaves (full)", Scene { wind: 1.0, gust: 1.0, leaves: 1.0, ..quiet }, 0.1228),
+            // (a gale: held STRONG_FLOOR under the generated level, 2026-12-03; the leaves' rustle isn't, so less)
+            ("wind in leaves (full)", Scene { wind: 1.0, gust: 1.0, leaves: 1.0, ..quiet }, 0.1228 * gain::STRONG_FLOOR),
             ("wind (0.6, gusting 0.6)", Scene { wind: 0.6, gust: 0.6, ..quiet }, 0.0485),
-            ("wind (full)", Scene { wind: 1.0, gust: 1.0, ..quiet }, 0.1247),
-            ("wind on a ridge (full)", Scene { wind: 1.0, gust: 1.0, howl: 1.0, ..quiet }, 0.1569),
+            ("wind (full)", Scene { wind: 1.0, gust: 1.0, ..quiet }, 0.1247 * gain::STRONG_FLOOR),
+            ("wind on a ridge (full)", Scene { wind: 1.0, gust: 1.0, howl: 1.0, ..quiet }, 0.1569 * gain::STRONG_FLOOR),
             ("crickets", Scene { crickets: 1.0, ..quiet }, 0.0228),
             ("frogs", Scene { frogs: 1.0, ..quiet }, 0.0123),
             ("birds, woodland", Scene { birds: 1.0, ..quiet }, 0.0158),

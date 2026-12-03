@@ -303,3 +303,11 @@ flight.rs, synth.rs):
 Tests (the preview, 41): walking and sprinting are never flying; high or fast is, eased; hovering at the edge never
 flickers; a teleport is no speed; a patch crossed isn't heard, a new biome is after 4 s; the rush grows with the
 speed and the woods below fade with the height (-2.7 dB low down, gone far above).
+
+**A strong wind held down (2026-12-03).** James, holding the wind at 15 m/s: "the noise is a bit loud". The wind's
+roar and ridge moan, the gusts through the trees and the dry country's sand and grass now ease down from a fresh
+breeze (Wilds' wind 0.35, about 6 m/s) to 0.52 of their level by 0.85 (about 15 m/s) and on to a gale (`synth::strong`,
+`gain::STRONG_FLOOR`); flying's rush and hiss take the same curve on the airspeed. Measured against before: a gale
+-4.9 dB, a gale on a ridge -4.7 dB, about 11 m/s -2.2 dB, a light breeze and the woods' rustle unchanged; flying
+fast -5.7 dB, hovering unchanged (test `a_strong_wind_is_held_down_and_a_breeze_left_alone`; the loudness table's
+full-wind rows are now held against the generated levels times the floor).
