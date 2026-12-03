@@ -15,6 +15,7 @@ struct Water {
     more: vec4<f32>,
 }
 @group(0) @binding(6) var<uniform> water: Water;
+// (`tally`, what the passes saw, comes from seen.wgsl, or does nothing where a pixel shader may not write)
 
 const TAU: f32 = 6.2831853;
 const STILL: f32 = 1.0;

@@ -16,7 +16,9 @@
 use crate::motes::Drawn;
 use bytemuck::{Pod, Zeroable};
 use horizon_client::mod_api::{RenderHooks, RenderNeedsEvent, WorldDrawnEvent, wgpu};
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 /// A plant as the undergrowth's shader takes it (flora.wgsl's `Plant`).
 #[repr(C)]
@@ -134,6 +136,151 @@ pub const LIGHT: &str = include_str!("../data/light.wgsl");
 pub const WATER: &str = include_str!("../data/water.wgsl");
 pub const SEA: &str = include_str!("../data/sea.wgsl");
 pub const RIVER: &str = include_str!("../data/river.wgsl");
+/// The water's passes counting what they draw (binding 7), and the same `tally` doing nothing, for a device whose
+/// pixel shaders may not write to a buffer.
+pub const COUNTED: &str = include_str!("../data/seen.wgsl");
+pub const UNCOUNTED: &str = "fn tally(what: u32, pixel: vec2<f32>) {}\n";
+
+/// What the waves' drawing has seen, for `/wilds waves status` and the log: written on the renderer's thread.
+#[derive(Clone, Debug)]
+pub struct Seen {
+    /// The passes: made for this picture format (and whether the water's count what they draw), or why not.
+    pub made: Option<Result<(String, bool), String>>,
+    /// The last time the world was drawn with the mod on (the hook called).
+    pub hooked: Option<Instant>,
+    /// Why no waves were drawn the last frame (None: they were).
+    pub not_drawn: Option<&'static str>,
+    /// Frames with the waves drawn, and the last.
+    pub frames: u64,
+    pub drawn_at: Option<Instant>,
+    /// The picture and the world's depth (they differ when the world is drawn smaller).
+    pub size: [u32; 2],
+    pub depth_size: [u32; 2],
+    /// The latest count read back (see seen.wgsl; each one pixel in 64), and when.
+    pub counts: [u32; 4],
+    pub counted_at: Option<Instant>,
+    /// The last count that found the game's water in the depth.
+    pub found_at: Option<Instant>,
+    /// Since when the sea has been drawn without the game's water found in the depth, and the last warning of it.
+    pub unfound_since: Option<Instant>,
+    pub warned_at: Option<Instant>,
+}
+
+pub static SEEN: Mutex<Seen> = Mutex::new(Seen {
+    made: None,
+    hooked: None,
+    not_drawn: None,
+    frames: 0,
+    drawn_at: None,
+    size: [0; 2],
+    depth_size: [0; 2],
+    counts: [0; 4],
+    counted_at: None,
+    found_at: None,
+    unfound_since: None,
+    warned_at: None,
+});
+
+/// The sea drawn this long without the game's water found under it is warned of (at most once a minute).
+pub const UNFOUND_WARNING: Duration = Duration::from_secs(10);
+
+impl Seen {
+    /// A count read back: kept, and warned of when the sea has gone on being drawn with no game water under it.
+    /// Gives back whether it warned.
+    pub fn counted(&mut self, counts: [u32; 4], now: Instant) -> bool {
+        self.counts = counts;
+        self.counted_at = Some(now);
+        if counts[1] > 0 {
+            self.found_at = Some(now);
+            self.unfound_since = None;
+        } else if counts[0] > 0 || counts[2] > 0 {
+            let since = *self.unfound_since.get_or_insert(now);
+            if now - since >= UNFOUND_WARNING && self.warned_at.is_none_or(|at| now - at >= Duration::from_secs(60)) {
+                self.warned_at = Some(now);
+                log::warn!(
+                    target: "horizon_mod_wilds",
+                    "[mod wilds] waves: the sea has been drawn for {}s without finding the game's water in the world's depth \
+                     (sea pixels drawn ~{}, hidden behind something ~{}; picture {}x{}, depth {}x{}): its surface will not \
+                     show as it should",
+                    (now - since).as_secs(),
+                    u64::from(counts[0]) * 64,
+                    u64::from(counts[2]) * 64,
+                    self.size[0],
+                    self.size[1],
+                    self.depth_size[0],
+                    self.depth_size[1],
+                );
+                return true;
+            }
+        } else {
+            self.unfound_since = None;
+        }
+        false
+    }
+}
+
+/// The water's count (seen.wgsl) and the buffers it is read back through: each copied into after a frame, mapped two
+/// frames later (when that frame's work has surely gone to the GPU), read and freed once mapped.
+struct Counted {
+    counts: wgpu::Buffer,
+    reads: Vec<(wgpu::Buffer, Arc<AtomicU8>, u64)>,
+}
+
+const IDLE: u8 = 0;
+const COPIED: u8 = 1;
+const MAPPING: u8 = 2;
+const MAPPED: u8 = 3;
+
+impl Counted {
+    fn new(device: &wgpu::Device) -> Self {
+        let buffer = |label, usage| device.create_buffer(&wgpu::BufferDescriptor { label: Some(label), size: 16, usage, mapped_at_creation: false });
+        Self {
+            counts: buffer("Wilds water seen", wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::COPY_DST),
+            reads: (0..3)
+                .map(|_| (buffer("Wilds water seen, read", wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST), Arc::new(AtomicU8::new(IDLE)), 0))
+                .collect(),
+        }
+    }
+
+    /// Maps what was copied at least `after` frames ago, and gives back the latest of what has been mapped since,
+    /// freeing it.
+    fn collect(&mut self, frame: u64, after: u64) -> Option<[u32; 4]> {
+        let mut latest: Option<(u64, [u32; 4])> = None;
+        for (buffer, state, copied) in &mut self.reads {
+            match state.load(Ordering::Acquire) {
+                MAPPED => {
+                    if let Ok(range) = buffer.slice(..).get_mapped_range() {
+                        let counts: [u32; 4] = bytemuck::pod_read_unaligned(&range[..16]);
+                        drop(range);
+                        if latest.is_none_or(|(at, _)| at < *copied) {
+                            latest = Some((*copied, counts));
+                        }
+                    }
+                    buffer.unmap();
+                    state.store(IDLE, Ordering::Release);
+                }
+                COPIED if frame >= copied.saturating_add(after) => {
+                    state.store(MAPPING, Ordering::Release);
+                    let done = state.clone();
+                    buffer.slice(..).map_async(wgpu::MapMode::Read, move |result| {
+                        done.store(if result.is_ok() { MAPPED } else { IDLE }, Ordering::Release);
+                    });
+                }
+                _ => {}
+            }
+        }
+        latest.map(|(_, counts)| counts)
+    }
+
+    /// Copies this frame's count out to a free buffer (none free: this frame's is not read).
+    fn copy_out(&mut self, encoder: &mut wgpu::CommandEncoder, frame: u64) {
+        if let Some((buffer, state, copied)) = self.reads.iter_mut().find(|(_, state, _)| state.load(Ordering::Acquire) == IDLE) {
+            encoder.copy_buffer_to_buffer(&self.counts, 0, buffer, 0, 16);
+            state.store(COPIED, Ordering::Release);
+            *copied = frame;
+        }
+    }
+}
 
 const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 
@@ -150,6 +297,9 @@ struct Gpu {
     sea: wgpu::RenderPipeline,
     river: wgpu::RenderPipeline,
     water_uniform: wgpu::Buffer,
+    /// What the water's passes draw, counted (None where they cannot count), and the frames drawn so far.
+    counted: Option<Counted>,
+    frame: u64,
     /// The water's map as last uploaded (its version, and its two halves).
     water_map: Option<(u64, wgpu::TextureView, wgpu::TextureView)>,
     /// Reads the light on every plant's ground into `lights` (light.wgsl).
@@ -254,7 +404,12 @@ impl Gpu {
                 ),
             ])
             .collect();
-        let water_layout = layout("Wilds water", &water_entries);
+        let counter = wgpu::BindGroupLayoutEntry {
+            binding: 7,
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Storage { read_only: false }, has_dynamic_offset: false, min_binding_size: None },
+            count: None,
+        };
         let module = |label: &'static str, source: &str| {
             device.create_shader_module(wgpu::ShaderModuleDescriptor {
                 label: Some(label),
@@ -312,8 +467,28 @@ impl Gpu {
             })
         };
         let shimmer = pipeline("Wilds shimmer", &base_layout, SHIMMER, &[], None, None);
-        let sea = pipeline("Wilds sea", &water_layout, &format!("{WATER}\n{SEA}"), &[], None, Some(true));
-        let river = pipeline("Wilds river", &water_layout, &format!("{WATER}\n{RIVER}"), &[], None, Some(false));
+        // the water's passes, counting what they draw if this device lets a pixel shader write to a buffer, else not
+        let water = |counting: bool| {
+            let entries: Vec<wgpu::BindGroupLayoutEntry> = water_entries.iter().copied().chain(counting.then_some(counter)).collect();
+            let water_layout = layout("Wilds water", &entries);
+            let tally = if counting { COUNTED } else { UNCOUNTED };
+            let sea = pipeline("Wilds sea", &water_layout, &format!("{WATER}\n{tally}\n{SEA}"), &[], None, Some(true));
+            let river = pipeline("Wilds river", &water_layout, &format!("{WATER}\n{tally}\n{RIVER}"), &[], None, Some(false));
+            (water_layout, sea, river)
+        };
+        let counting = {
+            let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+            let made = water(true);
+            match pollster::block_on(scope.pop()) {
+                None => Some(made),
+                Some(error) => {
+                    log::info!(target: "horizon_mod_wilds", "[mod wilds] waves: drawn without counting what they draw ({error})");
+                    None
+                }
+            }
+        };
+        let counted = counting.is_some();
+        let (water_layout, sea, river) = counting.unwrap_or_else(|| water(false));
         let flora = pipeline(
             "Wilds undergrowth",
             &flora_layout,
@@ -394,6 +569,8 @@ impl Gpu {
                 mapped_at_creation: false,
             }),
             water_map: None,
+            counted: counted.then(|| Counted::new(device)),
+            frame: 0,
             water_layout,
             light,
             flora,
@@ -453,6 +630,11 @@ impl RenderHooks for Renderer {
         if !frame.on || world.size[0] == 0 || world.size[1] == 0 {
             return;
         }
+        if let Ok(mut seen) = SEEN.lock() {
+            seen.hooked = Some(Instant::now());
+            seen.size = world.size;
+            seen.depth_size = world.depth_size;
+        }
         let format = world.color_format;
         let stale = match &*slot {
             Some(Ok(gpu)) => gpu.format != format,
@@ -461,10 +643,27 @@ impl RenderHooks for Renderer {
             None => true,
         };
         if stale {
-            *slot = Some(Gpu::new(world.device, world.queue, format).map_err(|error| {
-                log::warn!(target: "horizon_mod_wilds", "[mod wilds] nothing will be drawn: {error}");
-                format
-            }));
+            let made = Gpu::new(world.device, world.queue, format);
+            match &made {
+                Ok(gpu) => log::info!(
+                    target: "horizon_mod_wilds",
+                    "[mod wilds] drawing ready (undergrowth, motes and the waves' pipelines) for a {format:?} picture {}x{}, \
+                     the world's depth {}x{}; the waves' drawing {}",
+                    world.size[0],
+                    world.size[1],
+                    world.depth_size[0],
+                    world.depth_size[1],
+                    if gpu.counted.is_some() { "counted" } else { "not counted (this device's pixel shaders may not write)" },
+                ),
+                Err(error) => log::warn!(target: "horizon_mod_wilds", "[mod wilds] nothing will be drawn: {error}"),
+            }
+            if let Ok(mut seen) = SEEN.lock() {
+                seen.made = Some(match &made {
+                    Ok(gpu) => Ok((format!("{format:?}"), gpu.counted.is_some())),
+                    Err(error) => Err(error.clone()),
+                });
+            }
+            *slot = Some(made.map_err(|_| format));
         }
         let Some(Ok(gpu)) = slot.as_mut() else {
             return;
@@ -511,6 +710,12 @@ impl Gpu {
         let gpu = self;
         let format = gpu.format;
         let (device, queue) = (world.device, world.queue);
+        gpu.frame += 1;
+        if let Some(counts) = gpu.counted.as_mut().and_then(|c| c.collect(gpu.frame, 2))
+            && let Ok(mut seen) = SEEN.lock()
+        {
+            seen.counted(counts, Instant::now());
+        }
 
         // the latest undergrowth and motes
         if gpu.plants_version != frame.plants_version {
@@ -573,6 +778,16 @@ impl Gpu {
             gpu.water_map = Some((frame.water_version, half("Wilds water a", &map.a), half("Wilds water b", &map.b)));
         }
         let waves = water.is_some() && gpu.water_map.is_some();
+        if let Ok(mut seen) = SEEN.lock() {
+            seen.not_drawn = waves_not_drawn(frame);
+            if waves {
+                seen.frames += 1;
+                seen.drawn_at = Some(Instant::now());
+            } else {
+                // (the time without the game's water found counts only while the sea is drawn)
+                seen.unfound_since = None;
+            }
+        }
         if gpu.plants_count == 0 && motes.is_empty() && shimmer < 0.01 && !waves {
             return;
         }
@@ -719,8 +934,16 @@ impl Gpu {
             entries.push(wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(a) });
             entries.push(wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::TextureView(b) });
             entries.push(wgpu::BindGroupEntry { binding: 6, resource: gpu.water_uniform.as_entire_binding() });
+            if let Some(counted) = &gpu.counted {
+                entries.push(wgpu::BindGroupEntry { binding: 7, resource: counted.counts.as_entire_binding() });
+            }
             device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("Wilds water"), layout: &gpu.water_layout, entries: &entries })
         });
+        if water_group.is_some()
+            && let Some(counted) = &gpu.counted
+        {
+            world.encoder.clear_buffer(&counted.counts, 0, None);
+        }
         let attachments = color(world.color_view);
         let mut pass = world.encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("Wilds"),
@@ -755,6 +978,36 @@ impl Gpu {
             pass.set_vertex_buffer(0, gpu.motes_buffer.slice(..));
             pass.draw(0..6, 0..motes.len() as u32);
         }
+        drop(pass);
+        if water_group.is_some()
+            && let Some(counted) = gpu.counted.as_mut()
+        {
+            counted.copy_out(world.encoder, gpu.frame);
+        }
+    }
+
+    /// The water's count from the last frame drawn, read at once (that frame's work submitted): for the tests.
+    #[cfg(test)]
+    fn counted_now(&mut self, device: &wgpu::Device) -> Option<[u32; 4]> {
+        let counted = self.counted.as_mut()?;
+        counted.collect(u64::MAX, 0);
+        device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+        counted.collect(u64::MAX, 0)
+    }
+}
+
+/// Why the waves are not drawn in `frame`, if they are not.
+fn waves_not_drawn(frame: &Frame) -> Option<&'static str> {
+    if !frame.waves {
+        Some("the waves are off")
+    } else if frame.sea.under {
+        Some("the camera is under water")
+    } else {
+        match &frame.water {
+            None => Some("no map of the water yet"),
+            Some(map) if !map.wet => Some("no water in the map"),
+            Some(_) => None,
+        }
     }
 }
 
@@ -770,8 +1023,18 @@ mod tests {
     /// world with nothing drawn.
     #[test]
     fn the_shaders_validate() {
-        let (sea, river) = (format!("{WATER}\n{SEA}"), format!("{WATER}\n{RIVER}"));
-        for (name, source) in [("flora", FLORA), ("motes", MOTES), ("shimmer", SHIMMER), ("light", LIGHT), ("sea", &sea), ("river", &river)] {
+        let (sea, river) = (format!("{WATER}\n{COUNTED}\n{SEA}"), format!("{WATER}\n{COUNTED}\n{RIVER}"));
+        let (sea_uncounted, river_uncounted) = (format!("{WATER}\n{UNCOUNTED}\n{SEA}"), format!("{WATER}\n{UNCOUNTED}\n{RIVER}"));
+        for (name, source) in [
+            ("flora", FLORA),
+            ("motes", MOTES),
+            ("shimmer", SHIMMER),
+            ("light", LIGHT),
+            ("sea", &sea),
+            ("river", &river),
+            ("sea (uncounted)", &sea_uncounted),
+            ("river (uncounted)", &river_uncounted),
+        ] {
             let module = naga::front::wgsl::parse_str(&format!("{COMMON}\n{source}"))
                 .unwrap_or_else(|e| panic!("{name}.wgsl: {}", e.emit_to_string(&format!("{COMMON}\n{source}"))));
             naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::empty())
