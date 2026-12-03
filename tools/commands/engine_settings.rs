@@ -115,7 +115,18 @@ fn what_a_command_sets_the_page_shows() {
         ]
     );
     sky::run("wind 100 30").unwrap();
-    assert_eq!(labels(&mut held)[2..4], ["Wind from: 100 degrees", "Wind speed: 30 m/s"], "off the compass points, in degrees");
+    assert_eq!(labels(&mut held)[2..4], ["Wind from: South (100 degrees)", "Wind speed: 30 m/s"], "off the compass points, in degrees");
+    // the reply names the direction, whether it was given as a word or as degrees (a lone number is degrees)
+    for (line, said) in [
+        ("wind 1", "Wind held from east (1 degrees) at 8 m/s"),
+        ("wind 270 8", "Wind held from north at 8 m/s"),
+        ("wind n 8", "Wind held from north at 8 m/s"),
+        ("wind 315 12", "Wind held from north-east at 12 m/s"),
+        ("wind s 15", "Wind held from south at 15 m/s"),
+        ("wind 360 4", "Wind held from east at 4 m/s"),
+    ] {
+        assert_eq!(sky::run(line).unwrap().as_deref(), Some(said), "/skies {line}");
+    }
     sky::run("wind auto").unwrap();
     assert_eq!(labels(&mut held)[1..4], ["Wind: Automatic", "Wind from: Automatic", "Wind speed: Automatic"]);
     sky::run("speed 0").unwrap();

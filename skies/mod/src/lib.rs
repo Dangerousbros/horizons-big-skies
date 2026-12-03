@@ -118,6 +118,21 @@ fn compass(dx: f64, dz: f64) -> &'static str {
     ["east", "south-east", "south", "south-west", "west", "north-west", "north", "north-east"][(a / 45.0) as usize % 8]
 }
 
+/// A held wind's direction in words, from the degrees it blows from (0 east, 90 south, 180 west, 270 north): the
+/// compass point, or the nearest one and the degrees when it is off the points ("east (1 degrees)").
+fn wind_from(deg: f32) -> String {
+    let deg = deg.rem_euclid(360.0);
+    let r = (deg as f64).to_radians();
+    let name = compass(r.cos(), r.sin());
+    let off = (deg % 45.0).min(45.0 - deg % 45.0);
+    if off < 0.5 { name.to_owned() } else { format!("{name} ({deg:.0} degrees)") }
+}
+
+/// "a" or "an" before a word.
+fn a_or_an(word: &str) -> &'static str {
+    if word.starts_with(['a', 'e', 'i', 'o', 'u', 'A', 'E', 'I', 'O', 'U']) { "An" } else { "A" }
+}
+
 impl Skies {
     fn day_fraction(&self) -> f32 {
         (self.day_time % 24000) as f32 / 24000.0
@@ -780,14 +795,15 @@ impl Skies {
         self.raster();
         Ok(if dist > 0.0 {
             format!(
-                "A {} is building {:.0} km to the {}; the wind brings it over in about {:.0} min",
+                "{} {} is building {:.0} km to the {}; the wind brings it over in about {:.0} min",
+                a_or_an(name),
                 name,
                 dist / 1000.0,
                 compass(x - px, z - pz),
                 (dist / ws / self.sim.rate().max(0.01) as f64 / 60.0).max(0.1)
             )
         } else {
-            format!("A {name} right overhead")
+            format!("{} {name} right overhead", a_or_an(name))
         })
     }
 }
@@ -1041,7 +1057,7 @@ impl Mod for Skies {
                     let toward = (deg + 180.0).to_radians();
                     let speed = speed.and_then(|s| s.parse::<f32>().ok()).filter(|v| v.is_finite()).unwrap_or(8.0).clamp(0.0, 40.0);
                     self.sim.wind_fix = Some((toward, speed));
-                    Ok(format!("Wind held from {from} at {speed:.0} m/s"))
+                    Ok(format!("Wind held from {} at {speed:.0} m/s", wind_from(deg)))
                 }
             },
             "speed" | "timelapse" => {

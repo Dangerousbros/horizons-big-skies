@@ -168,7 +168,7 @@ pub fn labels(state: &State, held: &mut Held) -> Vec<String> {
     let (direction, speed) = match state.wind {
         Some((from, speed)) => {
             let (i, off) = nearest_point(from);
-            (if off < 1.0 { POINTS[i].1.to_owned() } else { format!("{from:.0} degrees") }, format!("{} m/s", number(speed.round())))
+            (if off < 1.0 { POINTS[i].1.to_owned() } else { format!("{} ({from:.0} degrees)", POINTS[i].1) }, format!("{} m/s", number(speed.round())))
         }
         None => ("Automatic".to_owned(), "Automatic".to_owned()),
     };
