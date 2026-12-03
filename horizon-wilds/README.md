@@ -57,10 +57,24 @@ light is read once a frame for each plant and kept from frame to frame, so a pla
 flowers, gnats dancing over water at dusk, mist lying on a pond at daybreak, glints on sunlit snow, sand lifted by a
 desert wind, dust hanging in a cave. In a gust the trees let go a few more leaves, and after rain they drip.
 
-**Water.** Foam flecks and streaks ride a river's current at its own speed and direction (Ranges' flow where it
-has it, the game's running water where it doesn't), more of them where it runs rough; eddies turn behind rocks, at
-bends and where streams meet; white water spreads from the foot of a fall. On the coast, surf washes up the beach
-as each wave breaks and draws back as lace; out at sea, crests roll in and whitecaps come up with the wind. Hot
+**Waves** (on by default; Options > Mods > Horizon Wilds, "Waves: On/Off"). The sea and lakes move. Out on open
+water the wind raises its own waves, small on a calm day or a pond, building with the wind (Big Skies' where it
+blows, the game's weather where it doesn't), the further it has blown over the water and in a storm. Near a shore,
+the swell comes in (from wide water only, the more so near Ranges' sea): its crests slow and bunch as the water
+shallows, steepen, pitch forward and break into white water, and on a beach the swash runs up the sand and drains
+back, leaving wet sand and a lace of foam. Against rock or a high bank the swell slams into the foot and bursts
+white instead. In a storm the surf stands about two blocks from trough to crest where it breaks; the waves die away
+toward a wall, and wherever the water round them isn't known yet. Rivers ripple along their current at its speed in
+several directions at once, never in rows, stand in waves where they run rough and boil at the foot of a fall. Foam
+lies on the water in texels sixteen to a block: crests as they break, white water, lace on the sand, flecks and eddy
+lines on a river, clumps and torn streaks in rapids; further off, and on a wave's steep face, it is drawn as broken
+patches instead, so it can't shimmer or stand in bars. It is all drawn: no block, collision, swimming or boat
+changes, and the surface keeps still right round a camera close over it.
+
+**Water, with the waves off.** The game's own water, exactly as it draws it, with light foam (motes): flecks and
+streaks ride a river's current, eddies turn behind rocks, white water spreads from the foot of a fall, surf washes
+up the beach and crests and whitecaps roll in at sea. (With the waves on, these motes leave the water to the waves;
+the spray off a fall stays.) Hot
 springs steam in several plumes of their own strength that rise, curl, thin and drift on the wind, white in the
 sun and dim at night, thick in cold or damp still air and nearly gone on a hot dry day (geysers erupt as before).
 
@@ -105,6 +119,7 @@ Options > Mods > Horizon Wilds has the switches. In chat:
 | `/wilds motes <0-200>` | How many motes (100 is as made). |
 | `/wilds undergrowth <0-200>` | How thick the undergrowth is. |
 | `/wilds reach <16-96>` | How far the undergrowth reaches, in blocks. |
+| `/wilds waves on`, `/wilds waves off` | The moving water (on by default). Off leaves the game's water as it is. |
 
 ## How it works
 
@@ -126,9 +141,18 @@ world_drawn ── the plants' light ──► undergrowth ──► motes      
   moment has to be mixed as it is heard). `bank.rs` decodes the recordings, `sampler.rs` loops and places them,
   `synth.rs` mixes them. `tools/sounds.py` cuts them from the sources (docs/wilds-sample-playback-plan.md).
 - `motes.rs`, `sprites.rs`: the motes and their sprite sheet (drawn in code, not shipped).
-- `render.rs`, `mod/api/data/*.wgsl`: the passes (the plants' light, a compute pass; the undergrowth; the motes).
+- `water.rs`: the water round the player as the waves need it, made on a thread of its own every so often: 128 by
+  128 columns, each with its water's surface, the distance to the shore, the depth (the bed under the water, which
+  the scan now keeps), the fetch upwind, how far open water reaches, the current, and whether the shore is a beach or
+  rock.
+- `render.rs`, `mod/api/data/*.wgsl`: the passes (the plants' light, a compute pass; the undergrowth; the motes;
+  the waves). The waves are two passes on the same hook: `river.wgsl` relights the game's own running water with
+  ripples and foam carried by the current, and `sea.wgsl` draws still water again as a grid of half-block cells
+  moved in its vertex shader (trochoid waves, the swell's shoaling and breaking, the swash), coloured from the game's
+  own water under it, so it keeps the game's lighting and fog.
   `render/scenes.rs` draws stand-in scenes through them on the GPU for a look (a river, a shore, a hot spring by day
-  and night, a swaying meadow), into `target/scenes`.
+  and night, a swaying meadow, and the waves on a beach in three weathers, a headland, a river, a fast stream and the
+  foot of a fall), into `target/scenes`, and checks that with the waves off the picture is untouched.
 
 ## What hasn't been checked
 
@@ -146,6 +170,13 @@ Everything below needs the game, and the game hasn't been run with the mod yet.
   one for the motes, a worker for the scan), but that is a design, not a measurement.
 - **HDR and linear-light output**, frame generation, and resolution scale below 100% (the depth is read at its own
   size, which should work, untried).
+- **The waves in the game.** They were tuned on stand-in scenes on the GPU (an RTX 3080: about 1.1 ms a frame at
+  1280x720 for both passes), not in a world. They are drawn after the game's post pass, so they aren't smoothed by
+  its anti-aliasing. With a third-party shader pack the colour still comes from the pack's own water, but a pack that
+  moves its water's surface itself would disagree with the waves where the two surfaces part; `/wilds waves off`
+  then hands the water back to the pack.
+- **With Ranges and Big Skies**, the waves' code (the water map reading Ranges' current) has been type-checked
+  against the pack's engine with both mods' mixins applied, not built into the game or run with them.
 
 Known limits by design: in multiplayer each player hears their own birds; the wind is the mod's own, steered by
 vanilla's weather, not yet Big Skies' wind; plants don't react to mobs.

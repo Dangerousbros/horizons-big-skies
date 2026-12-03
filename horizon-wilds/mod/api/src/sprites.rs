@@ -7,6 +7,8 @@
 pub const CELL: usize = 16;
 pub const CELLS: usize = 12;
 /// The first of the soft cells past the glow (mist, foam, a streak, a plume, a swirl): motes.wgsl samples these smooth.
+/// (Written into motes.wgsl by hand; a test holds the two together.)
+#[cfg_attr(not(test), allow(dead_code))]
 pub const SOFT_FROM: usize = 7;
 pub const WIDTH: usize = CELL * CELLS;
 pub const HEIGHT: usize = CELL;

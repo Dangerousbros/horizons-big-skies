@@ -7,7 +7,9 @@
 //!
 //! The stand-in world is drawn as the game draws its own (reversed depth, the world's colour multiplied by its
 //! light, the water writing depth), so the passes meet what they meet in the game. It is not the game.
-use super::{DEPTH, Frame, Gpu, Plant, Target};
+use super::{DEPTH, Frame, Gpu, Plant, Sea, Target};
+use crate::water::WaterMap;
+use std::sync::Arc;
 use crate::env::Env;
 use crate::motes::{self, Column, Drawn, Terrain};
 use crate::scan::class;
@@ -481,6 +483,10 @@ fn frame(plants: Vec<Plant>, motes: Vec<Drawn>, seconds: f32, wind: [f32; 4], pl
         reach: 48.0,
         shimmer: 0.0,
         sun: SUN,
+        waves: false,
+        water: None,
+        water_version: 0,
+        sea: super::CALM,
     }
 }
 
@@ -842,4 +848,235 @@ fn scenes_for_the_eye() {
         moved += usize::from(worst > 4);
     }
     eprintln!("plants held still: {moved} of {count} of their pixels changed colour by more than 4/255 (the most {most})");
+}
+
+// ---- the waves ----------------------------------------------------------------------------------------------------
+
+/// A beach: the sea north of z 10, its bed shelving a block down for every four out (from 61 to 48); sand south of
+/// it, its top at 63 (a hair over the water's surface, as vanilla's beaches are); a rocky headland east of x 12, its
+/// top at 67, standing in the sea to z 10.
+struct Beach;
+fn headland(x: i32, z: i32) -> bool {
+    x >= 12 && (2..10).contains(&z)
+}
+impl Terrain for Beach {
+    fn column(&self, x: i32, z: i32) -> Option<Column> {
+        Some(if headland(x, z) {
+            Column { ground_top: 66, ground: class::SOLID, water: false, flowing: false }
+        } else if z >= 10 {
+            Column { ground_top: 62, ground: class::WATER, water: true, flowing: false }
+        } else {
+            Column { ground_top: 62, ground: class::GROUND + crate::habitat::Ground::Sand as u8, water: false, flowing: false }
+        })
+    }
+    fn bed(&self, _x: i32, z: i32) -> Option<i32> {
+        (z >= 10).then(|| (61 - (z - 10) / 4).max(48))
+    }
+}
+
+fn beach_scene() -> Scene {
+    let mut s = Scene::new([0.5, 65.0, 3.0], [0.35, -0.24, 1.0]);
+    s.floor([-80.0, 80.0], [-30.0, 10.0], 63.0, kind::SAND);
+    s.cube([12.0, 60.0, 2.0], [80.0, 67.0, 10.0], kind::ROCK);
+    s.floor([-80.0, 80.0], [10.0, 400.0], 62.0 + SURFACE, kind::WATER);
+    s
+}
+
+/// A frame of the waves over `map` (uploaded again when `version` changes), at `seconds`, moved by `sea`.
+fn waves_frame(map: &Arc<WaterMap>, version: u64, seconds: f32, sea: Sea, motes: Vec<Drawn>) -> Frame {
+    Frame {
+        waves: true,
+        water: Some(map.clone()),
+        water_version: version,
+        sea,
+        ..frame(Vec::new(), motes, seconds, [sea.wind[0], sea.wind[1], sea.wind[2], 0.5], [0.0; 3])
+    }
+}
+
+/// Pictures at half their size, `columns` to a row.
+fn sheet(pictures: &[Vec<u8>], columns: usize) -> (usize, usize, Vec<u8>) {
+    let (full, w, h) = (SIZE[0] as usize, SIZE[0] as usize / 2, SIZE[1] as usize / 2);
+    let rows = pictures.len().div_ceil(columns);
+    let gap = 4;
+    let (width, height) = (columns * (w + gap) - gap, rows * (h + gap) - gap);
+    let mut out = vec![255u8; width * height * 4];
+    for (k, p) in pictures.iter().enumerate() {
+        let (cx, cy) = (k % columns, k / columns);
+        for y in 0..h {
+            for x in 0..w {
+                let o = ((cy * (h + gap) + y) * width + cx * (w + gap) + x) * 4;
+                for c in 0..4 {
+                    let sum: u32 = [(0, 0), (1, 0), (0, 1), (1, 1)].iter().map(|(dx, dy)| u32::from(p[((2 * y + dy) * full + 2 * x + dx) * 4 + c])).sum();
+                    out[o + c] = (sum / 4) as u8;
+                }
+            }
+        }
+    }
+    (width, height, out)
+}
+
+/// How much of a picture is foam: pixels near white that weren't in `bare`, inside `area`, as a share of it.
+fn foam_share(full: &[u8], bare: &[u8], area: [usize; 4]) -> f32 {
+    let (mut n, mut f) = (0usize, 0usize);
+    for y in area[1]..area[3] {
+        for x in area[0]..area[2] {
+            let i = (y * SIZE[0] as usize + x) * 4;
+            n += 1;
+            // (bright and grey, as foam is in any light; not sand, not sky)
+            let (lo, hi) = (full[i..i + 3].iter().min().unwrap(), full[i..i + 3].iter().max().unwrap());
+            let white = *lo > 140 && hi - lo < 35;
+            f += usize::from(white && full[i..i + 3] != bare[i..i + 3]);
+        }
+    }
+    f as f32 / n.max(1) as f32
+}
+
+#[test]
+fn waves_for_the_eye() {
+    let Some(mut kit) = Kit::new() else {
+        eprintln!("no GPU here: the waves were not drawn");
+        return;
+    };
+    let (w, h) = (SIZE[0] as usize, SIZE[1] as usize);
+    let version = || VERSION.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+
+    // the beach in three weathers, the wind onshore: each a swell's period in six frames, a wave coming in, rising,
+    // breaking and running up the sand, then drawing back
+    let made = std::time::Instant::now();
+    let beach = Arc::new(WaterMap::build(&Beach, [0, 3], [0.0, -1.0]));
+    eprintln!("the beach's water map made in {:.1} ms", made.elapsed().as_secs_f64() * 1000.0);
+    let base = beach_scene();
+    let weathers = [("calm", 0.12f32, 0.0f32), ("windy", 0.65, 0.0), ("storm", 1.0, 1.0)];
+    let mut windy_sea = super::CALM;
+    for (name, wind, storm) in weathers {
+        let mut scene = beach_scene();
+        let mut sun = SUN;
+        if storm > 0.0 {
+            scene.light = [0.62, 0.65, 0.7];
+            scene.sky = [0.45, 0.49, 0.54];
+            sun[3] = 0.55;
+        }
+        let sea = Sea { wind: [0.0, -1.0, wind, storm], swell: 1.0, ..super::CALM };
+        if name == "windy" {
+            windy_sea = sea;
+        }
+        let period = 5.6 - 1.2 * storm;
+        let v = version();
+        let mut pictures = Vec::new();
+        for k in 0..6 {
+            let t = 30.0 + k as f32 * period / 6.0;
+            let mut f = waves_frame(&beach, v, t, sea, Vec::new());
+            f.sun = sun;
+            let full = kit.draw(&scene, &f);
+            let mut plain = frame(Vec::new(), Vec::new(), t, f.wind, [0.0; 3]);
+            plain.sun = sun;
+            let bare = kit.draw_bare(&scene, &plain);
+            // (the surf zone and the beach in front of the camera, and the sea further out)
+            let surf = foam_share(&full, &bare, [0, 300, w, h]);
+            let out = foam_share(&full, &bare, [0, 200, w, 300]);
+            let changed = full.chunks(4).zip(bare.chunks(4)).filter(|(a, b)| a != b).count();
+            eprintln!("waves {name} {k} (t {t:.2}): {:.1}% of the picture changed; foam {:.1}% near, {:.1}% further out", 100.0 * changed as f32 / (w * h) as f32, 100.0 * surf, 100.0 * out);
+            save(&format!("waves-{name}-{k}.png"), w, h, &full);
+            pictures.push(full);
+        }
+        let (sw, sh, picture) = sheet(&pictures, 3);
+        save(&format!("waves-{name}.png"), sw, sh, &picture);
+    }
+
+    // the headland, looked down on from its top: the swell slamming into its foot rather than running up it (a
+    // windy day and a storm)
+    for (name, wind, storm) in [("rocks-windy", 0.65f32, 0.0f32), ("rocks-storm", 1.0, 1.0)] {
+        let mut scene = beach_scene();
+        scene.eye = [16.5, 68.7, 8.6];
+        scene.look = [-0.25, -0.62, 1.0];
+        let mut sun = SUN;
+        if storm > 0.0 {
+            scene.light = [0.62, 0.65, 0.7];
+            scene.sky = [0.45, 0.49, 0.54];
+            sun[3] = 0.55;
+        }
+        let sea = Sea { wind: [0.0, -1.0, wind, storm], swell: 1.0, ..super::CALM };
+        let period = 5.6 - 1.2 * storm;
+        let v = version();
+        let mut pictures = Vec::new();
+        for k in 0..6 {
+            let t = 30.0 + k as f32 * period / 6.0;
+            let mut f = waves_frame(&beach, v, t, sea, Vec::new());
+            f.sun = sun;
+            let full = kit.draw(&scene, &f);
+            save(&format!("waves-{name}-{k}.png"), w, h, &full);
+            pictures.push(full);
+        }
+        let (sw, sh, picture) = sheet(&pictures, 3);
+        save(&format!("waves-{name}.png"), sw, sh, &picture);
+    }
+
+    // with the waves off, or the camera under the water, the world is left exactly as the game drew it
+    {
+        let plain = frame(Vec::new(), Vec::new(), 30.0, [0.0, -1.0, 0.65, 0.5], [0.0; 3]);
+        let vanilla = kit.draw_bare(&base, &plain);
+        let off = Frame { waves: false, ..waves_frame(&beach, version(), 30.0, windy_sea, Vec::new()) };
+        let under = waves_frame(&beach, version(), 30.0, Sea { under: true, ..windy_sea }, Vec::new());
+        for (what, f) in [("off", off), ("under the water", under)] {
+            let picture = kit.draw(&base, &f);
+            let differ = picture.chunks(4).zip(vanilla.chunks(4)).filter(|(a, b)| a != b).count();
+            eprintln!("waves {what}: {differ} pixels differ from the game's own picture");
+            assert_eq!(differ, 0, "waves {what} changed the picture");
+        }
+    }
+
+    // what they cost: the same frame drawn over and over, the waves on and off (each draw is the stand-in world,
+    // the passes, and the picture read back, waited for)
+    {
+        let on = waves_frame(&beach, version(), 30.0, windy_sea, Vec::new());
+        let off = Frame { waves: false, ..waves_frame(&beach, version(), 30.0, windy_sea, Vec::new()) };
+        let _ = (kit.draw(&base, &on), kit.draw(&base, &off));
+        let mut time = |f: &Frame| {
+            let start = std::time::Instant::now();
+            for _ in 0..30 {
+                let _ = kit.draw(&base, f);
+            }
+            start.elapsed().as_secs_f64() * 1000.0 / 30.0
+        };
+        let (a, b, c, d) = (time(&off), time(&on), time(&off), time(&on));
+        eprintln!("frame cost at {}x{}: waves off {:.2} ms, on {:.2} ms a frame (whole draw and read back): {:.2} ms for the waves", SIZE[0], SIZE[1], (a + c) / 2.0, (b + d) / 2.0, (b + d - a - c) / 2.0);
+    }
+
+    // the rivers: a calm lowland one round a boulder, a fast steep stream, the foot of a fall
+    let fall_env = Env { foam: 1.0, white: 1.0, fall_at: [-1.5, 63.0, 10.0], fall_width: 8.0, sun: 1.0, waves: true, ..Env::default() };
+    let fast = River { speed: 2.4, fall: 0.08, rock: false, steep_below: f64::MIN };
+    let below = River { speed: 1.4, fall: 0.0, rock: false, steep_below: 5.0 };
+    let rivers: [(&str, Scene, &River); 3] = [("waves-river", river_scene(true), &CALM), ("waves-river-fast", river_scene(false), &fast), ("waves-river-fall", fall_scene(), &below)];
+    for (name, scene, terrain) in rivers {
+        let centre = [scene.eye[0].floor() as i32, scene.eye[2].floor() as i32];
+        let made = std::time::Instant::now();
+        let map = Arc::new(WaterMap::build(terrain, centre, [0.0, 1.0]));
+        let ms = made.elapsed().as_secs_f64() * 1000.0;
+        let fall = name == "waves-river-fall";
+        let sea = Sea {
+            wind: [0.0, 1.0, 0.3, 0.0],
+            fall: if fall { [-1.5, 63.0, 10.0, 1.0] } else { [0.0; 4] },
+            pool: 5.8,
+            ..super::CALM
+        };
+        let drawn = if fall { simulate(&fall_env, terrain, scene.eye, scene.look, 20.0) } else { Vec::new() };
+        let v = version();
+        let bare = kit.draw_bare(&scene, &frame(Vec::new(), Vec::new(), 20.0, [0.0, 1.0, 0.3, 0.4], [0.0; 3]));
+        let mut moments = Vec::new();
+        for k in 0..4 {
+            let t = 20.0 + k as f32 * 0.4;
+            moments.push(kit.draw(&scene, &waves_frame(&map, v, t, sea, drawn.clone())));
+        }
+        save(&format!("{name}.png"), w, h, &moments[0]);
+        // (how much of the water shows foam: its pixels that are the water's in the bare picture)
+        let (water, foamy) = (0..w * h).fold((0usize, 0usize), |(n, f), i| {
+            let (p, q) = (&bare[i * 4..i * 4 + 3], &moments[0][i * 4..i * 4 + 3]);
+            let is_water = p[2] > p[0] + 25 && p[2] > p[1] && i / w > 160;
+            (n + usize::from(is_water), f + usize::from(is_water && q.iter().all(|c| *c > 170)))
+        });
+        eprintln!("{name}: map made in {ms:.1} ms; {foamy} of {water} water pixels foam ({:.1}%)", 100.0 * foamy as f32 / water.max(1) as f32);
+        // the current shown moving: the same stretch, 0.4 s apart
+        let (sw, sh, picture) = strip(&moments, [420, 380, 740, 560], 2);
+        save(&format!("{name}-flow.png"), sw, sh, &picture);
+    }
 }

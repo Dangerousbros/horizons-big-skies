@@ -161,6 +161,8 @@ pub struct ChunkInfo {
     pub ground_top: [i16; 256],
     /// The class of each column's ground.
     pub ground: [u8; 256],
+    /// Under a column of water, the top of what its water stands on (`NO_Y` for none, or no water).
+    pub bed: [i16; 256],
     pub flags: [u8; 256],
     pub flora: Vec<Flora>,
     /// Open air under leaves, with the leaves' colour: where a leaf lets go or a drop falls.
@@ -235,6 +237,7 @@ pub fn scan_chunk<W: World>(
         sky_top: [NO_Y; 256],
         ground_top: [NO_Y; 256],
         ground: [AIR; 256],
+        bed: [NO_Y; 256],
         flags: [0; 256],
         flora: Vec::new(),
         leaves: Vec::new(),
@@ -304,6 +307,9 @@ pub fn scan_chunk<W: World>(
                             info.flowers[k] = [x, y, z];
                         }
                     }
+                }
+                if !is_water(c) && info.flags[column] & COLUMN_WATER != 0 && info.bed[column] == NO_Y {
+                    info.bed[column] = y as i16;
                 }
                 if is_ground(c) && info.ground_top[column] == NO_Y {
                     info.ground_top[column] = y as i16;
