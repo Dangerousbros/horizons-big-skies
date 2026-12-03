@@ -37,8 +37,10 @@ pub struct WaterMap {
     pub origin: [i32; 2],
     /// Surface y (the top of the water), shore distance, depth (land: its height over the water), fetch.
     pub a: Vec<[f32; 4]>,
-    /// Current x and z (blocks a second), roughness (0 to 1), kind; for still water and land by it, x is instead how
-    /// far open water reaches (the longest run of water from it, in blocks, up to `FETCH_MAX`).
+    /// Current x and z (blocks a second), roughness (0 to 1), kind. For still water and the land by it instead: how
+    /// far open water reaches (the longest run of water from it, in blocks, up to `FETCH_MAX`); how freely its waves
+    /// may move (0 at a wall: rock, a bank too high for the swash, a column nothing is known of; 1 a few blocks off
+    /// one, and on a beach); and how hard its shore is (1 rock, 0 a beach), blended over a few blocks.
     pub b: Vec<[f32; 4]>,
     /// Whether any water is on it.
     pub wet: bool,
@@ -131,6 +133,16 @@ impl WaterMap {
             }
         }
         let reach = nearest_level(&still, &reach);
+        // walls: land the swash can't run up (rock, a high bank) and columns nothing is known of; the waves die away
+        // toward them over a few blocks rather than ending in a face, and the hard shore's slam is blended the same
+        let beach: Vec<bool> = (0..n).map(|k| !water[k] && soft[k] && !level[k].is_nan() && !top[k].is_nan() && top[k] - level[k] < 0.75).collect();
+        let known: Vec<bool> = (0..n).map(|k| water[k] || !top[k].is_nan()).collect();
+        let open: Vec<bool> = (0..n).map(|k| water[k] || beach[k]).collect();
+        let from_wall = distance(&open, true);
+        let rock: Vec<bool> = (0..n).map(|k| !water[k] && !beach[k] && known[k] && !level[k].is_nan()).collect();
+        let not_rock: Vec<bool> = rock.iter().map(|r| !r).collect();
+        let from_rock = distance(&not_rock, true);
+        let smooth = crate::env::smoothstep;
         let mut a = vec![[0.0f32; 4]; n];
         let mut b = vec![[0.0f32; 4]; n];
         let (wx, wz) = (wind[0], wind[1]);
@@ -166,13 +178,16 @@ impl WaterMap {
                     }
                     a[k] = [surface[k], s, depth, fetch];
                     let [cx, cz, rough] = run.unwrap_or([0.0; 3]);
-                    b[k] = if running { [cx, cz, rough, kind::RUNNING] } else { [reach[k], 0.0, 0.0, kind::STILL] };
+                    let free = smooth(0.5, 5.0, from_wall[k]);
+                    let hard = 1.0 - smooth(1.0, 6.0, from_rock[k]);
+                    b[k] = if running { [cx, cz, rough, kind::RUNNING] } else { [reach[k], free, hard, kind::STILL] };
                 } else if !level[k].is_nan() && !top[k].is_nan() {
                     let s = -(outside[k] - 0.5).min(SHORE_REACH);
                     let height = top[k] - level[k];
                     let what = if soft[k] && height < 0.75 { kind::SOFT } else if outside[k] < 2.0 { kind::HARD } else { kind::NONE };
                     a[k] = [level[k], s, height, 0.0];
-                    b[k] = [if reach[k].is_nan() { 0.0 } else { reach[k] }, 0.0, 0.0, what];
+                    let (free, hard) = if what == kind::SOFT { (1.0, 0.0) } else { (0.0, f32::from(u8::from(rock[k]))) };
+                    b[k] = [if reach[k].is_nan() { 0.0 } else { reach[k] }, free, hard, what];
                 } else {
                     a[k] = [-1.0e4, -SHORE_REACH, 0.0, 0.0];
                 }
@@ -287,8 +302,13 @@ mod tests {
         // (the beach: up the land, soft, level with the water; further up, nothing)
         let (a, b) = map.at(0, 8).unwrap();
         assert!(a[1] < -1.0 && a[1] > -2.0 && b[3] == kind::SOFT && (a[0] - (62.0 + SURFACE)).abs() < 1e-4, "{a:?} {b:?}");
-        // (the sea reaching wide from it, as from the sea's own edge)
-        assert!(b[0] >= 50.0, "{b:?}");
+        // (the sea reaching wide from it, as from the sea's own edge; a beach: the waves free up to it, no rock)
+        assert!(b[0] >= 50.0 && b[1] == 1.0 && b[2] == 0.0, "{b:?}");
+        // (out on the sea, far from any wall, the waves are free; by the beach as well)
+        let (_, b) = map.at(0, 30).unwrap();
+        assert!(b[1] > 0.99 && b[2] < 0.01, "{b:?}");
+        let (_, b) = map.at(0, 10).unwrap();
+        assert!(b[1] > 0.99, "{b:?}");
         let (_, b) = map.at(0, -5).unwrap();
         assert_eq!(b[3], kind::NONE);
         // (the stream: running, its current east)

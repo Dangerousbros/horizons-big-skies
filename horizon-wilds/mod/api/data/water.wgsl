@@ -56,16 +56,34 @@ fn hash(p: vec2<f32>) -> f32 {
     let r = q + dot(q, q.yx + 33.33);
     return fract((r.x + r.y) * r.x);
 }
-// Smooth noise, 0 to 1, a feature a unit apart.
+// Smooth noise, 0 to 1, a feature a unit apart. (Blended with a quintic, so its slope bends smoothly too: the
+// waves' light is read from its slope, and a cubic blend shows the noise's lattice there as straight lines.)
 fn noise(p: vec2<f32>) -> f32 {
     let i = floor(p);
     let f = p - i;
-    let s = f * f * (3.0 - 2.0 * f);
+    let s = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
     let a = hash(i);
     let b = hash(i + vec2<f32>(1.0, 0.0));
     let c = hash(i + vec2<f32>(0.0, 1.0));
     let d = hash(i + vec2<f32>(1.0, 1.0));
     return mix(mix(a, b, s.x), mix(c, d, s.x), s.y);
+}
+
+// Smooth gradient noise, about 0 to 1, a feature a unit apart. For what the light is read from (a surface's slope):
+// value noise's slope falls to nothing along every line of its lattice, and the light shows the lattice as lines.
+fn gnoise(p: vec2<f32>) -> f32 {
+    let i = floor(p);
+    let f = p - i;
+    let s = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+    let ga = hash(i) * TAU;
+    let gb = hash(i + vec2<f32>(1.0, 0.0)) * TAU;
+    let gc = hash(i + vec2<f32>(0.0, 1.0)) * TAU;
+    let gd = hash(i + vec2<f32>(1.0, 1.0)) * TAU;
+    let a = dot(vec2<f32>(cos(ga), sin(ga)), f);
+    let b = dot(vec2<f32>(cos(gb), sin(gb)), f - vec2<f32>(1.0, 0.0));
+    let c = dot(vec2<f32>(cos(gc), sin(gc)), f - vec2<f32>(0.0, 1.0));
+    let d = dot(vec2<f32>(cos(gd), sin(gd)), f - vec2<f32>(1.0, 1.0));
+    return clamp(0.5 + 0.75 * mix(mix(a, b, s.x), mix(c, d, s.x), s.y), 0.0, 1.0);
 }
 
 // What foam looks like at a texel of it (sixteen to a block, as the game's textures are): `amount` 0 to 1 of the
@@ -88,6 +106,16 @@ fn foam_texel_along(texel: vec2<f32>, amount_in: f32, dir: vec2<f32>, stretch: f
 }
 fn foam_texel(texel: vec2<f32>, amount: f32) -> f32 {
     return foam_texel_along(texel, amount, vec2<f32>(1.0, 0.0), 1.0);
+}
+// Foam seen from far off, where its texels are smaller than a pixel: the share of the water it covers (about as
+// `foam_texel` would cover it), broken up a little at the scale of a block while blocks are still a few pixels
+// across. `x`: world columns (wrapped); `footprint`: blocks across a pixel.
+fn foam_cover(x: vec2<f32>, amount: f32, footprint: f32) -> f32 {
+    let share = smoothstep(0.12, 0.95, min(amount, 0.78)) * 0.9;
+    // (broken up at every distance: finer patches near, coarser ones further off, never a flat sheet)
+    let patches = mix(noise(x * 0.7), noise(x * 0.23 + vec2<f32>(3.7, 1.3)), smoothstep(0.25, 0.8, footprint));
+    let broken = 0.5 + 0.9 * patches;
+    return clamp(share * broken, 0.0, 0.85);
 }
 
 // How foam is lit: white in the day's light, dim at night, shaded where the picture under it is in shadow.

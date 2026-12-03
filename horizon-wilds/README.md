@@ -63,9 +63,12 @@ blows, the game's weather where it doesn't), the further it has blown over the w
 the swell comes in (from wide water only, the more so near Ranges' sea): its crests slow and bunch as the water
 shallows, steepen, pitch forward and break into white water, and on a beach the swash runs up the sand and drains
 back, leaving wet sand and a lace of foam. Against rock or a high bank the swell slams into the foot and bursts
-white instead. Rivers ripple along their current at its speed, stand in waves where they run rough and boil at the
-foot of a fall. Foam lies on the water in texels sixteen to a block: crests as they break, white water, lace on the
-sand, flecks and eddy lines on a river, streaks in rapids. It is all drawn: no block, collision, swimming or boat
+white instead. In a storm the surf stands about two blocks from trough to crest where it breaks; the waves die away
+toward a wall, and wherever the water round them isn't known yet. Rivers ripple along their current at its speed in
+several directions at once, never in rows, stand in waves where they run rough and boil at the foot of a fall. Foam
+lies on the water in texels sixteen to a block: crests as they break, white water, lace on the sand, flecks and eddy
+lines on a river, clumps and torn streaks in rapids; further off, and on a wave's steep face, it is drawn as broken
+patches instead, so it can't shimmer or stand in bars. It is all drawn: no block, collision, swimming or boat
 changes, and the surface keeps still right round a camera close over it.
 
 **Water, with the waves off.** The game's own water, exactly as it draws it, with light foam (motes): flecks and
@@ -171,6 +174,8 @@ Everything below needs the game, and the game hasn't been run with the mod yet.
   its anti-aliasing. With a third-party shader pack the colour still comes from the pack's own water, but a pack that
   moves its water's surface itself would disagree with the waves where the two surfaces part; `/wilds waves off`
   then hands the water back to the pack.
+- **With Ranges and Big Skies**, the waves' code (the water map reading Ranges' current) has been type-checked
+  against the pack's engine with both mods' mixins applied, not built into the game or run with them.
 
 Known limits by design: in multiplayer each player hears their own birds; the wind is the mod's own, steered by
 vanilla's weather, not yet Big Skies' wind; plants don't react to mobs.

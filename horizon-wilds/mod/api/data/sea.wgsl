@@ -22,9 +22,11 @@ struct Here {
     open: f32,
     // the way to the shore (x, z), a unit
     toward: vec2<f32>,
-    // 1 on a beach the swash runs up; 1 on water whose shore is hard
+    // 1 on a beach the swash runs up; 1 on water whose shore is hard (blended over a few blocks); how freely the
+    // waves move here (0 at a wall or where nothing is known, rising over a few blocks off it)
     soft: f32,
     hard: f32,
+    free: f32,
 }
 
 struct Surface {
@@ -51,13 +53,9 @@ fn here_at(u: vec2<f32>) -> Here {
                          smooth_a(u + vec2<f32>(0.0, e)).y - smooth_a(u - vec2<f32>(0.0, e)).y);
     h.toward = select(vec2<f32>(0.0, 1.0), -normalize(grad), length(grad) > 0.001);
     h.soft = select(0.0, 1.0, abs(load_b(vec2<i32>(floor(u))).w - SOFT) < 0.5);
-    // (how much of the shore just past the water's edge here is hard, blended so a headland's edge isn't a step)
-    let probe = u + h.toward * (max(h.s, 0.0) + 0.8) - 0.5;
-    let i = vec2<i32>(floor(probe));
-    let f = probe - floor(probe);
-    let is_hard = vec4<f32>(select(0.0, 1.0, abs(load_b(i).w - HARD) < 0.5), select(0.0, 1.0, abs(load_b(i + vec2<i32>(1, 0)).w - HARD) < 0.5),
-                            select(0.0, 1.0, abs(load_b(i + vec2<i32>(0, 1)).w - HARD) < 0.5), select(0.0, 1.0, abs(load_b(i + vec2<i32>(1, 1)).w - HARD) < 0.5));
-    h.hard = mix(mix(is_hard.x, is_hard.y, f.x), mix(is_hard.z, is_hard.w, f.x), f.y) * select(0.0, 1.0, h.s > 0.0 && h.s < 6.0);
+    // (the map's own blend of them: no step where a beach meets a headland)
+    h.free = clamp(b.y, 0.0, 1.0);
+    h.hard = clamp(b.z, 0.0, 1.0) * select(0.0, 1.0, h.s > 0.0);
     return h;
 }
 
@@ -97,8 +95,9 @@ fn surface_at(u: vec2<f32>, here: Here) -> Surface {
     if here.s > 0.0 {
         var dir = water.wind.xy;
         dir = select(vec2<f32>(1.0, 0.0), normalize(dir), length(dir) > 0.01);
-        let height = (0.03 + 0.24 * wind * wind + 0.2 * storm) * (0.2 + 0.8 * smoothstep(3.0, 48.0, here.fetch))
-            * smoothstep(0.0, 2.5, here.s);
+        // (smaller in the surf, where the swell is the thing)
+        let height = (0.03 + 0.24 * wind * wind + 0.12 * storm) * (0.2 + 0.8 * smoothstep(3.0, 48.0, here.fetch))
+            * smoothstep(0.0, 2.5, here.s) * (0.45 + 0.55 * smoothstep(2.0, 12.0, here.s)) * here.free;
         let length0 = 2.5 + 7.0 * wind + 5.0 * storm;
         var turns = array<f32, 5>(0.0, 0.5, -0.42, 0.95, -0.8);
         var lengths = array<f32, 5>(1.0, 0.67, 0.51, 0.36, 0.26);
@@ -133,7 +132,10 @@ fn surface_at(u: vec2<f32>, here: Here) -> Surface {
             let d = max(here.depth, 0.05);
             // rising as the water shallows; breaking once it is near as high as the water is deep
             let shoal = 1.0 + 1.1 * (1.0 - smoothstep(0.6, 7.0, d));
-            let a = min(sw.x * shoal, 0.9) * smoothstep(-0.2, 1.5, here.s) * (1.0 - 0.6 * here.hard);
+            // (at most a block and a half from trough to crest before it breaks: the heaviest surf about two at
+            // the break; dying away toward a wall)
+            let a = min(sw.x * shoal, 0.75) * smoothstep(-0.2, 1.5, here.s) * (1.0 - smoothstep(15.0, 25.0, here.s))
+                * here.free;
             let breaking = smoothstep(0.18, 0.45, a / (d + 0.2)) * (1.0 - here.hard);
             // before it breaks: a trochoid, its crest sharpening, then its top pitching forward over its face
             let q = 0.55 + 0.3 * breaking;
@@ -141,22 +143,25 @@ fn surface_at(u: vec2<f32>, here: Here) -> Surface {
             var push = here.toward * (q * a * sin(phi));
             let lip = pow(max(cos(phi - 0.35), 0.0), 6.0);
             push += here.toward * (breaking * (1.0 - breaking) * 4.0 * a * 0.7 * lip);
-            h += breaking * (1.0 - breaking) * 4.0 * a * 0.35 * lip;
-            // once broken: a bore, a step of white water running in, falling away behind its front
+            h += breaking * (1.0 - breaking) * 4.0 * a * 0.25 * lip;
+            // once broken: a bore, a step of white water running in, falling away behind its front (the front a
+            // short slope, not a cliff, so it never folds or shows the cells it lies across)
             let bore_height = min(a, 0.42 * (d + 0.25));
-            let bore = bore_height * (1.35 * exp(-3.2 * theta) - 0.4) * (1.0 - smoothstep(0.9, 1.0, theta));
+            let rise = smoothstep(0.88, 1.0, theta);
+            let behind = exp(-3.2 * theta);
+            let bore = bore_height * mix(1.2 * behind - 0.4, 0.8, rise);
             let broken = smoothstep(0.7, 1.0, breaking);
             out.h += mix(h, bore, broken);
-            out.push += mix(push, here.toward * (bore_height * 0.25 * exp(-3.2 * theta)), broken);
+            out.push += mix(push, here.toward * (bore_height * 0.25 * mix(behind, 1.0, rise)), broken);
             // foam: its crest whitening as it breaks, and the white water behind
             let crest = smoothstep(0.2, 0.7, breaking) * smoothstep(0.86, 1.0, cos(phi - 0.2));
-            let white = broken * (0.1 + 0.85 * exp(-3.0 * theta)) * (0.6 + 0.7 * noise(x / 2.5 + vec2<f32>(0.0, t * 0.2)));
+            let white = broken * (0.1 + 0.85 * mix(exp(-3.0 * theta), 1.0, rise)) * (0.6 + 0.7 * noise(x / 2.5 + vec2<f32>(0.0, t * 0.2)));
             out.foam = max(out.foam, max(crest, white));
             // against a hard shore: the crest arriving heaves the water up its foot and bursts white, the foam
             // spreading back off it and thinning
             let foot = here.hard * (1.0 - smoothstep(0.0, 2.8, here.s));
             let slam = exp(-5.0 * fract(theta + 0.08));
-            out.h += foot * sw.x * 1.6 * slam;
+            out.h += foot * sw.x * 0.5 * slam;
             out.foam = max(out.foam, foot * (1.1 * slam + 0.35 * exp(-1.5 * theta) * (1.0 - smoothstep(0.0, 4.0, here.s))));
         } else if here.soft > 0.5 {
             // the swash up the beach: the bore reaching the water's edge (the phase there) runs up the sand, slowing,
@@ -261,6 +266,11 @@ struct Stage {
 }
 
 @fragment fn fs_main(in: Stage) -> @location(0) vec4<f32> {
+    // (blocks across a pixel here: where a texel of foam is smaller than a pixel or two, it is drawn as the share
+    // of the water it covers, not texel by texel, so it can't shimmer or band)
+    let footprint = max(length(dpdx(in.u)), length(dpdy(in.u)));
+    // (and how far the cells are drawn out across the screen, the waves' push and all)
+    let drawn_out = max(length(dpdx(in.at)) / max(length(dpdx(in.u)), 1e-5), length(dpdy(in.at)) / max(length(dpdy(in.u)), 1e-5));
     if in.shown < 0.5 {
         discard;
     }
@@ -290,6 +300,7 @@ struct Stage {
         base = textureSampleLevel(scene, scene_sampler, flat_seen.xy, 0.0).rgb;
     }
     var color: vec3<f32>;
+    var n = vec3<f32>(0.0, 1.0, 0.0);
     if land {
         // the swash over the sand: a thin sheet, the sand darker for the water in it
         if s.sheet < 0.02 && s.foam < 0.02 && s.wet < 0.02 {
@@ -308,7 +319,7 @@ struct Stage {
         let e = 0.1;
         let hx = surface_at(in.u + vec2<f32>(e, 0.0), here).h;
         let hz = surface_at(in.u + vec2<f32>(0.0, e), here).h;
-        let n = normalize(vec3<f32>(-(hx - s.h) / e, 1.0, -(hz - s.h) / e));
+        n = normalize(vec3<f32>(-(hx - s.h) / e, 1.0, -(hz - s.h) / e));
         // (fading to the game's own water as the waves fade out toward the map's edge)
         let centre = water.map.w * 0.5;
         let far = 1.0 - smoothstep(centre * 0.72, centre * 0.95, length(in.u - vec2<f32>(centre)));
@@ -319,15 +330,19 @@ struct Stage {
     // foam, texel by texel, as it lies on the water there
     let texel = floor((in.u + water.sea.xy) * 16.0);
     let middle = (texel + 0.5) / 16.0 - water.sea.xy;
-    let foam = foam_texel(texel, surface_at(middle, here).foam);
-    if foam > 0.0 {
+    // (and how far the waves stretch the water here as it is seen: on a wave's face, texels would stand in bars)
+    let v = -normalize(in.at);
+    let stretch = max(abs(dot(v, n)) / max(n.y * abs(v.y), 0.001), drawn_out);
+    let fine = (1.0 - smoothstep(0.045, 0.11, footprint)) * (1.0 - smoothstep(1.3, 2.2, stretch));
+    let amount = select(s.foam, surface_at(middle, here).foam, fine > 0.0);
+    let foam = foam_texel(texel, amount);
+    let cover = foam_cover(in.u + water.sea.xy, s.foam, footprint) * (1.0 - fine);
+    if foam > 0.0 || cover > 0.0 {
         // (lit as the water under it faces the sun)
-        let e = 0.15;
-        let fx = surface_at(in.u + vec2<f32>(e, 0.0), here).h;
-        let fz = surface_at(in.u + vec2<f32>(0.0, e), here).h;
-        let n = normalize(vec3<f32>(-(fx - s.h) / e, 1.0, -(fz - s.h) / e));
         let shade = 0.8 + 0.3 * (max(dot(n, normalize(g.sun.xyz)), 0.0) - max(g.sun.y, 0.0)) + 0.2;
-        color = foam_light(base) * foam * clamp(shade, 0.6, 1.1);
+        let white = foam_light(base) * clamp(shade, 0.6, 1.1);
+        // (the texels fading out as the cover fades in, never darkened)
+        color = mix(select(color, mix(color, white * foam, fine), foam > 0.0), white * 0.94, cover);
     }
     return vec4<f32>(color, 1.0);
 }
