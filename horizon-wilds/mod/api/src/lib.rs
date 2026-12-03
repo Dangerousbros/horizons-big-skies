@@ -273,8 +273,27 @@ struct State {
     rng: u64,
     /// Flying (high or fast), and the biome heard, by a vote held a few seconds (flight.rs).
     flight: flight::Flight,
+    /// Riding something, as last looked for (only while in the air: flight.rs `Cues::held`).
+    riding: bool,
     biomes: flight::Biomes,
     habitat_to: Option<habitat::Habitat>,
+}
+
+/// Whether the player rides something: a boat, a minecart, a horse... whose place is under the feet (the own player
+/// isn't in `client_entities`, so this is the one near where it sits).
+fn riding(host: &dyn Host, feet: [f64; 3]) -> bool {
+    const RIDDEN: [&str; 12] =
+        ["boat", "raft", "minecart", "horse", "donkey", "mule", "camel", "llama", "pig", "strider", "nautilus", "ghast"];
+    host.client_entities().iter().any(|e| {
+        let [dx, dy, dz] = [e.position[0] - feet[0], feet[1] - e.position[1], e.position[2] - feet[2]];
+        dx * dx + dz * dz < 1.5 * 1.5 && (-0.5..4.5).contains(&dy) && RIDDEN.iter().any(|k| e.kind.contains(k))
+    })
+}
+
+/// On a ladder, a vine or scaffolding (climbing, not flying).
+fn climbing(host: &dyn Host, feet: [f64; 3]) -> bool {
+    let b = host.block([feet[0].floor() as i32, feet[1].floor() as i32, feet[2].floor() as i32]);
+    ["ladder", "vine", "scaffolding"].iter().any(|k| b.contains(k))
 }
 
 /// What Wilds made of the pack's land and sky, for the pack's own test (tools/modpack/tests): its inputs read
@@ -365,6 +384,7 @@ impl Default for State {
             senses: None,
             rng: 0x853C_49E6_748F_EA9B,
             flight: flight::Flight::default(),
+            riding: false,
             biomes: flight::Biomes::default(),
             habitat_to: None,
         }
@@ -1026,7 +1046,17 @@ impl Hooks for Wilds {
             let top = info.sky_top[info.column(block[0], block[2])];
             (top != scan::NO_Y).then_some(i32::from(top))
         });
-        let teleported = state.flight.tick(feet, ground);
+        // real flight only (flight.rs): an elytra by the eyes' height, creative flight by the motion; riding and
+        // climbing never (looked for only while in the air, the riding every half second)
+        let low_eyes = host.client_state().and_then(|c| c.eye_position).is_some_and(|e| e[1] - feet[1] < 0.8);
+        let aloft = state.flight.floating() || state.flight.in_flight() || low_eyes;
+        if !aloft {
+            state.riding = false;
+        } else if state.ticks % 10 == 0 {
+            state.riding = riding(host, feet);
+        }
+        let held = aloft && (state.riding || climbing(host, feet));
+        let teleported = state.flight.tick(feet, ground, flight::Cues { low_eyes, held });
         // the biome heard: a vote of the land round about every half second, held a few seconds before it changes
         // (a teleport, a new world: at once); the place's amounts glide to it
         if state.ticks % 10 == 1 || teleported || state.habitat_to.is_none() {
