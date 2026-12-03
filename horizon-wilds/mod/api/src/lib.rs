@@ -35,6 +35,7 @@ use scan::{BiomeFacts, ChunkInfo, class};
 use std::collections::{HashMap, HashSet};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 const ID: &str = "wilds";
 const NAME: &str = "Horizon Wilds";
@@ -257,7 +258,12 @@ struct State {
     water_stale: bool,
     water_version: u64,
     /// A map being made on a thread of its own (it reads a few thousand columns and the current at each).
-    water_job: Option<std::sync::mpsc::Receiver<water::WaterMap>>,
+    water_job: Option<std::sync::mpsc::Receiver<(water::WaterMap, Duration)>>,
+    /// When the map was last made and how long that took, when the job was started, and whether a map has been made
+    /// in this level yet (the first is logged).
+    water_built: Option<(Instant, Duration)>,
+    water_started: Option<Instant>,
+    water_logged: bool,
     motes: motes::Motes,
     drawn: Vec<motes::Drawn>,
     seconds: f32,
@@ -354,6 +360,9 @@ impl Default for State {
             water_stale: true,
             water_version: 0,
             water_job: None,
+            water_built: None,
+            water_started: None,
+            water_logged: false,
             motes: motes::Motes::new(),
             drawn: Vec::new(),
             seconds: 0.0,
@@ -427,6 +436,8 @@ impl State {
         self.water = None;
         self.water_stale = true;
         self.water_job = None;
+        self.water_started = None;
+        self.water_logged = false;
         if let Ok(mut frame) = render::FRAME.lock() {
             frame.water = None;
         }
@@ -860,6 +871,68 @@ impl State {
         }
     }
 
+    /// `/wilds waves status`: each step from the land to the picture, so what stops the waves shows (in the action bar,
+    /// and in full in the log).
+    fn waves_status(&self, settings: &Settings) -> String {
+        let ago = |at: Option<Instant>| at.map_or("never".to_owned(), |at| format!("{:.1}s ago", at.elapsed().as_secs_f32()));
+        let map = match (&self.water, self.water_built) {
+            (Some(map), Some((at, took))) => {
+                let [_, still, running, soft, hard] = map.columns();
+                format!(
+                    "map {still} still, {running} running, {} shore/land, {} unknown (wet {}), made {} in {} ms",
+                    soft + hard,
+                    water::SIDE * water::SIDE - still - running - soft - hard,
+                    map.wet,
+                    ago(Some(at)),
+                    took.as_millis(),
+                )
+            }
+            _ => "no map".to_owned(),
+        };
+        let making = match self.water_started.filter(|_| self.water_job.is_some()) {
+            Some(at) => format!("making one for {:.1}s", at.elapsed().as_secs_f32()),
+            None => "not making one".to_owned(),
+        };
+        let (under, wind) = render::FRAME.lock().map_or((false, 0.0), |f| (f.sea.under, f.sea.wind[2]));
+        let drawing = match render::SEEN.lock() {
+            Ok(seen) => {
+                let made = match &seen.made {
+                    None => "pipelines not made".to_owned(),
+                    Some(Ok((format, true))) => format!("pipelines made ({format}), counted"),
+                    Some(Ok((format, false))) => format!("pipelines made ({format}), not counted"),
+                    Some(Err(error)) => format!("pipelines FAILED: {error}"),
+                };
+                let last = match seen.not_drawn {
+                    None => "drawn last frame".to_owned(),
+                    Some(why) => format!("not drawn last frame: {why}"),
+                };
+                let [sea, found, behind, river] = seen.counts.map(|c| u64::from(c) * 64);
+                format!(
+                    "{made}; hook {}; {last}; {} frames drawn, last {}; picture {}x{}, depth {}x{}; last count {}: sea ~{sea} px \
+                     (game water found in depth under ~{found}), ~{behind} hidden behind, river ~{river} px; depth found {}",
+                    ago(seen.hooked),
+                    seen.frames,
+                    ago(seen.drawn_at),
+                    seen.size[0],
+                    seen.size[1],
+                    seen.depth_size[0],
+                    seen.depth_size[1],
+                    ago(seen.counted_at),
+                    ago(seen.found_at),
+                )
+            }
+            Err(_) => "drawing unknown".to_owned(),
+        };
+        let full = format!(
+            "Wilds waves {} (mod {}): {map}; {making}; wind {:.0}%, under water {under}; {drawing}",
+            if settings.waves { "on" } else { "off" },
+            if self.running { "running" } else { "resting" },
+            wind * 100.0,
+        );
+        log::info!(target: "horizon_mod_wilds", "[mod wilds] {full}");
+        full
+    }
+
     fn status(&self, settings: &Settings) -> String {
         let e = &self.env;
         format!(
@@ -938,7 +1011,7 @@ impl Hooks for Wilds {
     }
 
     /// `/wilds`, `/wilds on|off`, `/wilds sound <0-100>`, `/wilds motes|undergrowth <0-200>`, `/wilds reach <16-96>`,
-    /// `/wilds waves on|off`.
+    /// `/wilds waves on|off|status`.
     fn command(&self, host: &mut dyn Host, event: &mut CommandEvent<'_>) -> Flow {
         let mut words = event.command.trim_start_matches('/').split_whitespace();
         if words.next() != Some(COMMAND) || !host.window() {
@@ -975,6 +1048,7 @@ impl Hooks for Wilds {
                 s.flora = (p / 100.0).clamp(0.0, scan::MAX_DENSITY);
                 format!("Wilds undergrowth {:.0}%", s.flora * 100.0)
             }
+            (Some("waves"), _, None) if value.is_none_or(|v| v == "status") => state.waves_status(&s),
             (Some("waves"), _, Some(on)) => {
                 s.waves = on;
                 format!("Wilds waves {}", if on { "on" } else { "off" })
@@ -983,7 +1057,7 @@ impl Hooks for Wilds {
                 s.reach = p.clamp(16.0, 96.0);
                 format!("Wilds undergrowth reach {:.0} blocks", s.reach)
             }
-            _ => "/wilds [on|off|status] | sound <0-100> | motes|undergrowth <0-200> | reach <16-96> | waves on|off".to_owned(),
+            _ => "/wilds [on|off|status] | sound <0-100> | motes|undergrowth <0-200> | reach <16-96> | waves on|off|status".to_owned(),
         };
         if Some(s) != state.settings {
             s.save(host);
@@ -1157,7 +1231,27 @@ impl Hooks for Wilds {
         let mut new_water = false;
         if let Some(job) = &state.water_job {
             match job.try_recv() {
-                Ok(map) => {
+                Ok((map, took)) => {
+                    if !state.water_logged {
+                        state.water_logged = true;
+                        let [_, still, running, soft, hard] = map.columns();
+                        log::info!(
+                            target: "horizon_mod_wilds",
+                            "[mod wilds] waves: the first map of the water here made in {} ms, round {} {}: {} columns of still \
+                             water, {} running, {} of shore and land ({} soft, {} hard), {} not known yet ({} chunks loaded)",
+                            took.as_millis(),
+                            map.origin[0] + water::SIDE as i32 / 2,
+                            map.origin[1] + water::SIDE as i32 / 2,
+                            still,
+                            running,
+                            soft + hard,
+                            soft,
+                            hard,
+                            water::SIDE * water::SIDE - still - running - soft - hard,
+                            state.chunks.len(),
+                        );
+                    }
+                    state.water_built = Some((Instant::now(), took));
                     state.water = Some(Arc::new(map));
                     state.water_version += 1;
                     state.water_job = None;
@@ -1191,10 +1285,13 @@ impl Hooks for Wilds {
                         #[cfg(feature = "ranges")]
                         flow: senses.as_deref().map(|s| &s.flow),
                     };
-                    let _ = send.send(water::WaterMap::build(&land, here, wind));
+                    let started = Instant::now();
+                    let map = water::WaterMap::build(&land, here, wind);
+                    let _ = send.send((map, started.elapsed()));
                 });
                 if started.is_ok() {
                     state.water_job = Some(receive);
+                    state.water_started = Some(Instant::now());
                     (state.water_at, state.water_wind, state.water_age, state.water_stale) = (here, wind, 0.0, false);
                 }
             }

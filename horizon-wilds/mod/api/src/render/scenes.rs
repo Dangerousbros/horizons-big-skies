@@ -1080,3 +1080,64 @@ fn waves_for_the_eye() {
         save(&format!("{name}-flow.png"), sw, sh, &picture);
     }
 }
+
+/// The counts `/wilds waves status` and the log are made from, read back as the game's frames are: the beach and
+/// the river drawn over a world whose water writes its depth (as the game's translucent terrain does, before the
+/// hook), then the same beach with the game's water left out of the depth, which is what the warning is for.
+#[test]
+fn the_waves_count_what_they_find() {
+    let Some(mut kit) = Kit::new() else {
+        eprintln!("no GPU here: the waves were not counted");
+        return;
+    };
+    assert!(kit.gpu.counted.is_some(), "this GPU's pixel shaders may write: the waves should count");
+    let version = || VERSION.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let windy = Sea { wind: [0.0, -1.0, 0.65, 0.0], swell: 1.0, ..super::CALM };
+
+    // the beach, the game's water in the depth: the sea drawn, and found over the game's water
+    let beach = Arc::new(WaterMap::build(&Beach, [0, 3], [0.0, -1.0]));
+    let f = waves_frame(&beach, version(), 30.0, windy, Vec::new());
+    let _ = kit.draw(&beach_scene(), &f);
+    let [sea, found, behind, river] = kit.gpu.counted_now(&kit.device).expect("the beach's count read back");
+    eprintln!("beach: sea {sea}, over the game's water {found}, behind {behind}, river {river} (each one pixel in 64)");
+    assert!(sea > 500, "the sea is drawn over most of the lower picture");
+    assert!(found * 2 > sea, "and mostly where the game's water is in the depth");
+    let now = std::time::Instant::now();
+    let mut seen = super::SEEN.lock().unwrap().clone();
+    seen.warned_at = None;
+    seen.unfound_since = None;
+    assert!(!seen.counted([sea, found, behind, river], now));
+    assert!(!seen.counted([sea, found, behind, river], now + super::UNFOUND_WARNING * 2), "found: no warning");
+
+    // the river: its ripples drawn over the game's own running water
+    let map = Arc::new(WaterMap::build(&CALM, [0, 10], [0.0, 1.0]));
+    let f = waves_frame(&map, version(), 20.0, Sea { wind: [0.0, 1.0, 0.3, 0.0], ..super::CALM }, Vec::new());
+    let _ = kit.draw(&river_scene(true), &f);
+    let [_, _, _, river] = kit.gpu.counted_now(&kit.device).expect("the river's count read back");
+    eprintln!("river: {river} pixels (one in 64)");
+    assert!(river > 200, "the river is drawn");
+
+    // the beach with no water in the world's depth (as a game whose water kept no depth would be): the sea still
+    // drawn, but nowhere over the game's water, and after a while that is warned of, once
+    let mut dry = beach_scene();
+    // (the water's quad, the last of the scene's)
+    let keep = dry.verts.len() - 6;
+    dry.verts.truncate(keep);
+    let f = waves_frame(&beach, version(), 30.0, windy, Vec::new());
+    let _ = kit.draw(&dry, &f);
+    let counts = kit.gpu.counted_now(&kit.device).expect("the dry beach's count read back");
+    eprintln!("no water in the depth: {counts:?}");
+    assert!(counts[0] > 500, "the sea is drawn");
+    assert_eq!(counts[1], 0, "but found over no game water");
+    assert!(!seen.counted(counts, now));
+    assert!(!seen.counted(counts, now + super::UNFOUND_WARNING / 2), "not at once");
+    assert!(seen.counted(counts, now + super::UNFOUND_WARNING), "warned after a while");
+    assert!(!seen.counted(counts, now + super::UNFOUND_WARNING * 2), "and not again within the minute");
+
+    // the waves off: nothing counted, nothing copied
+    let mut off = waves_frame(&beach, version(), 30.0, windy, Vec::new());
+    off.waves = false;
+    let _ = kit.draw(&beach_scene(), &off);
+    assert_eq!(kit.gpu.counted_now(&kit.device), None, "no count when no waves are drawn");
+    assert_eq!(super::waves_not_drawn(&off), Some("the waves are off"));
+}

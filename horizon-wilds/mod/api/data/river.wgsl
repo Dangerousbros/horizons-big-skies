@@ -188,5 +188,6 @@ fn river_height(x: vec2<f32>, run: vec4<f32>, near: f32, footprint: f32) -> f32 
         // (the texels fading out as the cover fades in, never darkened)
         color = mix(select(color, mix(color, white * foam, fine), foam > 0.0), white * 0.94, cover);
     }
+    tally(3u, in.position.xy);
     return vec4<f32>(color, 1.0);
 }

@@ -197,6 +197,15 @@ impl WaterMap {
     }
 
     /// Column `x z`'s entries, if it is on the map.
+    /// How many columns of each kind (`kind::NONE` to `kind::HARD`) the map holds.
+    pub fn columns(&self) -> [usize; 5] {
+        let mut count = [0; 5];
+        for b in &self.b {
+            count[(b[3].round() as usize).min(4)] += 1;
+        }
+        count
+    }
+
     pub fn at(&self, x: i32, z: i32) -> Option<([f32; 4], [f32; 4])> {
         let (i, j) = (x - self.origin[0], z - self.origin[1]);
         (0..SIDE as i32).contains(&i).then_some(())?;

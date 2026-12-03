@@ -290,6 +290,7 @@ struct Stage {
     }
     let me = length(in.at);
     if !on_water && length(seen) < me - 0.04 - 0.002 * me {
+        tally(2u, in.position.xy);
         discard;
     }
     // the game's water under it, as the game drew it, flat (or the picture here, where that is out of sight)
@@ -301,6 +302,12 @@ struct Stage {
     }
     var color: vec3<f32>;
     var n = vec3<f32>(0.0, 1.0, 0.0);
+    if !land {
+        tally(0u, in.position.xy);
+        if on_water {
+            tally(1u, in.position.xy);
+        }
+    }
     if land {
         // the swash over the sand: a thin sheet, the sand darker for the water in it
         if s.sheet < 0.02 && s.foam < 0.02 && s.wet < 0.02 {
