@@ -23,6 +23,16 @@ pub fn scene(env: &Env, volume: f32, yaw: f32) -> Scene {
         _ => 0.3,
     };
     let still = env.water * env.water * (1.0 - env.flowing);
+    // (the sea in a storm: how stormy, by Big Skies' storm or the game's thunder without it, times how near the open
+    // sea is: Ranges' map, the nearer the more, else the water round about on a beach or out at sea; a lake or a
+    // river never)
+    let coast = match env.habitat.kind {
+        Kind::Beach | Kind::Ocean => env.water,
+        _ => 0.0,
+    };
+    let mapped = env.sea * env.sea;
+    let storm_surf = env.storm.max(env.thunder).clamp(0.0, 1.0) * mapped.max(coast);
+    let storm_pan = if mapped >= coast { pan(env.sea_way, right) } else { pan(env.water_dir, right) };
     Scene {
         master: volume,
         wind: env.wind_speed,
@@ -62,6 +72,8 @@ pub fn scene(env: &Env, volume: f32, yaw: f32) -> Scene {
         river_pan: pan(env.river_dir, right),
         surf: env.surf,
         surf_pan: pan(env.sea_dir, right),
+        storm_surf,
+        storm_pan,
         springs: env.springs,
         springs_pan: pan(env.springs_dir, right),
         geyser: env.geyser,
@@ -115,6 +127,15 @@ pub fn previews() -> Vec<Preview> {
             e.water = 1.0;
             e.water_dir = [0.0, 1.0];
             e.wind_speed = 0.45;
+        }),
+        place("storm-beach", "minecraft:beach", 8000, |e| {
+            e.water = 1.0;
+            e.water_dir = [0.0, 1.0];
+            e.rain = 1.0;
+            e.thunder = 0.9;
+            e.wetness = 1.0;
+            e.wind_speed = 0.9;
+            e.gust = 0.7;
         }),
         place("cave", "minecraft:dripstone_caves", 6000, |e| e.enclosed = 1.0),
         place("summit", "minecraft:jagged_peaks", 9000, |e| {
@@ -189,6 +210,32 @@ mod tests {
         let env = Env { water: 1.0, water_dir: [-1.0, 0.0], ..Env::default() };
         assert!(scene(&env, 1.0, 180.0).water_pan < -0.99);
         assert!(scene(&env, 1.0, 0.0).water_pan > 0.99);
+    }
+
+    /// The sea in a storm is heard only in a storm and only by the open sea: on a beach or by Ranges' sea, by how
+    /// stormy (Big Skies' storm or the game's thunder) and how near; never on a lake, a river or inland, and never in
+    /// fair weather. The shore's own bed is the same with it or without.
+    #[test]
+    fn the_sea_storms_only_in_a_storm_by_the_sea() {
+        let beach = Env { habitat: habitat("minecraft:beach"), water: 1.0, water_dir: [0.0, 1.0], ..Env::default() };
+        let at = |e: Env| scene(&e, 1.0, 0.0);
+        assert_eq!(at(beach).storm_surf, 0.0, "fair weather");
+        let thunder = at(Env { thunder: 0.8, ..beach });
+        assert!((thunder.storm_surf - 0.8).abs() < 1e-6, "the game's thunder: {}", thunder.storm_surf);
+        assert_eq!(thunder.shore, at(beach).shore, "the shore's own bed unchanged");
+        assert!((at(Env { storm: 0.6, ..beach }).storm_surf - 0.6).abs() < 1e-6, "Big Skies' storm");
+        // (less of it with less of the sea in earshot)
+        assert!(at(Env { thunder: 0.8, water: 0.4, ..beach }).storm_surf < 0.5 * thunder.storm_surf);
+        // a lake, a river, the woods: none
+        for biome in ["minecraft:river", "minecraft:swamp", "minecraft:forest"] {
+            let e = Env { habitat: habitat(biome), thunder: 1.0, storm: 1.0, ..beach };
+            assert_eq!(at(e).storm_surf, 0.0, "{biome}");
+        }
+        // Ranges' sea: heard from inland by how near, from its way (to the south, facing south: ahead)
+        let near = |sea: f32| at(Env { habitat: habitat("minecraft:plains"), thunder: 1.0, sea, sea_way: [0.0, 1.0], ..Env::default() });
+        assert!(near(1.0).storm_surf > 0.99 && near(0.5).storm_surf < 0.3 && near(0.0).storm_surf == 0.0);
+        let west = at(Env { habitat: habitat("minecraft:plains"), thunder: 1.0, sea: 1.0, sea_way: [-1.0, 0.0], ..Env::default() });
+        assert!(west.storm_pan > 0.99, "facing south, the west is on the right: {}", west.storm_pan);
     }
 
     #[test]

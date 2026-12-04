@@ -37,6 +37,7 @@ to 44.1 kHz, filtered (a 25 Hz high-pass), normalised and encoded as OGG Vorbis 
 | `savanna_grass.ogg` | bed | 60.0 | `savanna/666175_1661766-hq.ogg` |
 | `savanna_day.ogg` | bed | 66.0 | `savanna/70308_177850-hq.ogg` |
 | `savanna_dusk.ogg` | bed | 52.0 | `savanna/718412_6315426-hq.ogg` |
+| `surf_storm.ogg` | bed | 80.0 | `water/544119_11519060-hq.ogg` |
 | `calving_1.ogg` | shot | 2.9 | `ice-snow/271008_4119059-hq.ogg` |
 | `calving_2.ogg` | shot | 2.9 | `ice-snow/271008_4119059-hq.ogg` |
 | `calving_3.ogg` | shot | 2.9 | `ice-snow/271008_4119059-hq.ogg` |
@@ -247,6 +248,14 @@ Added 2026-11-29. Same rules as the other Freesound tables: **CC0**, checked on 
 | insects | `637065_6922646-hq.ogg` | Katydid_rattle_insect_chorus.wav | lukewarm_sound | <https://freesound.org/people/lukewarm_sound/sounds/637065/> | CC0 (preview) |
 | insects | `542230_9837480-hq.ogg` | cigarras.wav | Alesofia | <https://freesound.org/people/Alesofia/sounds/542230/> | CC0 (preview) |
 | insects | `328966_850678-hq.ogg` | criquet 2.mp3 | Pierre Grandjean | <https://freesound.org/people/Pierre%20Grandjean/sounds/328966/> | CC0 (preview) |
+
+## Freesound previews: stormy sea shore
+
+Added 2026-12-04. Same rules as the other Freesound tables: **CC0**, checked on the page at download time, and the file is the public lossy HQ preview (Ogg Vorbis), not the original upload.
+
+| Folder | File | Title (as listed on Freesound) | Author | Source page | Licence |
+|---|---|---|---|---|---|
+| water | `544119_11519060-hq.ogg` | atlantic storm.wav | bruno.auzet | <https://freesound.org/people/bruno.auzet/sounds/544119/> | CC0 (preview) |
 
 ## BigSoundBank (not downloaded; replaced by the swaps above)
 

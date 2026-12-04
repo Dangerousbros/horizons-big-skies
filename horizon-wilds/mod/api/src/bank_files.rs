@@ -41,6 +41,7 @@ pub const FILES: &[File] = &[
     File { name: "savanna_grass", ogg: include_bytes!("../data/sounds/savanna_grass.ogg"), shot: false, fade: 4.0 },
     File { name: "savanna_day", ogg: include_bytes!("../data/sounds/savanna_day.ogg"), shot: false, fade: 4.0 },
     File { name: "savanna_dusk", ogg: include_bytes!("../data/sounds/savanna_dusk.ogg"), shot: false, fade: 4.0 },
+    File { name: "surf_storm", ogg: include_bytes!("../data/sounds/surf_storm.ogg"), shot: false, fade: 5.0 },
     File { name: "calving_1", ogg: include_bytes!("../data/sounds/calving_1.ogg"), shot: true, fade: 0.0 },
     File { name: "calving_2", ogg: include_bytes!("../data/sounds/calving_2.ogg"), shot: true, fade: 0.0 },
     File { name: "calving_3", ogg: include_bytes!("../data/sounds/calving_3.ogg"), shot: true, fade: 0.0 },

@@ -74,6 +74,11 @@ BEDS = [
     ("savanna_grass", "savanna/666175_1661766-hq.ogg", 55.0, 60.0, 4.0, 80.0),
     ("savanna_day", "savanna/70308_177850-hq.ogg", 28.0, 66.0, 4.0, 60.0),
     ("savanna_dusk", "savanna/718412_6315426-hq.ogg", 33.0, 52.0, 4.0, 80.0),
+    # the sea in a storm (the Atlantic breaking on a beach in a gale), under the coast bed. Its 2:08 has a fade at each
+    # end, a hot, bright first half-minute and a duller end, so the whole of it loops with a colour change at the seam
+    # (6 dB at the top, measured); 25-105 s has its two ends within 1 dB of each other in every third-octave band and
+    # in level, so the 5 s crossfade into its first third is unheard
+    ("surf_storm", "water/544119_11519060-hq.ogg", 25.0, 80.0, 5.0),
 ]
 
 # name, source, how, [fade s, default 0.008]: ("whole",) the file; ("peaks", n, before, after) its n loudest moments, cut
@@ -198,25 +203,79 @@ def encode(x, out):
                         "-c:a", "libvorbis", "-q:a", "4", str(out)], check=True)
 
 
+def bed(src, name, path, start, length, fade, *hp):
+    x = limit(highpass(decode(src / path, start, length), *hp))
+    out = OUT / f"{name}.ogg"
+    encode(x, out)
+    return (name, "bed", fade, len(x) / RATE, out.stat().st_size, path)
+
+
+def notice_row(r):
+    n, k, _, s, _, p = r
+    return f"| `{n}.ogg` | {k} | {s:.1f} | `{p}` |"
+
+
+def table_row(r):
+    n, k, fade = r[:3]
+    return (f'    File {{ name: "{n}", ogg: include_bytes!("../data/sounds/{n}.ogg"), '
+            f'shot: {str(k == "shot").lower()}, fade: {fade:.1f} }},')
+
+
+def put(lines, row, key, is_bed):
+    """Replaces the line holding `key` with `row`, or puts `row` after the last bed's line (the beds come first)."""
+    for i, l in enumerate(lines):
+        if key in l:
+            lines[i] = row
+            return
+    last = max(i for i, l in enumerate(lines) if is_bed(l))
+    lines.insert(last + 1, row)
+
+
+def only(src, names):
+    """Encodes just the beds `names`, and puts their rows in NOTICE.md and the table, every other file untouched (a
+    re-encode changes every file's bytes, so the whole set is made again only when it must be)."""
+    beds = {b[0]: b for b in BEDS}
+    unknown = [n for n in names if n not in beds]
+    if unknown:
+        sys.exit(f"no such bed: {', '.join(unknown)}")
+    rows = [bed(src, *beds[n]) for n in names]
+    nl = "\n"
+    notice = (OUT / "NOTICE.md").read_text(encoding="utf-8").replace("\r\n", nl).split(nl)
+    head = notice[:notice.index("---")]
+    for r in rows:
+        put(head, notice_row(r), f"| `{r[0]}.ogg` |", lambda l: l.startswith("| `") and "| bed |" in l)
+    # (the sources' notice after the rule, read again: it credits the new source; as main() writes it)
+    sources = (src.parent / "NOTICE.md").read_text(encoding="utf-8").replace("\r\n", nl)
+    text = nl.join(head + ["---", "", sources])
+    (OUT / "NOTICE.md").write_text(text + nl, encoding="utf-8", newline=nl)
+    table = TABLE.read_text(encoding="utf-8").replace("\r\n", nl).split(nl)
+    for r in rows:
+        put(table, table_row(r), f'name: "{r[0]}"', lambda l: "shot: false" in l)
+    TABLE.write_text(nl.join(table), encoding="utf-8", newline=nl)
+    for n, k, _, s, size, _ in rows:
+        print(f"  {n:18} {k:4} {s:6.1f} s {size / 1024:7.0f} KiB")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--src", help="the sources (default: horizon-wilds/sounds/src beside this checkout)")
+    ap.add_argument("--only", action="append", metavar="BED",
+                    help="encode just this bed (again), leaving every other shipped file as it is; repeatable")
     args = ap.parse_args()
     src = Path(args.src) if args.src else find_src()
     if not src or not src.is_dir():
         sys.exit("no sources: give --src (horizon-wilds/sounds/src)")
     if shutil.which("ffmpeg") is None:
         sys.exit("ffmpeg is needed")
+    if args.only:
+        return only(src, args.only)
     # (emptied, not removed: a shell or player may have the folder open)
     OUT.mkdir(parents=True, exist_ok=True)
     for old in OUT.iterdir():
         old.unlink()
     rows = []  # (name, kind, fade, seconds, size, source)
-    for name, path, start, length, fade, *hp in BEDS:
-        x = limit(highpass(decode(src / path, start, length), *hp))
-        out = OUT / f"{name}.ogg"
-        encode(x, out)
-        rows.append((name, "bed", fade, len(x) / RATE, out.stat().st_size, path))
+    for b in BEDS:
+        rows.append(bed(src, *b))
     for name, path, how, *fade in SHOTS:
         x = highpass(decode(src / path))
         cuts = [x] if how[0] == "whole" else peaks(x, *how[1:]) if how[0] == "peaks" else chunks(x, *how[1:])
@@ -233,7 +292,7 @@ def main():
              "Every file here was cut from a CC0 source listed in the sources' notice (below), mixed down to mono, resampled",
              "to 44.1 kHz, filtered (a 25 Hz high-pass), normalised and encoded as OGG Vorbis (q4) by `tools/sounds.py`.", "",
              "| Shipped file | Kind | Seconds | From (source file) |", "|---|---|---|---|"]
-    lines += [f"| `{n}.ogg` | {k} | {s:.1f} | `{p}` |" for n, k, _, s, _, p in rows]
+    lines += [notice_row(r) for r in rows]
     lines += ["", "---", "", notice]
     (OUT / "NOTICE.md").write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
     # the table the mod builds the files in with
@@ -241,8 +300,7 @@ def main():
           "", "pub struct File {", "    pub name: &'static str,", "    pub ogg: &'static [u8],",
           "    /// A one-shot (played once a time), else a bed (looped by crossfading its ends over `fade` seconds).",
           "    pub shot: bool,", "    pub fade: f32,", "}", "", "pub const FILES: &[File] = &["]
-    for n, k, fade, _, _, _ in rows:
-        rs.append(f'    File {{ name: "{n}", ogg: include_bytes!("../data/sounds/{n}.ogg"), shot: {str(k == "shot").lower()}, fade: {fade:.1f} }},')
+    rs += [table_row(r) for r in rows]
     rs.append("];")
     TABLE.write_text("\n".join(rs) + "\n", encoding="utf-8", newline="\n")
     total = sum(r[4] for r in rows)
@@ -251,4 +309,5 @@ def main():
         print(f"  {n:18} {k:4} {s:6.1f} s {size / 1024:7.0f} KiB")
 
 
-main()
+if __name__ == "__main__":
+    main()

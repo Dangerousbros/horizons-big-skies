@@ -68,6 +68,10 @@ pub struct Scene {
     /// Surf booming on a cliffed coast, and where.
     pub surf: f32,
     pub surf_pan: f32,
+    /// The sea in a storm (Big Skies' storm, or the game's thunder), by how stormy and how near the open sea: under the
+    /// shore's own bed, and where the sea is.
+    pub storm_surf: f32,
+    pub storm_pan: f32,
     /// Hot springs and steam vents hissing and bubbling, and where.
     pub springs: f32,
     pub springs_pan: f32,
@@ -190,7 +194,7 @@ pub struct Synth {
 // ---- the recorded layers ----------------------------------------------------------------------------------------
 
 /// The beds, by the file each loops (`data/sounds`).
-const BEDS: [&str; 34] = [
+const BEDS: [&str; 35] = [
     "wind_alpine", "snow_blizzard", "falls_near", "falls_far", "river_big", "surf_rocky", "rain_leaves", "rain_rock",
     "spring_hiss", "spring_bubbles", "mud_bubbles", "geyser_roar", "ice_fractures", "crickets", "jungle_night",
     "frogs_marsh", "desert_still", "jungle_day", "taiga_quiet", "steppe_quiet", "leaves_wind", "gusts_trees",
@@ -198,6 +202,8 @@ const BEDS: [&str; 34] = [
     "savanna_day", "savanna_dusk",
     // (flying: the air rushing past, the wind's bed again higher by the speed, and the snow's hiss as the air's edge)
     "wind_alpine", "snow_blizzard",
+    // (the sea in a storm, under the shore)
+    "surf_storm",
 ];
 const WIND: usize = 0;
 const BLIZZARD: usize = 1;
@@ -233,6 +239,7 @@ const SAVANNA_DAY: usize = 30;
 const SAVANNA_DUSK: usize = 31;
 const AIR_RUSH: usize = 32;
 const AIR_HISS: usize = 33;
+const STORM_SURF: usize = 34;
 
 /// The one-shots, by the takes each picks from (`gull` is `gull_1` .. `gull_7`, `gull_big_*` and `gull_harbour_*`,
 /// `crow` the crow and `crow_call_*`, `drip` `drip_a_*` and `drip_b_*`, `cicada` `cicada_*` and `cicada_b_*`,
@@ -291,6 +298,9 @@ mod gain {
     pub const SHORE: f32 = 2.1;
     pub const RIVER: f32 = 1.5;
     pub const SURF: f32 = 1.06;
+    /// The sea in a storm at its height, on the beach: a storm on the beach a little above a windy one, never harsh
+    /// (the loudness test).
+    pub const STORM_SURF: f32 = 0.85;
     pub const RAIN_LEAVES: f32 = 0.14;
     pub const RAIN_ROCK: f32 = 0.09;
     pub const SPRING_HISS: f32 = 0.46;
@@ -509,6 +519,8 @@ impl Sampled {
         plays[FALLS_NEAR] = Play { air: 0.0, ..from(falls * near, now.water_pan, now.falls) };
         plays[FALLS_FAR] = from(falls * (1.0 - near), now.water_pan, now.falls);
         plays[SHORE] = from(now.shore * gain::SHORE * water_open, now.water_pan, now.shore.max(0.5));
+        // (the sea in a storm, swelling in under the shore's lapping as the storm builds; the shore's own bed as ever)
+        plays[STORM_SURF] = from(now.storm_surf * gain::STORM_SURF * water_open, now.storm_pan, now.storm_surf.max(0.4));
         plays[RIVER] = from(now.river * gain::RIVER * (0.4 + 0.6 * open), now.river_pan, now.river);
         plays[SURF] = from(now.surf * gain::SURF * (0.45 + 0.55 * open), now.surf_pan, now.surf);
         plays[RAIN_LEAVES] = around(now.patter_leaves * gain::RAIN_LEAVES * open);
@@ -731,6 +743,8 @@ impl Synth {
             (&mut n.river_pan, scene.river_pan),
             (&mut n.surf, scene.surf),
             (&mut n.surf_pan, scene.surf_pan),
+            (&mut n.storm_surf, scene.storm_surf),
+            (&mut n.storm_pan, scene.storm_pan),
             (&mut n.springs, scene.springs),
             (&mut n.springs_pan, scene.springs_pan),
             (&mut n.geyser_pan, scene.geyser_pan),
@@ -841,7 +855,7 @@ mod tests {
             master: 1.0, wind: 1.0, gust: 1.0, leaves: 1.0, howl: 1.0, enclosed: 0.5, brook: 1.0, falls: 1.0, shore: 1.0,
             birds: 1.6, crickets: 1.0, cicadas: 1.0, frogs: 1.0, owls: 1.0, drips: 1.0, temp: 1.0, right: [1.0, 0.0],
             river: 1.0, surf: 1.0, springs: 1.0, geyser: 1.0, creak: 1.0, patter_leaves: 1.0, patter_rock: 1.0,
-            blizzard: 1.0, dawn: 1.0,
+            blizzard: 1.0, dawn: 1.0, storm_surf: 1.0,
             ..Scene::default()
         };
         crate::bank::get();
@@ -876,6 +890,7 @@ mod tests {
             ("cave", Scene { enclosed: 1.0, drips: 1.0, ..quiet }),
             ("river", Scene { river: 0.8, ..quiet }),
             ("surf", Scene { surf: 0.8, ..quiet }),
+            ("the sea in a storm", Scene { storm_surf: 0.8, ..quiet }),
             ("springs", Scene { springs: 0.8, ..quiet }),
             ("geyser", Scene { geyser: 0.8, ..quiet }),
             ("ice", Scene { creak: 1.0, ..quiet }),
@@ -937,6 +952,28 @@ mod tests {
         assert_eq!(strong(0.2), 1.0, "slow flight");
     }
 
+    /// A storm on the beach (a gale, rain on the sand, the sea in a storm under the shore's lapping) sits a little
+    /// above a windy beach, 1.5 to 5 dB (about 2 at `gain::STORM_SURF`), never harsh: the storm's sea alone under a
+    /// waterfall up close. The gale is held down (`strong`), so it is the storm's sea that lifts the storm beach.
+    #[test]
+    fn a_storm_on_the_beach_sits_a_little_above_a_windy_one() {
+        let quiet = Scene { master: 1.0, temp: 0.6, right: [1.0, 0.0], birdsong: Birdsong::Coast, ..Scene::default() };
+        let level = |scene: Scene| rms(&play(&scene, 30.0)[48_000 * 4..]);
+        let db = |a: f32, b: f32| 20.0 * (a / b).log10();
+        // (the shore's lapping ahead, gulls about, a fresh wind: about 11 m/s)
+        let windy = Scene { shore: 1.0, water_pan: 0.0, wind: 0.6, gust: 0.6, birds: 0.6, ..quiet };
+        // (a gale gusting, rain on the open sand, few gulls, the sea in a storm from the same way)
+        let storm = Scene { wind: 0.95, gust: 0.8, birds: 0.1, patter_rock: 0.45, storm_surf: 1.0, ..windy };
+        let (w, s, bare) = (level(windy), level(storm), level(Scene { storm_surf: 0.0, ..storm }));
+        let sea = level(Scene { storm_surf: 1.0, ..quiet });
+        let falls = level(Scene { falls: 1.0, ..quiet });
+        println!("a windy beach {w:.4}; a storm on it {s:.4} ({:+.1} dB), without the storm's sea {bare:.4} ({:+.1} dB)", db(s, w), db(bare, w));
+        println!("the sea in a storm alone {sea:.4} ({:+.1} dB from a windy beach, {:+.1} dB from the falls up close)", db(sea, w), db(sea, falls));
+        assert!((1.5..=5.0).contains(&db(s, w)), "a storm on the beach {:+.1} dB from a windy one", db(s, w));
+        assert!(db(s, bare) > 0.75, "the storm's sea lifts the storm beach: {:+.1} dB", db(s, bare));
+        assert!(db(sea, falls) < -1.5, "the sea in a storm {:+.1} dB from the falls", db(sea, falls));
+    }
+
     #[test]
     fn the_pack_layers_are_balanced_with_the_rest() {
         let quiet = Scene { master: 1.0, temp: 0.6, right: [1.0, 0.0], ..Scene::default() };
@@ -950,6 +987,7 @@ mod tests {
             ("a stream babbling (the map)", Scene { babble: 1.0, ..quiet }, 0.0),
             ("a river rushing (the map)", Scene { rush: 1.0, ..quiet }, 0.0),
             ("surf", Scene { surf: 1.0, ..quiet }, 0.0),
+            ("the sea in a storm", Scene { storm_surf: 1.0, ..quiet }, 0.0),
             ("springs", Scene { springs: 1.0, ..quiet }, 0.0),
             ("geyser", Scene { geyser: 1.0, ..quiet }, 0.0),
             ("ice", Scene { creak: 1.0, ..quiet }, 0.0),
@@ -1001,7 +1039,7 @@ mod tests {
             wind: 1.0, gust: 1.0, leaves: 1.0, howl: 1.0, falls: 1.0, brook: 1.0, birds: 1.0, crickets: 1.0, frogs: 1.0,
             shore: 1.0, cicadas: 1.0, owls: 1.0, drips: 1.0,
             river: 1.0, surf: 1.0, springs: 1.0, geyser: 1.0, creak: 1.0, patter_leaves: 1.0, patter_rock: 1.0,
-            blizzard: 1.0, ..quiet
+            blizzard: 1.0, storm_surf: 1.0, ..quiet
         };
         let out = play(&all, 10.0);
         let peak = out.iter().fold(0.0f32, |m, s| m.max(s.abs()));
