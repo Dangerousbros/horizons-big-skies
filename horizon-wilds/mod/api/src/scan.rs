@@ -36,35 +36,64 @@ pub mod class {
     pub fn is_ground(c: u8) -> bool {
         c >= SOLID || is_water(c) || c == LAVA
     }
+
+    /// The class in words, for `/wilds waves status`.
+    pub fn label(c: u8) -> String {
+        match c {
+            AIR => "air".to_owned(),
+            WATER => "still water".to_owned(),
+            FLOWING => "running water".to_owned(),
+            LAVA => "lava".to_owned(),
+            LEAVES..=LEAVES_OTHER => "leaves".to_owned(),
+            LOG => "log".to_owned(),
+            PLANT => "plant".to_owned(),
+            FLOWER => "flower".to_owned(),
+            SOLID => "solid".to_owned(),
+            _ if c >= GROUND => format!("ground ({:?})", crate::habitat::Ground::from_index(c - GROUND)),
+            _ => format!("class {c}"),
+        }
+    }
 }
 
 /// The class of a block state from what the game says of it: its name (`minecraft:oak_leaves`), whether it is air,
 /// the water in it (`Some(true)` for a source), whether it is lava, and whether anything can collide with it.
 pub fn classify(name: &str, air: bool, water: Option<bool>, lava: bool, collides: bool) -> u8 {
+    classify_why(name, air, water, lava, collides).0
+}
+
+/// `classify`, and why the block has that class (for `/wilds waves status`).
+pub fn classify_why(name: &str, air: bool, water: Option<bool>, lava: bool, collides: bool) -> (u8, &'static str) {
     use class::*;
     if air {
-        return AIR;
+        return (AIR, "air");
     }
     let path = name.rsplit(':').next().unwrap_or(name);
     if lava {
-        return LAVA;
+        return (LAVA, "lava");
     }
-    if let Some(source) = water
-        && !collides
-    {
-        // (seagrass and kelp are their water)
-        return if source { WATER } else { FLOWING };
+    if let Some(source) = water {
+        let class = if source { WATER } else { FLOWING };
+        // Water itself, whatever the game says of its collision: a liquid's is contextual (a strider stands on lava,
+        // a boat rests on water), so the game counts every water state as one that may collide.
+        if matches!(path, "water" | "bubble_column") {
+            return (class, "water itself");
+        }
+        // (seagrass and kelp are their water; a waterlogged stair or fence is its own block)
+        if !collides {
+            return (class, "water fills it and nothing collides with it (seagrass, kelp)");
+        }
     }
     if path.ends_with("_leaves") {
-        return match path {
+        let class = match path {
             "spruce_leaves" => LEAVES_SPRUCE,
             "birch_leaves" => LEAVES_BIRCH,
             "cherry_leaves" | "azalea_leaves" | "flowering_azalea_leaves" | "pale_oak_leaves" => LEAVES_OTHER,
             _ => LEAVES,
         };
+        return (class, "named leaves");
     }
     if path.ends_with("_log") || path.ends_with("_wood") || path.ends_with("_stem") || path == "mangrove_roots" {
-        return LOG;
+        return (LOG, "named a log, wood or stem");
     }
     if !collides {
         const FLOWERS: [&str; 17] = [
@@ -86,7 +115,11 @@ pub fn classify(name: &str, air: bool, water: Option<bool>, lava: bool, collides
             "open_eyeblossom",
             "cactus_flower",
         ];
-        return if FLOWERS.contains(&path) || path.ends_with("_tulip") { FLOWER } else { PLANT };
+        return if FLOWERS.contains(&path) || path.ends_with("_tulip") {
+            (FLOWER, "nothing collides with it, and it is a flower")
+        } else {
+            (PLANT, "nothing collides with it")
+        };
     }
     let ground = match path {
         "grass_block" => Ground::Grass,
@@ -100,9 +133,9 @@ pub fn classify(name: &str, air: bool, water: Option<bool>, lava: bool, collides
         "snow_block" | "powder_snow" => Ground::Snow,
         "stone" | "andesite" | "diorite" | "granite" | "deepslate" | "tuff" | "calcite" => Ground::Stone,
         "gravel" => Ground::Gravel,
-        _ => return SOLID,
+        _ => return (SOLID, "it may collide, and is none of the grounds"),
     };
-    GROUND + ground as u8
+    (GROUND + ground as u8, "a ground plants stand on")
 }
 
 /// The world a scan reads: a snapshot of the client's chunks.
@@ -580,6 +613,12 @@ mod tests {
         assert_eq!(classify("minecraft:water", false, Some(true), false, false), class::WATER);
         assert_eq!(classify("minecraft:seagrass", false, Some(true), false, false), class::WATER);
         assert_eq!(classify("minecraft:water", false, Some(false), false, false), class::FLOWING);
+        // (as the game gives them: every water state may collide, its collision being contextual, as lava's is)
+        assert_eq!(classify("minecraft:water", false, Some(true), false, true), class::WATER);
+        assert_eq!(classify("minecraft:water", false, Some(false), false, true), class::FLOWING);
+        assert_eq!(classify("minecraft:bubble_column", false, Some(true), false, true), class::WATER);
+        assert_eq!(classify("minecraft:kelp_plant", false, Some(true), false, false), class::WATER);
+        assert_eq!(classify("minecraft:oak_slab", false, Some(true), false, true), class::SOLID);
         assert_eq!(classify("minecraft:oak_stairs", false, Some(true), false, true), class::SOLID);
         assert_eq!(classify("minecraft:spruce_leaves", false, None, false, true), class::LEAVES_SPRUCE);
         assert_eq!(classify("minecraft:short_grass", false, None, false, false), class::PLANT);

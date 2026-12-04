@@ -120,7 +120,7 @@ Options > Mods > Horizon Wilds has the switches. In chat:
 | `/wilds undergrowth <0-200>` | How thick the undergrowth is. |
 | `/wilds reach <16-96>` | How far the undergrowth reaches, in blocks. |
 | `/wilds waves on`, `/wilds waves off` | The moving water (on by default). Off leaves the game's water as it is. |
-| `/wilds waves status` | Each step from the land to the picture, to tell why no waves show: the setting; the map of the water (where it is centred and where the player is; how many of its columns and chunks were read from the client's loaded chunks; columns of still and running water, shore, land, unread columns taken for open sea, and those far from water or unread; when it was made and how long that took; how many chunks the undergrowth's scan holds); whether a map is being made; whether the camera is under water; whether the pipelines were made; whether the waves were drawn last frame and why not; and the last count the shaders kept (pixels of sea drawn, how many of them over the game's own water in the world's depth, how many hidden behind something nearer, pixels of river). Shown in the action bar and written to the log in full. The log also has a line when the pipelines are made, one when the first map in a world is made, and a warning (at most once a minute) when the sea has been drawn for 10 s without finding the game's water in the depth. |
+| `/wilds waves status` | Each step from the land to the picture, to tell why no waves show: the setting; the column under the player (the first block down that isn't air, with its fluid, y, and the class the mod gives it and why; the ground the map reads there, and the bed under water; and what the map made of it); the map of the water (where it is centred and where the player is; how many of its columns and chunks were read from the client's loaded chunks; columns of still and running water, shore, land, unread columns taken for open sea, and those far from water or unread; when it was made and how long that took; how many chunks the undergrowth's scan holds); whether a map is being made; whether the camera is under water; whether the pipelines were made; whether the waves were drawn last frame and why not; and the last count the shaders kept (pixels of sea drawn, how many of them over the game's own water in the world's depth, how many hidden behind something nearer, pixels of river). Shown in the action bar and written to the log in full. The log also has a line when the pipelines are made, one when the first map in a world is made, and a warning (at most once a minute) when the sea has been drawn for 10 s without finding the game's water in the depth. |
 
 ## How it works
 
@@ -204,6 +204,15 @@ Needs Rust (stable, 1.95 or newer, MSVC), the Visual Studio C++ build tools and 
   The test run also validates every shader as wgpu will, and draws a frame through the real passes on this
   computer's GPU over a stand-in world: look at `dev\target\frame.png` after changing a shader. The first run
   compiles Horizon itself (a few minutes, and `dev\target` grows to about 17 GB; delete it when done).
+  `src\engine_check.rs` (ignored by default) reads the land with the game's own block states, loaded from a prepared
+  resource root as the game loads them, and makes the water map from a saved world's real columns as it would from
+  the client's chunks; `tools\save_columns.py` dumps those columns from a save's region files:
+  ```
+  python -I tools\save_columns.py <save>\region <x> <z> columns.txt
+  set HORIZON_TEST_RESOURCES=<launcher>\versions\<version>\.local\horizon-client\26.3
+  set WILDS_SAVE_COLUMNS=columns.txt
+  tools\cargo.cmd test --manifest-path dev\Cargo.toml --lib -- engine_check --ignored --nocapture
+  ```
 - **A newer Horizon:** the mod names the hook points' version it needs (`HOOKS` in `tools\build.py`), so the
   launcher builds it on any Horizon at or past it. `HORIZON` there is only the commit it was checked on.
 

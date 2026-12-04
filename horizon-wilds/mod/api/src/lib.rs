@@ -10,6 +10,8 @@
 //! - `frame` moves the motes and hands the renderer the frame;
 //! - the renderer's `world_drawn` draws the undergrowth and the motes (render.rs; its heat shimmer is off for now).
 mod audio;
+#[cfg(test)]
+mod engine_check;
 mod bank;
 mod env;
 mod flight;
@@ -27,7 +29,7 @@ mod water;
 use env::Env;
 use habitat::{Ground, SPECIES};
 use horizon_client::mod_api::{
-    ClientLevelUnloadEvent, ClientStoppingEvent, CommandEvent, CommandsEvent, Flow, FluidKind, FrameEvent,
+    BlockStates, ClientLevelUnloadEvent, ClientStoppingEvent, CommandEvent, CommandsEvent, Flow, FluidKind, FrameEvent,
     Hooks, Host, ModsEvent, NativeBiomeId, NativeClientBiomes, NativeClientChunks, NativeMod, NativeScreenKind,
     ParticleOptions, ParticleType, RenderHooks, SettingsClickEvent, SettingsEvent, ShaderParamsEvent, Text, TickEvent,
 };
@@ -220,6 +222,20 @@ impl motes::Terrain for Land<'_> {
             flowing: info.flags[c] & scan::COLUMN_FLOWING != 0,
         })
     }
+}
+
+/// Every block state's class by its id, from what the game says of each (`scan::classify`).
+fn classes_of(states: &BlockStates) -> Vec<u8> {
+    let mut classes = vec![class::SOLID; states.len()];
+    for (id, facts) in states.iter() {
+        let kind = facts.fluid.kind();
+        let water = matches!(kind, FluidKind::Water | FluidKind::FlowingWater).then(|| facts.fluid.is_source());
+        let lava = matches!(kind, FluidKind::Lava | FluidKind::FlowingLava);
+        if let Some(slot) = classes.get_mut(id.0 as usize) {
+            *slot = scan::classify(&facts.name, facts.air, water, lava, facts.collides);
+        }
+    }
+    classes
 }
 
 /// The water map's land, read straight from the client's chunks (water.rs), and how the water runs (Ranges' flow).
@@ -535,17 +551,7 @@ impl State {
             return;
         }
         self.resources = Some(version);
-        let states = host.block_states();
-        let mut classes = vec![class::SOLID; states.len()];
-        for (id, facts) in states.iter() {
-            let kind = facts.fluid.kind();
-            let water = matches!(kind, FluidKind::Water | FluidKind::FlowingWater).then(|| facts.fluid.is_source());
-            let lava = matches!(kind, FluidKind::Lava | FluidKind::FlowingLava);
-            if let Some(slot) = classes.get_mut(id.0 as usize) {
-                *slot = scan::classify(&facts.name, facts.air, water, lava, facts.collides);
-            }
-        }
-        self.classes = Arc::new(classes);
+        self.classes = Arc::new(classes_of(&host.block_states()));
         let names: Vec<&str> = SPECIES.iter().map(|s| s.texture).collect();
         for (layer, sprite) in self.layers.iter_mut().zip(host.texture_sprites(&names)) {
             // (every vanilla texture is in the first array; one past it is left out rather than drawn wrong)
@@ -962,7 +968,7 @@ impl State {
 
     /// `/wilds waves status`: each step from the land to the picture, so what stops the waves shows (in the action bar,
     /// and in full in the log).
-    fn waves_status(&self, settings: &Settings) -> String {
+    fn waves_status(&self, settings: &Settings, host: &dyn Host) -> String {
         let ago = |at: Option<Instant>| at.map_or("never".to_owned(), |at| format!("{:.1}s ago", at.elapsed().as_secs_f32()));
         let player = render::FRAME.lock().map_or([0.0; 3], |f| f.player);
         let map = match (&self.water, self.water_built) {
@@ -1013,14 +1019,72 @@ impl State {
             }
             Err(_) => "drawing unknown".to_owned(),
         };
+        let column = self.column_under(host, player);
         let full = format!(
-            "Wilds waves {} (mod {}): {map}; {making}; wind {:.0}%, under water {under}; {drawing}",
+            "Wilds waves {} (mod {}): {column}; {map}; {making}; wind {:.0}%, under water {under}; {drawing}",
             if settings.waves { "on" } else { "off" },
             if self.running { "running" } else { "resting" },
             wind * 100.0,
         );
         log::info!(target: "horizon_mod_wilds", "[mod wilds] {full}");
         full
+    }
+
+    /// The column under `at` (the player) as the water map reads it: the first block down that isn't air (its name,
+    /// fluid, y, and class with the reason for it, and the mod's table's class if that differs), the ground the map
+    /// takes from the column, and what the map made of it.
+    fn column_under(&self, host: &dyn Host, at: [f64; 3]) -> String {
+        let [x, z] = [at[0].floor() as i32, at[2].floor() as i32];
+        let Ok(chunks) = host.client_chunks([x >> 4, z >> 4], [x >> 4, z >> 4]) else {
+            return format!("column {x} {z} under the player: no client world");
+        };
+        if !chunks.loaded([x, z]) {
+            return format!("column {x} {z} under the player: its chunk isn't loaded");
+        }
+        let states = host.block_states();
+        let world = Snapshot(&chunks);
+        let (bottom, mut y) = (scan::World::bottom(&world), scan::World::top(&world, [x, z]) - 1);
+        while y >= bottom && states.get(chunks.block([x, y, z])).is_some_and(|f| f.air) {
+            y -= 1;
+        }
+        let surface = if y < bottom {
+            "all air".to_owned()
+        } else {
+            let id = chunks.block([x, y, z]);
+            match states.get(id) {
+                Some(f) => {
+                    let kind = f.fluid.kind();
+                    let water = matches!(kind, FluidKind::Water | FluidKind::FlowingWater).then(|| f.fluid.is_source());
+                    let lava = matches!(kind, FluidKind::Lava | FluidKind::FlowingLava);
+                    let (class, why) = scan::classify_why(&f.name, f.air, water, lava, f.collides);
+                    let held = match self.classes.get(id.0 as usize) {
+                        Some(&c) if c == class => String::new(),
+                        Some(&c) => format!(" (the mod's table says {})", class::label(c)),
+                        None => " (past the mod's table)".to_owned(),
+                    };
+                    format!(
+                        "{} at y {y}, fluid {:?}{}, collides {}: {} because {why}{held}",
+                        f.name,
+                        kind,
+                        if f.waterlogged { " (waterlogged)" } else { "" },
+                        f.collides,
+                        class::label(class),
+                    )
+                }
+                None => format!("state {} at y {y}, past the game's states", id.0),
+            }
+        };
+        let read = match scan::column_at(&world, &self.classes, [x, z]) {
+            Some(r) => format!(
+                "ground {} at y {}{}",
+                class::label(r.ground),
+                r.ground_top,
+                r.bed.map_or(String::new(), |b| format!(" over a bed at y {b}"))
+            ),
+            None => "no ground".to_owned(),
+        };
+        let map = self.water.as_ref().and_then(|m| m.describe(x, z)).unwrap_or("off the map");
+        format!("column {x} {z} under the player: top {surface}; read as {read}; on the map {map}")
     }
 
     fn status(&self, settings: &Settings) -> String {
@@ -1138,7 +1202,7 @@ impl Hooks for Wilds {
                 s.flora = (p / 100.0).clamp(0.0, scan::MAX_DENSITY);
                 format!("Wilds undergrowth {:.0}%", s.flora * 100.0)
             }
-            (Some("waves"), _, None) if value.is_none_or(|v| v == "status") => state.waves_status(&s),
+            (Some("waves"), _, None) if value.is_none_or(|v| v == "status") => state.waves_status(&s, &*host),
             (Some("waves"), _, Some(on)) => {
                 s.waves = on;
                 format!("Wilds waves {}", if on { "on" } else { "off" })
