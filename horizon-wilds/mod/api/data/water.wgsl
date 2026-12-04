@@ -22,6 +22,8 @@ const STILL: f32 = 1.0;
 const RUNNING: f32 = 2.0;
 const SOFT: f32 = 3.0;
 const HARD: f32 = 4.0;
+// (a column nothing was read of, taken for the open sea: still water, drawn only over the game's own; water.rs)
+const GUESSED: f32 = 1.25;
 
 fn load_a(t: vec2<i32>) -> vec4<f32> {
     let side = i32(water.map.w);

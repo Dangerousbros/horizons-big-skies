@@ -1,5 +1,6 @@
 //! The water round the player as the waves need it (render.rs, data/water.wgsl): a map of `SIDE` by `SIDE` columns,
-//! made again when the land is read again or the player has gone a way, each column saying:
+//! read straight from the client's loaded chunks (`Read`, column by column, so it never waits on the undergrowth's
+//! scan) and made again when those chunks change or the player has gone a way, each column saying:
 //!
 //! - where its water's surface is (a column of land: the surface of the water nearest it), and how far it is from
 //!   the shore (blocks, signed: out on the water above 0, up the land below 0);
@@ -20,6 +21,9 @@ pub mod kind {
     /// Unknown, or land away from the water.
     pub const NONE: f32 = 0.0;
     pub const STILL: f32 = 1.0;
+    /// A column nothing was read of (its chunk not loaded), taken for the open sea at the level most of the map's
+    /// water stands at: still water to the shaders, but drawn only where the game's own water is found at that level.
+    pub const GUESSED: f32 = 1.25;
     pub const RUNNING: f32 = 2.0;
     /// Land at the water's edge the swash runs up (sand, gravel, mud, low enough), and land it can't.
     pub const SOFT: f32 = 3.0;
@@ -46,6 +50,91 @@ pub struct WaterMap {
     pub wet: bool,
 }
 
+/// The map's columns by what they are (`WaterMap::columns`). Land away from the water and columns nothing was read
+/// of look alike to the shaders (`unknown` holds both where no level reaches); `Read::coverage` tells them apart.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Columns {
+    pub still: usize,
+    pub running: usize,
+    pub soft: usize,
+    pub hard: usize,
+    pub land: usize,
+    pub guessed: usize,
+    pub unknown: usize,
+}
+
+/// How much of the map's square was read: columns, and chunks loaded with something in them, of all there are.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Coverage {
+    pub read: usize,
+    pub columns: usize,
+    pub chunks_read: usize,
+    pub chunks: usize,
+}
+
+/// The land under a map round `centre`, read straight from the client's chunks (each column's ground and bed, as
+/// the scan reads them), with a margin of a few columns past its edge for the questions asked across it: so the
+/// map never waits on the undergrowth's scan, which reads only so far and so many chunks at a time.
+pub struct Read {
+    origin: [i32; 2],
+    side: usize,
+    columns: Vec<Option<crate::scan::ColumnRead>>,
+    coverage: Coverage,
+}
+
+const MARGIN: i32 = 3;
+
+impl Read {
+    pub fn new<W: crate::scan::World + ?Sized>(world: &W, classes: &[u8], centre: [i32; 2]) -> Self {
+        let half = (SIDE / 2) as i32;
+        let origin = [centre[0] - half - MARGIN, centre[1] - half - MARGIN];
+        let side = SIDE + 2 * MARGIN as usize;
+        let mut columns = Vec::with_capacity(side * side);
+        for j in 0..side as i32 {
+            for i in 0..side as i32 {
+                columns.push(crate::scan::column_at(world, classes, [origin[0] + i, origin[1] + j]));
+            }
+        }
+        // (over the map itself)
+        let (lo, hi) = ([centre[0] - half, centre[1] - half], [centre[0] + half - 1, centre[1] + half - 1]);
+        let mut coverage = Coverage { columns: SIDE * SIDE, ..Coverage::default() };
+        for j in 0..SIDE {
+            for i in 0..SIDE {
+                coverage.read += usize::from(columns[(j + MARGIN as usize) * side + i + MARGIN as usize].is_some());
+            }
+        }
+        for cz in lo[1] >> 4..=hi[1] >> 4 {
+            for cx in lo[0] >> 4..=hi[0] >> 4 {
+                coverage.chunks += 1;
+                coverage.chunks_read += usize::from(world.top([cx * 16, cz * 16]) > world.bottom());
+            }
+        }
+        Self { origin, side, columns, coverage }
+    }
+
+    pub fn coverage(&self) -> Coverage {
+        self.coverage
+    }
+
+    fn get(&self, x: i32, z: i32) -> Option<&crate::scan::ColumnRead> {
+        let (i, j) = (x - self.origin[0], z - self.origin[1]);
+        let side = self.side as i32;
+        if !(0..side).contains(&i) || !(0..side).contains(&j) {
+            return None;
+        }
+        self.columns[(j * side + i) as usize].as_ref()
+    }
+}
+
+impl Terrain for Read {
+    fn column(&self, x: i32, z: i32) -> Option<crate::motes::Column> {
+        self.get(x, z).map(|c| crate::motes::Column { ground_top: c.ground_top, ground: c.ground, water: c.water, flowing: c.flowing })
+    }
+    fn bed(&self, x: i32, z: i32) -> Option<i32> {
+        self.get(x, z)?.bed
+    }
+}
+
 /// What the surface of a source's water is above the block it fills (vanilla's 8/9).
 pub const SURFACE: f32 = 8.0 / 9.0;
 
@@ -64,11 +153,15 @@ impl WaterMap {
         let mut soft = vec![false; n];
         let mut floor = vec![f32::NAN; n];
         let mut wet = false;
+        let mut unread = vec![false; n];
         for j in 0..SIDE {
             for i in 0..SIDE {
                 let [x, z] = block(i, j);
-                let Some(c) = terrain.column(x, z) else { continue };
                 let k = at(i, j);
+                let Some(c) = terrain.column(x, z) else {
+                    unread[k] = true;
+                    continue;
+                };
                 if c.water {
                     water[k] = true;
                     wet = true;
@@ -193,17 +286,54 @@ impl WaterMap {
                 }
             }
         }
+        // the columns nothing was read of, where the map has still water: the open sea at its commonest level (the
+        // shaders draw it only over the game's own water at that level, so an unread bit of land stays as it is)
+        let mut levels: Vec<(i32, usize)> = Vec::new();
+        for k in 0..n {
+            if still[k] {
+                let y = (surface[k] * 9.0).round() as i32;
+                match levels.iter_mut().find(|(l, _)| *l == y) {
+                    Some((_, count)) => *count += 1,
+                    None => levels.push((y, 1)),
+                }
+            }
+        }
+        if let Some(&(sea, _)) = levels.iter().max_by_key(|(_, count)| *count) {
+            let sea = sea as f32 / 9.0;
+            for k in 0..n {
+                if unread[k] {
+                    a[k] = [sea, SHORE_REACH, 12.0, FETCH_MAX];
+                    b[k] = [FETCH_MAX, 1.0, 0.0, kind::GUESSED];
+                }
+            }
+        }
         Self { origin, a, b, wet }
     }
 
     /// Column `x z`'s entries, if it is on the map.
-    /// How many columns of each kind (`kind::NONE` to `kind::HARD`) the map holds.
-    pub fn columns(&self) -> [usize; 5] {
-        let mut count = [0; 5];
-        for b in &self.b {
-            count[(b[3].round() as usize).min(4)] += 1;
+    /// How many columns the map holds of still water, running water, soft and hard shore, land away from the water,
+    /// unread columns taken for the open sea, and unknown (nothing read, no sea to take it for).
+    pub fn columns(&self) -> Columns {
+        let mut c = Columns::default();
+        for (a, b) in self.a.iter().zip(&self.b) {
+            let kind = b[3];
+            if kind == kind::GUESSED {
+                c.guessed += 1;
+            } else if kind == kind::STILL {
+                c.still += 1;
+            } else if kind == kind::RUNNING {
+                c.running += 1;
+            } else if kind == kind::SOFT {
+                c.soft += 1;
+            } else if kind == kind::HARD {
+                c.hard += 1;
+            } else if a[0] > -1000.0 {
+                c.land += 1;
+            } else {
+                c.unknown += 1;
+            }
         }
-        count
+        c
     }
 
     pub fn at(&self, x: i32, z: i32) -> Option<([f32; 4], [f32; 4])> {
@@ -327,5 +457,134 @@ mod tests {
         // off the stream's bank has none of it)
         let along = WaterMap::build(&Coast, [0, 0], [1.0, 0.0]);
         assert!(along.at(0, 12).unwrap().0[3] > 50.0);
+    }
+
+    /// The coast of `Coast` (sea, beach, the stream), as blocks in chunks: what the client holds after a teleport,
+    /// every chunk loaded and none of it read by the scan yet. Kelp on the sea's floor, grass tufts on the sand.
+    struct Blocks {
+        /// Chunks loaded (none: all of them).
+        loaded: Option<Vec<[i32; 2]>>,
+    }
+    // block states: 0 air, 1 water, 2 sand, 3 stone, 4 kelp (water to the classes), 5 a grass tuft
+    fn classes() -> Vec<u8> {
+        vec![class::AIR, class::WATER, class::GROUND + crate::habitat::Ground::Sand as u8, class::SOLID, class::WATER, class::PLANT]
+    }
+    impl crate::scan::World for Blocks {
+        fn block(&self, [x, y, z]: [i32; 3]) -> u32 {
+            if !self.is_loaded([x, z]) {
+                return 0;
+            }
+            let water = z >= 10 || (-20..-17).contains(&z);
+            let bed = Coast.bed(x, z).unwrap();
+            if y <= bed - 1 {
+                3
+            } else if y == bed {
+                2
+            } else if water && y <= 62 {
+                if y == bed + 1 && x % 3 == 0 { 4 } else { 1 }
+            } else if !water && y == 61 {
+                2
+            } else if !water && y == 62 {
+                // (the sand's top at 62, a tuft on every fourth column)
+                2
+            } else if !water && y == 63 && x % 4 == 0 {
+                5
+            } else {
+                0
+            }
+        }
+        fn biome(&self, _pos: [i32; 3]) -> Option<u16> {
+            Some(0)
+        }
+        fn top(&self, column: [i32; 2]) -> i32 {
+            if self.is_loaded(column) { 80 } else { self.bottom() }
+        }
+        fn bottom(&self) -> i32 {
+            0
+        }
+    }
+    impl Blocks {
+        fn is_loaded(&self, [x, z]: [i32; 2]) -> bool {
+            self.loaded.as_ref().is_none_or(|l| l.contains(&[x >> 4, z >> 4]))
+        }
+    }
+
+    /// A column read on its own is the column the scan reads.
+    #[test]
+    fn a_column_read_on_its_own_is_the_scans() {
+        let world = Blocks { loaded: None };
+        for chunk in [[0, 0], [0, -2], [-1, 1], [3, 4]] {
+            let info = crate::scan::scan_chunk(&world, &classes(), chunk, &mut |_, _| crate::scan::BiomeFacts {
+                habitat: crate::habitat::habitat("minecraft:beach"),
+                grass: 0,
+                foliage: 0,
+            }, 7);
+            for dz in 0..16 {
+                for dx in 0..16 {
+                    let (x, z) = (chunk[0] * 16 + dx, chunk[1] * 16 + dz);
+                    let c = info.column(x, z);
+                    let read = crate::scan::column_at(&world, &classes(), [x, z]).expect("a loaded column");
+                    assert_eq!(read.ground_top, i32::from(info.ground_top[c]), "{x} {z}");
+                    assert_eq!(read.ground, info.ground[c], "{x} {z}");
+                    assert_eq!(read.water, info.flags[c] & crate::scan::COLUMN_WATER != 0, "{x} {z}");
+                    assert_eq!(read.flowing, info.flags[c] & crate::scan::COLUMN_FLOWING != 0, "{x} {z}");
+                    let bed = (info.bed[c] != crate::scan::NO_Y).then(|| i32::from(info.bed[c]));
+                    assert_eq!(read.bed, bed, "{x} {z}");
+                }
+            }
+        }
+        assert_eq!(crate::scan::column_at(&Blocks { loaded: Some(Vec::new()) }, &classes(), [0, 0]), None);
+    }
+
+    /// Arriving at a coast, every chunk loaded and none of it scanned (a teleport): the first map made reads all of
+    /// it, and is the map the coast makes.
+    #[test]
+    fn a_map_made_on_arriving_reads_the_whole_coast() {
+        let world = Blocks { loaded: None };
+        let read = Read::new(&world, &classes(), [0, 0]);
+        let coverage = read.coverage();
+        assert_eq!(coverage.read, coverage.columns, "{coverage:?}");
+        assert_eq!(coverage.chunks_read, coverage.chunks, "{coverage:?}");
+        assert_eq!(coverage.chunks, 64);
+        let map = WaterMap::build(&read, [0, 0], [0.0, -1.0]);
+        let columns = map.columns();
+        // (sand far from the water carries no level: "unknown" to the shaders, though it was read)
+        assert!(columns.still > 7000 && columns.guessed == 0, "{columns:?}");
+        // (Coast with no current on its stream, which the blocks don't carry: the same map, column for column)
+        assert_eq!(map, WaterMap::build(&NoCurrent, [0, 0], [0.0, -1.0]), "the map read from the blocks is the coast's own");
+    }
+
+    /// `Coast` without Ranges' current.
+    struct NoCurrent;
+    impl Terrain for NoCurrent {
+        fn column(&self, x: i32, z: i32) -> Option<Column> {
+            Coast.column(x, z)
+        }
+        fn bed(&self, x: i32, z: i32) -> Option<i32> {
+            Coast.bed(x, z)
+        }
+    }
+
+    /// Half the chunks not loaded yet: the map says how much it read, and the unread columns where the sea is are
+    /// taken for open sea at its level (for the shaders to draw only over the game's own water there).
+    #[test]
+    fn unread_columns_are_counted_and_taken_for_the_open_sea() {
+        let loaded: Vec<[i32; 2]> = (-4..4).flat_map(|cz| (-4..0).map(move |cx| [cx, cz])).collect();
+        let world = Blocks { loaded: Some(loaded) };
+        let read = Read::new(&world, &classes(), [0, 0]);
+        let coverage = read.coverage();
+        assert_eq!((coverage.read, coverage.chunks_read, coverage.chunks), (coverage.columns / 2, 32, 64), "{coverage:?}");
+        let map = WaterMap::build(&read, [0, 0], [0.0, -1.0]);
+        let columns = map.columns();
+        assert_eq!(columns.guessed, coverage.columns / 2, "{columns:?}");
+        let (a, b) = map.at(20, 30).unwrap();
+        assert_eq!(b[3], kind::GUESSED);
+        assert!((a[0] - (62.0 + SURFACE)).abs() < 1e-4, "{a:?}");
+        // (read columns are as they were)
+        assert_eq!(map.at(-20, 30).unwrap().1[3], kind::STILL);
+        // (and with no water read at all, nothing is taken for sea)
+        let dry = WaterMap::build(&Read::new(&Blocks { loaded: Some(Vec::new()) }, &classes(), [0, 0]), [0, 0], [0.0, -1.0]);
+        assert_eq!(dry.columns().guessed, 0);
+        assert!(!dry.wet);
     }
 }

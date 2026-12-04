@@ -1109,6 +1109,26 @@ fn the_waves_count_what_they_find() {
     assert!(!seen.counted([sea, found, behind, river], now));
     assert!(!seen.counted([sea, found, behind, river], now + super::UNFOUND_WARNING * 2), "found: no warning");
 
+    // the beach with everything east of x 4 unread (its chunks not loaded yet): taken for the open sea, but drawn
+    // only over the game's own water, never over the sand or the headland it can't see
+    struct Unread;
+    impl Terrain for Unread {
+        fn column(&self, x: i32, z: i32) -> Option<Column> {
+            (x < 4).then(|| Beach.column(x, z)).flatten()
+        }
+        fn bed(&self, x: i32, z: i32) -> Option<i32> {
+            (x < 4).then(|| Beach.bed(x, z)).flatten()
+        }
+    }
+    let half = Arc::new(WaterMap::build(&Unread, [0, 3], [0.0, -1.0]));
+    assert!(half.columns().guessed > 5000);
+    let f = waves_frame(&half, version(), 30.0, windy, Vec::new());
+    let _ = kit.draw(&beach_scene(), &f);
+    let [half_sea, half_found, _, _] = kit.gpu.counted_now(&kit.device).expect("the half-read beach's count read back");
+    eprintln!("half read: sea {half_sea}, over the game's water {half_found}");
+    assert!(half_sea * 10 >= sea * 8, "the unread sea still has its waves");
+    assert_eq!(half_found, half_sea, "and every pixel of them is over the game's water");
+
     // the river: its ripples drawn over the game's own running water
     let map = Arc::new(WaterMap::build(&CALM, [0, 10], [0.0, 1.0]));
     let f = waves_frame(&map, version(), 20.0, Sea { wind: [0.0, 1.0, 0.3, 0.0], ..super::CALM }, Vec::new());

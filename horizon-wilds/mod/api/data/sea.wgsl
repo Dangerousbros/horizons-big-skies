@@ -289,6 +289,16 @@ struct Stage {
         on_water = abs(kind - STILL) < 0.5 && abs(seen.y - (a.x - water.map.z)) < 0.08;
     }
     let me = length(in.at);
+    // (over a column nothing was read of, or blended with one, only where the game's own water is, at the level the
+    // sea was taken at: the four columns the surface is blended from, as smooth_a blends them)
+    let blended = vec2<i32>(floor(in.u - 0.5));
+    var guessed = false;
+    for (var c = 0; c < 4; c++) {
+        guessed = guessed || abs(load_b(blended + vec2<i32>(c % 2, c / 2)).w - GUESSED) < 0.1;
+    }
+    if !on_water && guessed {
+        discard;
+    }
     if !on_water && length(seen) < me - 0.04 - 0.002 * me {
         tally(2u, in.position.xy);
         discard;
