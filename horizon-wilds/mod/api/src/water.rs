@@ -336,6 +336,27 @@ impl WaterMap {
         c
     }
 
+    /// What the map holds at column `[x, z]`, in words (none off the map), as `columns` counts it.
+    pub fn describe(&self, x: i32, z: i32) -> Option<&'static str> {
+        let (a, b) = self.at(x, z)?;
+        let kind = b[3];
+        Some(if kind == kind::GUESSED {
+            "nothing read, taken for open sea"
+        } else if kind == kind::STILL {
+            "still water"
+        } else if kind == kind::RUNNING {
+            "running water"
+        } else if kind == kind::SOFT {
+            "soft shore"
+        } else if kind == kind::HARD {
+            "hard shore"
+        } else if a[0] > -1000.0 {
+            "land near water"
+        } else {
+            "far from water or unread"
+        })
+    }
+
     pub fn at(&self, x: i32, z: i32) -> Option<([f32; 4], [f32; 4])> {
         let (i, j) = (x - self.origin[0], z - self.origin[1]);
         (0..SIDE as i32).contains(&i).then_some(())?;
