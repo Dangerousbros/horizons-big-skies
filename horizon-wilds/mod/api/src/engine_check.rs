@@ -170,5 +170,17 @@ fn the_game_s_water_is_water_to_the_mod() {
         }
     }
     println!("  columns topped by water: {sea}");
+    // (streams and rivers: water above the sea's level, as each set of classes reads it)
+    let above = |classes: &[u8]| {
+        let mut n = 0;
+        for z in centre[1] - 64..centre[1] + 64 {
+            for x in centre[0] - 64..centre[0] + 64 {
+                n += usize::from(scan::column_at(&saved, classes, [x, z]).is_some_and(|c| c.water && c.ground_top > 63));
+            }
+        }
+        n
+    };
+    let (streams_before, streams) = (above(&before), above(&classes));
+    println!("  of them above y 63 (streams, rivers): {streams} (before: {streams_before})");
     assert!(new.still + new.running >= sea * 9 / 10, "{new:?} of {sea}");
 }
