@@ -1,16 +1,45 @@
-//! The motes' sprite sheet, drawn here rather than shipped: twelve 16 by 16 cells in a row, white and grey so each
+//! The motes' sprite sheet, drawn here rather than shipped: twenty 16 by 16 cells in a row, white and grey so each
 //! mote tints its own. The hard-edged cells are pixel art at the game's own grain (16 texels to a block); the soft
-//! ones (a firefly's halo, mist, foam, steam, a swirl) are smooth and sampled smooth.
+//! ones (a firefly's halo, mist, foam, steam, a swirl) are smooth and sampled smooth. The last eight are falling
+//! leaves (wind.rs): this mod's own little leaves until the game's resources are read, then the game's own leaf
+//! sprites in their place (`leaf_art`), so a resource pack's leaves fall too.
 //!
 //! Nothing here touches the game.
 
 pub const CELL: usize = 16;
-pub const CELLS: usize = 12;
+pub const CELLS: usize = 20;
 /// The first of the soft cells past the glow (mist, foam, a streak, a plume, a swirl): motes.wgsl samples these smooth.
 /// (Written into motes.wgsl by hand; a test holds the two together.)
 #[cfg_attr(not(test), allow(dead_code))]
 pub const SOFT_FROM: usize = 7;
 pub const WIDTH: usize = CELL * CELLS;
+
+/// The leaves' cells (wind.rs), sharp pixel art like the game's: the first of them, and each kind's first and how many.
+pub mod leaf {
+    /// (Written into motes.wgsl by hand as `LEAF_FROM`; a test holds the two together.)
+    pub const FROM: usize = 12;
+    pub const COUNT: usize = 8;
+    pub const TINTED: f32 = 12.0;
+    pub const TINTED_N: u32 = 2;
+    pub const CHERRY: f32 = 14.0;
+    pub const CHERRY_N: u32 = 2;
+    pub const PALE_OAK: f32 = 16.0;
+    pub const RED_POPLAR: f32 = 17.0;
+    pub const ORANGE_POPLAR: f32 = 18.0;
+    pub const YELLOW_POPLAR: f32 = 19.0;
+    /// The game's own textures for each leaf cell in turn (`particle/leaf_0`, ...): one of each kind's dozen turns
+    /// (the game draws a falling leaf as one of them, turning; here the quad turns).
+    pub const TEXTURES: [&str; COUNT] = [
+        "particle/leaf_0",
+        "particle/leaf_6",
+        "particle/cherry_0",
+        "particle/cherry_5",
+        "particle/pale_oak_0",
+        "particle/red_poplar_1",
+        "particle/orange_poplar_1",
+        "particle/yellow_poplar_1",
+    ];
+}
 pub const HEIGHT: usize = CELL;
 
 /// `.` clear, `W` white, `w` light grey, `g` grey, `k` near black (a body: it stays dark under any tint).
@@ -105,6 +134,80 @@ const SPARKLE: [&str; 16] = [
     "................",
 ];
 
+/// The leaves until the game's are read: `#` a dark texel, `+` a mid one, `o` a light one; and each cell's colour
+/// (white for the grey leaf the game tints).
+const LEAF_ART: [([&str; 5], [u8; 3]); leaf::COUNT] = [
+    (["....+", ".oo+.", "oo+#.", "o+##.", "##..."], [255, 255, 255]),
+    (["++...", "#o++.", "##o+.", ".##o.", "....o"], [255, 255, 255]),
+    ([".o+..", "oo+..", "o++..", ".....", "....."], [247, 180, 214]),
+    (["+o...", "o++..", ".+o..", ".....", "....."], [226, 120, 176]),
+    (["....+", ".oo+.", "oo+#.", "o+##.", "##..."], [128, 133, 125]),
+    (["....+", ".oo+.", "oo+#.", "o+##.", "##..."], [205, 58, 44]),
+    (["....+", ".oo+.", "oo+#.", "o+##.", "##..."], [232, 128, 42]),
+    (["....+", ".oo+.", "oo+#.", "o+##.", "##..."], [250, 196, 40]),
+];
+
+/// Writes a small texture (`w` by `h`, RGBA) into leaf cell `k` of `pixels` (`stride` pixels a row), scaled up by
+/// whole texels to fill the cell as near as it can, and centred.
+fn blit_leaf(pixels: &mut [u8], stride: usize, k: usize, w: usize, h: usize, rgba: &[u8]) {
+    let scale = (CELL / w.max(h).max(1)).max(1);
+    let (ox, oy) = ((CELL - (w * scale).min(CELL)) / 2, (CELL - (h * scale).min(CELL)) / 2);
+    let x0 = k * CELL;
+    for y in 0..CELL {
+        for x in 0..CELL {
+            let i = (y * stride + x0 + x) * 4;
+            pixels[i..i + 4].copy_from_slice(&[0; 4]);
+        }
+    }
+    for ty in 0..h {
+        for tx in 0..w {
+            let t = &rgba[(ty * w + tx) * 4..(ty * w + tx) * 4 + 4];
+            for sy in 0..scale {
+                for sx in 0..scale {
+                    let (x, y) = (ox + tx * scale + sx, oy + ty * scale + sy);
+                    if x < CELL && y < CELL {
+                        let i = (y * stride + x0 + x) * 4;
+                        pixels[i..i + 4].copy_from_slice(t);
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// The leaf cells, `leaf::COUNT * CELL` by `CELL` RGBA, made from the game's own textures where `texture` gives them
+/// (name to width, height and RGBA pixels), this mod's own art where it doesn't. Written over the sheet from
+/// `leaf::FROM`.
+pub fn leaf_art(texture: &dyn Fn(&str) -> Option<(u32, u32, Vec<u8>)>) -> Vec<u8> {
+    let stride = leaf::COUNT * CELL;
+    let mut pixels = vec![0u8; stride * CELL * 4];
+    for k in 0..leaf::COUNT {
+        match texture(leaf::TEXTURES[k]).filter(|(w, h, rgba)| *w > 0 && *h > 0 && *w <= 16 && *h <= 64 && rgba.len() >= (*w * *w * 4) as usize) {
+            // (an animated texture is its frames one under another: the first will do)
+            Some((w, _, rgba)) => blit_leaf(&mut pixels, stride, k, w as usize, w as usize, &rgba),
+            None => {
+                let (art, color) = LEAF_ART[k];
+                let mut rgba = vec![0u8; 5 * 5 * 4];
+                for (y, row) in art.iter().enumerate() {
+                    for (x, ch) in row.bytes().enumerate() {
+                        let shade = match ch {
+                            b'#' => 0.55,
+                            b'+' => 0.75,
+                            b'o' => 0.95,
+                            _ => continue,
+                        };
+                        let i = (y * 5 + x) * 4;
+                        let c = color.map(|c| (f32::from(c) * shade) as u8);
+                        rgba[i..i + 4].copy_from_slice(&[c[0], c[1], c[2], 255]);
+                    }
+                }
+                blit_leaf(&mut pixels, stride, k, 5, 5, &rgba);
+            }
+        }
+    }
+    pixels
+}
+
 fn stamp(pixels: &mut [u8], cell: usize, art: &[&str; 16]) {
     for (y, row) in art.iter().enumerate() {
         for (x, ch) in row.bytes().enumerate() {
@@ -194,6 +297,13 @@ pub fn sheet() -> Vec<u8> {
     stamp(&mut pixels, 4, &WINGS_HALF);
     stamp(&mut pixels, 5, &WINGS_SHUT);
     stamp(&mut pixels, 6, &SPARKLE);
+    // 12 to 19: the leaves
+    let leaves = leaf_art(&|_| None);
+    let stride = leaf::COUNT * CELL;
+    for y in 0..CELL {
+        let from = (y * WIDTH + leaf::FROM * CELL) * 4;
+        pixels[from..from + stride * 4].copy_from_slice(&leaves[y * stride * 4..(y + 1) * stride * 4]);
+    }
     pixels
 }
 
@@ -216,6 +326,28 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn the_games_leaves_take_the_leaf_cells() {
+        // a 5 by 5 grey leaf and a 3 by 3 pink petal, as the game's files are
+        let grey = |name: &str| match name {
+            "particle/leaf_0" => Some((5, 5, [120u8, 120, 120, 255].repeat(25))),
+            "particle/cherry_0" => Some((3, 3, [247u8, 185, 220, 255].repeat(9))),
+            _ => None,
+        };
+        let art = leaf_art(&grey);
+        let stride = leaf::COUNT * CELL;
+        let px = |k: usize, x: usize, y: usize| &art[(y * stride + k * CELL + x) * 4..(y * stride + k * CELL + x) * 4 + 4];
+        // scaled by 3 (15 texels) and by 5 (15), from the cell's corner plus the half texel left over
+        assert_eq!(px(0, 0, 0), &[120, 120, 120, 255]);
+        assert_eq!(px(0, 15, 15), &[0, 0, 0, 0]);
+        assert_eq!(px(2, 7, 7), &[247, 185, 220, 255]);
+        // the rest are this mod's own
+        assert!(px(1, 8, 8)[3] == 255 || px(1, 4, 4)[3] == 255);
+        assert_eq!(leaf::TINTED as usize, leaf::FROM);
+        assert_eq!(leaf::YELLOW_POPLAR as usize, leaf::FROM + leaf::COUNT - 1);
+        assert_eq!(leaf::FROM + leaf::COUNT, CELLS);
     }
 
     #[test]

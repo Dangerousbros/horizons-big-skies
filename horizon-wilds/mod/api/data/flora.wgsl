@@ -47,17 +47,48 @@ struct Stage {
     let across = vec3<f32>(cos(turn), 0.0, sin(turn));
     var p = foot + across * (u - 0.5) * plant.at.w * (0.55 + 0.45 * grown) + vec3<f32>(0.0, v * height, 0.0);
 
-    // the wind: a steady lean, gusts that travel across the field as waves, and a quick flutter
-    let wind = vec3<f32>(g.wind.x, 0.0, g.wind.y);
     let world = foot - g.anchor.xyz;
-    let along = dot(world.xz, g.wind.xy);
     let seconds = g.anchor.w;
-    let wave = sin(along * 0.42 - seconds * (1.2 + 2.6 * g.wind.z) + plant.more.z * 2.0)
-        + 0.5 * sin(along * 0.17 - seconds * 0.9 + world.x * 0.13);
-    let flutter = sin(seconds * 5.3 + plant.more.z * 40.0) * 0.25;
-    let lean = (0.05 + 0.3 * g.wind.z * g.wind.w) + (0.035 + 0.11 * g.wind.z) * (wave + flutter);
     let top = v * v * plant.tint.a;
-    p += wind * lean * top * plant.at.w;
+    // (a gust's sheen: grass bent hard shows its paler side)
+    var sheen = 1.0;
+    if g.extra.y > 0.5 {
+        // the wind in plants (wind.rs): leaning downwind as hard as it blows, the gusts crossing the field as they
+        // travel (each plant leaning further as one reaches it, and settling after), swaying about its lean, and a
+        // flutter that quickens with the wind; in still air, only a faint sway of each plant's own
+        let dir = g.wind.xy;
+        let strength = g.wind.z;
+        let place = g.extra.zw + plant.at.xz;
+        let gust = gust_field(place, dir, g.up.w, seconds);
+        let n = plant.more.z;
+        let mean = 0.42 * pow(strength, 1.1) * (0.8 + 0.4 * g.wind.w);
+        let lean = mean * (0.65 + 0.7 * gust) + 0.07 * strength * gust;
+        let rate = 1.1 + 1.6 * strength;
+        let sway = (0.02 + 0.07 * strength) * (0.6 + 0.6 * gust) * sin(seconds * rate * 6.2832 * (0.85 + 0.3 * n) + n * 40.0 - dot(place, dir) * 0.35);
+        let quick = 4.5 + 9.0 * strength;
+        let flutter = (0.006 + 0.05 * strength * (0.4 + 0.8 * gust)) * sin(seconds * quick * (0.8 + 0.4 * n) + n * 97.0);
+        let across = vec2<f32>(-dir.y, dir.x) * (0.4 * flutter + 0.25 * sway * strength * sin(seconds * 0.9 + n * 13.0));
+        let still = 1.0 - smoothstep(0.0, 0.3, strength);
+        let idle = vec2<f32>(sin(seconds * 0.73 + n * 21.0), cos(seconds * 0.57 + n * 34.0)) * 0.03 * still;
+        var bend = dir * (lean + sway + flutter) + across + idle;
+        // (a plant is two rows of corners, its foot and its top, so it can only lean, not curve: never further than
+        // a storm's grass goes, and lower as it leans, so it keeps its length rather than stretching)
+        let reach = length(bend);
+        bend *= min(reach, 0.62) / max(reach, 0.0001);
+        let over = min(reach, 0.62);
+        let curve = pow(v, 1.6) * plant.tint.a;
+        p += vec3<f32>(bend.x, -0.5 * over * over * v, bend.y) * curve * plant.at.w;
+        sheen = 1.0 + 0.07 * gust * smoothstep(0.3, 0.75, strength) * v;
+    } else {
+        // the wind: a steady lean, gusts that travel across the field as waves, and a quick flutter
+        let wind = vec3<f32>(g.wind.x, 0.0, g.wind.y);
+        let along = dot(world.xz, g.wind.xy);
+        let wave = sin(along * 0.42 - seconds * (1.2 + 2.6 * g.wind.z) + plant.more.z * 2.0)
+            + 0.5 * sin(along * 0.17 - seconds * 0.9 + world.x * 0.13);
+        let flutter = sin(seconds * 5.3 + plant.more.z * 40.0) * 0.25;
+        let lean = (0.05 + 0.3 * g.wind.z * g.wind.w) + (0.035 + 0.11 * g.wind.z) * (wave + flutter);
+        p += wind * lean * top * plant.at.w;
+    }
     // brushed aside by the player
     let apart = foot - g.player.xyz;
     let gap = length(apart.xz);
@@ -78,7 +109,7 @@ struct Stage {
     // (one in two mirrored, so a field isn't one tuft over and over)
     out.uv = vec2<f32>(select(u, 1.0 - u, plant.more.z > 0.5), 1.0 - v);
     out.layer = u32(plant.more.x);
-    out.color = plant.tint.rgb * lit;
+    out.color = plant.tint.rgb * lit * sheen;
     out.lod = lod;
     return out;
 }

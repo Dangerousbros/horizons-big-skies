@@ -71,6 +71,20 @@ pub struct Sea {
     pub under: bool,
 }
 
+/// The wind in plants (wind.rs), render.rs's side of it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Breeze {
+    /// The setting: the undergrowth leans and sways in the gusts (flora.wgsl); off, it bends as it always has.
+    pub on: bool,
+    /// How far the gusts have travelled downwind, blocks (wind.rs `TRAVEL_WRAP`).
+    pub travel: f32,
+    /// The game's own leaf sprites for the sheet's leaf cells (sprites.rs `leaf_art`), and their version: written
+    /// over the sheet when it changes.
+    pub leaf_art: Option<(u64, Arc<Vec<u8>>)>,
+}
+
+pub const NO_BREEZE: Breeze = Breeze { on: false, travel: 0.0, leaf_art: None };
+
 pub const CALM: Sea = Sea { wind: [1.0, 0.0, 0.0, 0.0], swell: 0.0, fall: [0.0; 4], pool: 0.0, under: false };
 
 #[repr(C)]
@@ -108,6 +122,7 @@ pub struct Frame {
     pub water: Option<Arc<crate::water::WaterMap>>,
     pub water_version: u64,
     pub sea: Sea,
+    pub breeze: Breeze,
 }
 
 pub static FRAME: Mutex<Frame> = Mutex::new(Frame {
@@ -126,6 +141,7 @@ pub static FRAME: Mutex<Frame> = Mutex::new(Frame {
     water: None,
     water_version: 0,
     sea: CALM,
+    breeze: NO_BREEZE,
 });
 
 pub const COMMON: &str = include_str!("../data/common.wgsl");
@@ -310,6 +326,9 @@ struct Gpu {
     smooth: wgpu::Sampler,
     sharp: wgpu::Sampler,
     sheet: wgpu::TextureView,
+    /// The sheet itself, and the version of the game's leaves last written over it.
+    sheet_texture: wgpu::Texture,
+    leaf_art: u64,
     plants: wgpu::Buffer,
     plants_room: u64,
     plants_count: u32,
@@ -584,6 +603,8 @@ impl Gpu {
             smooth: filter("Wilds smooth", wgpu::FilterMode::Linear),
             sharp: filter("Wilds sharp", wgpu::FilterMode::Nearest),
             sheet: sheet.create_view(&Default::default()),
+            sheet_texture: sheet.clone(),
+            leaf_art: 0,
             plants: instances(device, "Wilds undergrowth", 0),
             plants_room: 64,
             plants_count: 0,
@@ -731,6 +752,26 @@ impl Gpu {
             gpu.plants_count = frame.plants.len() as u32;
             gpu.plants_version = frame.plants_version;
         }
+        // the game's own leaves into the sheet's leaf cells, once read
+        if let Some((version, art)) = &frame.breeze.leaf_art
+            && *version != gpu.leaf_art
+            && art.len() == crate::sprites::leaf::COUNT * crate::sprites::CELL * crate::sprites::CELL * 4
+        {
+            let cell = crate::sprites::CELL as u32;
+            let width = crate::sprites::leaf::COUNT as u32 * cell;
+            queue.write_texture(
+                wgpu::TexelCopyTextureInfo {
+                    texture: &gpu.sheet_texture,
+                    mip_level: 0,
+                    origin: wgpu::Origin3d { x: crate::sprites::leaf::FROM as u32 * cell, y: 0, z: 0 },
+                    aspect: wgpu::TextureAspect::All,
+                },
+                art,
+                wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(width * 4), rows_per_image: None },
+                wgpu::Extent3d { width, height: cell, depth_or_array_layers: 1 },
+            );
+            gpu.leaf_art = *version;
+        }
         let camera = world.camera;
         let motes: Vec<Mote> = frame
             .motes
@@ -811,9 +852,14 @@ impl Gpu {
             player: [player[0], player[1], player[2], frame.reach],
             screen: [world.size[0] as f32, world.size[1] as f32, world.depth_size[0] as f32, world.depth_size[1] as f32],
             right: [right.x, right.y, right.z, shimmer],
-            up: [up.x, up.y, up.z, 0.0],
+            up: [up.x, up.y, up.z, frame.breeze.travel],
             sun: frame.sun,
-            extra: [if world.sprites.is_some() { gpu.plants_count as f32 } else { 0.0 }, 0.0, 0.0, 0.0],
+            extra: [
+                if world.sprites.is_some() { gpu.plants_count as f32 } else { 0.0 },
+                if frame.breeze.on { 1.0 } else { 0.0 },
+                frame.anchor[0].rem_euclid(crate::wind::PLACE_WRAP) as f32,
+                frame.anchor[2].rem_euclid(crate::wind::PLACE_WRAP) as f32,
+            ],
         };
         queue.write_buffer(&gpu.globals, 0, bytemuck::bytes_of(&globals));
         if let Some(map) = water {
@@ -1341,6 +1387,7 @@ mod tests {
             water: None,
             water_version: 0,
             sea: CALM,
+            breeze: NO_BREEZE,
         }
     }
 

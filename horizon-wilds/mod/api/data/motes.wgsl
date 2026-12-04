@@ -4,13 +4,16 @@
 //   1  its own light, added to the picture (a firefly, a glint);
 //   2  vapour, by the sun and the sky: bright on its side toward the sun, silvered when it stands against the sun,
 //      soft and dim at night (steam, spray);
-//   3  foam: white in the light falling on the water (the dark water behind it says too little of that light).
+//   3  foam: white in the light falling on the water (the dark water behind it says too little of that light);
+//   4  a falling leaf (wind.rs): by the day's light, shaded where the picture behind it is dark.
 @group(0) @binding(4) var sheet: texture_2d<f32>;
 @group(0) @binding(5) var sheet_sharp: sampler;
 
 // the sheet's cells (sprites.rs), and the first soft one past the glow
-const CELLS: f32 = 12.0;
+const CELLS: f32 = 20.0;
 const SOFT_FROM: f32 = 7.0;
+// the leaves' cells (sharp pixel art, the game's own leaf sprites once read)
+const LEAF_FROM: f32 = 12.0;
 
 struct Mote {
     // xyz: where it is from the camera; w: its width in blocks
@@ -18,7 +21,7 @@ struct Mote {
     @location(1) color: vec4<f32>,
     // x: its cell of the sheet; y: how it is lit (above); z: its turn about the view, radians (lying flat, the way
     // it points: radians from east toward south); w: 0 facing the camera, above 0 lying flat, that many times longer
-    // than wide
+    // than wide, below 0 facing the camera and as wide across as its negative (a leaf turning edge on)
     @location(2) more: vec4<f32>,
 }
 struct Stage {
@@ -40,7 +43,9 @@ struct Stage {
     let corner = corners[index];
     let c = cos(mote.more.z);
     let s = sin(mote.more.z);
-    let flat_at = (corner - 0.5) * mote.at.w;
+    // (a leaf fluttering: narrower across, before it turns)
+    let narrow = select(1.0, -mote.more.w, mote.more.w < 0.0);
+    let flat_at = (corner - 0.5) * mote.at.w * vec2<f32>(narrow, 1.0);
     let turned = vec2<f32>(flat_at.x * c - flat_at.y * s, flat_at.x * s + flat_at.y * c);
     var p = mote.at.xyz + g.right.xyz * turned.x + g.up.xyz * turned.y;
     if mote.more.w > 0.0 {
@@ -85,7 +90,7 @@ fn vapour_light(at: vec3<f32>, corner: vec2<f32>) -> vec3<f32> {
     let cell = in.more.x;
     let mode = in.more.y;
     // the soft cells (a glow, mist, foam, steam, a swirl) are sampled smooth, the pixel art sharp
-    let soft = cell == 1.0 || cell >= SOFT_FROM;
+    let soft = cell == 1.0 || (cell >= SOFT_FROM && cell < LEAF_FROM);
     // (half a texel in from the cell's edges, so a smooth sample never reaches into the next cell)
     let within = clamp(in.uv, vec2<f32>(0.5 / 16.0), vec2<f32>(1.0 - 0.5 / 16.0));
     let sheet_uv = vec2<f32>((cell + within.x) / CELLS, within.y);
@@ -113,7 +118,12 @@ fn vapour_light(at: vec3<f32>, corner: vec2<f32>) -> vec3<f32> {
     let behind = textureSampleLevel(scene, scene_sampler, uv, 0.0).rgb;
     let bright = dot(behind, vec3<f32>(0.3, 0.6, 0.1));
     var color = texel.rgb * in.color.rgb * clamp(0.12 + 1.7 * bright, 0.0, 1.1);
-    if mode > 2.5 {
+    if mode > 3.5 {
+        // a leaf: the day's light on it (none to speak of at night), dimmed where what is behind it is in shadow
+        let day = clamp(g.sun.w, 0.0, 1.0);
+        let lit = mix(0.12, 0.95, day) * mix(0.55, 1.0, clamp(bright * 2.2, 0.0, 1.0));
+        color = texel.rgb * in.color.rgb * lit;
+    } else if mode > 2.5 {
         // foam: as white as the light on the water allows; the day's light, and the picture's for a shadow
         let day = clamp(g.sun.w, 0.0, 1.0);
         let ambient = mix(0.07, 0.62, day);

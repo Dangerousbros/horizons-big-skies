@@ -240,6 +240,9 @@ pub struct ChunkInfo {
     pub flora: Vec<Flora>,
     /// Open air under leaves, with the leaves' colour: where a leaf lets go or a drop falls.
     pub leaves: Vec<([i32; 3], u32)>,
+    /// The same for the wind (wind.rs), every kind of leaves: the open air under them, the leaf block's state, and the
+    /// biome's foliage colour there.
+    pub wind_leaves: Vec<([i32; 3], u32, u32)>,
     /// Water against a bank, and whether it runs.
     pub water_edges: Vec<([i32; 3], bool)>,
     pub flowers: Vec<[i32; 3]>,
@@ -261,6 +264,7 @@ impl ChunkInfo {
 /// The most the density setting multiplies a cover's density by: plants past it aren't kept by the scan.
 pub const MAX_DENSITY: f32 = 2.0;
 const MAX_LEAVES: usize = 32;
+const MAX_WIND_LEAVES: usize = 48;
 const MAX_EDGES: usize = 24;
 const MAX_FLOWERS: usize = 16;
 /// Open ground a column may have, one above another (the surface, then cave floors).
@@ -314,6 +318,7 @@ pub fn scan_chunk<W: World>(
         flags: [0; 256],
         flora: Vec::new(),
         leaves: Vec::new(),
+        wind_leaves: Vec::new(),
         water_edges: Vec::new(),
         flowers: Vec::new(),
         leaf_count: 0,
@@ -326,6 +331,7 @@ pub fn scan_chunk<W: World>(
     let bottom = world.bottom();
     let top = world.top([x0, z0]);
     let (mut leaves_seen, mut edges_seen, mut flowers_seen) = (0u32, 0u32, 0u32);
+    let mut wind_seen = 0u32;
     let mut water_sum = [0.0f64; 3];
     for dz in 0..16 {
         for dx in 0..16 {
@@ -338,6 +344,21 @@ pub fn scan_chunk<W: World>(
             for y in (bottom..top).rev() {
                 let c = class_at([x, y, z]);
                 if c == AIR {
+                    if is_leaves(above1) && above1 != LEAVES_SPRUCE {
+                        // (for the wind: the open air under any leaves that fall, a fair sample of them)
+                        wind_seen += 1;
+                        let h = hash3(x, y, z, seed ^ 0x3BD);
+                        let k = if info.wind_leaves.len() < MAX_WIND_LEAVES { info.wind_leaves.len() } else { (h % wind_seen) as usize };
+                        if k < MAX_WIND_LEAVES {
+                            let foliage = world.biome([x, y, z]).map_or(0x48_B5_18, |b| biome(b, [x, z]).foliage);
+                            let entry = ([x, y, z], world.block([x, y + 1, z]), foliage);
+                            if k == info.wind_leaves.len() {
+                                info.wind_leaves.push(entry);
+                            } else {
+                                info.wind_leaves[k] = entry;
+                            }
+                        }
+                    }
                     if is_leaves(above1) && above1 != LEAVES_OTHER {
                         // (two more blocks of air under it: room to fall)
                         if class_at([x, y - 1, z]) == AIR && class_at([x, y - 2, z]) == AIR {

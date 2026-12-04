@@ -23,6 +23,8 @@ mod sprites;
 mod sampler;
 #[path = "../../mod/api/src/synth.rs"]
 mod synth;
+#[path = "../../mod/api/src/wind.rs"]
+mod wind;
 
 use std::f32::consts::PI;
 use std::path::Path;
