@@ -296,9 +296,14 @@ pub fn field(x: i32, z: i32, scale: f32, seed: u32) -> f32 {
 }
 
 /// Scans chunk `chunk` of `world`. `classes` gives each block state's class and `biome` each biome's facts.
+///
+/// `heard` is the classes the soundscape hears the water by (`water_count` and the rest): the coast and the rivers
+/// sound as they did before the waves, when the game's water was solid to the mod and only seagrass and kelp at the
+/// surface were water. The scan's own tables are `classes`.
 pub fn scan_chunk<W: World>(
     world: &W,
     classes: &[u8],
+    heard: &[u8],
     chunk: [i32; 2],
     biome: &mut dyn FnMut(u16, [i32; 2]) -> BiomeFacts,
     seed: u32,
@@ -399,13 +404,6 @@ pub fn scan_chunk<W: World>(
                 }
                 if is_water(c) {
                     if above1 == AIR {
-                        if over < 2 {
-                            info.water_count += 1;
-                            info.flowing_count += u32::from(c == FLOWING);
-                            water_sum[0] += f64::from(x) + 0.5;
-                            water_sum[1] += f64::from(y) + 1.0;
-                            water_sum[2] += f64::from(z) + 0.5;
-                        }
                         let bank = [[1, 0], [-1, 0], [0, 1], [0, -1]]
                             .iter()
                             .any(|d| class_at([x + d[0], y, z + d[1]]) >= SOLID);
@@ -421,9 +419,6 @@ pub fn scan_chunk<W: World>(
                                 }
                             }
                         }
-                    } else if c == FLOWING && above1 == FLOWING && over < 2 {
-                        // (running water with running water over it and air beside it: a fall)
-                        info.falling_count += 1;
                     }
                 }
                 if c >= GROUND && above1 == AIR && above2 == AIR && surfaces < MAX_SURFACES {
@@ -468,6 +463,40 @@ pub fn scan_chunk<W: World>(
                     2
                 });
                 (above2, above1) = (above1, c);
+            }
+            // the water the soundscape hears: the first water down from the sky (under nothing but leaves and
+            // plants), as `heard` has it
+            let heard_at = |y: i32| heard.get(world.block([x, y, z]) as usize).copied().unwrap_or(SOLID);
+            let (mut over, mut above1) = (0u8, AIR);
+            for y in (bottom..top).rev() {
+                let c = heard_at(y);
+                if c == AIR {
+                    above1 = c;
+                    continue;
+                }
+                if is_water(c) {
+                    if above1 == AIR {
+                        info.water_count += 1;
+                        info.flowing_count += u32::from(c == FLOWING);
+                        water_sum[0] += f64::from(x) + 0.5;
+                        water_sum[1] += f64::from(y) + 1.0;
+                        water_sum[2] += f64::from(z) + 0.5;
+                    } else if c == FLOWING && above1 == FLOWING {
+                        // (running water with running water over it and air beside it: a fall)
+                        info.falling_count += 1;
+                    }
+                }
+                over = over.max(if is_leaves(c) || c == LOG {
+                    1
+                } else if c == PLANT || c == FLOWER {
+                    0
+                } else {
+                    2
+                });
+                if over == 2 {
+                    break;
+                }
+                above1 = c;
             }
         }
     }
@@ -578,14 +607,14 @@ mod tests {
                 world.blocks.insert([x, 64, z], 4);
             }
         }
-        let info = scan_chunk(&world, &classes(), [0, 0], &mut plains, 7);
+        let info = scan_chunk(&world, &classes(), &classes(), [0, 0], &mut plains, 7);
         assert!(!info.flora.is_empty());
         assert!(info.flora.iter().all(|f| f.pos[0] >= 8 && f.pos[1] == 64), "only on the open half");
         assert!(info.flora.iter().all(|f| f.ground == Ground::Grass as u8 && !f.roofed));
         assert_eq!(info.sky_top[info.column(0, 0)], 64);
         assert_eq!(info.sky_top[info.column(12, 3)], 63);
         // the same scan gives the same plants
-        assert_eq!(info.flora, scan_chunk(&world, &classes(), [0, 0], &mut plains, 7).flora);
+        assert_eq!(info.flora, scan_chunk(&world, &classes(), &classes(), [0, 0], &mut plains, 7).flora);
     }
 
     #[test]
@@ -594,7 +623,7 @@ mod tests {
         world.blocks.insert([3, 70, 3], 3);
         world.blocks.insert([5, 63, 5], 2);
         world.blocks.insert([9, 64, 9], 5);
-        let info = scan_chunk(&world, &classes(), [0, 0], &mut plains, 7);
+        let info = scan_chunk(&world, &classes(), &classes(), [0, 0], &mut plains, 7);
         assert_eq!(info.leaf_count, 1);
         assert_eq!(info.leaves, vec![([3, 69, 3], 0x77_AB_2F)]);
         assert_eq!(info.water_count, 1);

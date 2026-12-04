@@ -153,6 +153,7 @@ struct Job {
     world: NativeClientChunks,
     biomes: NativeClientBiomes,
     classes: Arc<Vec<u8>>,
+    heard: Arc<Vec<u8>>,
     /// The level the job is of: an answer for another is dropped.
     level: u64,
 }
@@ -186,7 +187,7 @@ fn worker(jobs: Receiver<Job>, done: Sender<(u64, ChunkInfo)>) {
             }
         };
         for chunk in &job.chunks {
-            let info = scan::scan_chunk(&Snapshot(&job.world), &job.classes, *chunk, &mut facts, SEED);
+            let info = scan::scan_chunk(&Snapshot(&job.world), &job.classes, &job.heard, *chunk, &mut facts, SEED);
             if done.send((job.level, info)).is_err() {
                 return;
             }
@@ -233,6 +234,27 @@ fn classes_of(states: &BlockStates) -> Vec<u8> {
         let lava = matches!(kind, FluidKind::Lava | FluidKind::FlowingLava);
         if let Some(slot) = classes.get_mut(id.0 as usize) {
             *slot = scan::classify(&facts.name, facts.air, water, lava, facts.collides);
+        }
+    }
+    classes
+}
+
+/// The classes the soundscape hears the water by: as `classes_of`, but the game's water (which may collide, its
+/// collision being contextual) solid, as the mod read it before the waves, when only seagrass and kelp at the surface
+/// were water to it. James found the coast as it sounded then good, and the lapping the water's being heard added
+/// not, so the sound keeps to it (`scan_chunk`, `State::sense`); the waves and the scan see the water as it is.
+fn heard_classes_of(states: &BlockStates) -> Vec<u8> {
+    let mut classes = vec![class::SOLID; states.len()];
+    for (id, facts) in states.iter() {
+        let kind = facts.fluid.kind();
+        let water = matches!(kind, FluidKind::Water | FluidKind::FlowingWater).then(|| facts.fluid.is_source());
+        let lava = matches!(kind, FluidKind::Lava | FluidKind::FlowingLava);
+        if let Some(slot) = classes.get_mut(id.0 as usize) {
+            *slot = if water.is_some() && facts.collides {
+                scan::classify(&facts.name, facts.air, None, lava, true)
+            } else {
+                scan::classify(&facts.name, facts.air, water, lava, facts.collides)
+            };
         }
     }
     classes
@@ -299,6 +321,8 @@ struct State {
     // what the game's resources say, read again when they load
     resources: Option<u64>,
     classes: Arc<Vec<u8>>,
+    /// The classes the soundscape hears the water by (`heard_classes_of`).
+    heard: Arc<Vec<u8>>,
     layers: [Option<u32>; SPECIES.len()],
     albedo: [[f32; 3]; Ground::COUNT],
     // the land
@@ -431,6 +455,7 @@ impl Default for State {
             level: 0,
             resources: None,
             classes: Arc::new(Vec::new()),
+            heard: Arc::new(Vec::new()),
             layers: [None; SPECIES.len()],
             albedo: [[0.5; 3]; Ground::COUNT],
             chunks: HashMap::new(),
@@ -551,7 +576,9 @@ impl State {
             return;
         }
         self.resources = Some(version);
-        self.classes = Arc::new(classes_of(&host.block_states()));
+        let states = host.block_states();
+        self.classes = Arc::new(classes_of(&states));
+        self.heard = Arc::new(heard_classes_of(&states));
         let names: Vec<&str> = SPECIES.iter().map(|s| s.texture).collect();
         for (layer, sprite) in self.layers.iter_mut().zip(host.texture_sprites(&names)) {
             // (every vanilla texture is in the first array; one past it is left out rather than drawn wrong)
@@ -639,7 +666,7 @@ impl State {
                 for c in &wanted {
                     self.dirty.remove(c);
                 }
-                let job = Job { chunks: wanted, world: world.clone(), biomes, classes: self.classes.clone(), level: self.level };
+                let job = Job { chunks: wanted, world: world.clone(), biomes, classes: self.classes.clone(), heard: self.heard.clone(), level: self.level };
                 if jobs.send(job).is_err() {
                     (self.jobs, self.done) = (None, None);
                     self.pending.clear();
@@ -817,7 +844,8 @@ impl State {
     /// the leaves and the water within earshot.
     fn sense(&mut self, eye: [f64; 3]) {
         let Some(world) = &self.snapshot else { return };
-        let classes = &self.classes;
+        // (as the soundscape always heard it: `heard_classes_of`)
+        let classes = &self.heard;
         let class_at = |pos: [i32; 3]| classes.get(world.block(pos).0 as usize).copied().unwrap_or(class::SOLID);
         let head = [eye[0].floor() as i32, eye[1].floor() as i32, eye[2].floor() as i32];
         // straight up from nine points round the head: leaves, rock, or sky?

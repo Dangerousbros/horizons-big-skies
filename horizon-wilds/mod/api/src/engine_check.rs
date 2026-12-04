@@ -5,7 +5,7 @@
 //!   HORIZON_TEST_RESOURCES=<a prepared root, .local/horizon-client/26.3> cargo test ... engine_check -- --ignored
 //!
 //! and, for the saved columns, WILDS_SAVE_COLUMNS=<a file from tools/save_columns.py>.
-use crate::{classes_of, scan, scan::class, water};
+use crate::{classes_of, heard_classes_of, scan, scan::class, water};
 use horizon_client::{
     assets::Assets, biome::Biomes, block_sprites::parse_state, block_states::BlockStates, blocks::BlockFacts,
     light::LightTables, mesher::MeshTables, mod_api::{BlockStateId, FluidKind}, streaming::WorkerContext,
@@ -30,23 +30,6 @@ fn game_states() -> (BlockStates, impl Fn(&str) -> Option<BlockStateId>) {
         biomes: Arc::new(Biomes::load(&root).unwrap()),
     });
     (BlockStates::new(&facts, &collision, context, 2048), move |text: &str| parse_state(registry, text))
-}
-
-/// The classes as they were before water was taken for water whatever its collision (the game counts every water
-/// state as one that may collide).
-fn classes_before(states: &BlockStates) -> Vec<u8> {
-    let mut classes = vec![class::SOLID; states.len()];
-    for (id, f) in states.iter() {
-        let kind = f.fluid.kind();
-        let water = matches!(kind, FluidKind::Water | FluidKind::FlowingWater).then(|| f.fluid.is_source());
-        let lava = matches!(kind, FluidKind::Lava | FluidKind::FlowingLava);
-        classes[id.0 as usize] = if water.is_some() && f.collides {
-            scan::classify(&f.name, f.air, None, lava, true)
-        } else {
-            scan::classify(&f.name, f.air, water, lava, f.collides)
-        };
-    }
-    classes
 }
 
 /// Saved columns (tools/save_columns.py) by the game's state ids.
@@ -136,7 +119,7 @@ fn the_game_s_water_is_water_to_the_mod() {
     assert_eq!(class_of("air"), class::AIR);
     assert_eq!(class_of("cave_air"), class::AIR);
     // (no other state changed)
-    let before = classes_before(&states);
+    let before = heard_classes_of(&states);
     let changed: Vec<String> = (0..states.len())
         .filter(|&i| before[i] != classes[i])
         .map(|i| states.get(BlockStateId(i as u32)).unwrap().name.to_string())
@@ -183,4 +166,20 @@ fn the_game_s_water_is_water_to_the_mod() {
     let (streams_before, streams) = (above(&before), above(&classes));
     println!("  of them above y 63 (streams, rivers): {streams} (before: {streams_before})");
     assert!(new.still + new.running >= sea * 9 / 10, "{new:?} of {sea}");
+    // (the soundscape hears the water as it did before: the scan's counts for it are the same whichever classes it
+    // reads the land by)
+    let mut heard = [0u32; 3];
+    for cz in (saved.origin[1] >> 4) + 1..(saved.origin[1] + saved.side) >> 4 {
+        for cx in (saved.origin[0] >> 4) + 1..(saved.origin[0] + saved.side) >> 4 {
+            let mut biome = |_: u16, _: [i32; 2]| unreachable!("the saved columns have no biomes");
+            let now = scan::scan_chunk(&saved, &classes, &before, [cx, cz], &mut biome, 7);
+            let then = scan::scan_chunk(&saved, &before, &before, [cx, cz], &mut biome, 7);
+            let counts = |i: &scan::ChunkInfo| (i.water_count, i.flowing_count, i.falling_count, i.water_center);
+            assert_eq!(counts(&now), counts(&then), "chunk {cx} {cz}");
+            heard[0] += now.water_count;
+            heard[1] += now.flowing_count;
+            heard[2] += now.falling_count;
+        }
+    }
+    println!("  the water the soundscape hears (as before): {} still, {} running, {} falling", heard[0], heard[1], heard[2]);
 }

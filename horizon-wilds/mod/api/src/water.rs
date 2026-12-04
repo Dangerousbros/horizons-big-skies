@@ -535,7 +535,7 @@ mod tests {
     fn a_column_read_on_its_own_is_the_scans() {
         let world = Blocks { loaded: None };
         for chunk in [[0, 0], [0, -2], [-1, 1], [3, 4]] {
-            let info = crate::scan::scan_chunk(&world, &classes(), chunk, &mut |_, _| crate::scan::BiomeFacts {
+            let info = crate::scan::scan_chunk(&world, &classes(), &classes(), chunk, &mut |_, _| crate::scan::BiomeFacts {
                 habitat: crate::habitat::habitat("minecraft:beach"),
                 grass: 0,
                 foliage: 0,
