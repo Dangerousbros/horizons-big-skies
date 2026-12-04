@@ -222,6 +222,53 @@ impl motes::Terrain for Land<'_> {
     }
 }
 
+/// The water map's land, read straight from the client's chunks (water.rs), and how the water runs (Ranges' flow).
+struct Shore<'a> {
+    read: &'a water::Read,
+    #[cfg(feature = "ranges")]
+    flow: Option<&'a ranges::Flow>,
+}
+impl motes::Terrain for Shore<'_> {
+    #[cfg(feature = "ranges")]
+    fn flow(&self, x: f64, z: f64) -> Option<[f32; 3]> {
+        self.flow?.at(x, z)
+    }
+    fn bed(&self, x: i32, z: i32) -> Option<i32> {
+        self.read.bed(x, z)
+    }
+    fn column(&self, x: i32, z: i32) -> Option<motes::Column> {
+        self.read.column(x, z)
+    }
+}
+
+/// The map's columns in words, for the log and `/wilds waves status`.
+fn water_columns(map: &water::WaterMap, coverage: Option<water::Coverage>) -> String {
+    let c = map.columns();
+    let read = match coverage {
+        Some(v) => format!(
+            "{} of {} columns read ({:.0}%; {} of {} chunks loaded)",
+            v.read,
+            v.columns,
+            100.0 * v.read as f32 / v.columns.max(1) as f32,
+            v.chunks_read,
+            v.chunks
+        ),
+        None => "read from the scan's chunks".to_owned(),
+    };
+    format!(
+        "{read}; {} still water, {} running, {} shore ({} soft, {} hard), {} land near it, {} unread taken for open sea, {} far from water or unread; wet {}",
+        c.still,
+        c.running,
+        c.soft + c.hard,
+        c.soft,
+        c.hard,
+        c.land,
+        c.guessed,
+        c.unknown,
+        map.wet
+    )
+}
+
 struct State {
     settings: Option<Settings>,
     env: Env,
@@ -258,12 +305,19 @@ struct State {
     water_stale: bool,
     water_version: u64,
     /// A map being made on a thread of its own (it reads a few thousand columns and the current at each).
-    water_job: Option<std::sync::mpsc::Receiver<(water::WaterMap, Duration)>>,
-    /// When the map was last made and how long that took, when the job was started, and whether a map has been made
-    /// in this level yet (the first is logged).
+    water_job: Option<std::sync::mpsc::Receiver<(water::WaterMap, Duration, Option<water::Coverage>)>>,
+    /// When the map was last made and how long that took, how much of its square was read (None: made from the
+    /// scan's chunks, the client's own not to be had), when the job was started, and whether a map, and one with
+    /// water on it, has been made in this level yet (each first is logged).
     water_built: Option<(Instant, Duration)>,
+    water_coverage: Option<water::Coverage>,
     water_started: Option<Instant>,
-    water_logged: bool,
+    water_logged: (bool, bool),
+    /// The client's chunks under the map as last read for it: when any has changed since, it is made again.
+    water_snapshot: Option<NativeClientChunks>,
+    /// Chunks the scan has read that have changed since, not yet read again (so a change is never lost to the scan's
+    /// pace: it reads only so many chunks at a time, and none while it is still reading the same one).
+    dirty: HashSet<[i32; 2]>,
     motes: motes::Motes,
     drawn: Vec<motes::Drawn>,
     seconds: f32,
@@ -380,8 +434,11 @@ impl Default for State {
             water_version: 0,
             water_job: None,
             water_built: None,
+            water_coverage: None,
             water_started: None,
-            water_logged: false,
+            water_logged: (false, false),
+            water_snapshot: None,
+            dirty: HashSet::new(),
             motes: motes::Motes::new(),
             drawn: Vec::new(),
             seconds: 0.0,
@@ -457,7 +514,10 @@ impl State {
         self.water_stale = true;
         self.water_job = None;
         self.water_started = None;
-        self.water_logged = false;
+        self.water_logged = (false, false);
+        self.water_snapshot = None;
+        self.water_coverage = None;
+        self.dirty.clear();
         if let Ok(mut frame) = render::FRAME.lock() {
             frame.water = None;
         }
@@ -530,8 +590,12 @@ impl State {
         let Ok(world) = host.client_chunks([centre[0] - radius, centre[1] - radius], [centre[0] + radius, centre[1] + radius]) else {
             return;
         };
-        // what was written to since the last look, and what has come into reach since
-        let mut wanted: Vec<[i32; 2]> = self.snapshot.as_ref().map(|old| host.client_chunks_changed(old)).unwrap_or_default();
+        // what was written to since the last look (kept until it is read again), and what has come into reach since
+        if let Some(old) = &self.snapshot {
+            let changed = host.client_chunks_changed(old);
+            self.dirty.extend(changed.into_iter().filter(|c| self.chunks.contains_key(c) || self.pending.contains(c)));
+        }
+        let mut wanted: Vec<[i32; 2]> = self.dirty.iter().copied().collect();
         for dz in -radius..=radius {
             for dx in -radius..=radius {
                 let chunk = [centre[0] + dx, centre[1] + dz];
@@ -551,6 +615,8 @@ impl State {
             loaded
         });
         self.chunks.retain(|c, _| near(c) <= radius + 2);
+        let (chunks, pending) = (&self.chunks, &self.pending);
+        self.dirty.retain(|c| near(c) <= radius + 2 && (chunks.contains_key(c) || pending.contains(c)));
         wanted.sort_by_key(near);
         wanted.truncate(SCAN_AT_ONCE);
         if !wanted.is_empty() && self.pending.len() < SCAN_AT_ONCE * 2 {
@@ -564,6 +630,9 @@ impl State {
             }
             if let (Some(jobs), Some(biomes)) = (&self.jobs, host.client_biomes()) {
                 self.pending.extend(wanted.iter().copied());
+                for c in &wanted {
+                    self.dirty.remove(c);
+                }
                 let job = Job { chunks: wanted, world: world.clone(), biomes, classes: self.classes.clone(), level: self.level };
                 if jobs.send(job).is_err() {
                     (self.jobs, self.done) = (None, None);
@@ -895,18 +964,19 @@ impl State {
     /// and in full in the log).
     fn waves_status(&self, settings: &Settings) -> String {
         let ago = |at: Option<Instant>| at.map_or("never".to_owned(), |at| format!("{:.1}s ago", at.elapsed().as_secs_f32()));
+        let player = render::FRAME.lock().map_or([0.0; 3], |f| f.player);
         let map = match (&self.water, self.water_built) {
-            (Some(map), Some((at, took))) => {
-                let [_, still, running, soft, hard] = map.columns();
-                format!(
-                    "map {still} still, {running} running, {} shore/land, {} unknown (wet {}), made {} in {} ms",
-                    soft + hard,
-                    water::SIDE * water::SIDE - still - running - soft - hard,
-                    map.wet,
-                    ago(Some(at)),
-                    took.as_millis(),
-                )
-            }
+            (Some(map), Some((at, took))) => format!(
+                "map round {} {} (player {:.0} {:.0}): {}; made {} in {} ms; the scan holds {} chunks",
+                map.origin[0] + water::SIDE as i32 / 2,
+                map.origin[1] + water::SIDE as i32 / 2,
+                player[0],
+                player[2],
+                water_columns(map, self.water_coverage),
+                ago(Some(at)),
+                took.as_millis(),
+                self.chunks.len(),
+            ),
             _ => "no map".to_owned(),
         };
         let making = match self.water_started.filter(|_| self.water_job.is_some()) {
@@ -1261,26 +1331,21 @@ impl Hooks for Wilds {
         let mut new_water = false;
         if let Some(job) = &state.water_job {
             match job.try_recv() {
-                Ok((map, took)) => {
-                    if !state.water_logged {
-                        state.water_logged = true;
-                        let [_, still, running, soft, hard] = map.columns();
+                Ok((map, took, coverage)) => {
+                    let (first, first_wet) = state.water_logged;
+                    if !first || (!first_wet && map.wet) {
+                        state.water_logged = (true, first_wet || map.wet);
                         log::info!(
                             target: "horizon_mod_wilds",
-                            "[mod wilds] waves: the first map of the water here made in {} ms, round {} {}: {} columns of still \
-                             water, {} running, {} of shore and land ({} soft, {} hard), {} not known yet ({} chunks loaded)",
+                            "[mod wilds] waves: the first map of the water here{} made in {} ms, round {} {}: {}",
+                            if first { " with water on it" } else { "" },
                             took.as_millis(),
                             map.origin[0] + water::SIDE as i32 / 2,
                             map.origin[1] + water::SIDE as i32 / 2,
-                            still,
-                            running,
-                            soft + hard,
-                            soft,
-                            hard,
-                            water::SIDE * water::SIDE - still - running - soft - hard,
-                            state.chunks.len(),
+                            water_columns(&map, coverage),
                         );
                     }
+                    state.water_coverage = coverage;
                     state.water_built = Some((Instant::now(), took));
                     state.water = Some(Arc::new(map));
                     state.water_version += 1;
@@ -1296,28 +1361,58 @@ impl Hooks for Wilds {
             let wind = state.env.wind;
             let moved = (here[0] - state.water_at[0]).abs().max((here[1] - state.water_at[1]).abs()) >= 12;
             let turned = wind[0] * state.water_wind[0] + wind[1] * state.water_wind[1] < 0.94;
-            let due = state.water.is_none() || ((state.water_stale || moved || turned) && state.water_age >= 1.0);
-            if due && state.water_job.is_none() {
-                // (the chunks the map covers, and Ranges' current, handed to the thread)
+            // (the client's chunks under it changed: chunks loaded since, or written to)
+            let changed = || state.water_snapshot.as_ref().is_none_or(|s| !host.client_chunks_changed(s).is_empty());
+            let due = state.water.is_none()
+                || (state.water_age >= 1.0 && (state.water_stale || moved || turned || state.water_job.is_none() && changed()));
+            // (not before the game's blocks are known: every column would read as solid)
+            if due && state.water_job.is_none() && !state.classes.is_empty() {
+                // the client's own chunks under the map, read on the thread column by column (Ranges' current with
+                // them); without them, the scan's
+                let margin = water::SIDE as i32 / 2 + 4;
+                let snapshot = host
+                    .client_chunks([(here[0] - margin) >> 4, (here[1] - margin) >> 4], [(here[0] + margin) >> 4, (here[1] + margin) >> 4])
+                    .ok();
+                let classes = state.classes.clone();
                 let reach = water::SIDE as i32 / 32 + 1;
-                let chunks: HashMap<[i32; 2], Arc<ChunkInfo>> = state
-                    .chunks
-                    .iter()
-                    .filter(|(k, _)| (k[0] - (here[0] >> 4)).abs() <= reach && (k[1] - (here[1] >> 4)).abs() <= reach)
-                    .map(|(k, v)| (*k, v.clone()))
-                    .collect();
+                let chunks: HashMap<[i32; 2], Arc<ChunkInfo>> = if snapshot.is_some() {
+                    HashMap::new()
+                } else {
+                    state
+                        .chunks
+                        .iter()
+                        .filter(|(k, _)| (k[0] - (here[0] >> 4)).abs() <= reach && (k[1] - (here[1] >> 4)).abs() <= reach)
+                        .map(|(k, v)| (*k, v.clone()))
+                        .collect()
+                };
+                state.water_snapshot = snapshot.clone();
                 #[cfg(feature = "ranges")]
                 let senses = state.senses.clone();
                 let (send, receive) = std::sync::mpsc::channel();
                 let started = std::thread::Builder::new().name("wilds water".to_owned()).spawn(move || {
-                    let land = Land {
-                        chunks: &chunks,
-                        #[cfg(feature = "ranges")]
-                        flow: senses.as_deref().map(|s| &s.flow),
-                    };
                     let started = Instant::now();
-                    let map = water::WaterMap::build(&land, here, wind);
-                    let _ = send.send((map, started.elapsed()));
+                    #[cfg(feature = "ranges")]
+                    let flow = senses.as_deref().map(|s| &s.flow);
+                    let (map, coverage) = match &snapshot {
+                        Some(snapshot) => {
+                            let read = water::Read::new(&Snapshot(snapshot), &classes, here);
+                            let shore = Shore {
+                                read: &read,
+                                #[cfg(feature = "ranges")]
+                                flow,
+                            };
+                            (water::WaterMap::build(&shore, here, wind), Some(read.coverage()))
+                        }
+                        None => {
+                            let land = Land {
+                                chunks: &chunks,
+                                #[cfg(feature = "ranges")]
+                                flow,
+                            };
+                            (water::WaterMap::build(&land, here, wind), None)
+                        }
+                    };
+                    let _ = send.send((map, started.elapsed(), coverage));
                 });
                 if started.is_ok() {
                     state.water_job = Some(receive);

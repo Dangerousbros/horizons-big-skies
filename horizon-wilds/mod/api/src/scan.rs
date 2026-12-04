@@ -116,6 +116,46 @@ pub trait World {
     fn bottom(&self) -> i32;
 }
 
+/// One column as `scan_chunk` reads its ground: the top block that holds the sky off, and under water the bed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ColumnRead {
+    pub ground_top: i32,
+    pub ground: u8,
+    pub water: bool,
+    pub flowing: bool,
+    /// The first block under the water that is neither water nor air (None on land, or past the world's bottom).
+    pub bed: Option<i32>,
+}
+
+/// Column `[x, z]` read on its own, as `scan_chunk` reads it: None where its chunk is all air or isn't loaded (its
+/// top is the world's bottom), or nothing in it holds the sky off.
+pub fn column_at<W: World + ?Sized>(world: &W, classes: &[u8], [x, z]: [i32; 2]) -> Option<ColumnRead> {
+    use class::*;
+    let class_at = |y: i32| classes.get(world.block([x, y, z]) as usize).copied().unwrap_or(SOLID);
+    let (bottom, top) = (world.bottom(), world.top([x, z]));
+    let mut y = top - 1;
+    while y >= bottom {
+        let c = class_at(y);
+        if is_ground(c) {
+            let mut read = ColumnRead { ground_top: y, ground: c, water: is_water(c), flowing: c == FLOWING, bed: None };
+            if read.water {
+                let mut below = y - 1;
+                while below >= bottom {
+                    let c = class_at(below);
+                    if c != AIR && !is_water(c) {
+                        read.bed = Some(below);
+                        break;
+                    }
+                    below -= 1;
+                }
+            }
+            return Some(read);
+        }
+        y -= 1;
+    }
+    None
+}
+
 /// A biome as a scan needs it.
 #[derive(Clone, Copy, Debug)]
 pub struct BiomeFacts {
