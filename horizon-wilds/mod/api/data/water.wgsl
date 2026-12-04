@@ -11,10 +11,19 @@ struct Water {
     sea: vec4<f32>,
     // xyz: the foot of the nearest fall from the camera; w: how hard it falls (0 none); its pool's radius in more.x
     fall: vec4<f32>,
-    // x: the fall's pool's radius; y: 1 when the waves are drawn at all; z: daylight; w: nothing
+    // x: the fall's pool's radius; y: 1 when the moving surface is drawn; z: daylight; w: 1 when the water's look
+    // is on
     more: vec4<f32>,
+    // x: how far under the water's surface the camera is (0 over it); y: the rain, 0 to 1; z: the cloud cover, 0
+    // clear to 1 overcast; w: the camera's height past the block it is in (for the game's water's top, 8/9 up a block)
+    look: vec4<f32>,
+    // rgb: the map's water's tint on average (for water past it); w: the level of its still water from the camera,
+    // or far below
+    tint: vec4<f32>,
 }
 @group(0) @binding(6) var<uniform> water: Water;
+// the water's tint (the biome's) and how light its bed is (0 mud to 1 sand), each column's (water.rs `c`)
+@group(0) @binding(8) var water_c: texture_2d<f32>;
 // (`tally`, what the passes saw, comes from seen.wgsl, or does nothing where a pixel shader may not write)
 
 const TAU: f32 = 6.2831853;
@@ -48,6 +57,18 @@ fn smooth_b(u: vec2<f32>) -> vec4<f32> {
     let f = p - floor(p);
     let a = mix(load_b(i), load_b(i + vec2<i32>(1, 0)), f.x);
     let b = mix(load_b(i + vec2<i32>(0, 1)), load_b(i + vec2<i32>(1, 1)), f.x);
+    return mix(a, b, f.y);
+}
+fn load_c(t: vec2<i32>) -> vec4<f32> {
+    let side = i32(water.map.w);
+    return textureLoad(water_c, clamp(t, vec2<i32>(0), vec2<i32>(side - 1)), 0);
+}
+fn smooth_c(u: vec2<f32>) -> vec4<f32> {
+    let p = u - 0.5;
+    let i = vec2<i32>(floor(p));
+    let f = p - floor(p);
+    let a = mix(load_c(i), load_c(i + vec2<i32>(1, 0)), f.x);
+    let b = mix(load_c(i + vec2<i32>(0, 1)), load_c(i + vec2<i32>(1, 1)), f.x);
     return mix(a, b, f.y);
 }
 fn inside_map(u: vec2<f32>) -> bool {
@@ -97,9 +118,16 @@ fn foam_texel_along(texel: vec2<f32>, amount_in: f32, dir: vec2<f32>, stretch: f
     if amount_in <= 0.003 {
         return 0.0;
     }
-    let amount = min(amount_in, 0.78);
+    // (in a gale, netted by veins: the thick foam of a storm a lace over the darker water, never a slab with holes)
+    let lacy = gale();
+    let amount = min(amount_in, 0.78) * (1.0 - 0.3 * lacy);
     let p = vec2<f32>(dot(texel, dir) / stretch, dot(texel, vec2<f32>(-dir.y, dir.x)));
-    let clump = noise(p * 0.22) * 0.62 + noise(p * 0.55 + 7.3) * 0.25 + hash(texel) * 0.13;
+    let blobs = noise(p * 0.22) * 0.62 + noise(p * 0.55 + 7.3) * 0.25 + hash(texel) * 0.13;
+    var clump = blobs;
+    if lacy > 0.0 {
+        let vein = smoothstep(0.45, 0.9, 1.0 - abs(2.0 * noise(p * 0.06 + vec2<f32>(3.1, 8.7)) - 1.0));
+        clump = mix(blobs, vein * 0.5 + noise(p * 0.2) * 0.35 + hash(texel) * 0.15, lacy);
+    }
     let cut = 1.0 - amount;
     if clump < cut {
         return 0.0;
@@ -114,7 +142,7 @@ fn foam_texel(texel: vec2<f32>, amount: f32) -> f32 {
 // `foam_texel` would cover it), broken up a little at the scale of a block while blocks are still a few pixels
 // across. `x`: world columns (wrapped); `footprint`: blocks across a pixel.
 fn foam_cover(x: vec2<f32>, amount: f32, footprint: f32) -> f32 {
-    let share = smoothstep(0.12, 0.95, min(amount, 0.78)) * 0.9;
+    let share = smoothstep(0.12, 0.95, min(amount, 0.78)) * 0.9 * (1.0 - 0.2 * gale());
     // (broken up at every distance: finer patches near, coarser ones further off, never a flat sheet)
     let patches = mix(noise(x * 0.7), noise(x * 0.23 + vec2<f32>(3.7, 1.3)), smoothstep(0.25, 0.8, footprint));
     let broken = 0.5 + 0.9 * patches;
@@ -150,4 +178,384 @@ fn water_light(base: vec3<f32>, n: vec3<f32>, p: vec3<f32>) -> vec3<f32> {
     let glint = pow(max(dot(reflect(-v, n), sun), 0.0), 220.0) * day * smoothstep(-0.02, 0.15, sun.y);
     c += vec3<f32>(1.0, 0.95, 0.85) * glint * 1.6;
     return max(c, vec3<f32>(0.0));
+}
+
+// ---- the water's look ---------------------------------------------------------------------------------------------
+// (shared by the moving surface, mesh.wgsl, and the pass over every other water pixel, look.wgsl: where one hands
+// over to the other, both shade the water the same)
+
+fn look_on() -> bool {
+    return water.more.w > 0.5;
+}
+fn luma(c: vec3<f32>) -> f32 {
+    return dot(c, vec3<f32>(0.2126, 0.7152, 0.0722));
+}
+// The way the picture's `uv` looks from the camera.
+fn way_at(uv: vec2<f32>) -> vec3<f32> {
+    let at = g.inv_view_proj * vec4<f32>(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, 0.5, 1.0);
+    return normalize(at.xyz / at.w);
+}
+// What the picture has at `uv`.
+fn picture(uv: vec2<f32>) -> vec3<f32> {
+    return textureSampleLevel(scene, scene_sampler, clamp(uv, vec2<f32>(0.0), vec2<f32>(1.0)), 0.0).rgb;
+}
+fn on_picture(s: vec4<f32>) -> bool {
+    return s.w > 0.0 && all(s.xy > vec2<f32>(0.0)) && all(s.xy < vec2<f32>(1.0));
+}
+
+// The sky the way `dir` (a unit vector) looks, roughly: a clear sky through the day, warm toward a low sun, deep blue
+// at night, flat grey under cloud. (Its colour is the picture's own where the picture shows open sky: `sky_gain`.)
+fn sky_model(dir: vec3<f32>) -> vec3<f32> {
+    let day = clamp(water.more.z, 0.0, 1.0);
+    let sun = normalize(g.sun.xyz);
+    let up = clamp(dir.y, 0.0, 1.0);
+    let zenith = mix(vec3<f32>(0.01, 0.016, 0.04), vec3<f32>(0.25, 0.45, 0.86), day);
+    let horizon = mix(vec3<f32>(0.03, 0.04, 0.075), vec3<f32>(0.68, 0.79, 0.92), day);
+    var c = mix(horizon, zenith, pow(up, 0.55));
+    let low = smoothstep(-0.18, 0.02, sun.y) * (1.0 - smoothstep(0.08, 0.42, sun.y));
+    let flat_dir = normalize(vec3<f32>(dir.x, 0.0, dir.z) + vec3<f32>(0.0001, 0.0, 0.0));
+    let flat_sun = normalize(vec3<f32>(sun.x, 0.0, sun.z) + vec3<f32>(0.0001, 0.0, 0.0));
+    let toward = pow(max(dot(flat_dir, flat_sun), 0.0), 3.0);
+    c = mix(c, vec3<f32>(1.0, 0.56, 0.32) * (0.35 + 0.65 * day), low * (0.25 + 0.75 * toward) * (1.0 - up) * 0.8);
+    let cover = clamp(water.look.z, 0.0, 1.0);
+    let grey = vec3<f32>(0.56, 0.59, 0.63) * mix(0.05, 0.85, day);
+    return mix(c, grey, cover * 0.85);
+}
+// The picture's open sky over the model's (so the sky the water mirrors is the one the game draws, Big Skies' or
+// vanilla's): a few points along the picture's top, 1 where none of them is sky.
+fn sky_gain() -> vec3<f32> {
+    var seen = vec3<f32>(0.0);
+    var model = vec3<f32>(0.0);
+    for (var i = 0; i < 3; i++) {
+        let uv = vec2<f32>(0.2 + 0.3 * f32(i), 0.035);
+        if depth_at(uv) <= 0.0 {
+            seen += picture(uv);
+            model += sky_model(way_at(uv));
+        }
+    }
+    if luma(model) < 0.0001 {
+        return vec3<f32>(1.0);
+    }
+    return clamp((seen + 0.01) / (model + 0.01), vec3<f32>(0.35), vec3<f32>(2.5));
+}
+
+// What the water at `p` mirrors the way `r` (a unit vector, upward): what the picture shows there, found by marching
+// the ray across the world's depth (when `march`: little of it shows where the water is seen from high above); else
+// the sky that way: the picture's own, at its edge where that way is off it (the sky barely changes along the
+// picture's edge, and the model's would show as a seam), the model's past anything but sky.
+fn mirrored(p: vec3<f32>, r_in: vec3<f32>, march: bool) -> vec3<f32> {
+    let r = normalize(vec3<f32>(r_in.x, max(r_in.y, 0.015), r_in.z));
+    let far = project(r * 600.0);
+    // (off the picture's side, its edge there: the sky barely changes along it, and the model's would show as a seam;
+    // off its top, the model's)
+    let held = vec2<f32>(clamp(far.x, 0.002, 0.998), far.y);
+    let aside = max(-far.x, far.x - 1.0);
+    var sky: vec3<f32>;
+    if far.w > 0.0 && far.y > 0.0 && far.y < 1.0 && aside < 0.4 && depth_at(held) <= 0.0 {
+        sky = picture(held);
+        if aside > 0.1 {
+            sky = mix(sky, sky_model(r) * sky_gain(), smoothstep(0.1, 0.4, aside));
+        }
+    } else {
+        sky = sky_model(r) * sky_gain();
+    }
+    if !march {
+        return sky;
+    }
+    var t = 0.4 + 0.02 * length(p);
+    var last = 0.0;
+    for (var i = 0; i < 10; i++) {
+        let q = p + r * t;
+        let s = project(q);
+        if !on_picture(s) {
+            break;
+        }
+        let d = depth_at(s.xy);
+        if d > s.z {
+            // (behind what the picture shows there: found, unless far behind it; then closer in on it)
+            var lo = last;
+            var hi = t;
+            for (var k = 0; k < 4; k++) {
+                let mid = 0.5 * (lo + hi);
+                let m = project(p + r * mid);
+                if depth_at(m.xy) > m.z {
+                    hi = mid;
+                } else {
+                    lo = mid;
+                }
+            }
+            let at = project(p + r * hi);
+            // (and not the water itself, flat at its own level: far off, where the depth no longer tells the water
+            // from just above it, it would be found; the foot of a wall or a trunk standing in it is kept)
+            let hit = seen_at(at.xy);
+            let behind = length(p + r * hi) - length(hit);
+            let pixel = 1.0 / g.screen.xy;
+            let face = cross(seen_at(at.xy + vec2<f32>(pixel.x, 0.0)) - hit, seen_at(at.xy + vec2<f32>(0.0, pixel.y)) - hit);
+            let level = abs(face.y) > 0.8 * length(face) && abs(hit.y - p.y) < 0.3 + 0.002 * length(hit);
+            if behind < 0.8 + hi * 0.25 && !level {
+                let edge = smoothstep(0.0, 0.08, min(at.y, 1.0 - at.y)) * smoothstep(0.0, 0.01, min(at.x, 1.0 - at.x));
+                return mix(sky, picture(at.xy), edge);
+            }
+            break;
+        }
+        last = t;
+        t *= 1.6;
+    }
+    return sky;
+}
+
+// Light lines on a sunlit bed under shallow water, at x (world columns).
+fn caustics(x: vec2<f32>) -> f32 {
+    let t = water.sea.w;
+    let a = 1.0 - abs(2.0 * gnoise(x * 0.9 + vec2<f32>(t * 0.31, t * 0.17)) - 1.0);
+    let b = 1.0 - abs(2.0 * gnoise(x * 1.3 - vec2<f32>(t * 0.23, -t * 0.29) + 4.7) - 1.0);
+    return pow(a * b, 4.0);
+}
+
+// A storm with the wind to go with it, 0 to 1 (the game's rain alone counts for a little storm: not for this).
+fn gale() -> f32 {
+    return water.wind.w * smoothstep(0.3, 0.8, water.wind.z);
+}
+
+// The wind's way over the water, a unit.
+fn wind_dir() -> vec2<f32> {
+    let d = water.wind.xy;
+    return select(vec2<f32>(1.0, 0.0), normalize(d), length(d) > 0.01);
+}
+
+// The wind's own waves on open water: how high they stand (the sum of their heights, before anything near a shore
+// lessens them), and the longest's length. A storm's are long and high, slow for their size as deep water's are.
+fn wind_sea() -> vec2<f32> {
+    let wind = water.wind.z;
+    let storm = water.wind.w;
+    return vec2<f32>(0.03 + 0.24 * wind * wind + 0.12 * storm + 0.38 * gale(), 2.5 + 7.0 * wind + 5.0 * storm + 13.0 * gale());
+}
+
+// How much of a feature `size` blocks across can be shown where a pixel is `footprint` blocks across: all of it
+// while it spans several pixels, none once it would be finer than two or three (it would only shimmer and band).
+fn shown(size: f32, footprint: f32) -> f32 {
+    return 1.0 - smoothstep(size / 10.0, size / 4.0, footprint);
+}
+
+struct WindWaves {
+    h: f32,
+    push: vec2<f32>,
+    slope: vec2<f32>,
+    // the whitecaps on their crests, and the foam left behind them, 0 to 1; the spray blown off them
+    foam: f32,
+    spray: f32,
+}
+
+// The wind's waves at x (world columns, wrapped), `height` high in all, the longest `length0`: a handful of
+// trochoids round the way it blows, each left out once it would be finer than a pixel `footprint` blocks across.
+fn wind_waves(x: vec2<f32>, height: f32, length0: f32, footprint: f32) -> WindWaves {
+    var out: WindWaves;
+    let t = water.sea.w;
+    let wind = water.wind.z;
+    let storm = gale();
+    let dir = wind_dir();
+    var turns = array<f32, 5>(0.0, 0.5, -0.42, 0.95, -0.8);
+    var lengths = array<f32, 5>(1.0, 0.67, 0.51, 0.36, 0.26);
+    var shares = array<f32, 5>(0.42, 0.26, 0.16, 0.1, 0.06);
+    var starts = array<f32, 5>(0.0, 1.7, 4.1, 2.6, 5.3);
+    let capping = smoothstep(0.45, 0.95, wind + 0.4 * water.wind.w);
+    // (whitecaps come and go along a crest: patches of it white, never a whole line)
+    let patchy = mix(1.0, smoothstep(0.38, 0.72, noise(x / 5.5 + vec2<f32>(t * 0.15, 0.0)) * 0.7 + noise(x / 1.8) * 0.3), smoothstep(0.0, 0.3, storm));
+    for (var i = 0; i < 5; i++) {
+        let c = cos(turns[i]);
+        let s = sin(turns[i]);
+        let d = vec2<f32>(dir.x * c - dir.y * s, dir.x * s + dir.y * c);
+        let l = length0 * lengths[i];
+        let k = TAU / l;
+        let w = sqrt(9.8 * k);
+        let a = height * shares[i] * shown(l, footprint);
+        let phase = k * dot(d, x) - w * t + starts[i];
+        out.h += a * sin(phase);
+        out.push += d * (0.75 * a * cos(phase));
+        out.slope += d * (a * k * cos(phase));
+        // (the tops of the longest two whiten in a strong wind; in a storm the white is left behind them too,
+        // thinning over the next part of the wave)
+        if i < 2 {
+            let crest = smoothstep(0.82 - 0.27 * storm, 1.0, sin(phase));
+            let since = fract((phase - 1.5707963) / TAU);
+            let trail = storm * exp(-5.0 * since) * smoothstep(0.35, 0.7, noise(x / 3.0 + d * 1.7 + f32(i) * 3.1));
+            out.foam = max(out.foam, min(capping * (crest * (0.55 + 0.25 * storm) + 0.45 * trail) * select(0.7 * storm, 1.0, i == 0) * patchy, 0.75));
+            // (spray torn off the highest crests in a storm)
+            if i == 0 {
+                out.spray = storm * pow(crest, 3.0) * smoothstep(0.4, 0.8, noise(x / 4.0 + vec2<f32>(t * 0.9, 0.0))) * patchy;
+            }
+        }
+    }
+    // in a storm, streaks of foam drawn out down the wind, drifting with it
+    if storm > 0.01 {
+        let q = vec2<f32>(dot(x, dir), dot(x, vec2<f32>(-dir.y, dir.x)));
+        let drift = q - vec2<f32>(t * 1.2, 0.0);
+        // (broken and wandering, in lanes that come and go: not ruled lines)
+        let bend = drift + vec2<f32>(0.0, 2.5 * noise(drift * 0.05 + 3.3));
+        let streak = smoothstep(0.6, 0.85, 0.65 * noise(bend * vec2<f32>(0.11, 0.8)) + 0.35 * noise(bend * vec2<f32>(0.3, 2.1) + 7.0));
+        let lanes = smoothstep(0.45, 0.75, noise(drift / 14.0 + 1.9));
+        out.foam = max(out.foam, storm * 0.35 * streak * lanes);
+    }
+    return out;
+}
+
+// Cat's-paws: where a gust touches the water, a patch of it ruffled dark, running on down the wind. 0 to 1.
+fn catspaw(x: vec2<f32>) -> f32 {
+    let wind = water.wind.z;
+    let t = water.sea.w;
+    let dir = wind_dir();
+    let q = (x - dir * t * (2.0 + 4.0 * wind)) / 20.0;
+    let gust = clamp(g.wind.w, 0.0, 1.0);
+    let blot = noise(q) * 0.65 + noise(q * 2.7 + vec2<f32>(5.1, 1.7)) * 0.35;
+    return smoothstep(0.62, 0.82, blot + 0.22 * gust) * smoothstep(0.08, 0.35, wind + water.wind.w);
+}
+
+// Small ripples (the light's shimmer on any water), as a slope: the wind's, ruffled more in a cat's-paw. Near the
+// camera read texel by texel, sixteen to a block, as the game's textures are: each texel tipped its own way.
+fn ripple_slope(x_in: vec2<f32>, footprint: f32, strength: f32) -> vec2<f32> {
+    let t = water.sea.w;
+    let dir = wind_dir();
+    let texels = 1.0 - smoothstep(0.03, 0.07, footprint);
+    let x = select(x_in, (floor(x_in * 16.0) + 0.5) / 16.0, texels > 0.5);
+    var slope = vec2<f32>(0.0);
+    var scales = array<f32, 2>(1.1, 2.7);
+    var weights = array<f32, 2>(1.0, 0.45);
+    for (var i = 0; i < 2; i++) {
+        let q = x * scales[i] - dir * t * (0.5 + 0.4 * f32(i)) + vec2<f32>(9.2, 3.3) * f32(i);
+        let e = 0.08;
+        let h = gnoise(q);
+        let gx = (gnoise(q + vec2<f32>(e, 0.0)) - h) / e;
+        let gz = (gnoise(q + vec2<f32>(0.0, e)) - h) / e;
+        slope += vec2<f32>(gx, gz) * weights[i] * shown(1.0 / scales[i], footprint);
+    }
+    return slope * strength * 0.07;
+}
+
+// Rain's rings: each drop's ring spreading and fading, as a slope; none where a pixel is too wide to hold one.
+fn rain_slope(x: vec2<f32>, footprint: f32) -> vec2<f32> {
+    let rain = water.look.y;
+    if rain < 0.01 || footprint > 0.2 {
+        return vec2<f32>(0.0);
+    }
+    let t = water.sea.w;
+    var slope = vec2<f32>(0.0);
+    // (texel by texel near, as the game's textures are)
+    let at = select(x, (floor(x * 16.0) + 0.5) / 16.0, footprint < 0.05);
+    for (var layer = 0; layer < 2; layer++) {
+        let q = at * 1.1 + vec2<f32>(0.37, 0.71) * f32(layer) * 3.0;
+        let cell = floor(q);
+        let side = select(vec2<f32>(0.0), vec2<f32>(-1.0), fract(q) < vec2<f32>(0.5));
+        for (var c = 0; c < 4; c++) {
+            let id = cell + side + vec2<f32>(f32(c % 2), f32(c / 2));
+            let seed = hash(id + vec2<f32>(17.0, 5.0) * f32(layer));
+            if seed > 0.25 + 0.75 * rain {
+                continue;
+            }
+            let life = fract(t * 1.1 + seed * 7.0);
+            let centre = id + vec2<f32>(hash(id + 3.1), hash(id + 7.7));
+            let d = q - centre;
+            let r = length(d);
+            let ring = (r - life * 0.8) * 8.0;
+            let fade = (1.0 - life) * (1.0 - life);
+            slope += d / max(r, 0.001) * sin(ring * 1.6) * exp(-ring * ring * 0.35) * fade * 0.9;
+        }
+    }
+    return slope * rain * (1.0 - smoothstep(0.08, 0.2, footprint));
+}
+
+// What a body of water is to the look: its tint (the biome's), how light its bed is, how deep it is under the
+// surface here, how much white water churns in it (0 to 1) and how far a cat's-paw darkens it.
+struct Body {
+    tint: vec3<f32>,
+    bed: f32,
+    depth: f32,
+    white: f32,
+    paw: f32,
+    // how much of the sun's glitter it takes (running water, lumpy, less)
+    glint: f32,
+}
+
+// The game's water's own light at the picture's `uv`: its colour as lit there over the colour it has in full day
+// (so torchlight, shade, night and whatever a shader pack does all carry over).
+fn light_of(seen: vec3<f32>) -> f32 {
+    return clamp(luma(seen) / 0.24, 0.015, 1.6);
+}
+
+// The water's look at `p` (from the camera) on the picture's `uv`, its surface tipped to `n`, a pixel `footprint`
+// blocks across: clear in the shallows and the bed through it (turquoise over sand), deepening to navy (or a swamp's
+// murk, as its tint has it) with depth; the sky and the shore mirrored as the angle lowers; the sun's (or the moon's)
+// glitter; white water where it churns. `flat_uv`: where the water lies flat on the picture (the game's own).
+fn shade_water(p: vec3<f32>, n_in: vec3<f32>, uv: vec2<f32>, flat_uv: vec2<f32>, body: Body, footprint: f32) -> vec3<f32> {
+    let v = -normalize(p);
+    var n = n_in;
+    if dot(n, v) < 0.02 {
+        n = normalize(n + v * (0.02 - dot(n, v)));
+    }
+    let day = clamp(water.more.z, 0.0, 1.0);
+    let cover = clamp(water.look.z, 0.0, 1.0);
+    let seen = picture(flat_uv);
+    let light = light_of(seen);
+    // what is under the water, seen through it a little out of place (where that is still this water)
+    var through = seen;
+    let offset = vec3<f32>(n.x, 0.0, n.z) * min(body.depth, 3.0) * 0.35;
+    let bent = project(p - offset);
+    if on_picture(bent) && abs(length(seen_at(bent.xy)) - length(p)) < 0.6 + 0.04 * length(p) {
+        through = picture(bent.xy);
+    }
+    // (clearer than the game's: its tint partly taken back out, so the bed shows its own colour, then turquoise over
+    // a pale bed; light lines on it in the sun)
+    let murk = clamp((max(body.tint.r, body.tint.g) - body.tint.b) / max(body.tint.b, 0.05) * 2.5 + 0.25, 0.0, 1.0);
+    let own_tint = body.tint / max(luma(body.tint), 0.05);
+    through = through / mix(vec3<f32>(1.0), own_tint, 0.42 * (1.0 - murk)) * 1.12;
+    let hue = body.tint / max(max(body.tint.r, max(body.tint.g, body.tint.b)), 0.05);
+    let plain = vec3<f32>(0.276, 0.518, 1.0);
+    let toward_tint = clamp(mix(vec3<f32>(1.0), hue / plain, 0.6), vec3<f32>(0.4), vec3<f32>(2.6));
+    let x = p.xz - water.map.xy + water.sea.xy;
+    let shallow = exp(-0.5 * body.depth);
+    let lines = caustics(x - offset.xz * 2.0) * day * (1.0 - 0.8 * cover) * body.bed * shallow * (1.0 - murk);
+    through = through * mix(vec3<f32>(1.0), vec3<f32>(0.9, 1.14, 1.08), body.bed * (1.0 - murk)) * 1.08 + vec3<f32>(0.9, 0.95, 0.8) * lines * 0.35 * light;
+    // the water's own colour, deeper with depth: navy out at sea (turquoise where the light still reaches the bed),
+    // a swamp's green-brown murk
+    let scatter = mix(vec3<f32>(0.03, 0.16, 0.19), vec3<f32>(0.075, 0.08, 0.028), murk) * mix(vec3<f32>(1.0), toward_tint, 0.3);
+    let deep = mix(vec3<f32>(0.014, 0.05, 0.095) * toward_tint, vec3<f32>(0.04, 0.045, 0.016), murk * 0.85);
+    let colour = mix(scatter, deep, smoothstep(1.0, 14.0, body.depth)) * light;
+    let path = min(body.depth / max(abs(v.y), 0.22), 48.0);
+    let absorb = 1.0 - exp(-mix(0.3, 1.0, murk) * path);
+    var c = mix(through, colour, absorb);
+    // (the game's texture's own grain kept on it, sixteen texels to a block)
+    // the sky and the shore mirrored, more as the angle lowers (and less in a cat's-paw's ruffle)
+    let r = reflect(-v, n);
+    let fresnel = (0.02 + 0.98 * pow(1.0 - clamp(dot(n, v), 0.0, 1.0), 5.0)) * (1.0 - 0.3 * body.paw);
+    c = mix(c, mirrored(p, r, fresnel > 0.035), fresnel);
+    // the sun's glitter on it, warm and long as the sun gets low, and the moon's at night; little under cloud
+    let sun = normalize(g.sun.xyz);
+    let shine = mix(1200.0, 160.0, smoothstep(0.02, 1.2, footprint));
+    let sun_colour = mix(vec3<f32>(1.0, 0.52, 0.25), vec3<f32>(1.0, 0.95, 0.86), smoothstep(0.03, 0.4, sun.y))
+        * smoothstep(-0.04, 0.05, sun.y) * day;
+    let moon = -sun;
+    let moon_colour = vec3<f32>(0.55, 0.62, 0.8) * 0.55 * smoothstep(-0.02, 0.12, moon.y) * (1.0 - day);
+    let glint_sun = pow(max(dot(n, normalize(sun + v)), 0.0), shine);
+    let glint_moon = pow(max(dot(n, normalize(moon + v)), 0.0), shine);
+    let strength = (0.4 + shine / 260.0) * (1.0 - 0.93 * cover) * (0.35 + 0.65 * fresnel * 4.0);
+    c += (sun_colour * glint_sun + moon_colour * glint_moon) * min(strength, 3.5) * body.glint;
+    // white water where it churns, lit as the water is
+    c = mix(c, foam_light(seen) * 0.92, clamp(body.white, 0.0, 1.0) * 0.85);
+    return max(c, vec3<f32>(0.0));
+}
+
+// The game's water's own grain at the picture's `uv` (its texture, sixteen texels to a block): the picture there
+// over its mean round about, where its texels are still a pixel or more across; 1 elsewhere.
+fn grain_at(p: vec3<f32>, uv: vec2<f32>, footprint: f32) -> f32 {
+    let near = 1.0 - smoothstep(0.04, 0.1, footprint);
+    if near <= 0.0 {
+        return 1.0;
+    }
+    let e = 1.5 / 16.0;
+    var mean = 0.0;
+    var taps = array<vec3<f32>, 4>(vec3<f32>(e, 0.0, 0.0), vec3<f32>(-e, 0.0, 0.0), vec3<f32>(0.0, 0.0, e), vec3<f32>(0.0, 0.0, -e));
+    for (var i = 0; i < 4; i++) {
+        mean += luma(picture(project(p + taps[i]).xy));
+    }
+    let here = luma(picture(uv));
+    return mix(1.0, clamp(here / max(mean * 0.25, 0.004), 0.75, 1.3), near * 0.7);
 }

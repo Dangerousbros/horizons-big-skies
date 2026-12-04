@@ -46,8 +46,39 @@ pub struct WaterMap {
     /// may move (0 at a wall: rock, a bank too high for the swash, a column nothing is known of; 1 a few blocks off
     /// one, and on a beach); and how hard its shore is (1 rock, 0 a beach), blended over a few blocks.
     pub b: Vec<[f32; 4]>,
+    /// The water's tint (the biome's, 0 to 1) and how light its bed is (0 mud to 1 sand); on land, the nearest
+    /// water's.
+    pub c: Vec<[f32; 4]>,
     /// Whether any water is on it.
     pub wet: bool,
+    /// The tint of its water on average, and the level of its still water most of it lies at (for the water past
+    /// the map), if it has any.
+    pub tint: [f32; 3],
+    pub sea: Option<f32>,
+}
+
+/// Vanilla's water tint (`0x3F76E4`), where no biome's is known.
+pub const PLAIN_TINT: [f32; 3] = [0x3F as f32 / 255.0, 0x76 as f32 / 255.0, 0xE4 as f32 / 255.0];
+
+/// How light a bed of `ground` (a class) is, 0 dark mud to 1 pale sand.
+pub fn bed_light_of(ground: u8) -> f32 {
+    use crate::habitat::Ground;
+    let g = ground.wrapping_sub(crate::scan::class::GROUND);
+    if ground < crate::scan::class::GROUND {
+        0.4
+    } else if g == Ground::Sand as u8 || g == Ground::Snow as u8 {
+        0.95
+    } else if g == Ground::RedSand as u8 {
+        0.75
+    } else if g == Ground::Gravel as u8 {
+        0.55
+    } else if g == Ground::Mud as u8 {
+        0.12
+    } else if g == Ground::Dirt as u8 || g == Ground::Podzol as u8 || g == Ground::Grass as u8 {
+        0.3
+    } else {
+        0.42
+    }
 }
 
 /// The map's columns by what they are (`WaterMap::columns`). Land away from the water and columns nothing was read
@@ -133,6 +164,10 @@ impl Terrain for Read {
     fn bed(&self, x: i32, z: i32) -> Option<i32> {
         self.get(x, z)?.bed
     }
+    fn bed_light(&self, x: i32, z: i32) -> Option<f32> {
+        let c = self.get(x, z)?;
+        c.bed.map(|_| bed_light_of(c.bed_ground))
+    }
 }
 
 /// What the surface of a source's water is above the block it fills (vanilla's 8/9).
@@ -154,6 +189,8 @@ impl WaterMap {
         let mut floor = vec![f32::NAN; n];
         let mut wet = false;
         let mut unread = vec![false; n];
+        let mut tints = vec![[PLAIN_TINT[0], PLAIN_TINT[1], PLAIN_TINT[2], 0.45]; n];
+        let (mut tint_sum, mut tinted) = ([0.0f32; 3], 0usize);
         for j in 0..SIDE {
             for i in 0..SIDE {
                 let [x, z] = block(i, j);
@@ -167,6 +204,10 @@ impl WaterMap {
                     wet = true;
                     surface[k] = c.ground_top as f32 + SURFACE;
                     floor[k] = terrain.bed(x, z).map_or(f32::NAN, |b| b as f32 + 1.0);
+                    let tint = terrain.water_tint(x, z).unwrap_or(PLAIN_TINT);
+                    tints[k] = [tint[0], tint[1], tint[2], terrain.bed_light(x, z).unwrap_or(0.45)];
+                    (0..3).for_each(|i| tint_sum[i] += tint[i]);
+                    tinted += 1;
                 } else {
                     top[k] = c.ground_top as f32 + 1.0;
                     use crate::habitat::Ground;
@@ -298,8 +339,8 @@ impl WaterMap {
                 }
             }
         }
-        if let Some(&(sea, _)) = levels.iter().max_by_key(|(_, count)| *count) {
-            let sea = sea as f32 / 9.0;
+        let commonest = levels.iter().max_by_key(|(_, count)| *count).map(|&(sea, _)| sea as f32 / 9.0);
+        if let Some(sea) = commonest {
             for k in 0..n {
                 if unread[k] {
                     a[k] = [sea, SHORE_REACH, 12.0, FETCH_MAX];
@@ -307,7 +348,35 @@ impl WaterMap {
                 }
             }
         }
-        Self { origin, a, b, wet }
+        let tint = if tinted == 0 { PLAIN_TINT } else { tint_sum.map(|t| t / tinted as f32) };
+        // (the land carrying its nearest water's tint and bed out a couple of columns, so the shaders' blend has no
+        // seam at the water's edge)
+        let mut filled = water.clone();
+        for _ in 0..2 {
+            let before = (tints.clone(), filled.clone());
+            for j in 0..SIDE {
+                for i in 0..SIDE {
+                    let k = at(i, j);
+                    if before.1[k] {
+                        continue;
+                    }
+                    for (di, dj) in [(1i32, 0i32), (-1, 0), (0, 1), (0, -1)] {
+                        let (ni, nj) = (i as i32 + di, j as i32 + dj);
+                        if (0..SIDE as i32).contains(&ni) && (0..SIDE as i32).contains(&nj) && before.1[at(ni as usize, nj as usize)] {
+                            tints[k] = before.0[at(ni as usize, nj as usize)];
+                            filled[k] = true;
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        for k in 0..n {
+            if unread[k] {
+                tints[k] = [tint[0], tint[1], tint[2], 0.45];
+            }
+        }
+        Self { origin, a, b, c: tints, wet, tint, sea: commonest }
     }
 
     /// Column `x z`'s entries, if it is on the map.
@@ -363,6 +432,14 @@ impl WaterMap {
         (0..SIDE as i32).contains(&j).then_some(())?;
         let k = j as usize * SIDE + i as usize;
         Some((self.a[k], self.b[k]))
+    }
+
+    /// Column `x z`'s tint and bed (`c`), if it is on the map.
+    pub fn tint_at(&self, x: i32, z: i32) -> Option<[f32; 4]> {
+        let (i, j) = (x - self.origin[0], z - self.origin[1]);
+        (0..SIDE as i32).contains(&i).then_some(())?;
+        (0..SIDE as i32).contains(&j).then_some(())?;
+        Some(self.c[j as usize * SIDE + i as usize])
     }
 }
 
@@ -583,6 +660,10 @@ mod tests {
         }
         fn bed(&self, x: i32, z: i32) -> Option<i32> {
             Coast.bed(x, z)
+        }
+        // (its bed sand, as the blocks have it)
+        fn bed_light(&self, x: i32, z: i32) -> Option<f32> {
+            self.column(x, z).filter(|c| c.water).map(|_| bed_light_of(class::GROUND + crate::habitat::Ground::Sand as u8))
         }
     }
 

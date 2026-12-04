@@ -156,8 +156,10 @@ pub struct ColumnRead {
     pub ground: u8,
     pub water: bool,
     pub flowing: bool,
-    /// The first block under the water that is neither water nor air (None on land, or past the world's bottom).
+    /// The first block under the water that is neither water nor air (None on land, or past the world's bottom),
+    /// and its class.
     pub bed: Option<i32>,
+    pub bed_ground: u8,
 }
 
 /// Column `[x, z]` read on its own, as `scan_chunk` reads it: None where its chunk is all air or isn't loaded (its
@@ -170,13 +172,14 @@ pub fn column_at<W: World + ?Sized>(world: &W, classes: &[u8], [x, z]: [i32; 2])
     while y >= bottom {
         let c = class_at(y);
         if is_ground(c) {
-            let mut read = ColumnRead { ground_top: y, ground: c, water: is_water(c), flowing: c == FLOWING, bed: None };
+            let mut read = ColumnRead { ground_top: y, ground: c, water: is_water(c), flowing: c == FLOWING, bed: None, bed_ground: SOLID };
             if read.water {
                 let mut below = y - 1;
                 while below >= bottom {
                     let c = class_at(below);
                     if c != AIR && !is_water(c) {
                         read.bed = Some(below);
+                        read.bed_ground = c;
                         break;
                     }
                     below -= 1;

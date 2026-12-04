@@ -49,6 +49,8 @@ pub struct Env {
     pub storm: f32,
     /// The fog round the player (Big Skies' valley fog and sea fog), 0 to 1.
     pub fog: f32,
+    /// The cloud cover, 0 clear to 1 overcast (Big Skies'; without it, the rain's).
+    pub cover: f32,
     /// A near thunderclap's start, fading over some seconds: the birds and the insects hush.
     pub startle: f32,
     /// The map's streams within earshot by size (Ranges' widths and currents, `stream_voices`): a small stream
@@ -137,6 +139,7 @@ impl Default for Env {
             snow: 0.0,
             storm: 0.0,
             fog: 0.0,
+            cover: 0.0,
             startle: 0.0,
             babble: 0.0,
             babble_dir: [0.0, 0.0],

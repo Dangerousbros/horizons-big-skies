@@ -33,10 +33,15 @@ struct Surface {
     // up, and across (x, z)
     h: f32,
     push: vec2<f32>,
-    // the foam on it, 0 to 1; the swash's sheet over the sand, 0 to 1; how wet the sand is, 0 to 1
+    // the foam on it, 0 to 1; the swash's sheet over the sand, 0 to 1; how wet the sand is, 0 to 1; spray off it,
+    // 0 to 1
     foam: f32,
     sheet: f32,
     wet: f32,
+    spray: f32,
+    // the wind's waves' own share of `h`, and their slope (x, z), worked out as they are (not from neighbours)
+    wind_h: f32,
+    wind_slope: vec2<f32>,
 }
 
 fn here_at(u: vec2<f32>) -> Here {
@@ -65,8 +70,11 @@ fn swell(here: Here) -> vec3<f32> {
     let storm = water.wind.w;
     // (the map's sea, or without it any wide water, a little)
     let strength = max(water.sea.z, 0.45) * smoothstep(14.0, 70.0, here.open);
-    let height = (0.08 + 0.18 * wind + 0.32 * storm) * strength;
-    return vec3<f32>(height, 10.0 + 6.0 * storm, 5.6 - 1.2 * storm);
+    let gust = gale();
+    let height = (0.08 + 0.18 * wind + 0.32 * storm + 0.18 * gust) * strength;
+    // (a storm's swell long and high, its period a deep sea's for its length: slow, heavy)
+    let length = 10.0 + 6.0 * storm + 24.0 * gust;
+    return vec3<f32>(height, length, mix(5.6 - 1.2 * storm, sqrt(TAU * length / 9.8) * 1.2, gust));
 }
 
 // The swell's phase at x (columns from the map's corner, in the world's frame for its noise) and the shore's
@@ -81,44 +89,30 @@ fn swell_phase(x: vec2<f32>, s: f32, length: f32, period: f32) -> f32 {
     return TAU * t / period + k * bunched + wander * TAU * 0.35;
 }
 
-fn surface_at(u: vec2<f32>, here: Here) -> Surface {
+// The surface at `u` (columns from the map's corner), where a pixel is `footprint` blocks across (0: all of it).
+fn surface_at(u: vec2<f32>, here: Here, footprint: f32) -> Surface {
+    return surface_of(u, here, footprint, true);
+}
+// The same, the wind's waves left out unless `wind`.
+fn surface_of(u: vec2<f32>, here: Here, footprint: f32, wind_on: bool) -> Surface {
     var out: Surface;
     let t = water.sea.w;
     let x = u + water.sea.xy;
     let wind = water.wind.z;
     let storm = water.wind.w;
-    // fading out far off, where the map ends (the game's flat water beyond)
-    let centre = water.map.w * 0.5;
-    let far = 1.0 - smoothstep(centre * 0.72, centre * 0.95, length(u - vec2<f32>(centre)));
 
-    // the wind's waves on open water
-    if here.s > 0.0 {
-        var dir = water.wind.xy;
-        dir = select(vec2<f32>(1.0, 0.0), normalize(dir), length(dir) > 0.01);
-        // (smaller in the surf, where the swell is the thing)
-        let height = (0.03 + 0.24 * wind * wind + 0.12 * storm) * (0.2 + 0.8 * smoothstep(3.0, 48.0, here.fetch))
+    // the wind's waves on open water (smaller in the surf, where the swell is the thing)
+    if here.s > 0.0 && wind_on {
+        let sea = wind_sea();
+        let height = sea.x * (0.2 + 0.8 * smoothstep(3.0, 48.0, here.fetch))
             * smoothstep(0.0, 2.5, here.s) * (0.45 + 0.55 * smoothstep(2.0, 12.0, here.s)) * here.free;
-        let length0 = 2.5 + 7.0 * wind + 5.0 * storm;
-        var turns = array<f32, 5>(0.0, 0.5, -0.42, 0.95, -0.8);
-        var lengths = array<f32, 5>(1.0, 0.67, 0.51, 0.36, 0.26);
-        var shares = array<f32, 5>(0.42, 0.26, 0.16, 0.1, 0.06);
-        var starts = array<f32, 5>(0.0, 1.7, 4.1, 2.6, 5.3);
-        for (var i = 0; i < 5; i++) {
-            let c = cos(turns[i]);
-            let s = sin(turns[i]);
-            let d = vec2<f32>(dir.x * c - dir.y * s, dir.x * s + dir.y * c);
-            let k = TAU / (length0 * lengths[i]);
-            let w = sqrt(9.8 * k);
-            let a = height * shares[i];
-            let phase = k * dot(d, x) - w * t + starts[i];
-            out.h += a * sin(phase);
-            out.push += d * (0.75 * a * cos(phase));
-            // (the tops of the steepest whiten in a strong wind)
-            if i == 0 {
-                out.foam += smoothstep(0.45, 0.95, wind + 0.4 * storm) * smoothstep(0.82, 1.0, sin(phase)) * 0.55
-                    * smoothstep(8.0, 30.0, here.fetch);
-            }
-        }
+        let w = wind_waves(x, height, sea.y, footprint);
+        out.h += w.h;
+        out.wind_h = w.h;
+        out.wind_slope = w.slope;
+        out.push += w.push;
+        out.foam = w.foam * smoothstep(8.0, 30.0, here.fetch);
+        out.spray = w.spray * smoothstep(8.0, 30.0, here.fetch);
     }
 
     // the swell coming in to the shore
@@ -155,8 +149,16 @@ fn surface_at(u: vec2<f32>, here: Here) -> Surface {
             out.push += mix(push, here.toward * (bore_height * 0.25 * mix(behind, 1.0, rise)), broken);
             // foam: its crest whitening as it breaks, and the white water behind
             let crest = smoothstep(0.2, 0.7, breaking) * smoothstep(0.86, 1.0, cos(phi - 0.2));
-            let white = broken * (0.1 + 0.85 * mix(exp(-3.0 * theta), 1.0, rise)) * (0.6 + 0.7 * noise(x / 2.5 + vec2<f32>(0.0, t * 0.2)));
+            let white = broken * (0.1 + 0.85 * mix(exp(-3.0 * (1.0 - 0.65 * gale()) * theta), 1.0, rise)) * (0.6 + 0.7 * noise(x / 2.5 + vec2<f32>(0.0, t * 0.2)));
             out.foam = max(out.foam, max(crest, white));
+            out.spray = max(out.spray, gale() * crest * 0.8);
+            // in a storm the whole surf churns white, the foam lingering and drifting in
+            // (marbled: veins of it netted over darker water, thicker patches here and there, never one sheet)
+            let drifting = x + here.toward * t * 0.5;
+            let vein = 1.0 - smoothstep(0.0, 0.2, abs(noise(drifting / 3.5) - 0.5));
+            let thick = smoothstep(0.5, 0.82, noise(drifting / 1.3 + vec2<f32>(t * 0.1, 0.0)));
+            let churn = gale() * (1.0 - smoothstep(4.0, 24.0, here.s)) * (0.12 + 0.6 * vein + 0.3 * thick);
+            out.foam = max(out.foam, churn * 0.85);
             // against a hard shore: the crest arriving heaves the water up its foot and bursts white, the foam
             // spreading back off it and thinning
             let foot = here.hard * (1.0 - smoothstep(0.0, 2.8, here.s));
@@ -190,176 +192,39 @@ fn surface_at(u: vec2<f32>, here: Here) -> Surface {
 
     // the foot of a fall: the water boiling
     let fall = water.fall;
-    if fall.w > 0.0 {
+    // (on the water only: not on a bank)
+    if fall.w > 0.0 && here.s > 0.0 {
         let to = (u + water.map.xy) - fall.xz;
         let r = water.more.x;
         let near = 1.0 - smoothstep(r * 0.5, r + 2.5, length(to));
         out.h += near * fall.w * 0.08 * (noise(x * 1.7 + vec2<f32>(t * 1.3, -t * 0.9)) - 0.5);
         out.foam = max(out.foam, near * fall.w * 0.85);
     }
-    out.h *= far;
-    out.push *= far;
-    out.foam *= far;
     return out;
 }
 
-struct Stage {
-    @builtin(position) position: vec4<f32>,
-    // where it is from the camera, and where it would be on still water
-    @location(0) at: vec3<f32>,
-    @location(1) flat_at: vec3<f32>,
-    // columns from the map's corner (where on the water it is, however the waves move it)
-    @location(2) u: vec2<f32>,
-    // 1 where there is water (or swash) to draw
-    @location(3) shown: f32,
+
+// The still water's surface at `u`, tipped by the waves (from its heights round about: `s` is the surface at `u`
+// itself), the small ripples on it, a cat's-paw's ruffle and the rain's rings: xyz the normal, w the cat's-paw.
+fn still_normal(u: vec2<f32>, here: Here, s: Surface, footprint: f32) -> vec4<f32> {
+    // (the swell and the shore's from the heights round about; the wind's waves' as they are)
+    let e = 0.1;
+    let hx = surface_of(u + vec2<f32>(e, 0.0), here, footprint, false).h;
+    let hz = surface_of(u + vec2<f32>(0.0, e), here, footprint, false).h;
+    let rest = s.h - s.wind_h;
+    var slope = vec2<f32>(hx - rest, hz - rest) / e + s.wind_slope;
+    let x = u + water.sea.xy;
+    let paw = catspaw(x) * smoothstep(1.0, 6.0, here.s) * here.free;
+    slope += ripple_slope(x, footprint, (0.35 + 1.2 * water.wind.z + 2.2 * paw) * smoothstep(0.0, 1.5, here.s));
+    if look_on() {
+        slope += rain_slope(x, footprint);
+    }
+    return vec4<f32>(normalize(vec3<f32>(-slope.x, 1.0, -slope.y)), paw);
 }
 
-@vertex fn vs_main(@builtin(vertex_index) index: u32) -> Stage {
-    var out: Stage;
-    let side = u32(water.map.w) * 2u;
-    let cell = index / 6u;
-    var corners = array<vec2<f32>, 6>(vec2<f32>(0.0, 0.0), vec2<f32>(1.0, 0.0), vec2<f32>(1.0, 1.0),
-                                      vec2<f32>(0.0, 0.0), vec2<f32>(1.0, 1.0), vec2<f32>(0.0, 1.0));
-    let corner = corners[index % 6u];
-    // (half a block apart, a quarter in from the columns' edges: each corner in one column)
-    let low = vec2<f32>(f32(cell % side), f32(cell / side)) * 0.5 + 0.25;
-    let u = low + corner * 0.5;
-    let a = load_a(vec2<i32>(floor(u)));
-    let kind = load_b(vec2<i32>(floor(u))).w;
-    out.u = u;
-    // (a cell is drawn whole or not at all: not where any corner's column is unknown, nor where none shows water,
-    // nor out past where the waves have faded away)
-    var known = true;
-    var any = false;
-    var corner_cells = array<vec2<f32>, 4>(vec2<f32>(0.0, 0.0), vec2<f32>(0.5, 0.0), vec2<f32>(0.0, 0.5), vec2<f32>(0.5, 0.5));
-    for (var c = 0; c < 4; c++) {
-        let t = vec2<i32>(floor(low + corner_cells[c]));
-        let k = load_b(t).w;
-        known = known && load_a(t).x > -1000.0;
-        any = any || abs(k - STILL) < 0.5 || abs(k - SOFT) < 0.5;
-    }
+// How far the moving surface still moves at `u`: all of it near, nothing by the map's edge (past it the water is
+// shaded the same, flat: look.wgsl), over a wide band so no line shows where it stops.
+fn moving_at(u: vec2<f32>) -> f32 {
     let centre = water.map.w * 0.5;
-    if !known || !any || water.more.y < 0.5 || length(low + 0.25 - vec2<f32>(centre)) > centre * 0.95 {
-        out.position = vec4<f32>(0.0, 0.0, -2.0, 1.0);
-        return out;
-    }
-    let level = a.x - water.map.z;
-    let still = abs(kind - STILL) < 0.5;
-    let soft = abs(kind - SOFT) < 0.5;
-    out.shown = select(0.0, 1.0, still || soft);
-    // (the land's own top under the swash)
-    let base_y = select(level, level + a.z, soft);
-    let flat_at = vec3<f32>(u.x + water.map.x, base_y, u.y + water.map.y);
-    var at = flat_at;
-    if still || soft {
-        let here = here_at(u);
-        let s = surface_at(u, here);
-        // (held flat right round a camera close over the water, so the surface stays where the game has it)
-        let near = smoothstep(0.6, 5.0, length(flat_at.xz)) + smoothstep(2.0, 4.0, -level);
-        let calm = min(near, 1.0);
-        at += vec3<f32>(s.push.x, s.h, s.push.y) * calm;
-    }
-    out.at = at;
-    out.flat_at = flat_at;
-    out.position = g.view_proj * vec4<f32>(at, 1.0);
-    return out;
-}
-
-@fragment fn fs_main(in: Stage) -> @location(0) vec4<f32> {
-    // (blocks across a pixel here: where a texel of foam is smaller than a pixel or two, it is drawn as the share
-    // of the water it covers, not texel by texel, so it can't shimmer or band)
-    let footprint = max(length(dpdx(in.u)), length(dpdy(in.u)));
-    // (and how far the cells are drawn out across the screen, the waves' push and all)
-    let drawn_out = max(length(dpdx(in.at)) / max(length(dpdx(in.u)), 1e-5), length(dpdy(in.at)) / max(length(dpdy(in.u)), 1e-5));
-    if in.shown < 0.5 {
-        discard;
-    }
-    let uv = in.position.xy / g.screen.xy;
-    let here = here_at(in.u);
-    let s = surface_at(in.u, here);
-    let land = here.s <= 0.0;
-    // what the world has at this pixel: the game's water itself (drawn over, whatever the waves do), or something in
-    // front of the waves (left be), or behind them
-    let seen = seen_at(uv);
-    let seen_u = seen.xz - water.map.xy;
-    var on_water = false;
-    if inside_map(seen_u) {
-        let a = load_a(vec2<i32>(floor(seen_u)));
-        let kind = load_b(vec2<i32>(floor(seen_u))).w;
-        on_water = abs(kind - STILL) < 0.5 && abs(seen.y - (a.x - water.map.z)) < 0.08;
-    }
-    let me = length(in.at);
-    // (over a column nothing was read of, or blended with one, only where the game's own water is, at the level the
-    // sea was taken at: the four columns the surface is blended from, as smooth_a blends them)
-    let blended = vec2<i32>(floor(in.u - 0.5));
-    var guessed = false;
-    for (var c = 0; c < 4; c++) {
-        guessed = guessed || abs(load_b(blended + vec2<i32>(c % 2, c / 2)).w - GUESSED) < 0.1;
-    }
-    if !on_water && guessed {
-        discard;
-    }
-    if !on_water && length(seen) < me - 0.04 - 0.002 * me {
-        tally(2u, in.position.xy);
-        discard;
-    }
-    // the game's water under it, as the game drew it, flat (or the picture here, where that is out of sight)
-    let flat_seen = project(in.flat_at);
-    var base = textureSampleLevel(scene, scene_sampler, uv, 0.0).rgb;
-    if flat_seen.w > 0.0 && all(flat_seen.xy > vec2<f32>(0.0)) && all(flat_seen.xy < vec2<f32>(1.0))
-        && abs(depth_at(flat_seen.xy) - flat_seen.z) < 0.0005 + 0.02 * flat_seen.z {
-        base = textureSampleLevel(scene, scene_sampler, flat_seen.xy, 0.0).rgb;
-    }
-    var color: vec3<f32>;
-    var n = vec3<f32>(0.0, 1.0, 0.0);
-    if !land {
-        tally(0u, in.position.xy);
-        if on_water {
-            tally(1u, in.position.xy);
-        }
-    }
-    if land {
-        // the swash over the sand: a thin sheet, the sand darker for the water in it
-        if s.sheet < 0.02 && s.foam < 0.02 && s.wet < 0.02 {
-            discard;
-        }
-        // (a sheet of water a finger deep: the sand through it, darker and bluer, the sky in it at a low look)
-        let sand = textureSampleLevel(scene, scene_sampler, uv, 0.0).rgb;
-        let wet_sand = sand * mix(1.0, 0.72, s.wet);
-        let v = -normalize(in.at);
-        let fresnel = 0.02 + 0.98 * pow(1.0 - clamp(v.y, 0.0, 1.0), 5.0);
-        let through = wet_sand * vec3<f32>(0.66, 0.8, 0.86);
-        let sheen = 0.9 + 0.2 * noise((in.u + water.sea.xy) * vec2<f32>(2.2, 2.6) + here.toward * water.sea.w * 0.8);
-        color = mix(wet_sand, mix(through, sky_light() * mix(0.3, 1.0, water.more.z), clamp(fresnel * 1.4 * sheen, 0.0, 0.85)), s.sheet);
-    } else {
-        // the surface tipped by the waves, from the heights round it
-        let e = 0.1;
-        let hx = surface_at(in.u + vec2<f32>(e, 0.0), here).h;
-        let hz = surface_at(in.u + vec2<f32>(0.0, e), here).h;
-        n = normalize(vec3<f32>(-(hx - s.h) / e, 1.0, -(hz - s.h) / e));
-        // (fading to the game's own water as the waves fade out toward the map's edge)
-        let centre = water.map.w * 0.5;
-        let far = 1.0 - smoothstep(centre * 0.72, centre * 0.95, length(in.u - vec2<f32>(centre)));
-        color = mix(base, water_light(base, n, in.at), far);
-        // (a crest's thin water lets the light through, greener)
-        color += vec3<f32>(0.01, 0.05, 0.04) * clamp(s.h * 3.0, 0.0, 1.0) * clamp(water.more.z, 0.0, 1.0);
-    }
-    // foam, texel by texel, as it lies on the water there
-    let texel = floor((in.u + water.sea.xy) * 16.0);
-    let middle = (texel + 0.5) / 16.0 - water.sea.xy;
-    // (and how far the waves stretch the water here as it is seen: on a wave's face, texels would stand in bars)
-    let v = -normalize(in.at);
-    let stretch = max(abs(dot(v, n)) / max(n.y * abs(v.y), 0.001), drawn_out);
-    let fine = (1.0 - smoothstep(0.045, 0.11, footprint)) * (1.0 - smoothstep(1.3, 2.2, stretch));
-    let amount = select(s.foam, surface_at(middle, here).foam, fine > 0.0);
-    let foam = foam_texel(texel, amount);
-    let cover = foam_cover(in.u + water.sea.xy, s.foam, footprint) * (1.0 - fine);
-    if foam > 0.0 || cover > 0.0 {
-        // (lit as the water under it faces the sun)
-        let shade = 0.8 + 0.3 * (max(dot(n, normalize(g.sun.xyz)), 0.0) - max(g.sun.y, 0.0)) + 0.2;
-        let white = foam_light(base) * clamp(shade, 0.6, 1.1);
-        // (the texels fading out as the cover fades in, never darkened)
-        color = mix(select(color, mix(color, white * foam, fine), foam > 0.0), white * 0.94, cover);
-    }
-    return vec4<f32>(color, 1.0);
+    return 1.0 - smoothstep(centre * 0.5, centre * 0.93, length(u - vec2<f32>(centre)));
 }

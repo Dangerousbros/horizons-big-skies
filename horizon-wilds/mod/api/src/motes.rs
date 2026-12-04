@@ -115,6 +115,14 @@ pub trait Terrain {
     fn bed(&self, _x: i32, _z: i32) -> Option<i32> {
         None
     }
+    /// The biome's tint of the water at x z (0 to 1, as the game tints it), where it is known.
+    fn water_tint(&self, _x: i32, _z: i32) -> Option<[f32; 3]> {
+        None
+    }
+    /// How light the bed under a column's water is (0 mud to 1 sand), where it is known.
+    fn bed_light(&self, _x: i32, _z: i32) -> Option<f32> {
+        None
+    }
 }
 
 /// Whether `x z`, on water running `cx cz`, is in the slack water by a bank: land within a block and a half across
