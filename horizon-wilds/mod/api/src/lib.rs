@@ -327,6 +327,24 @@ fn water_columns(map: &water::WaterMap, coverage: Option<water::Coverage>) -> St
     )
 }
 
+/// The water's clock and the block its patterns are measured from, taken back (the clock by hours, the block to the
+/// nearest 1024 below the map's corner) only when no one sees the water's look jump for it: with the game paused or
+/// no water near (`unseen`), once the clock has passed an hour or the map has gone 1024 blocks from the block; or, if
+/// that moment never comes, past four hours or 8192 blocks, before the numbers grow too coarse for the patterns.
+fn rebase_unseen(seconds: f32, anchor: Option<[i32; 2]>, origin: Option<[i32; 2]>, unseen: bool) -> (f32, Option<[i32; 2]>) {
+    let seconds = if (seconds >= 3600.0 && unseen) || seconds >= 14_400.0 { seconds % 3600.0 } else { seconds };
+    let Some(origin) = origin else { return (seconds, anchor) };
+    let snapped = [origin[0].div_euclid(1024) * 1024, origin[1].div_euclid(1024) * 1024];
+    let anchor = match anchor {
+        Some(a) => {
+            let gone = (origin[0] - a[0]).abs().max((origin[1] - a[1]).abs());
+            if (gone >= 1024 + 256 && unseen) || gone >= 8192 { snapped } else { a }
+        }
+        None => snapped,
+    };
+    (seconds, Some(anchor))
+}
+
 struct State {
     settings: Option<Settings>,
     env: Env,
@@ -388,7 +406,11 @@ struct State {
     dirty: HashSet<[i32; 2]>,
     motes: motes::Motes,
     drawn: Vec<motes::Drawn>,
+    /// The clock the water, the undergrowth and the motes move by: let run past the hour, and taken back by hours only
+    /// when no one would see everything jump (`rebase_unseen`).
     seconds: f32,
+    /// The block the water's patterns are measured from (render.rs `Frame::noise_anchor`).
+    noise_anchor: Option<[i32; 2]>,
     audio: Option<audio::Audio>,
     /// The game's Master times Ambient volume, read from its options now and then.
     game_volume: f32,
@@ -523,6 +545,7 @@ impl Default for State {
             motes: motes::Motes::new(),
             drawn: Vec::new(),
             seconds: 0.0,
+            noise_anchor: None,
             audio: None,
             game_volume: 1.0,
             heard_at: 0.0,
@@ -1466,7 +1489,10 @@ impl Hooks for Wilds {
         };
         // (a paused game holds still)
         let dt = if state.stopped > 10 { 0.0 } else { event.elapsed.as_secs_f32().min(0.1) };
-        state.seconds = (state.seconds + dt) % 3600.0;
+        state.seconds += dt;
+        let wet = state.water.as_ref().is_some_and(|m| m.wet);
+        (state.seconds, state.noise_anchor) =
+            rebase_unseen(state.seconds, state.noise_anchor, state.water.as_ref().map(|m| m.origin), state.stopped > 10 || !wet);
         let (yaw, pitch) = (camera.yaw.to_radians(), camera.pitch.to_radians());
         let look = [-yaw.sin() * pitch.cos(), -pitch.sin(), yaw.cos() * pitch.cos()];
         let land = Land {
@@ -1645,6 +1671,7 @@ impl Hooks for Wilds {
             frame.on = true;
             std::mem::swap(&mut frame.motes, &mut state.drawn);
             frame.seconds = state.seconds;
+            frame.noise_anchor = state.noise_anchor;
             frame.wind = [env.wind[0], env.wind[1], env.wind_speed, env.gust];
             frame.sun = [env.sun_dir[0], env.sun_dir[1], env.sun_dir[2], env.sun];
             frame.player = [player.x, player.y, player.z];
@@ -1711,5 +1738,24 @@ impl Hooks for Wilds {
             state.rest();
             state.audio = None;
         }
+    }
+}
+
+#[cfg(test)]
+mod rebase_tests {
+    use super::rebase_unseen;
+
+    #[test]
+    fn the_waters_clock_and_patterns_are_taken_back_only_when_no_one_sees_them_jump() {
+        // a first map: measured from the 1024 below its corner, as before
+        assert_eq!(rebase_unseen(10.0, None, Some([1500, -30]), false), (10.0, Some([1024, -1024])));
+        // past the hour and 1024 blocks on, with water in sight: nothing jumps
+        assert_eq!(rebase_unseen(3700.0, Some([1024, -1024]), Some([2400, -30]), false), (3700.0, Some([1024, -1024])));
+        // the same with none in sight: both taken back
+        assert_eq!(rebase_unseen(3700.0, Some([1024, -1024]), Some([2400, -30]), true), (100.0, Some([2048, -1024])));
+        // never unseen: taken back anyway before the numbers grow too coarse
+        assert_eq!(rebase_unseen(14_400.5, Some([0, 0]), Some([8200, 0]), false), (0.5, Some([8192, 0])));
+        // no map: the block kept
+        assert_eq!(rebase_unseen(5.0, Some([0, 0]), None, true), (5.0, Some([0, 0])));
     }
 }

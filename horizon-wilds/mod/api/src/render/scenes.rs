@@ -99,13 +99,16 @@ const WORLD: &str = r#"
         let s = f * f * (3.0 - 2.0 * f);
         return mix(mix(hash2(i), hash2(i + vec2<f32>(1.0, 0.0)), s.x), mix(hash2(i + vec2<f32>(0.0, 1.0)), hash2(i + vec2<f32>(1.0, 1.0)), s.x), s.y);
     }
-    // A stand-in for vanilla's still water texture: grey, lighter in soft wandering bands, sixteen texels a block,
-    // a frame of its slow animation every tenth of a second.
-    fn water_texel(at: vec2<f32>) -> f32 {
+    // A stand-in for vanilla's still water texture: grey, speckled texel by texel, sixteen texels a block and the
+    // same tile on every block, its speckle drifting a texel a frame, a frame every tenth of a second; mipmapped as
+    // the game's is, its speckle let go to its mean as its texels grow finer than the pixels (`fine`). (Its first
+    // stand-in, two crossed waves of light, drew a grid across all water that the game's own doesn't have.)
+    fn water_texel(at: vec2<f32>, fine: f32) -> f32 {
         let texel = floor(at * 16.0);
         let frame = floor(u.eye.w * 10.0) % 32.0;
-        let band = sin(texel.x * 0.55 + texel.y * 0.21 + frame * 0.39) * sin(texel.y * 0.43 - texel.x * 0.17 - frame * 0.27);
-        return 0.6 + 0.14 * band + 0.05 * hash2(texel + vec2<f32>(frame, 0.0));
+        let tile = texel - 16.0 * floor(texel / 16.0);
+        let speck = hash2(vec2<f32>(tile.x, (tile.y + frame) % 16.0)) * 0.7 + hash2(tile + vec2<f32>(5.0, 9.0)) * 0.3;
+        return 0.6 + 0.16 * (speck - 0.5) * fine;
     }
     // Under the water's surface: vanilla's water fog, dark blue, near.
     fn under_fog(c: vec3<f32>, at: vec3<f32>) -> vec3<f32> {
@@ -118,6 +121,7 @@ const WORLD: &str = r#"
     @fragment fn fs(i: V) -> @location(0) vec4<f32> {
         // (which way the face lies, read before anything branches)
         let level = abs(dpdx(i.at.y)) + abs(dpdy(i.at.y)) < 1e-4;
+        let texel_seen = 1.0 - smoothstep(0.04, 0.12, length(fwidth(i.at)));
         var c = vec3<f32>(0.0);
         let k = i.kind;
         if k < 0.5 {
@@ -127,7 +131,7 @@ const WORLD: &str = r#"
         } else if k < 2.5 {
             // the game's water: its texture times the biome's tint, lit, laid over what is under it
             let along = select(vec2<f32>(i.at.z + i.at.x, i.at.y), i.at.xz, level);
-            c = water_texel(along) * u.tint.rgb;
+            c = water_texel(along, texel_seen) * u.tint.rgb;
             return vec4<f32>(under_fog(c * u.light.rgb, i.at), 0.73);
         } else if k < 3.5 {
             c = vec3<f32>(0.84, 0.78, 0.58) * grain(i.at.xz);
@@ -771,6 +775,7 @@ fn frame(plants: Vec<Plant>, motes: Vec<Drawn>, seconds: f32, wind: [f32; 4], pl
         far: None,
         far_version: 0,
         sea: super::CALM,
+        noise_anchor: None,
     }
 }
 
