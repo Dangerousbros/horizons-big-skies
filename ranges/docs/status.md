@@ -737,3 +737,17 @@ Vanilla 24 of 24; all preview tests pass; a decorated chunk on squares on or by 
 about 0.4% of land). The sheet: `docs/geothermal/kinds.png` (one patch in forest
 with its treeline, the kinds, and a geyser and a magma spring from above and from the side, from the engine's
 blocks). Not seen in game.
+
+## Coasts: beaches, islands and cold shores (coasts.md)
+
+James on c8aa7d5: the coast was "90% raw cliffs and 10% just dirt and grass", wrong under Wilds' surf. The sea
+cliffs had stood on any coast in a cliffed stretch, as a 1.5-block sheer step on the flattest lowland. Now cliffs
+stand only where the land behind is high (headlands of middling coasts, fjord walls), the shore shelves into
+shallows as a beach with low dunes behind, the shore kinds follow the climate, cold coasts get spruce to the water,
+snowy beaches and shore ice, and the warm seas get islands, archipelagos and atolls with palms.
+
+- Coast mix (`coast-mix 20261112`, % of the waterline): stone 86.9 → 11.5, sand 0.3 → 58.2, gravel 2.2 → 21.6,
+  cliff 9.7 → 3.5 (high relief 61%), snow 0 → 2.5; warm coasts 78% sand, cold coasts 52% gravel, 11% snow.
+- Vanilla 24/24; water probe unchanged (26 / 117 / 5); preview tests pass (column golden regenerated).
+- Cost: coastal squares +2.4% (+5.8% an earlier run), inland within noise.
+- Frames: playtest-5 feedback 35-coasts-*; places warm-isles, atoll, palm-beach, cold-shore.

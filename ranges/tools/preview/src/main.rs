@@ -2,6 +2,7 @@
 mod audit;
 mod bench;
 mod biomes;
+mod coasts;
 mod landforms;
 #[path = "../../../native/continents/mod.rs"]
 #[allow(dead_code)]
@@ -23,6 +24,9 @@ ranges-preview measure SEED [SEED ...]
 ranges-preview relief SEED [SEED ...]
 ranges-preview glacial|deserts|coast|arcs|boulders|glaciers SEED [SEED ...]
 ranges-preview landforms SEED [SEED ...]
+ranges-preview coast-mix SEED [R [X Z]]
+ranges-preview isles SEED X Z R
+ranges-preview palms SEED X0 Z0 X1 Z1
 ranges-preview landforms SEED --views DIR
 ranges-preview audit SEED X Z SIZE STEP OUT.bin
 ranges-preview check SEED [SEED ...]
@@ -284,6 +288,14 @@ fn run(args: &[String]) -> Result<(), Box<dyn Error>> {
         }
         [kind, seed, x, z, size, out] if *kind == "glacier-map" => {
             scan::glacier_map(seed.parse().unwrap(), x.parse().unwrap(), z.parse().unwrap(), size.parse().unwrap(), out);
+        }
+        ["isles", seed, x, z, r] => coasts::isles(number(seed, "seed")?, number(x, "x")?, number(z, "z")?, number(r, "r")?),
+        ["palms", seed, x0, z0, x1, z1] => {
+            coasts::palms(number(seed, "seed")?, number(x0, "x0")?, number(z0, "z0")?, number(x1, "x1")?, number(z1, "z1")?)
+        }
+        ["coast-mix", seed, rest @ ..] if rest.len() <= 1 || rest.len() == 3 => {
+            let at = if rest.len() == 3 { Some((number(rest[1], "x")?, number(rest[2], "z")?)) } else { None };
+            coasts::mix(number(seed, "seed")?, rest.first().map_or(Ok(7000), |r| number(r, "r"))?, at);
         }
         [kind @ ("glacial" | "deserts" | "coast" | "arcs" | "boulders" | "glaciers" | "sites"), seeds @ ..] if !seeds.is_empty() => {
             for seed in seeds {

@@ -34,6 +34,8 @@ pub mod scree;
 pub mod summits;
 pub mod forest;
 pub mod rivers;
+pub mod isles;
+pub mod shores;
 pub mod senses;
 
 use std::{
@@ -112,9 +114,12 @@ const KNOLL: (f64, f64) = (4.0, 22.0);
 /// How deep a knoll's hollow is, as a share of its rise's height.
 const KNOLL_HOLLOW: f64 = 0.35;
 
-/// The kinds of shore (after playtest 5), by a noise over SHORE_KIND.0 blocks: sand beaches, shingle, boulders and
-/// low bare rock, with SHORE_KIND.1 the noise's bounds between them; and sand in the coves of a cliffed coast.
-const SHORE_KIND: (f64, [f64; 3]) = (700.0, [-0.12, 0.15, 0.3]);
+/// The kinds of shore (after playtest 5), by a noise over SHORE_KIND.0 blocks: low bare rock, sand beaches, shingle and
+/// boulders, with the noise's bounds between them by the sea's warmth (the coasts pass: SHORE_KIND.1 in the cold,
+/// SHORE_KIND.2 in the warm, between over SHORE_WARM's temperatures): mostly sand in warm and temperate country, mostly
+/// shingle, rock and boulders in the cold; and sand in the coves of a cliffed coast.
+const SHORE_KIND: (f64, [f64; 3], [f64; 3]) = (700.0, [-0.3, -0.12, 0.25], [-0.6, 0.4, 0.55]);
+const SHORE_WARM: (f64, f64) = (-0.35, 0.2);
 /// A boulder shore's bumps: how high (blocks) and how big.
 const BOULDERS: (f64, f64) = (2.5, 5.0);
 
@@ -127,19 +132,20 @@ pub enum Shore {
     Cove,
 }
 
-/// The kind of shore at a map point.
-pub fn shore_kind(seed: u64, px: f64, pz: f64) -> Shore {
+/// The kind of shore at a map point, its sea-level temperature given (`Column::temperature`).
+pub fn shore_kind(seed: u64, px: f64, pz: f64, temperature: f32) -> Shore {
     if ops::fbm(seed ^ 0xC058, px, pz, 2000.0, 2) > CLIFFED.1 + 0.25 {
         return Shore::Cove;
     }
     let k = ops::fbm(seed ^ 0x5402, px, pz, SHORE_KIND.0, 2);
-    let [a, b, c] = SHORE_KIND.1;
+    let w = smooth(SHORE_WARM.0, SHORE_WARM.1, f64::from(temperature));
+    let [a, b, c] = [0, 1, 2].map(|i| SHORE_KIND.1[i] + (SHORE_KIND.2[i] - SHORE_KIND.1[i]) * w);
     if k < a {
-        if k < a - 0.25 { Shore::Rocky } else { Shore::Sand }
+        Shore::Rocky
     } else if k < b {
-        Shore::Shingle
-    } else if k < c {
         Shore::Sand
+    } else if k < c {
+        Shore::Shingle
     } else {
         Shore::Boulders
     }
@@ -185,6 +191,22 @@ const CLIFF_DEPTH: (f64, f64) = (14.0, 40.0);
 const CLIFF_BACK: (f64, f64) = (48.0, 1.5);
 /// The coast's cliffed stretches: the 2000-block noise over which the cliffs come in, and over which they stand in full.
 const CLIFFED: (f64, f64) = (-0.3, 0.0);
+/// Sea cliffs by relief (the coasts pass: they had stood on any coast in a cliffed stretch, the flattest lowland too,
+/// as a sheer step of CLIFF_BACK.1 over a sea deepened at its foot, so the shore was bare rock nine places in ten): the
+/// land's height over the sea CLIFF_RELIEF.2 and twice that inland, the higher; no cliff under CLIFF_RELIEF.0, in full
+/// over CLIFF_RELIEF.1. The shore's raggedness counts CLIFF_RELIEF.3 a block of its noise toward it, so on a middling
+/// coast the headlands stand cliffed and the bays between are beaches.
+const CLIFF_RELIEF: (f64, f64, f64, f64) = (10.0, 30.0, 48.0, 18.0);
+/// Beaches (the coasts pass): off the cliffs, the ground within about BEACH.0 of the sea's level eased flatter (the
+/// slope at the waterline BEACH.1 of the land's), so the shore shelves gently into shallows and a beach lies along it.
+const BEACH: (f64, f64) = (6.0, 0.3);
+/// How far in from the sea (the map's distance, blocks) the beach's easing reaches in full, and where it has faded out:
+/// a low plain behind the shore keeps its own ground (the easing had flattened 50 blocks of it to the sea's level,
+/// with ponds in its hollows).
+const BEACH_IN: (f64, f64) = (10.0, 26.0);
+/// Dunes behind a sand beach: their height at most (blocks), their size (blocks), and the band (the map's distance
+/// from the sea) they stand in, rising from the first and gone past the last.
+const DUNES: (f64, f64, [f64; 4]) = (3.0, 11.0, [5.0, 12.0, 22.0, 34.0]);
 /// Ground over the first eases toward the second (y), never reaching it.
 /// Mouths: the coast's raggedness and sea cliffs fade in only past this far (blocks) from a channel at sea level, so
 /// every stream reaching the sea stays open to it.
@@ -759,13 +781,53 @@ impl World {
         let cliffy = smooth(CLIFFED.0, CLIFFED.1, ops::fbm(s ^ 0xC058, px, pz, 2000.0, 2)) * shore;
         // coves (stage 6): the cliffs drop away where the shore's raggedness bites in, leaving a pocket beach at
         // the cove's head between cliffed headlands
-        let cliffy = cliffy * smooth(COVE.0, COVE.1, ops::fbm(s ^ 0xC0A5, px, pz, COAST.1, 3));
+        let jag = ops::fbm(s ^ 0xC0A5, px, pz, COAST.1, 3);
+        let cliffy = cliffy * smooth(COVE.0, COVE.1, jag);
+        // (the land inland, uphill on the map: what a cliff stands no higher than, and what it needs behind it)
+        let g = map_slope.max(1e-6);
+        let inland = |d: f64| {
+            let h = map(d * gx / g, d * gz / g);
+            h + UPLIFT.0 * (h - UPLIFT.1).max(0.0)
+        };
+        let cliffy = if cliffy > 0.0 {
+            let relief = inland(CLIFF_RELIEF.2).max(inland(2.0 * CLIFF_RELIEF.2)) + CLIFF_RELIEF.3 * jag;
+            cliffy * smooth(CLIFF_RELIEF.0, CLIFF_RELIEF.1, relief)
+        } else {
+            0.0
+        };
+        // beaches: the shore off the cliffs eased flatter near the sea's level, above and below it
+        let beach = shore * (1.0 - smooth(0.0, 0.5, cliffy)) * (1.0 - smooth(BEACH_IN.0, BEACH_IN.1, sea));
+        if beach > 0.0 {
+            let u = natural - 63.0;
+            let flat = u * (BEACH.1 + (1.0 - BEACH.1) * u * u / (u * u + BEACH.0 * BEACH.0));
+            natural += (flat - u) * beach;
+            // dunes: low mounds of sand behind a sand beach, in temperate and warm country
+            let [d0, d1, d2, d3] = DUNES.2;
+            let band = smooth(d0, d1, sea) * (1.0 - smooth(d2, d3, sea));
+            if band > 0.0 && natural > 63.0 && temperature > -0.15 && shore_kind(s, px, pz, temperature as f32) == Shore::Sand {
+                let n = ops::fbm(s ^ 0xD0E5, px, pz, DUNES.1, 2);
+                natural += beach * band * DUNES.0 * (2.0 * n).clamp(0.0, 1.0);
+            }
+        }
+        // tropical islands (isles.rs): out on the warm open sea, the ground raised to an island's (no cliff, no
+        // boulders on it)
+        let mut isle = false;
+        if hs < isles::OPEN.0 && temperature > isles::WARM.0 {
+            let warm = smooth(isles::WARM.0, isles::WARM.1, temperature) * smooth(isles::OPEN.0, isles::OPEN.1, hs);
+            if let Some(y) = isles::ground(s, px, pz)
+                && y > natural
+            {
+                natural += (y - natural) * warm;
+                isle = true;
+            }
+        }
+        let cliffy = if isle { 0.0 } else { cliffy };
         // (the land as it stands without the boulders: what the cliff is raised from)
         let bare = natural;
         // a boulder shore's rocks on the beach, and awash in the shallows (after playtest 6: none under a cliff,
         // where the cliff had stood each one up to its own height, a palisade of pillars along the coast and out in
         // the water; and in the water none over its surface, where they had stood as lone blocks like debris)
-        if shore > 0.0 && natural > 58.0 && natural < 68.0 && cliffy < 0.5 && shore_kind(s, px, pz) == Shore::Boulders {
+        if !isle && shore > 0.0 && natural > 58.0 && natural < 68.0 && cliffy < 0.5 && shore_kind(s, px, pz, temperature as f32) == Shore::Boulders {
             let rock = shore * (1.0 - 2.0 * cliffy) * BOULDERS.0 * (2.0 * ops::fbm(s ^ 0x5403, px, pz, BOULDERS.1, 1)).max(0.0);
             natural = if natural < 62.5 { (natural + rock).min(62.0).max(natural) } else { natural + rock };
         }
@@ -779,11 +841,6 @@ impl World {
                 let cliff = cliffy * (CLIFF.0 + (CLIFF.1 - CLIFF.0) * (0.5 + 0.5 * ops::fbm(s ^ 0xC059, px, pz, 300.0, 2)));
                 // (never a ridge along the shore over lower land behind it: no higher than the land CLIFF_BACK.0
                 // inland, uphill, and CLIFF_BACK.1)
-                let g = map_slope.max(1e-6);
-                let inland = |d: f64| {
-                    let h = map(d * gx / g, d * gz / g);
-                    h + UPLIFT.0 * (h - UPLIFT.1).max(0.0)
-                };
                 let back = inland(0.5 * CLIFF_BACK.0).max(inland(CLIFF_BACK.0));
                 let cliff = cliff.min(back.max(0.0) + CLIFF_BACK.1);
                 cliff_top = 63.0 + cliff * smooth(0.0, CLIFF_EDGE, bare - 63.0);

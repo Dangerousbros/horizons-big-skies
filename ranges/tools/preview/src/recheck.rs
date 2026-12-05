@@ -95,7 +95,7 @@ fn find(world: &Arc<World>, kind: &str, at: [f64; 3]) -> Option<[f64; 2]> {
                     return false;
                 }
                 let (px, pz) = world.map_point(x, z);
-                crate::continents::shore_kind(world.seed(), px, pz) == want
+                crate::continents::shore_kind(world.seed(), px, pz, c.temperature) == want
             }))
         }
         "plain" => {

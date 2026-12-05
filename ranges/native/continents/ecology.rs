@@ -247,7 +247,9 @@ pub fn surface(world: &Arc<World>, x: i32, z: i32, c: &Column) -> Option<usize> 
 }
 
 fn surface_inner(world: &Arc<World>, x: i32, z: i32, c: &Column) -> Option<usize> {
-    if c.ground < SEA + 0.5 && c.to_sea <= 0.0 {
+    // (the sea's floor, under its water: ground under SEA - 1 is under the sea's top block; the coasts pass: a block
+    // flush with the water, or just over it, on the sea's side of the map is the shore's, as a beach's sand)
+    if c.ground < SEA - 1.0 && c.to_sea <= 0.0 {
         return None;
     }
     let above = c.ground - SEA;
@@ -306,14 +308,29 @@ fn surface_inner(world: &Arc<World>, x: i32, z: i32, c: &Column) -> Option<usize
     Some(b as usize)
 }
 
+/// The cold coasts (the coasts pass): over the variant noise (`Site::v`) past COLD_SHORE.0, on gentle ground (the map's
+/// slope under COLD_SHORE.2), the spruce wood comes down to the shore (a strip of shingle at the waterline, surface.rs,
+/// and the wood's own ground behind it); over the special noise past COLD_SHORE.1, a snowy beach.
+const COLD_SHORE: (f32, f32, f32) = (0.2, 0.3, 0.2);
+
+/// Whether a cold shore column is one where the spruce come down to the water.
+pub fn spruce_shore(world: &Arc<World>, x: i32, z: i32, c: &Column) -> bool {
+    class(c) == 1
+        && c.slope < COLD_SHORE.2
+        && ops::fbm(world.seed ^ 0xB10E, f64::from(x), f64::from(z), 500.0, 2) as f32 > COLD_SHORE.0
+}
+
 fn shore(s: &Site, world: &Arc<World>, x: i32, z: i32, c: &Column) -> B {
     if s.crag || (s.exposed && s.slope > 0.15) {
         return B::StonyShore;
     }
     match (s.class, s.wet) {
         (0, _) => B::SnowyBeach,
+        (1, _) if s.v > COLD_SHORE.0 && c.slope < COLD_SHORE.2 => if s.sp < -0.3 { B::SnowyTaiga } else { B::Taiga },
+        (1, _) if s.sp > COLD_SHORE.1 => B::SnowyBeach,
         (3 | 4, true) if s.sp > 0.1 && c.slope < 0.08 => B::MangroveSwamp,
-        (2..=4, true) if islet(world, x, z, c, s) => B::MushroomFields,
+        // (a temperate islet's mushroom fields: the warm seas' islands are beaches and jungle, the coasts pass)
+        (2, true) if islet(world, x, z, c, s) => B::MushroomFields,
         _ => B::Beach,
     }
 }

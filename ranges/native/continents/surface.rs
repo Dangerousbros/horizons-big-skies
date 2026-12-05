@@ -383,7 +383,8 @@ pub fn land_cover(world: &Arc<World>, x: i32, z: i32) -> f64 {
 fn land_cover_inner(world: &Arc<World>, x: i32, z: i32) -> f64 {
     use super::ecology;
     let c = world.cached_column(x, z);
-    if c.water > DRY || c.ground < ecology::SEA {
+    // (a block flush with the sea's water, ground 62 to 63, is dry land: the shore's, the coasts pass)
+    if c.water > DRY || c.ground < ecology::SEA - 1.0 {
         return -1.0;
     }
     let g = c.ground as f64;
@@ -443,7 +444,13 @@ fn land_cover_inner(world: &Arc<World>, x: i32, z: i32) -> f64 {
         // the shore, by its kind (after playtest 5: every beach had been sand with a little shingle)
         let k = patch + 0.4 * region;
         let gravel = f64::from(super::GRAVEL);
-        return match super::shore_kind(seed, px, pz) {
+        // a cold shore with the spruce down to it: shingle at the waterline only, the wood's ground behind
+        if ecology::spruce_shore(world, x, z, &c) {
+            return if g < 64.0 && k > -0.5 { gravel } else { -1.0 };
+        }
+        // (fewer patches of shingle on a warm sea's sand)
+        let warm = if class >= 3 { 0.3 } else { 0.0 };
+        return match super::shore_kind(seed, px, pz, c.temperature) {
             // a cove between cliffs: a pocket of sand
             super::Shore::Cove => if k > 0.7 { gravel } else { -1.0 },
             // boulders: cobbles, mossy where it's wet, bare rock and shingle between
@@ -459,7 +466,7 @@ fn land_cover_inner(world: &Arc<World>, x: i32, z: i32) -> f64 {
             super::Shore::Shingle => if k > -0.45 { gravel } else { -1.0 },
             // a low rocky shore: the bare rock running into the sea, shingle in its hollows
             super::Shore::Rocky => if convex > -0.3 && k > -0.5 { ROCK } else { gravel },
-            super::Shore::Sand => if k > 0.35 { gravel } else { -1.0 },
+            super::Shore::Sand => if k > 0.35 + warm { gravel } else { -1.0 },
         };
     }
     if ecology::arid(&c) {
