@@ -94,10 +94,10 @@ Places (go.cmd): warm-isles, atoll, palm-beach, cold-shore.
   other tree: the beach's own table (oaks, jungle bushes, the library's old palm form) had hidden them (ecology.rs
   `tree_chance`).
 - **No palm in the cold.** What looked like one on the cold shore was the beach table's own trees, which any beach
-  could grow: a jungle tree (the flat crown by the ice) and the Monterey cypress, a coastal landmark (the tall tree
-  with the arched crown, which had been a spruce where that ground was not beach). A beach that isn't warm grows no
-  jungle wood now; the cypress, a coastal species, stays. Test: `tests/coasts.rs` (no palm of either kind under the
-  warm class).
+  could grow: a jungle tree and the Monterey cypress, a coastal landmark (the tall tree with the arched crown). A
+  beach that isn't warm grows no jungle wood now, and the cypress, a mild coast's tree, grows on no cold or frozen
+  coast (ecology.rs `tree_chance`); the flat-crowned tree left by the ice is a spruce. Test: `tests/coasts.rs` (no palm of either kind under the
+  warm class, and no cypress or jungle wood on the cold shore).
 - **Islands** (isles.rs `profile`): the ground is laid by the distance in from the waterline, in blocks: a sand rim
   flush with the water at the line and a block over it 6 in (two steps, where the old profile's slow rise over the
   whole island had drawn one-block contour rings in the sand), then the hill rising smoothly behind it on the grass,
@@ -135,3 +135,8 @@ gravel and 10% snow; low-relief coasts 61% sand and 0.6% cliff, high-relief 65% 
 exposed stony shores of the steeper western coasts, whose waterline the easing no longer pushes under.) The
 temperate beach at -4840 110 (R 600): sand 90%, width median 11. Vanilla 24 of 24; water probe 26 / 117 / 5; all
 preview tests pass.
+
+Known: in an atoll's lagoon a few per cent of the floor (about 1 200 columns of the 224-block square at -2266 5011)
+is bare stone, at the lagoon's level: no surface rule reaches those blocks (with the ground cover off, vanilla's
+does not either). Likely vanilla's preliminary surface level, which the island's lowered floor does not move; not
+found in the time given.

@@ -592,6 +592,8 @@ pub struct Stand {
     pub alpine: f32,
     /// Warm (temperature class warm or hot).
     pub warm: bool,
+    /// Cold (temperature class cold or frozen).
+    pub cold: bool,
     /// Stony ground (scree, gravel, bare rock) or steep.
     pub stony: bool,
     /// In a burnt patch.
@@ -774,7 +776,7 @@ fn stand_at(world: &Arc<World>, x: i32, z: i32) -> Stand {
     let alpine = smooth(50.0, 90.0, c.tier) * (1.0 - smooth(150.0, 230.0, c.tier));
     let burnt = ops::fbm(seed ^ 0x6A10, f64::from(x), f64::from(z), 260.0, 2) > 0.5;
     let patch = (0.5 + ops::fbm(seed ^ 0x6A11, f64::from(x), f64::from(z), 90.0, 2) as f32).clamp(0.0, 1.0);
-    Stand { biome: Some(biome), grove, edge, old, wet, exposed, ridge, alpine, warm: class(&c) >= 3, stony, burnt, patch, sea, snowy }
+    Stand { biome: Some(biome), grove, edge, old, wet, exposed, ridge, alpine, warm: class(&c) >= 3, cold: class(&c) <= 1, stony, burnt, patch, sea, snowy }
 }
 
 /// The share of vanilla's own tree candidates kept at a stand: all of them in a grove, none outside.
@@ -785,6 +787,7 @@ pub fn stock_chance(s: &Stand) -> f32 {
 /// The share of form `i`'s candidates kept at a stand: its kind's chance there times the biome's weight for it.
 /// The jungle's wood (an index into trees::WOODS).
 const JUNGLE: u8 = 5;
+const MONTEREY: &str = "ranges:tree/spruce/monterey_cypress";
 
 pub fn tree_chance(i: usize, s: &Stand) -> f32 {
     let Some(b) = s.biome else { return 0.0 };
@@ -797,6 +800,11 @@ pub fn tree_chance(i: usize, s: &Stand) -> f32 {
     // a beach (the coasts pass): a warm one's trees are its palms alone (shores.rs), whose silhouettes the beach's
     // oaks and jungle bushes had hidden; and no jungle wood (its bushes and old palm form) on a cooler one
     if b == B::Beach as usize && (s.warm || trees::FORMS[i].2 == JUNGLE) {
+        return 0.0;
+    }
+    // the Monterey cypress, a mild coast's tree: none on a cold or snowy one (its arched crown had read as a palm by
+    // the ice)
+    if s.cold && trees::FORMS[i].0 == MONTEREY {
         return 0.0;
     }
     let hardy = kind == Kind::Landmark && landmark(i).is_some_and(|(h, _)| h >= 4);
