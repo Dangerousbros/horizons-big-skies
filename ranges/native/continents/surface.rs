@@ -235,7 +235,10 @@ pub fn slope(world: &Arc<World>, x: i32, z: i32) -> f64 {
     const D: i32 = 3;
     let gx = ground(world, x + D, z) - ground(world, x - D, z);
     let gz = ground(world, x, z + D) - ground(world, x, z - D);
-    gx.hypot(gz) / (2 * D) as f64
+    let s = gx.hypot(gz) / (2 * D) as f64;
+    // (a tropical island is sand and soil, never a bare face: its rim's step into the water had shown the hot
+    // country's terracotta beds as red strips)
+    if world.cached_column(x, z).isle { s.min(0.6) } else { s }
 }
 
 /// The beds of a world: kinds and thicknesses drawn from its seed, the common rock thickest.
@@ -383,14 +386,30 @@ pub fn land_cover(world: &Arc<World>, x: i32, z: i32) -> f64 {
 fn land_cover_inner(world: &Arc<World>, x: i32, z: i32) -> f64 {
     use super::ecology;
     let c = world.cached_column(x, z);
-    if c.water > DRY || c.ground < ecology::SEA {
+    // (a block flush with the sea's water, ground 62 to 63, is dry land: the shore's, the coasts pass)
+    if c.water > DRY {
+        return -1.0;
+    }
+    // a tropical island: sand on its shallows and rim (the lagoon's floor too, where vanilla's ocean would lay
+    // gravel), the biome's own ground inside; none of the mainland coast's shore kinds (a rocky shore's bare rock, in
+    // the hot country terracotta, had lain in red strips along its sand)
+    if c.isle {
+        return if c.to_sea < 9.0 { f64::from(super::SAND) } else { -1.0 };
+    }
+    if c.ground < ecology::SEA - 1.0 {
+        // a warm sea's shallows, a few blocks deep: sand (the turquoise water over it; stone and dirt had shown
+        // through in patches, in an atoll's lagoon where the map's own floor stood as high as the island's)
+        if c.ground >= ecology::SEA - 5.0 && c.to_sea <= 0.0 && ecology::class(&c) >= 3 {
+            return f64::from(super::SAND);
+        }
         return -1.0;
     }
     let g = c.ground as f64;
     // a landform's own cover: a tor's rock (on its steep sides too), a basalt crag, an ice tongue, a salt marsh, a
     // spring's wet ground
     let (px, pz) = world.map_point(x, z);
-    let form = super::landform::cover(world, px, pz, g);
+    // (none on a tropical island: a tor's or butte's rock had stood as red lumps of the hot country's terracotta)
+    let form = if c.isle { None } else { super::landform::cover(world, px, pz, g) };
     if let Some(code) = form.filter(|&c| c == FORM_ROCK || c == FORM_BASALT) {
         return code;
     }
@@ -439,11 +458,17 @@ fn land_cover_inner(world: &Arc<World>, x: i32, z: i32) -> f64 {
     if s > 0.3 && patch < -0.62 {
         return f64::from(super::GRAVEL);
     }
-    if g - 63.0 < 5.0 && c.to_sea < 16.0 {
+    if g - 63.0 < 5.0 && c.to_sea < 11.0 {
         // the shore, by its kind (after playtest 5: every beach had been sand with a little shingle)
         let k = patch + 0.4 * region;
         let gravel = f64::from(super::GRAVEL);
-        return match super::shore_kind(seed, px, pz) {
+        // a cold shore with the spruce down to it: shingle at the waterline only, the wood's ground behind
+        if ecology::spruce_shore(world, x, z, &c) {
+            return if g < 64.0 && k > -0.5 { gravel } else { -1.0 };
+        }
+        // (fewer patches of shingle on a warm sea's sand)
+        let warm = if class >= 3 { 0.5 } else { 0.3 };
+        return match super::shore_kind(seed, px, pz, c.temperature) {
             // a cove between cliffs: a pocket of sand
             super::Shore::Cove => if k > 0.7 { gravel } else { -1.0 },
             // boulders: cobbles, mossy where it's wet, bare rock and shingle between
@@ -459,7 +484,7 @@ fn land_cover_inner(world: &Arc<World>, x: i32, z: i32) -> f64 {
             super::Shore::Shingle => if k > -0.45 { gravel } else { -1.0 },
             // a low rocky shore: the bare rock running into the sea, shingle in its hollows
             super::Shore::Rocky => if convex > -0.3 && k > -0.5 { ROCK } else { gravel },
-            super::Shore::Sand => if k > 0.35 { gravel } else { -1.0 },
+            super::Shore::Sand => if k > 0.35 + warm { gravel } else { -1.0 },
         };
     }
     if ecology::arid(&c) {

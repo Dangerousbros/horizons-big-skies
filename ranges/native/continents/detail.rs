@@ -8,6 +8,7 @@
 //! - forest: the forest floor's logs, stumps, root mounds, ground patches, mushrooms and glade flowers (forest.rs);
 //! - rivers: gravel bars, riffles, driftwood and margin ice (rivers.rs);
 //! - boulders: strews and erratics (boulders.rs);
+//! - shores: palms on the warm seas' beaches, ice along the cold seas' shores (shores.rs);
 //! - shafts: a vanilla cave entrance that opened as a narrow shaft far down from open ground (a block or three wide,
 //!   SHAFT.0 deep or more) is filled to the ground about it: a mouth in a hollow or a hillside stays, a trap does not.
 //!
@@ -119,6 +120,9 @@ pub fn plan(world: &Arc<World>, x0: i32, z0: i32, look: &mut dyn FnMut([i32; 3])
     }
     if on("boulders") {
         super::boulders::build(world, x0, z0, &mut ground, &mut open, &mut out);
+    }
+    if on("shores") {
+        super::shores::build(world, x0, z0, &mut block, &mut out);
     }
     // none of it in a geothermal area or within GEO_CLEAR blocks of one (its kit is built there; geothermal.rs)
     if geo_near(world, x0, z0) && !super::geothermal::sites_near(world, x0 + 8, z0 + 8).is_empty() {

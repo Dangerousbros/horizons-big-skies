@@ -103,7 +103,7 @@ const BANDS: [f32; 4] = [-0.45, -0.15, 0.2, 0.55];
 const LAPSE: f32 = 230.0;
 
 /// Shores: within this many blocks of the sea and at most this high over it.
-const SHORE: (f32, f32) = (14.0, 5.0);
+const SHORE: (f32, f32) = (10.0, 5.0);
 /// A stream's valley floor (blocks from the edge; the map's slope under
 /// this; the tier under this).
 const FLOOR: (f32, f32, f32) = (28.0, 0.22, 110.0);
@@ -161,6 +161,10 @@ pub fn arid(c: &Column) -> bool {
 
 /// How far into the arid country a column lies, by its climate (ARID): 0 at the edge, negative outside it.
 pub fn aridity(c: &Column) -> f32 {
+    // (a tropical island is never the arid country's: its desert and badlands had laid terracotta along its rim)
+    if c.isle {
+        return -1.0;
+    }
     let t = c.dry[0] + (c.ground - SEA - c.tier) / LAPSE;
     let h = c.dry[1];
     (-h).min(t - BANDS[3]).max((ARID.1 - h).min(t - ARID.0))
@@ -247,7 +251,9 @@ pub fn surface(world: &Arc<World>, x: i32, z: i32, c: &Column) -> Option<usize> 
 }
 
 fn surface_inner(world: &Arc<World>, x: i32, z: i32, c: &Column) -> Option<usize> {
-    if c.ground < SEA + 0.5 && c.to_sea <= 0.0 {
+    // (the sea's floor, under its water: ground under SEA - 1 is under the sea's top block; the coasts pass: a block
+    // flush with the water, or just over it, on the sea's side of the map is the shore's, as a beach's sand)
+    if c.ground < SEA - 1.0 && c.to_sea <= 0.0 {
         return None;
     }
     let above = c.ground - SEA;
@@ -306,14 +312,29 @@ fn surface_inner(world: &Arc<World>, x: i32, z: i32, c: &Column) -> Option<usize
     Some(b as usize)
 }
 
+/// The cold coasts (the coasts pass): over the variant noise (`Site::v`) past COLD_SHORE.0, on gentle ground (the map's
+/// slope under COLD_SHORE.2), the spruce wood comes down to the shore (a strip of shingle at the waterline, surface.rs,
+/// and the wood's own ground behind it); over the special noise past COLD_SHORE.1, a snowy beach.
+const COLD_SHORE: (f32, f32, f32) = (0.2, 0.3, 0.2);
+
+/// Whether a cold shore column is one where the spruce come down to the water.
+pub fn spruce_shore(world: &Arc<World>, x: i32, z: i32, c: &Column) -> bool {
+    class(c) == 1
+        && c.slope < COLD_SHORE.2
+        && ops::fbm(world.seed ^ 0xB10E, f64::from(x), f64::from(z), 500.0, 2) as f32 > COLD_SHORE.0
+}
+
 fn shore(s: &Site, world: &Arc<World>, x: i32, z: i32, c: &Column) -> B {
     if s.crag || (s.exposed && s.slope > 0.15) {
         return B::StonyShore;
     }
     match (s.class, s.wet) {
         (0, _) => B::SnowyBeach,
+        (1, _) if s.v > COLD_SHORE.0 && c.slope < COLD_SHORE.2 => if s.sp < -0.3 { B::SnowyTaiga } else { B::Taiga },
+        (1, _) if s.sp > COLD_SHORE.1 => B::SnowyBeach,
         (3 | 4, true) if s.sp > 0.1 && c.slope < 0.08 => B::MangroveSwamp,
-        (2..=4, true) if islet(world, x, z, c, s) => B::MushroomFields,
+        // (a temperate islet's mushroom fields: the warm seas' islands are beaches and jungle, the coasts pass)
+        (2, true) if islet(world, x, z, c, s) => B::MushroomFields,
         _ => B::Beach,
     }
 }
@@ -571,6 +592,8 @@ pub struct Stand {
     pub alpine: f32,
     /// Warm (temperature class warm or hot).
     pub warm: bool,
+    /// Cold (temperature class cold or frozen).
+    pub cold: bool,
     /// Stony ground (scree, gravel, bare rock) or steep.
     pub stony: bool,
     /// In a burnt patch.
@@ -753,7 +776,7 @@ fn stand_at(world: &Arc<World>, x: i32, z: i32) -> Stand {
     let alpine = smooth(50.0, 90.0, c.tier) * (1.0 - smooth(150.0, 230.0, c.tier));
     let burnt = ops::fbm(seed ^ 0x6A10, f64::from(x), f64::from(z), 260.0, 2) > 0.5;
     let patch = (0.5 + ops::fbm(seed ^ 0x6A11, f64::from(x), f64::from(z), 90.0, 2) as f32).clamp(0.0, 1.0);
-    Stand { biome: Some(biome), grove, edge, old, wet, exposed, ridge, alpine, warm: class(&c) >= 3, stony, burnt, patch, sea, snowy }
+    Stand { biome: Some(biome), grove, edge, old, wet, exposed, ridge, alpine, warm: class(&c) >= 3, cold: class(&c) <= 1, stony, burnt, patch, sea, snowy }
 }
 
 /// The share of vanilla's own tree candidates kept at a stand: all of them in a grove, none outside.
@@ -762,6 +785,10 @@ pub fn stock_chance(s: &Stand) -> f32 {
 }
 
 /// The share of form `i`'s candidates kept at a stand: its kind's chance there times the biome's weight for it.
+/// The jungle's wood (an index into trees::WOODS).
+const JUNGLE: u8 = 5;
+const MONTEREY: &str = "ranges:tree/spruce/monterey_cypress";
+
 pub fn tree_chance(i: usize, s: &Stand) -> f32 {
     let Some(b) = s.biome else { return 0.0 };
     let w = biome_tables().1[b][i];
@@ -770,6 +797,16 @@ pub fn tree_chance(i: usize, s: &Stand) -> f32 {
     }
     let (open, g) = (1.0 - s.grove, s.grove);
     let kind = trees::FORMS[i].1;
+    // a beach (the coasts pass): a warm one's trees are its palms alone (shores.rs), whose silhouettes the beach's
+    // oaks and jungle bushes had hidden; and no jungle wood (its bushes and old palm form) on a cooler one
+    if b == B::Beach as usize && (s.warm || trees::FORMS[i].2 == JUNGLE) {
+        return 0.0;
+    }
+    // the Monterey cypress, a mild coast's tree: none on a cold or snowy one (its arched crown had read as a palm by
+    // the ice)
+    if s.cold && trees::FORMS[i].0 == MONTEREY {
+        return 0.0;
+    }
     let hardy = kind == Kind::Landmark && landmark(i).is_some_and(|(h, _)| h >= 4);
     if s.stony && !hardy && !matches!(kind, Kind::Shrub | Kind::Krummholz | Kind::Windswept) {
         return 0.0;

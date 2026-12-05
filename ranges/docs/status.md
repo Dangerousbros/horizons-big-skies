@@ -737,3 +737,22 @@ Vanilla 24 of 24; all preview tests pass; a decorated chunk on squares on or by 
 about 0.4% of land). The sheet: `docs/geothermal/kinds.png` (one patch in forest
 with its treeline, the kinds, and a geyser and a magma spring from above and from the side, from the engine's
 blocks). Not seen in game.
+
+## Coasts: beaches, islands and cold shores (coasts.md)
+
+James on c8aa7d5: the coast was "90% raw cliffs and 10% just dirt and grass", wrong under Wilds' surf. The sea
+cliffs had stood on any coast in a cliffed stretch, as a 1.5-block sheer step on the flattest lowland. Now cliffs
+stand only where the land behind is high (headlands of middling coasts, fjord walls), the shore shelves into
+shallows as a beach with low dunes behind, the shore kinds follow the climate, cold coasts get spruce to the water,
+snowy beaches and shore ice, and the warm seas get islands, archipelagos and atolls with palms.
+
+- Coast mix (`coast-mix 20261112`, % of the waterline): stone 86.9 → 11.5, sand 0.3 → 58.2, gravel 2.2 → 21.6,
+  cliff 9.7 → 3.5 (high relief 61%), snow 0 → 2.5; warm coasts 78% sand, cold coasts 52% gravel, 11% snow.
+- Vanilla 24/24; water probe unchanged (26 / 117 / 5); preview tests pass (column golden regenerated).
+- Cost: coastal squares +2.4% (+5.8% an earlier run), inland within noise.
+- Frames: playtest-5 feedback 35-coasts-*; places warm-isles, atoll, palm-beach, cold-shore.
+- Round 2 (review of 2332742): palms tall and thin with a stepped lean and a drooping star crown, ~30/km²; no palm
+  or jungle wood on a beach that isn't warm (tests/coasts.rs); islands a flat sand rim and a smooth hill on grass,
+  no strata on them (the red strips were the hot country's terracotta beds), sand shallows and lagoons (the grey pits
+  were vanilla's gravel ocean floor); the shallows no longer raised into wide bars and flats (the temperate beach's
+  50-block flat and ponds). Mix after: stone 16.8, sand 55.0, gravel 17.6, cliff 5.7, snow 2.7; sand width median 10.
