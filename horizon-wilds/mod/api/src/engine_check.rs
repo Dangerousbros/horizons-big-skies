@@ -112,7 +112,11 @@ fn the_game_s_water_is_water_to_the_mod() {
     assert_eq!(class_of("tall_seagrass[half=upper]"), class::WATER);
     assert_eq!(class_of("kelp"), class::WATER);
     assert_eq!(class_of("kelp_plant"), class::WATER);
-    assert_eq!(class_of("oak_stairs[waterlogged=true]"), class::SOLID);
+    // (a waterlogged block is water to the waves: the game draws its water's surface in it)
+    assert_eq!(class_of("oak_stairs[waterlogged=true]"), class::WATER);
+    assert_eq!(class_of("oak_fence[waterlogged=true]"), class::WATER);
+    assert_eq!(class_of("oak_slab[type=bottom,waterlogged=true]"), class::WATER);
+    assert_eq!(class_of("oak_stairs[waterlogged=false]"), class::SOLID);
     assert_eq!(class_of("lava"), class::LAVA);
     assert_eq!(class_of("sand"), class::GROUND + crate::habitat::Ground::Sand as u8);
     assert_eq!(class_of("short_grass"), class::PLANT);
@@ -124,8 +128,16 @@ fn the_game_s_water_is_water_to_the_mod() {
         .filter(|&i| before[i] != classes[i])
         .map(|i| states.get(BlockStateId(i as u32)).unwrap().name.to_string())
         .collect();
-    assert!(changed.iter().all(|n| n == "minecraft:water" || n == "minecraft:bubble_column"), "{changed:?}");
-    println!("{} of {} states changed class, all water or bubble columns", changed.len(), states.len());
+    // (and every waterlogged state, water to the waves, its own block to the sound)
+    let waterlogged = |i: usize| states.get(BlockStateId(i as u32)).is_some_and(|f| f.waterlogged);
+    assert!(
+        (0..states.len()).filter(|&i| before[i] != classes[i]).all(|i| {
+            let n = states.get(BlockStateId(i as u32)).unwrap().name.to_string();
+            n == "minecraft:water" || n == "minecraft:bubble_column" || waterlogged(i)
+        }),
+        "{changed:?}"
+    );
+    println!("{} of {} states changed class, all water, bubble columns or waterlogged", changed.len(), states.len());
 
     let Ok(path) = std::env::var("WILDS_SAVE_COLUMNS") else {
         println!("(no WILDS_SAVE_COLUMNS: the saved columns are not read)");
