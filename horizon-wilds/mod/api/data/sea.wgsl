@@ -131,6 +131,9 @@ fn surface_of(u: vec2<f32>, here: Here, footprint: f32, wind_on: bool) -> Surfac
             let a = min(sw.x * shoal, 0.75) * smoothstep(-0.2, 1.5, here.s) * (1.0 - smoothstep(15.0, 25.0, here.s))
                 * here.free;
             let breaking = smoothstep(0.18, 0.45, a / (d + 0.2)) * (1.0 - here.hard);
+            // (how much the swell has to break with: a calm sea's low swell lapping, a faint ring against a rock or a
+            // wreck awash in it, a thinner line on a beach; a rough one's the whole of it)
+            let energy = smoothstep(0.06, 0.32, sw.x);
             // before it breaks: a trochoid, its crest sharpening, then its top pitching forward over its face
             let q = 0.55 + 0.3 * breaking;
             var h = a * cos(phi);
@@ -150,7 +153,7 @@ fn surface_of(u: vec2<f32>, here: Here, footprint: f32, wind_on: bool) -> Surfac
             // foam: its crest whitening as it breaks, and the white water behind
             let crest = smoothstep(0.2, 0.7, breaking) * smoothstep(0.86, 1.0, cos(phi - 0.2));
             let white = broken * (0.1 + 0.85 * mix(exp(-3.0 * (1.0 - 0.4 * gale()) * theta), 1.0, rise)) * (0.6 + 0.7 * noise(x / 2.5 + vec2<f32>(0.0, t * 0.2)));
-            out.foam = max(out.foam, max(crest, white));
+            out.foam = max(out.foam, max(crest, white) * mix(0.65, 1.0, energy));
             out.spray = max(out.spray, gale() * crest * 0.8);
             // in a storm the whole surf churns white, the foam lingering and drifting in
             // (marbled: veins of it netted over darker water, thicker patches here and there, never one sheet)
@@ -161,10 +164,11 @@ fn surface_of(u: vec2<f32>, here: Here, footprint: f32, wind_on: bool) -> Surfac
             out.foam = max(out.foam, churn * 0.62);
             // against a hard shore: the crest arriving heaves the water up its foot and bursts white, the foam
             // spreading back off it and thinning
-            let foot = here.hard * (1.0 - smoothstep(0.0, 2.8, here.s));
+            // (in a calm, a narrow ring hugging it)
+            let foot = here.hard * (1.0 - smoothstep(0.0, mix(1.1, 2.8, energy), here.s));
             let slam = exp(-5.0 * fract(theta + 0.08));
             out.h += foot * sw.x * 0.5 * slam;
-            out.foam = max(out.foam, foot * (1.1 * slam + 0.35 * exp(-1.5 * theta) * (1.0 - smoothstep(0.0, 4.0, here.s))));
+            out.foam = max(out.foam, foot * mix(0.45, 1.0, energy) * (1.1 * slam + 0.35 * exp(-1.5 * theta) * (1.0 - smoothstep(0.0, 4.0, here.s))));
         } else if here.soft > 0.5 {
             // the swash up the beach: the bore reaching the water's edge (the phase there) runs up the sand, slowing,
             // then drains back; the foam on its front, and a lace of it left on the sand as it goes
@@ -188,6 +192,14 @@ fn surface_of(u: vec2<f32>, here: Here, footprint: f32, wind_on: bool) -> Surfac
             out.foam = max(on_front, lace * (1.0 - out.sheet * 0.6));
             out.wet = select(0.0, 1.0, inland < reach + 0.1) * (1.0 - smoothstep(0.35, 1.0, th));
         }
+    }
+
+    // on open water, however calm, the water lapping at a hard shore (rock, a wreck, a raised bank) leaves a narrow
+    // line of foam hugging it, broken here and there; not on a pond or a pool, whose still water leaves none
+    let lapped = smoothstep(16.0, 48.0, here.open);
+    if here.s > 0.0 && lapped > 0.0 {
+        let lapping = here.hard * lapped * (1.0 - smoothstep(0.2, 1.1, here.s)) * (0.46 + 0.08 * wind + 0.14 * noise(x / 1.7 + vec2<f32>(t * 0.15, 0.0)));
+        out.foam = max(out.foam, lapping);
     }
 
     // the foot of a fall: the water boiling

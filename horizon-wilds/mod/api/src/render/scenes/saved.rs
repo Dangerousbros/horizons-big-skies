@@ -49,6 +49,8 @@ struct Look {
     opaque: bool,
     leaves: bool,
     lily: bool,
+    /// A waterlogged block's own shape in its water (its corners in the block, 0 to 1, and its kind), roughly.
+    inner: Option<([f32; 3], [f32; 3], f32)>,
 }
 
 /// What nothing collides with, by name (the game's facts aren't here): plants, a thin snow, torches.
@@ -82,7 +84,7 @@ fn look_of(state: &str, class: u8) -> Look {
     let (name, props) = state.split_once('[').map_or((state, ""), |(n, p)| (n, p.trim_end_matches(']')));
     let path = name.rsplit(':').next().unwrap_or(name);
     let level = props.split(',').find_map(|kv| kv.strip_prefix("level=")).and_then(|l| l.parse::<u32>().ok());
-    let none = Look { top: None, side: kind::ROCK, water: None, source: false, opaque: false, leaves: false, lily: false };
+    let none = Look { top: None, side: kind::ROCK, water: None, source: false, opaque: false, leaves: false, lily: false, inner: None };
     if scan::class::is_water(class) {
         // (the game's: a source's or a falling column's water 8/9 of its block, a running one's less as it spreads)
         let amount = match (path, level) {
@@ -91,8 +93,26 @@ fn look_of(state: &str, class: u8) -> Look {
         };
         let solid = !matches!(path, "water" | "bubble_column" | "seagrass" | "tall_seagrass" | "kelp" | "kelp_plant");
         if solid {
-            // (a waterlogged block: drawn as the block)
-            return Look { top: Some(kind::ROCK), opaque: true, ..none };
+            // (a waterlogged block: a source's water, as the game draws it, and the block in it, roughly its shape)
+            let prop = |k: &str| props.split(',').find_map(|kv| kv.strip_prefix(k)?.strip_prefix('='));
+            let wood = ["oak", "spruce", "birch", "jungle", "acacia", "dark_oak", "mangrove", "cherry", "pale_oak", "bamboo", "crimson", "warped"]
+                .iter()
+                .any(|w| path.starts_with(w));
+            let k = if wood { kind::DIRT } else { kind::ROCK };
+            let shape = if path.ends_with("_slab") {
+                if prop("type") == Some("top") { ([0.0, 0.5, 0.0], [1.0, 1.0, 1.0]) } else { ([0.0, 0.0, 0.0], [1.0, 0.5, 1.0]) }
+            } else if path.ends_with("_stairs") {
+                if prop("half") == Some("top") { ([0.0, 0.5, 0.0], [1.0, 1.0, 1.0]) } else { ([0.0, 0.0, 0.0], [1.0, 0.5, 1.0]) }
+            } else if path.ends_with("_trapdoor") {
+                if prop("half") == Some("top") { ([0.0, 0.8125, 0.0], [1.0, 1.0, 1.0]) } else { ([0.0, 0.0, 0.0], [1.0, 0.1875, 1.0]) }
+            } else if path.ends_with("_fence") || path.ends_with("_wall") || path.ends_with("_pane") || path.ends_with("_bars") || path == "chain" {
+                ([0.375, 0.0, 0.375], [0.625, 1.0, 0.625])
+            } else if path.contains("chest") {
+                ([0.0625, 0.0, 0.0625], [0.9375, 0.875, 0.9375])
+            } else {
+                ([0.3, 0.0, 0.3], [0.7, 0.5, 0.7])
+            };
+            return Look { water: Some(8.0 / 9.0), source: true, inner: Some((shape.0, shape.1, k)), ..none };
         }
         return Look { water: Some(amount as f32 / 9.0), source: amount == 8 && level.is_none_or(|l| l == 0), ..none };
     }
@@ -248,6 +268,9 @@ impl Saved {
                         }
                         if look([x, y - 1, z]).top.is_none() && look([x, y - 1, z]).water.is_none() {
                             s.floor([fx, fx + 1.0], [fz, fz + 1.0], fy, kind::WATER);
+                        }
+                        if let Some((lo, hi, k)) = me.inner {
+                            s.cube([fx + lo[0], fy + lo[1], fz + lo[2]], [fx + hi[0], fy + hi[1], fz + hi[2]], k);
                         }
                         continue;
                     }
@@ -407,6 +430,43 @@ impl Terrain for Land<'_> {
     fn covered(&self, x: i32, z: i32) -> Option<crate::motes::Covered> {
         self.read.covered(x, z)
     }
+    /// A stand-in for Ranges' current, which a saved world doesn't carry: with `WILDS_SAVED_FLOW` set ("dx,dz,speed":
+    /// the way downstream, roughly, and blocks a second), water in a channel runs along the channel (the long way of
+    /// the water within six blocks), downstream as that way has it; a lake or the sea (water nearly all round) none.
+    fn flow(&self, x: f64, z: f64) -> Option<[f32; 3]> {
+        let [hx, hz, speed] = saved_flow()?;
+        let (x, z) = (x.floor() as i32, z.floor() as i32);
+        let wet = |x: i32, z: i32| self.read.column(x, z).is_some_and(|c| c.water);
+        if !wet(x, z) {
+            return None;
+        }
+        const R: i32 = 6;
+        let (mut n, mut cxx, mut czz, mut cxz) = (0.0f32, 0.0f32, 0.0f32, 0.0f32);
+        for dz in -R..=R {
+            for dx in -R..=R {
+                if dx * dx + dz * dz <= R * R && wet(x + dx, z + dz) {
+                    let (fx, fz) = (dx as f32, dz as f32);
+                    n += 1.0;
+                    (cxx, czz, cxz) = (cxx + fx * fx, czz + fz * fz, cxz + fx * fz);
+                }
+            }
+        }
+        if n > 0.8 * std::f32::consts::PI * (R * R) as f32 {
+            return None;
+        }
+        let angle = 0.5 * (2.0 * cxz).atan2(cxx - czz);
+        let (mut ax, mut az) = (angle.cos(), angle.sin());
+        if ax * hx + az * hz < 0.0 {
+            (ax, az) = (-ax, -az);
+        }
+        Some([ax * speed, az * speed, 0.25])
+    }
+}
+
+/// `WILDS_SAVED_FLOW` read (Land's `flow`).
+fn saved_flow() -> Option<[f32; 3]> {
+    let v: Vec<f32> = std::env::var("WILDS_SAVED_FLOW").ok()?.split(',').filter_map(|v| v.trim().parse().ok()).collect();
+    (v.len() == 3).then(|| [v[0], v[1], v[2]])
 }
 
 struct View {
@@ -579,8 +639,12 @@ fn saved_places() {
             (off.waves, off.look, off.sun) = (false, false, scene.sun);
             let _ = kit.draw_at(&scene, &f, big, 2);
             let cost = |kit: &mut Kit, f: &Frame| (0..3).map(|_| kit.draw_at(&scene, f, big, 12).1).fold(f64::MAX, f64::min);
-            let (with, without) = (cost(&mut kit, &f), cost(&mut kit, &off));
+            let mut look_only = waves_frame(&map, map_version, view.seconds, sea, motes.clone());
+            (look_only.waves, look_only.look, look_only.sun, look_only.far, look_only.far_version) = (false, true, scene.sun, f.far.clone(), f.far_version);
+            let (with, without, looked) = (cost(&mut kit, &f), cost(&mut kit, &off), cost(&mut kit, &look_only));
             eprintln!("saved cost {}: {:.3} ms a frame for the waves and the look ({with:.3} drawn and waited for, {without:.3} with both off), at 2560x1417", view.name, with - without);
+            // (pass by pass, as each adds to the frame: the look's full-screen pass, then the moving surface over it)
+            eprintln!("saved cost {} by pass: the look {:.3} ms, the moving surface {:.3} ms", view.name, looked - without, with - looked);
             save(&format!("saved-{}-off.png", view.name), w, h, &kit.draw(&scene, &off));
             if !checked {
                 checked = true;

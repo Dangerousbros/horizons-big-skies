@@ -192,6 +192,26 @@ fn gnoise(p: vec2<f32>) -> f32 {
     return clamp(0.5 + 0.75 * mix(mix(a, b, s.x), mix(c, d, s.x), s.y), 0.0, 1.0);
 }
 
+// Noise (`noise`, or with `gradient` `gnoise`) drawn out `long` times along `dir` (a unit vector), by averaging
+// samples spread along it: a streak lies along the current (or the wind) wherever it turns, and the pattern keeps its
+// place in the world. (Turning the world's coordinates to the current's way instead, about the far-off origin they're
+// measured from, swept the whole pattern across the water at the smallest turn of the current, and a river's look
+// started again whenever the current it was read with changed a little.)
+fn noise_along(p: vec2<f32>, dir: vec2<f32>, long: f32, gradient: bool) -> f32 {
+    if long <= 1.05 {
+        return select(noise(p), gnoise(p), gradient);
+    }
+    let d = dir * (long - 1.0) * 0.5;
+    var v = 0.0;
+    var at = array<f32, 4>(-1.0, -0.333, 0.333, 1.0);
+    for (var i = 0; i < 4; i++) {
+        let q = p + d * at[i];
+        v += select(noise(q), gnoise(q), gradient);
+    }
+    // (an average of four is flatter than one: its contrast given back)
+    return clamp(0.5 + (v * 0.25 - 0.5) * mix(1.0, 1.8, smoothstep(1.05, 2.5, long)), 0.0, 1.0);
+}
+
 // What foam looks like at a texel of it (sixteen to a block, as the game's textures are): `amount` 0 to 1 of the
 // texels show, in clumps a few texels across with ragged edges, the clumps' hearts the brightest, drawn out
 // `stretch` times along `dir` (a unit vector: the way the water carries it). How far into a clump the texel lies
@@ -200,13 +220,13 @@ fn foam_depth(texel: vec2<f32>, amount_in: f32, dir: vec2<f32>, stretch: f32) ->
     // (in a gale, netted by veins and drawn into streaks down the wind: a lace over the darker water)
     let lacy = gale();
     let amount = min(amount_in, 0.78) * (1.0 - 0.3 * lacy);
-    let p = vec2<f32>(dot(texel, dir) / stretch, dot(texel, vec2<f32>(-dir.y, dir.x)));
-    let blobs = noise(p * 0.22) * 0.62 + noise(p * 0.55 + 7.3) * 0.25 + hash(texel) * 0.13;
+    let p = texel;
+    let blobs = noise_along(p * 0.22, dir, stretch, false) * 0.62 + noise_along(p * 0.55 + 7.3, dir, stretch, false) * 0.25 + hash(texel) * 0.13;
     var clump = blobs;
     if lacy > 0.0 {
-        let vein = smoothstep(0.45, 0.9, 1.0 - abs(2.0 * noise(p * 0.06 + vec2<f32>(3.1, 8.7)) - 1.0));
-        let streak = noise(vec2<f32>(p.x * 0.04, p.y * 0.13) + vec2<f32>(1.3, 6.1));
-        clump = mix(blobs, vein * 0.45 + noise(p * 0.2) * 0.32 + streak * 0.1 + hash(texel) * 0.13, lacy);
+        let vein = smoothstep(0.45, 0.9, 1.0 - abs(2.0 * noise_along(p * 0.06 + vec2<f32>(3.1, 8.7), dir, stretch, false) - 1.0));
+        let streak = noise_along(p * 0.13 + vec2<f32>(1.3, 6.1), dir, 3.25 * stretch, false);
+        clump = mix(blobs, vein * 0.45 + noise_along(p * 0.2, dir, stretch, false) * 0.32 + streak * 0.1 + hash(texel) * 0.13, lacy);
     }
     return vec2<f32>(clump - (1.0 - amount), amount);
 }
@@ -406,13 +426,16 @@ fn mirrored(p: vec3<f32>, r_in: vec3<f32>, march: bool) -> vec3<f32> {
                 }
             }
             let at = project(p + r * hi);
-            // (and not the water itself, flat at its own level: far off, where the depth no longer tells the water
-            // from just above it, it would be found; the foot of a wall or a trunk standing in it is kept)
+            // (and not the water itself, flat: far off, where the depth no longer tells the water from just above it,
+            // or from a wave's trough under the game's flat water, where the ray starts under it (by a wall, where
+            // the waves stand high and low, the game's water would be mirrored in a wedge of its own blue). Nothing
+            // flat under the camera can be: a flat face seen from above faces up, and the mirrored way goes up, to
+            // its underside. The foot of a wall or a trunk standing in it is kept, and a ledge's underside overhead)
             let hit = seen_at(at.xy);
             let behind = length(p + r * hi) - length(hit);
             let pixel = 1.0 / g.screen.xy;
             let face = cross(seen_at(at.xy + vec2<f32>(pixel.x, 0.0)) - hit, seen_at(at.xy + vec2<f32>(0.0, pixel.y)) - hit);
-            let level = abs(face.y) > 0.8 * length(face) && abs(hit.y - p.y) < 0.3 + 0.002 * length(hit);
+            let level = abs(face.y) > 0.8 * length(face) && hit.y < 0.0;
             if behind < 0.8 + hi * 0.25 && !level {
                 let edge = smoothstep(0.0, 0.08, min(at.y, 1.0 - at.y)) * smoothstep(0.0, 0.01, min(at.x, 1.0 - at.x));
                 return mix(sky, picture(at.xy), edge);

@@ -78,10 +78,13 @@ pub fn classify_why(name: &str, air: bool, water: Option<bool>, lava: bool, coll
         if matches!(path, "water" | "bubble_column") {
             return (class, "water itself");
         }
-        // (seagrass and kelp are their water; a waterlogged stair or fence is its own block)
+        // (seagrass and kelp are their water; so is a waterlogged stair, slab, fence or wreck's timber to the water:
+        // the game draws its water's surface in it, level with the water round it. The soundscape hears a
+        // waterlogged block as its own block: lib.rs `heard_classes_of`)
         if !collides {
             return (class, "water fills it and nothing collides with it (seagrass, kelp)");
         }
+        return (class, "waterlogged: the game's water fills it");
     }
     if path.ends_with("_leaves") {
         let class = match path {
@@ -671,8 +674,10 @@ mod tests {
         assert_eq!(classify("minecraft:water", false, Some(false), false, true), class::FLOWING);
         assert_eq!(classify("minecraft:bubble_column", false, Some(true), false, true), class::WATER);
         assert_eq!(classify("minecraft:kelp_plant", false, Some(true), false, false), class::WATER);
-        assert_eq!(classify("minecraft:oak_slab", false, Some(true), false, true), class::SOLID);
-        assert_eq!(classify("minecraft:oak_stairs", false, Some(true), false, true), class::SOLID);
+        // (a waterlogged block: the game's water fills it, and it is water, a wreck's stairs and fences as kelp is)
+        assert_eq!(classify("minecraft:oak_slab", false, Some(true), false, true), class::WATER);
+        assert_eq!(classify("minecraft:oak_stairs", false, Some(true), false, true), class::WATER);
+        assert_eq!(classify("minecraft:oak_stairs", false, None, false, true), class::SOLID);
         assert_eq!(classify("minecraft:spruce_leaves", false, None, false, true), class::LEAVES_SPRUCE);
         assert_eq!(classify("minecraft:short_grass", false, None, false, false), class::PLANT);
         assert_eq!(classify("minecraft:red_tulip", false, None, false, false), class::FLOWER);

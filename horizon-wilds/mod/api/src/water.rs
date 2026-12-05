@@ -124,12 +124,16 @@ pub fn covered_at<W: crate::scan::World + ?Sized>(world: &W, classes: &[u8], [x,
     use crate::scan::class::*;
     let class_at = |y: i32| classes.get(world.block([x, y, z]) as usize).copied().unwrap_or(SOLID);
     let bottom = world.bottom();
-    let mut gap = false;
+    // (the block over the one looked at is open: air, a plant; the water must have that over it, or be straight under
+    // the top. Ground again under a gap is looked under too: a cliff's ledge may have a hollow in it over the water,
+    // and the water under both is the sea's still; a pool in a cave under the land is told from it by whether it
+    // reaches open water at its level, `WaterMap::build` and `FarMap::build` alike)
+    let mut open = false;
     let mut y = read.ground_top - 1;
     while y >= bottom.max(read.ground_top - COVER_DEPTH) {
         let c = class_at(y);
         if is_water(c) {
-            if !gap && y != read.ground_top - 1 {
+            if !open && y != read.ground_top - 1 {
                 return None;
             }
             let mut below = y - 1;
@@ -140,12 +144,7 @@ pub fn covered_at<W: crate::scan::World + ?Sized>(world: &W, classes: &[u8], [x,
             let bed = (below >= bottom && bed_class != AIR).then_some(below);
             return Some(crate::motes::Covered { top: y, bed, bed_light: bed.map_or(0.45, |_| bed_light_of(bed_class)), flowing: c == FLOWING });
         }
-        if !is_ground(c) {
-            gap = true;
-        } else if gap {
-            // (ground again under the air: a cave, not an overhang over the water)
-            return None;
-        }
+        open = !is_ground(c);
         y -= 1;
     }
     None
@@ -268,41 +267,35 @@ impl WaterMap {
                 }
             }
         }
-        // water under something (a lily pad, an overhang): water still, where open water stands at its level near by
-        // (not a pool in a cave under the land), and never shore
-        const NEAR: i32 = 12;
-        let open_water = water.clone();
-        for j in 0..SIDE {
-            for i in 0..SIDE {
-                let k = at(i, j);
-                let Some(cover) = under[k] else { continue };
+        // water under something (a lily pad, an overhang): water still, where it reaches open water at its level
+        // through more water under something (the sea under a ledge, however far in among its pillars; not a pool in
+        // a cave under the land), and never shore
+        let mut reached: std::collections::VecDeque<usize> = (0..n).filter(|k| water[*k]).collect();
+        while let Some(k) = reached.pop_front() {
+            let (i, j) = ((k % SIDE) as i32, (k / SIDE) as i32);
+            for (di, dj) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+                let (ni, nj) = (i + di, j + dj);
+                if !(0..SIDE as i32).contains(&ni) || !(0..SIDE as i32).contains(&nj) {
+                    continue;
+                }
+                let k2 = at(ni as usize, nj as usize);
+                let Some(cover) = under[k2].filter(|_| !water[k2]) else { continue };
                 let level = cover.top as f32 + SURFACE;
-                let mut found = false;
-                'look: for dj in -NEAR..=NEAR {
-                    for di in -NEAR..=NEAR {
-                        let (ni, nj) = (i as i32 + di, j as i32 + dj);
-                        if (0..SIDE as i32).contains(&ni) && (0..SIDE as i32).contains(&nj) {
-                            let k2 = at(ni as usize, nj as usize);
-                            if open_water[k2] && (surface[k2] - level).abs() < 0.05 {
-                                found = true;
-                                break 'look;
-                            }
-                        }
-                    }
+                if (surface[k] - level).abs() >= 0.05 {
+                    continue;
                 }
-                if found {
-                    let [x, z] = block(i, j);
-                    water[k] = true;
-                    flowing[k] = cover.flowing;
-                    surface[k] = level;
-                    top[k] = f32::NAN;
-                    soft[k] = false;
-                    floor[k] = cover.bed.map_or(f32::NAN, |b| b as f32 + 1.0);
-                    let tint = terrain.water_tint(x, z).unwrap_or(PLAIN_TINT);
-                    tints[k] = [tint[0], tint[1], tint[2], cover.bed_light];
-                    (0..3).for_each(|i| tint_sum[i] += tint[i]);
-                    tinted += 1;
-                }
+                let [x, z] = block(ni as usize, nj as usize);
+                water[k2] = true;
+                flowing[k2] = cover.flowing;
+                surface[k2] = level;
+                top[k2] = f32::NAN;
+                soft[k2] = false;
+                floor[k2] = cover.bed.map_or(f32::NAN, |b| b as f32 + 1.0);
+                let tint = terrain.water_tint(x, z).unwrap_or(PLAIN_TINT);
+                tints[k2] = [tint[0], tint[1], tint[2], cover.bed_light];
+                (0..3).for_each(|i| tint_sum[i] += tint[i]);
+                tinted += 1;
+                reached.push_back(k2);
             }
         }
         // the distance to the other side of the water's edge, either way (a chamfer pass down and back up)
@@ -433,6 +426,35 @@ impl WaterMap {
                     b[k] = [if reach[k].is_nan() { 0.0 } else { reach[k] }, free, hard, what];
                 } else {
                     a[k] = [-1.0e4, -SHORE_REACH, 0.0, 0.0];
+                }
+            }
+        }
+        // running water's breadth (in place of the fetch it has no use for): twice the furthest it lies from a bank
+        // anywhere within a dozen blocks, so a river forty blocks across looks a river, and a brook a brook
+        {
+            const R: i32 = 12;
+            let half: Vec<f32> = (0..n).map(|k| if water[k] && runs[k].is_some() { a[k][1].max(0.0) } else { 0.0 }).collect();
+            let n_side = SIDE as i32;
+            let mut rows = vec![0.0f32; n];
+            for j in 0..n_side {
+                for i in 0..n_side {
+                    let mut m = 0.0f32;
+                    for d in (i - R).max(0)..=(i + R).min(n_side - 1) {
+                        m = m.max(half[(j * n_side + d) as usize]);
+                    }
+                    rows[(j * n_side + i) as usize] = m;
+                }
+            }
+            for j in 0..n_side {
+                for i in 0..n_side {
+                    let k = (j * n_side + i) as usize;
+                    if water[k] && runs[k].is_some() {
+                        let mut m = 0.0f32;
+                        for d in (j - R).max(0)..=(j + R).min(n_side - 1) {
+                            m = m.max(rows[(d * n_side + i) as usize]);
+                        }
+                        a[k][3] = 2.0 * m;
+                    }
                 }
             }
         }
@@ -596,6 +618,8 @@ impl FarMap {
     pub fn build<W: crate::scan::World + ?Sized>(world: &W, classes: &[u8], centre: [i32; 2], tint: &dyn Fn([i32; 3]) -> Option<[f32; 3]>) -> Self {
         let origin = Self::origin_for(centre);
         let mut cells = vec![[-1.0e4, 0.0, 0.0, far_kind::UNKNOWN * 16.0]; FAR_SIDE * FAR_SIDE];
+        // (cells whose water is under something, and their land as it would be without it)
+        let mut under: Vec<Option<[f32; 4]>> = vec![None; FAR_SIDE * FAR_SIDE];
         let mut wet = 0;
         let pack = |rgb: [f32; 3]| {
             let c = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u32;
@@ -633,6 +657,12 @@ impl FarMap {
                 }
                 let [x, z] = at;
                 let k = j * FAR_SIDE + i;
+                if water.is_some() {
+                    let here = if at == middle { Some(read) } else { crate::scan::column_at(world, classes, at) };
+                    if let Some(r) = here.filter(|r| !r.water) {
+                        under[k] = Some([r.ground_top as f32 + 1.0, 0.0, 0.0, far_kind::LAND * 16.0]);
+                    }
+                }
                 cells[k] = match water {
                     Some((top, bed, light, flowing)) => {
                         wet += 1;
@@ -643,6 +673,32 @@ impl FarMap {
                     }
                     None => [read.ground_top as f32 + 1.0, 0.0, 0.0, far_kind::LAND * 16.0],
                 };
+            }
+        }
+        // (water under something is water only where it reaches open water at its level through more water under
+        // something, as in `WaterMap::build`: the sea under a ledge, not a pool in a cave under the land)
+        let mut reached = vec![false; cells.len()];
+        let mut queue: std::collections::VecDeque<usize> = (0..cells.len()).filter(|k| under[*k].is_none() && cells[*k][3] >= far_kind::STILL * 16.0).collect();
+        queue.iter().for_each(|k| reached[*k] = true);
+        while let Some(k) = queue.pop_front() {
+            let (i, j) = ((k % FAR_SIDE) as i32, (k / FAR_SIDE) as i32);
+            for (di, dj) in [(-1, -1), (0, -1), (1, -1), (-1, 0), (1, 0), (-1, 1), (0, 1), (1, 1)] {
+                let (ni, nj) = (i + di, j + dj);
+                let side = 0..FAR_SIDE as i32;
+                if !side.contains(&ni) || !side.contains(&nj) {
+                    continue;
+                }
+                let n = nj as usize * FAR_SIDE + ni as usize;
+                if !reached[n] && under[n].is_some() && (cells[n][0] - cells[k][0]).abs() < 0.05 {
+                    reached[n] = true;
+                    queue.push_back(n);
+                }
+            }
+        }
+        for k in 0..cells.len() {
+            if let Some(land) = under[k].filter(|_| !reached[k]) {
+                cells[k] = land;
+                wet -= 1;
             }
         }
         // (running water falls across its cells, a stream down a mountain a block or more a block: how far each
@@ -832,6 +888,68 @@ mod tests {
         assert!((cell.0 - (62.0 + SURFACE)).abs() < 1e-4, "{cell:?}");
     }
 
+    /// James's cliff over the sea: the sea west of x 10 (water 50 to 62 on stone); from x 10 to 39 a ledge over it
+    /// (air at 63 and 64, rock 65 to 81), hollow inside (air at 72 to 74, x 12 to 37), on pillars two blocks square
+    /// every eight; east of x 40 the land, solid to 81, with a pool in a cave under it at the sea's level (x 60 to 63,
+    /// z 0 to 3: water at 62, air 63 to 65).
+    struct Hollow;
+    impl crate::scan::World for Hollow {
+        fn block(&self, [x, y, z]: [i32; 3]) -> u32 {
+            let pillar = (10..40).contains(&x) && x.rem_euclid(8) < 2 && z.rem_euclid(8) < 2;
+            let pool = (60..64).contains(&x) && (0..4).contains(&z);
+            match () {
+                _ if y <= 49 => 1,
+                _ if x < 10 => u32::from(y <= 62) * 2,
+                _ if x < 40 && !pillar => match y {
+                    ..=62 => 2,
+                    63 | 64 | 72..=74 if (y < 72 || (12..38).contains(&x)) => 0,
+                    65..=81 => 1,
+                    _ => 0,
+                },
+                _ if x < 40 => u32::from(y <= 81),
+                _ if pool && y == 62 => 2,
+                _ if pool && (63..=65).contains(&y) => 0,
+                _ => u32::from(y <= 81),
+            }
+        }
+        fn biome(&self, _: [i32; 3]) -> Option<u16> {
+            None
+        }
+        fn top(&self, _: [i32; 2]) -> i32 {
+            90
+        }
+        fn bottom(&self) -> i32 {
+            0
+        }
+    }
+
+    /// Under a hollow ledge, in among its pillars twenty blocks and more from the open sea, the water is the sea's,
+    /// to the water map and the far map alike, with no shore (no foam) where it goes under; the pool in the cave
+    /// under the land is not.
+    #[test]
+    fn the_sea_under_a_hollow_ledge_among_pillars_is_water_and_a_cave_pool_is_not() {
+        let classes = [class::AIR, class::GROUND + crate::habitat::Ground::Stone as u8, class::WATER];
+        let read = crate::scan::column_at(&Hollow, &classes, [30, 4]).expect("a loaded column");
+        assert!(!read.water && read.ground_top == 81, "{read:?}");
+        assert_eq!(covered_at(&Hollow, &classes, [30, 4], &read).expect("the sea under the hollow ledge").top, 62);
+        let map = WaterMap::build(&Read::new(&Hollow, &classes, [30, 4]), [30, 4], [1.0, 0.0]);
+        for x in [10, 20, 30, 37] {
+            let (a, b) = map.at(x, 4).unwrap();
+            assert_eq!(b[3], kind::STILL, "{x}: {a:?} {b:?}");
+            assert!((a[0] - (62.0 + SURFACE)).abs() < 1e-4, "{x}: {a:?}");
+        }
+        // (no shore where the sea goes under the ledge: well out from any, but by the pillars and the land)
+        assert!(map.at(9, 4).unwrap().0[1] > 1.5 && map.at(10, 4).unwrap().0[1] > 1.5, "{:?} {:?}", map.at(9, 4), map.at(10, 4));
+        // (the cave's pool: land)
+        assert_ne!(map.at(61, 1).unwrap().1[3], kind::STILL);
+        let far = FarMap::build(&Hollow, &classes, [30, 4], &|_| None);
+        let cell = |x: i32, z: i32| far.cell([((x - far.origin[0]) / FAR_CELL) as usize, ((z - far.origin[1]) / FAR_CELL) as usize]).unwrap();
+        for x in [12, 22, 30, 36] {
+            assert_eq!(cell(x, 4).3, far_kind::STILL, "{x}: {:?}", cell(x, 4));
+        }
+        assert_eq!(cell(60, 0).3, far_kind::LAND, "{:?}", cell(60, 0));
+    }
+
     /// A stream running down a slope a block a block (x 0 to 63, z 0 to 7), each column's running water on stone.
     struct Steep;
     impl crate::scan::World for Steep {
@@ -915,9 +1033,9 @@ mod tests {
         assert!(b[1] > 0.99, "{b:?}");
         let (_, b) = map.at(0, -5).unwrap();
         assert_eq!(b[3], kind::NONE);
-        // (the stream: running, its current east)
+        // (the stream: running, its current east; three blocks across, its breadth where the sea's fetch would be)
         let (a, b) = map.at(0, -19).unwrap();
-        assert!(b[3] == kind::RUNNING && (b[0] - 1.2).abs() < 0.01 && a[3] == 0.0, "{a:?} {b:?}");
+        assert!(b[3] == kind::RUNNING && (b[0] - 1.2).abs() < 0.01 && (a[3] - 3.0).abs() < 0.01, "{a:?} {b:?}");
         // (with the wind blowing along the shore the fetch at the edge is the sea's breadth still, but a column just
         // off the stream's bank has none of it)
         let along = WaterMap::build(&Coast, [0, 0], [1.0, 0.0]);
@@ -1055,5 +1173,166 @@ mod tests {
         let dry = WaterMap::build(&Read::new(&Blocks { loaded: Some(Vec::new()) }, &classes(), [0, 0]), [0, 0], [0.0, -1.0]);
         assert_eq!(dry.columns().guessed, 0);
         assert!(!dry.wet);
+    }
+
+    /// A river twenty blocks wide winding east (its middle at `bend_middle`), its water at 59 to 62 over a sand bed
+    /// that deepens to the middle; stone land to 63 either side. Only the chunks in `loaded` are there.
+    struct Bend {
+        loaded: std::collections::HashSet<[i32; 2]>,
+    }
+    fn bend_middle(x: f64) -> f64 {
+        10.0 * (x / 37.0).sin() + 3.0 * (x / 13.0).sin()
+    }
+    /// How far a column is off the river's middle, 0 to 1 at its banks (more off it).
+    fn bend_off(x: i32, z: i32) -> f64 {
+        (f64::from(z) + 0.5 - bend_middle(f64::from(x) + 0.5)).abs() / 10.0
+    }
+    /// Ranges' current at a column of the river: along it, fastest in the middle, rougher here and there.
+    fn bend_flow(x: i32, z: i32) -> Option<[f32; 3]> {
+        let off = bend_off(x, z);
+        (off < 1.0).then(|| {
+            let x = f64::from(x) + 0.5;
+            let slope = 10.0 / 37.0 * (x / 37.0).cos() + 3.0 / 13.0 * (x / 13.0).cos();
+            let len = slope.hypot(1.0);
+            let speed = 0.3 + 1.6 * (1.0 - off * off);
+            [(speed / len) as f32, (speed * slope / len) as f32, (0.2 + 0.3 * (x / 9.0).sin().powi(2)) as f32]
+        })
+    }
+    impl crate::scan::World for Bend {
+        fn block(&self, [x, y, z]: [i32; 3]) -> u32 {
+            if !self.loaded.contains(&[x >> 4, z >> 4]) {
+                return 0;
+            }
+            let off = bend_off(x, z);
+            if off < 1.0 {
+                let bed = 61 - (4.0 * (1.0 - off * off)).floor() as i32;
+                match y {
+                    _ if y < bed => 3,
+                    _ if y == bed => 2,
+                    ..=62 => 1,
+                    _ => 0,
+                }
+            } else if y <= 63 {
+                3
+            } else {
+                0
+            }
+        }
+        fn biome(&self, _pos: [i32; 3]) -> Option<u16> {
+            Some(0)
+        }
+        fn top(&self, [x, z]: [i32; 2]) -> i32 {
+            if self.loaded.contains(&[x >> 4, z >> 4]) { 80 } else { self.bottom() }
+        }
+        fn bottom(&self) -> i32 {
+            0
+        }
+    }
+    /// The map's land as the mod reads it (lib.rs's `Shore`): the columns read, and the current as `flow` has it.
+    struct Heard<'a> {
+        read: &'a Read,
+        flow: &'a dyn Fn(f64, f64) -> Option<[f32; 3]>,
+    }
+    impl Terrain for Heard<'_> {
+        fn column(&self, x: i32, z: i32) -> Option<crate::motes::Column> {
+            self.read.column(x, z)
+        }
+        fn bed(&self, x: i32, z: i32) -> Option<i32> {
+            self.read.bed(x, z)
+        }
+        fn bed_light(&self, x: i32, z: i32) -> Option<f32> {
+            self.read.bed_light(x, z)
+        }
+        fn covered(&self, x: i32, z: i32) -> Option<crate::motes::Covered> {
+            self.read.covered(x, z)
+        }
+        fn flow(&self, x: f64, z: f64) -> Option<[f32; 3]> {
+            (self.flow)(x, z)
+        }
+    }
+
+    /// James found a river's look start again as he went along it. Walking fifty blocks up `Bend`, chunks loading
+    /// round him as he goes, Ranges asked again every ten blocks (and by Big Skies every seven, where he stands
+    /// then), the map made again every four blocks (as often as it may be, the chunks changing): every column of the
+    /// river the first map had, and every map after, holds the same in all of them, so the shaders (which read the
+    /// world's columns and the time, nothing of where the map lies) draw it the same, only the time moving it. Read
+    /// as it was (the point nearest of the lattice heard last), the current at those columns changed from map to map.
+    #[test]
+    fn a_river_reads_the_same_however_often_the_map_is_made_round_the_player_walking_along_it() {
+        use std::collections::{HashMap, HashSet};
+        const STEP: i32 = 4;
+        const N: usize = 21;
+        let lattice = |at: [i32; 2]| {
+            let corner = [at[0] - 40, at[1] - 40];
+            let points: Vec<_> = (0..N * N).map(|k| bend_flow(corner[0] + (k % N) as i32 * STEP, corner[1] + (k / N) as i32 * STEP)).collect();
+            (corner, points)
+        };
+        let mut currents = crate::motes::Currents::default();
+        let mut last: Option<([i32; 2], Vec<Option<[f32; 3]>>)> = None;
+        let mut loaded = HashSet::new();
+        let (mut asked, mut built) = (None::<[i32; 2]>, None::<[i32; 2]>);
+        let mut maps = 0;
+        let mut first: HashMap<[i32; 2], ([f32; 4], [f32; 4])> = HashMap::new();
+        let mut first_then: HashMap<[i32; 2], [f32; 4]> = HashMap::new();
+        let mut changed_then: HashSet<[i32; 2]> = HashSet::new();
+        for step in 0..=52 {
+            let here = [step, bend_middle(f64::from(step) + 0.5).floor() as i32 + 3];
+            for cz in (here[1] >> 4) - 4..=(here[1] >> 4) + 4 {
+                for cx in (here[0] >> 4) - 4..=(here[0] >> 4) + 4 {
+                    loaded.insert([cx, cz]);
+                }
+            }
+            let far = |a: Option<[i32; 2]>, d: i32| a.is_none_or(|a| (a[0] - here[0]).abs().max((a[1] - here[1]).abs()) >= d);
+            let mut ask = |at: [i32; 2]| {
+                let (corner, points) = lattice(at);
+                currents.hear(corner, STEP, N, &points);
+                last = Some((corner, points));
+            };
+            if far(asked, 10) {
+                ask(here);
+                asked = Some(here);
+            } else if step % 7 == 0 {
+                ask(here);
+            }
+            if !(far(built, 4)) {
+                continue;
+            }
+            built = Some(here);
+            maps += 1;
+            let world = Bend { loaded: loaded.clone() };
+            let read = Read::new(&world, &classes(), here);
+            let now = WaterMap::build(&Heard { read: &read, flow: &|x, z| currents.at(x, z) }, here, [0.0, -1.0]);
+            let (corner, points) = last.clone().unwrap();
+            let nearest = move |x: f64, z: f64| {
+                let (i, j) = (((x - f64::from(corner[0])) / f64::from(STEP)).round(), ((z - f64::from(corner[1])) / f64::from(STEP)).round());
+                ((0.0..N as f64).contains(&i) && (0.0..N as f64).contains(&j)).then(|| points[j as usize * N + i as usize]).flatten()
+            };
+            let then = WaterMap::build(&Heard { read: &read, flow: &nearest }, here, [0.0, -1.0]);
+            for x in -10..=36 {
+                for z in -20..=20 {
+                    if bend_off(x, z) >= 1.0 {
+                        continue;
+                    }
+                    let (a, b) = now.at(x, z).unwrap();
+                    assert_eq!(b[3], kind::RUNNING, "{x} {z}: {a:?} {b:?}");
+                    let was = *first.entry([x, z]).or_insert((a, b));
+                    // (all of it the same; but the breadth, within two dozen blocks of the map's edge, sees less of the
+                    // river there, and may come out a little less)
+                    let edge = (x - now.origin[0]).min(z - now.origin[1]).min(now.origin[0] + SIDE as i32 - 1 - x).min(now.origin[1] + SIDE as i32 - 1 - z);
+                    let ([a0, a1, a2, breadth], [w0, w1, w2, was_breadth]) = (a, was.0);
+                    assert_eq!(([a0, a1, a2], b), ([w0, w1, w2], was.1), "the river at {x} {z} changed when the map was made round {here:?}");
+                    assert!(breadth == was_breadth || edge < 24 && (breadth - was_breadth).abs() < 0.5, "{x} {z} {here:?}: {breadth} {was_breadth}");
+                    let (_, b) = then.at(x, z).unwrap();
+                    let was = *first_then.entry([x, z]).or_insert(b);
+                    if (0..3).any(|i| (was[i] - b[i]).abs() > 0.05) || was[3] != b[3] {
+                        changed_then.insert([x, z]);
+                    }
+                }
+            }
+        }
+        assert!(maps >= 12, "{maps}");
+        assert!(first.len() > 800, "{}", first.len());
+        // (as it was, a good part of them changed as the map was made again)
+        assert!(changed_then.len() * 4 > first.len(), "{} of {}", changed_then.len(), first.len());
     }
 }

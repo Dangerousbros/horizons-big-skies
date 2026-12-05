@@ -208,11 +208,11 @@ fn worker(jobs: Receiver<Job>, done: Sender<(u64, ChunkInfo)>) {
 
 // ---- the mod's state ------------------------------------------------------------------------------------------------
 
-/// The land as the motes see it: the client's chunks, and how the water runs (Ranges' flow round the player).
+/// The land as the motes see it: the client's chunks, and how the water runs (Ranges' current, as heard).
 struct Land<'a> {
     chunks: &'a HashMap<[i32; 2], Arc<ChunkInfo>>,
     #[cfg(feature = "ranges")]
-    flow: Option<&'a ranges::Flow>,
+    flow: Option<&'a motes::Currents>,
 }
 impl motes::Terrain for Land<'_> {
     #[cfg(feature = "ranges")]
@@ -278,7 +278,7 @@ struct Shore<'a> {
     chunks: &'a NativeClientChunks,
     biomes: Option<&'a NativeClientBiomes>,
     #[cfg(feature = "ranges")]
-    flow: Option<&'a ranges::Flow>,
+    flow: Option<&'a motes::Currents>,
 }
 impl motes::Terrain for Shore<'_> {
     #[cfg(feature = "ranges")]
@@ -331,6 +331,24 @@ fn water_columns(map: &water::WaterMap, coverage: Option<water::Coverage>) -> St
         c.unknown,
         map.wet
     )
+}
+
+/// The water's clock and the block its patterns are measured from, taken back (the clock by hours, the block to the
+/// nearest 1024 below the map's corner) only when no one sees the water's look jump for it: with the game paused or
+/// no water near (`unseen`), once the clock has passed an hour or the map has gone 1024 blocks from the block; or, if
+/// that moment never comes, past four hours or 8192 blocks, before the numbers grow too coarse for the patterns.
+fn rebase_unseen(seconds: f32, anchor: Option<[i32; 2]>, origin: Option<[i32; 2]>, unseen: bool) -> (f32, Option<[i32; 2]>) {
+    let seconds = if (seconds >= 3600.0 && unseen) || seconds >= 14_400.0 { seconds % 3600.0 } else { seconds };
+    let Some(origin) = origin else { return (seconds, anchor) };
+    let snapped = [origin[0].div_euclid(1024) * 1024, origin[1].div_euclid(1024) * 1024];
+    let anchor = match anchor {
+        Some(a) => {
+            let gone = (origin[0] - a[0]).abs().max((origin[1] - a[1]).abs());
+            if (gone >= 1024 + 256 && unseen) || gone >= 8192 { snapped } else { a }
+        }
+        None => snapped,
+    };
+    (seconds, Some(anchor))
 }
 
 struct State {
@@ -396,7 +414,11 @@ struct State {
     drawn: Vec<motes::Drawn>,
     /// The wind in plants: the leaves in the air, the gusts (wind.rs).
     breeze: wind::Breeze,
+    /// The clock the water, the undergrowth and the motes move by: let run past the hour, and taken back by hours only
+    /// when no one would see everything jump (`rebase_unseen`).
     seconds: f32,
+    /// The block the water's patterns are measured from (render.rs `Frame::noise_anchor`).
+    noise_anchor: Option<[i32; 2]>,
     audio: Option<audio::Audio>,
     /// The game's Master times Ambient volume, read from its options now and then.
     game_volume: f32,
@@ -406,6 +428,12 @@ struct State {
     /// The newest of Ranges' senses round the player (its flow, for the foam).
     #[cfg(feature = "ranges")]
     senses: Option<Arc<ranges::Senses>>,
+    /// Ranges' current by the world's column, from every one of its senses heard (motes.rs `Currents`), and the
+    /// senses heard last.
+    #[cfg(feature = "ranges")]
+    currents: Arc<motes::Currents>,
+    #[cfg(feature = "ranges")]
+    senses_heard: Option<Arc<ranges::Senses>>,
     rng: u64,
     /// Flying (high or fast), and the biome heard, by a vote held a few seconds (flight.rs).
     flight: flight::Flight,
@@ -526,12 +554,17 @@ impl Default for State {
             drawn: Vec::new(),
             breeze: wind::Breeze::default(),
             seconds: 0.0,
+            noise_anchor: None,
             audio: None,
             game_volume: 1.0,
             heard_at: 0.0,
             near_sea: 0.0,
             #[cfg(feature = "ranges")]
             senses: None,
+            #[cfg(feature = "ranges")]
+            currents: Arc::new(motes::Currents::default()),
+            #[cfg(feature = "ranges")]
+            senses_heard: None,
             rng: 0x853C_49E6_748F_EA9B,
             flight: flight::Flight::default(),
             riding: false,
@@ -890,6 +923,10 @@ impl State {
         }
         let breakers = (0.3 + 0.7 * s.cliffs) / (1.0 + (s.to_sea / 24.0).powi(2)) * (0.45 + 0.55 * e.wind_speed.min(1.0));
         follow(&mut e.breakers, breakers.min(1.0));
+        if !self.senses_heard.as_ref().is_some_and(|h| Arc::ptr_eq(h, &s)) {
+            Arc::make_mut(&mut self.currents).hear(s.flow.corner, ranges::FLOW_STEP, ranges::FLOW_N, &s.flow.points);
+            self.senses_heard = Some(s.clone());
+        }
         self.senses = Some(s);
     }
 
@@ -1477,13 +1514,16 @@ impl Hooks for Wilds {
         };
         // (a paused game holds still)
         let dt = if state.stopped > 10 { 0.0 } else { event.elapsed.as_secs_f32().min(0.1) };
-        state.seconds = (state.seconds + dt) % 3600.0;
+        state.seconds += dt;
+        let wet = state.water.as_ref().is_some_and(|m| m.wet);
+        (state.seconds, state.noise_anchor) =
+            rebase_unseen(state.seconds, state.noise_anchor, state.water.as_ref().map(|m| m.origin), state.stopped > 10 || !wet);
         let (yaw, pitch) = (camera.yaw.to_radians(), camera.pitch.to_radians());
         let look = [-yaw.sin() * pitch.cos(), -pitch.sin(), yaw.cos() * pitch.cos()];
         let land = Land {
             chunks: &state.chunks,
             #[cfg(feature = "ranges")]
-            flow: state.senses.as_deref().map(|s| &s.flow),
+            flow: Some(&*state.currents),
         };
         state.env.waves = settings.waves;
         // the wind in plants: the air the motes ride, and the leaves it tears off the trees
@@ -1560,12 +1600,12 @@ impl Hooks for Wilds {
                 };
                 state.water_snapshot = snapshot.clone();
                 #[cfg(feature = "ranges")]
-                let senses = state.senses.clone();
+                let currents = state.currents.clone();
                 let (send, receive) = std::sync::mpsc::channel();
                 let started = std::thread::Builder::new().name("wilds water".to_owned()).spawn(move || {
                     let started = Instant::now();
                     #[cfg(feature = "ranges")]
-                    let flow = senses.as_deref().map(|s| &s.flow);
+                    let flow = Some(&*currents);
                     let (map, coverage) = match &snapshot {
                         Some(snapshot) => {
                             let read = water::Read::new(&Snapshot(snapshot), &classes, here);
@@ -1667,6 +1707,7 @@ impl Hooks for Wilds {
             frame.on = true;
             std::mem::swap(&mut frame.motes, &mut state.drawn);
             frame.seconds = state.seconds;
+            frame.noise_anchor = state.noise_anchor;
             frame.wind = match &env.air {
                 Some(air) => [air.dir[0], air.dir[1], air.strength, air.gust],
                 None => [env.wind[0], env.wind[1], env.wind_speed, env.gust],
@@ -1741,5 +1782,24 @@ impl Hooks for Wilds {
             state.rest();
             state.audio = None;
         }
+    }
+}
+
+#[cfg(test)]
+mod rebase_tests {
+    use super::rebase_unseen;
+
+    #[test]
+    fn the_waters_clock_and_patterns_are_taken_back_only_when_no_one_sees_them_jump() {
+        // a first map: measured from the 1024 below its corner, as before
+        assert_eq!(rebase_unseen(10.0, None, Some([1500, -30]), false), (10.0, Some([1024, -1024])));
+        // past the hour and 1024 blocks on, with water in sight: nothing jumps
+        assert_eq!(rebase_unseen(3700.0, Some([1024, -1024]), Some([2400, -30]), false), (3700.0, Some([1024, -1024])));
+        // the same with none in sight: both taken back
+        assert_eq!(rebase_unseen(3700.0, Some([1024, -1024]), Some([2400, -30]), true), (100.0, Some([2048, -1024])));
+        // never unseen: taken back anyway before the numbers grow too coarse
+        assert_eq!(rebase_unseen(14_400.5, Some([0, 0]), Some([8200, 0]), false), (0.5, Some([8192, 0])));
+        // no map: the block kept
+        assert_eq!(rebase_unseen(5.0, Some([0, 0]), None, true), (5.0, Some([0, 0])));
     }
 }

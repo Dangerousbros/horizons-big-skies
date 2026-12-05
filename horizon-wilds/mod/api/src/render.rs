@@ -137,6 +137,9 @@ pub struct Frame {
     pub far_version: u64,
     pub sea: Sea,
     pub breeze: Breeze,
+    /// The block the water's patterns are measured from (a multiple of 1024 near the map), moved on only when no one
+    /// sees them jump (lib.rs); none: the map's corner wrapped at 1024.
+    pub noise_anchor: Option<[i32; 2]>,
 }
 
 pub static FRAME: Mutex<Frame> = Mutex::new(Frame {
@@ -159,6 +162,7 @@ pub static FRAME: Mutex<Frame> = Mutex::new(Frame {
     far_version: 0,
     sea: CALM,
     breeze: NO_BREEZE,
+    noise_anchor: None,
 });
 
 pub const COMMON: &str = include_str!("../data/common.wgsl");
@@ -970,7 +974,13 @@ impl Gpu {
                 map: [(f64::from(origin[0]) - camera.x) as f32, (f64::from(origin[1]) - camera.z) as f32, camera.y as f32, side],
                 wind: sea.wind,
                 // (the map's corner, wrapped, for the noise: so it keeps its place in the world as the map moves)
-                sea: [origin[0].rem_euclid(1024) as f32, origin[1].rem_euclid(1024) as f32, sea.swell, frame.seconds],
+                sea: {
+                    let at = match frame.noise_anchor.filter(|_| mapped) {
+                        Some(a) => [origin[0] - a[0], origin[1] - a[1]],
+                        None => [origin[0].rem_euclid(1024), origin[1].rem_euclid(1024)],
+                    };
+                    [at[0] as f32, at[1] as f32, sea.swell, frame.seconds]
+                },
                 fall: [
                     (sea.fall[0] - camera.x) as f32,
                     (sea.fall[1] - camera.y) as f32,
@@ -1525,6 +1535,7 @@ mod tests {
             look: false,
             sea: CALM,
             breeze: NO_BREEZE,
+            noise_anchor: None,
         }
     }
 
