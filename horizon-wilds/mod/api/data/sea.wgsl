@@ -194,10 +194,11 @@ fn surface_of(u: vec2<f32>, here: Here, footprint: f32, wind_on: bool) -> Surfac
         }
     }
 
-    // however calm, the water lapping at a hard shore (rock, a wreck, a raised bank) leaves a narrow line of foam
-    // hugging it, broken here and there
-    if here.s > 0.0 {
-        let lapping = here.hard * (1.0 - smoothstep(0.2, 1.1, here.s)) * (0.5 + 0.14 * noise(x / 1.7 + vec2<f32>(t * 0.15, 0.0)));
+    // on open water, however calm, the water lapping at a hard shore (rock, a wreck, a raised bank) leaves a narrow
+    // line of foam hugging it, broken here and there; not on a pond or a pool, whose still water leaves none
+    let lapped = smoothstep(16.0, 48.0, here.open);
+    if here.s > 0.0 && lapped > 0.0 {
+        let lapping = here.hard * lapped * (1.0 - smoothstep(0.2, 1.1, here.s)) * (0.46 + 0.08 * wind + 0.14 * noise(x / 1.7 + vec2<f32>(t * 0.15, 0.0)));
         out.foam = max(out.foam, lapping);
     }
 
