@@ -1,0 +1,600 @@
+//! James's own world drawn off the game: a piece of his save (tools/save_scene.py) made into the stand-in world, block
+//! by block near the camera and four blocks a cell out to the far map's reach, its water map and far map made from
+//! the same blocks as the game's chunks would give them, and the mod's passes drawn over it from the places named in
+//! a views file. Skipped unless both are given:
+//!
+//!   WILDS_SAVED_SCENE=<a file from tools/save_scene.py> WILDS_SAVED_VIEWS=<views file> cargo test ... saved_places
+//!
+//! A views file has a line a picture: `name eye_x eye_y eye_z look_x look_y look_z [seconds]`. Names starting `walk`
+//! are one walk: their water map is made again only once the camera is 12 blocks from where it was last made, as the
+//! game's is. The pictures go to `target/scenes/saved-<name>.png` (and the walk's side by side, `saved-walk.png`).
+//!
+//! What it isn't: there is no Ranges here (no current but the water's own downhill run, no falls but those found in
+//! the blocks), no plants but blocks, and the game's fog is left out.
+use super::*;
+use crate::scan::{self, World};
+use crate::water::Read;
+
+mod more_kind {
+    pub const SNOW: f32 = 10.0;
+    pub const LILY: f32 = 11.0;
+}
+
+/// A column of the save: its water's tint (the biome's) and its blocks from `y0` up, palette ids.
+struct Col {
+    tint: [f32; 3],
+    blocks: Vec<u16>,
+}
+
+struct Saved {
+    near: [i32; 3],
+    far: [i32; 4],
+    y0: i32,
+    names: Vec<String>,
+    classes: Vec<u8>,
+    near_cols: Vec<Option<Col>>,
+    far_cols: Vec<Option<Col>>,
+    /// How each state is drawn: the kind of its top and of its sides (None: not a block drawn), its water's height
+    /// over its block (None: no water), and whether it is a full block light can't pass.
+    looks: Vec<Look>,
+}
+
+#[derive(Clone, Copy)]
+struct Look {
+    top: Option<f32>,
+    side: f32,
+    water: Option<f32>,
+    /// The water's amount is a source's (it weighs more in its corners' height, as the game's does).
+    source: bool,
+    opaque: bool,
+    leaves: bool,
+    lily: bool,
+}
+
+/// What nothing collides with, by name (the game's facts aren't here): plants, a thin snow, torches.
+const NO_COLLISION: [&str; 46] = [
+    "short_grass", "tall_grass", "fern", "large_fern", "dead_bush", "seagrass", "tall_seagrass", "kelp", "kelp_plant",
+    "vine", "glow_lichen", "torch", "wall_torch", "sugar_cane", "sweet_berry_bush", "brown_mushroom", "red_mushroom",
+    "hanging_roots", "cave_vines", "cave_vines_plant", "pink_petals", "leaf_litter", "wildflowers", "bush",
+    "firefly_bush", "short_dry_grass", "tall_dry_grass", "dandelion", "poppy", "blue_orchid", "allium", "azure_bluet",
+    "oxeye_daisy", "cornflower", "lily_of_the_valley", "sunflower", "lilac", "rose_bush", "peony", "torchflower",
+    "open_eyeblossom", "closed_eyeblossom", "cactus_flower", "small_dripleaf", "spore_blossom", "rail",
+];
+
+/// A state's class, as the game's facts would give it (`scan::classify`), from its text alone.
+fn class_of(state: &str) -> u8 {
+    let (name, props) = state.split_once('[').map_or((state, ""), |(n, p)| (n, p.trim_end_matches(']')));
+    let path = name.rsplit(':').next().unwrap_or(name);
+    let prop = |k: &str| props.split(',').find_map(|kv| kv.strip_prefix(k)?.strip_prefix('='));
+    let air = matches!(path, "air" | "cave_air" | "void_air");
+    let water = match path {
+        "water" => Some(prop("level").is_none_or(|l| l == "0")),
+        "bubble_column" | "seagrass" | "tall_seagrass" | "kelp" | "kelp_plant" => Some(true),
+        _ if prop("waterlogged") == Some("true") => Some(true),
+        _ => None,
+    };
+    let thin_snow = path == "snow" && prop("layers").is_none_or(|l| l == "1");
+    let collides = !(NO_COLLISION.contains(&path) || path.ends_with("_tulip") || path.ends_with("_sapling") || thin_snow);
+    scan::classify(name, air, water, path == "lava", collides)
+}
+
+fn look_of(state: &str, class: u8) -> Look {
+    let (name, props) = state.split_once('[').map_or((state, ""), |(n, p)| (n, p.trim_end_matches(']')));
+    let path = name.rsplit(':').next().unwrap_or(name);
+    let level = props.split(',').find_map(|kv| kv.strip_prefix("level=")).and_then(|l| l.parse::<u32>().ok());
+    let none = Look { top: None, side: kind::ROCK, water: None, source: false, opaque: false, leaves: false, lily: false };
+    if scan::class::is_water(class) {
+        // (the game's: a source's or a falling column's water 8/9 of its block, a running one's less as it spreads)
+        let amount = match (path, level) {
+            ("water", Some(l)) if l > 0 && l < 8 => 8 - l,
+            _ => 8,
+        };
+        let solid = !matches!(path, "water" | "bubble_column" | "seagrass" | "tall_seagrass" | "kelp" | "kelp_plant");
+        if solid {
+            // (a waterlogged block: drawn as the block)
+            return Look { top: Some(kind::ROCK), opaque: true, ..none };
+        }
+        return Look { water: Some(amount as f32 / 9.0), source: amount == 8 && level.is_none_or(|l| l == 0), ..none };
+    }
+    if class == scan::class::AIR || class == scan::class::PLANT || class == scan::class::FLOWER {
+        return none;
+    }
+    if path == "lily_pad" {
+        return Look { top: Some(more_kind::LILY), lily: true, ..none };
+    }
+    if scan::class::is_leaves(class) {
+        return Look { top: Some(kind::LEAVES), side: kind::LEAVES, leaves: true, ..none };
+    }
+    let k = match path {
+        "grass_block" | "moss_block" => kind::LAWN,
+        "dirt" | "coarse_dirt" | "rooted_dirt" | "podzol" | "farmland" | "dirt_path" | "mycelium" => kind::DIRT,
+        p if p.contains("sand") => kind::SAND,
+        "mud" | "clay" | "mangrove_roots" | "muddy_mangrove_roots" => kind::MUD,
+        "snow_block" | "snow" | "powder_snow" | "ice" | "packed_ice" | "blue_ice" => more_kind::SNOW,
+        p if p.ends_with("_log") || p.ends_with("_wood") => kind::DIRT,
+        _ => kind::ROCK,
+    };
+    let side = if k == kind::LAWN { kind::DIRT } else { k };
+    let thin = path == "snow";
+    Look { top: Some(k), side, opaque: !thin, ..none }
+}
+
+impl Saved {
+    fn load(path: &str) -> Self {
+        let text = std::fs::read_to_string(path).unwrap();
+        let mut lines = text.lines();
+        let head: Vec<i32> = lines.next().unwrap().split(' ').skip(1).map(|v| v.parse().unwrap()).collect();
+        let count: usize = lines.next().unwrap().strip_prefix("palette ").unwrap().parse().unwrap();
+        let names: Vec<String> = (0..count).map(|_| lines.next().unwrap().to_owned()).collect();
+        let classes: Vec<u8> = names.iter().map(|n| class_of(n)).collect();
+        let looks = names.iter().zip(&classes).map(|(n, c)| look_of(n, *c)).collect();
+        let col = |l: &str| -> Option<Col> {
+            if l == "-" {
+                return None;
+            }
+            let mut parts = l.split(' ');
+            let rgb = u32::from_str_radix(parts.next().unwrap(), 16).unwrap();
+            let tint = [(rgb >> 16 & 0xFF) as f32 / 255.0, (rgb >> 8 & 0xFF) as f32 / 255.0, (rgb & 0xFF) as f32 / 255.0];
+            let mut blocks = Vec::new();
+            for run in parts {
+                let (id, n) = run.split_once('*').map_or((run, 1), |(id, n)| (id, n.parse().unwrap()));
+                let id: u16 = id.parse().unwrap();
+                blocks.extend(std::iter::repeat_n(id, n));
+            }
+            Some(Col { tint, blocks })
+        };
+        let near_n = (head[2] * head[2]) as usize;
+        let near_cols: Vec<Option<Col>> = lines.by_ref().take(near_n).map(col).collect();
+        let far_cols: Vec<Option<Col>> = lines.map(col).collect();
+        assert_eq!(far_cols.len(), (head[5] * head[5]) as usize);
+        Self { near: [head[0], head[1], head[2]], far: [head[3], head[4], head[5], head[6]], y0: head[7], names, classes, near_cols, far_cols, looks }
+    }
+
+    fn in_near(&self, [x, z]: [i32; 2]) -> bool {
+        let [x0, z0, n] = self.near;
+        (x0..x0 + n).contains(&x) && (z0..z0 + n).contains(&z)
+    }
+
+    /// The column at x z: the near square's own, or past it the far lattice's column of its cell.
+    fn col(&self, [x, z]: [i32; 2]) -> Option<&Col> {
+        let [x0, z0, n] = self.near;
+        if self.in_near([x, z]) {
+            return self.near_cols[((z - z0) * n + x - x0) as usize].as_ref();
+        }
+        let [fx, fz, side, cell] = self.far;
+        let (i, j) = ((x - fx).div_euclid(cell), (z - fz).div_euclid(cell));
+        if !(0..side).contains(&i) || !(0..side).contains(&j) {
+            return None;
+        }
+        self.far_cols[(j * side + i) as usize].as_ref()
+    }
+
+    fn id(&self, [x, y, z]: [i32; 3]) -> u16 {
+        self.col([x, z]).and_then(|c| c.blocks.get(usize::try_from(y - self.y0).ok()?)).copied().unwrap_or(0)
+    }
+
+    fn tint(&self, [x, z]: [i32; 2]) -> [f32; 3] {
+        self.col([x, z]).map_or(crate::water::PLAIN_TINT, |c| c.tint)
+    }
+
+    /// The height of the water's surface at corner x z of the blocks round it at y, as the game's is: 1 if any of
+    /// them has water over it, else the mean of theirs (a source's counted ten times).
+    fn corner(&self, x: i32, y: i32, z: i32) -> f32 {
+        let (mut sum, mut weight) = (0.0, 0.0);
+        for (dx, dz) in [(-1, -1), (0, -1), (-1, 0), (0, 0)] {
+            let at = [x + dx, y, z + dz];
+            let look = self.looks[usize::from(self.id(at))];
+            let Some(h) = look.water else { continue };
+            if self.looks[usize::from(self.id([at[0], y + 1, at[2]]))].water.is_some() {
+                return 1.0;
+            }
+            let w = if look.source { 10.0 } else { 1.0 };
+            sum += h * w;
+            weight += w;
+        }
+        if weight > 0.0 { sum / weight } else { 0.0 }
+    }
+
+    /// The near square, block by block: each block's faces open to what isn't a full block, its water's surface
+    /// sloped as the game's, a lily pad flat on the water. Under the land only as deep as a column's lowest
+    /// neighbour shows.
+    fn near_scene(&self, s: &mut Scene) {
+        let [x0, z0, n] = self.near;
+        let height = |x: i32, z: i32| self.col([x, z]).map_or(0, |c| c.blocks.len() as i32);
+        let look = |p: [i32; 3]| self.looks[usize::from(self.id(p))];
+        for z in z0..z0 + n {
+            for x in x0..x0 + n {
+                let Some(col) = self.col([x, z]) else { continue };
+                let mut low = col.blocks.len() as i32;
+                for (dx, dz) in [(-1, -1), (0, -1), (1, -1), (-1, 0), (1, 0), (-1, 1), (0, 1), (1, 1)] {
+                    low = low.min(height(x + dx, z + dz));
+                }
+                // (down to its lowest neighbour's top, and 16 under its own: a cliff's face, an overhang's walls; and
+                // to the lowest gap within 24 of its top, so the water under a thick ledge and the ledge's underside
+                // are drawn, as the game draws them)
+                let len = col.blocks.len() as i32;
+                let mut from = (low - 6).min(len - 16).max(0);
+                for yi in (len - 24).max(0)..len {
+                    let it = self.looks[usize::from(col.blocks[yi as usize])];
+                    if !it.opaque || it.water.is_some() {
+                        from = from.min(yi - 2).max(0);
+                        break;
+                    }
+                }
+                for yi in from..col.blocks.len() as i32 {
+                    let y = self.y0 + yi;
+                    let me = self.looks[usize::from(col.blocks[yi as usize])];
+                    let (fx, fy, fz) = (x as f32, y as f32, z as f32);
+                    if me.water.is_some() {
+                        let above = look([x, y + 1, z]);
+                        let c = [self.corner(x, y, z), self.corner(x + 1, y, z), self.corner(x + 1, y, z + 1), self.corner(x, y, z + 1)];
+                        if above.water.is_none() {
+                            s.quad([[fx, fy + c[0], fz], [fx + 1.0, fy + c[1], fz], [fx + 1.0, fy + c[2], fz + 1.0], [fx, fy + c[3], fz + 1.0]], kind::WATER);
+                        }
+                        // (its sides open to the air, as high as its surface there)
+                        for (dx, dz, a, b) in [(1, 0, 1, 2), (-1, 0, 0, 3), (0, 1, 3, 2), (0, -1, 0, 1)] {
+                            let them = look([x + dx, y, z + dz]);
+                            if them.water.is_some() || them.opaque {
+                                continue;
+                            }
+                            let corner = |k: usize| match k {
+                                0 => [fx, fz],
+                                1 => [fx + 1.0, fz],
+                                2 => [fx + 1.0, fz + 1.0],
+                                _ => [fx, fz + 1.0],
+                            };
+                            let (ca, cb) = (corner(a), corner(b));
+                            s.quad([[ca[0], fy, ca[1]], [cb[0], fy, cb[1]], [cb[0], fy + c[b], cb[1]], [ca[0], fy + c[a], ca[1]]], kind::WATER);
+                        }
+                        if look([x, y - 1, z]).top.is_none() && look([x, y - 1, z]).water.is_none() {
+                            s.floor([fx, fx + 1.0], [fz, fz + 1.0], fy, kind::WATER);
+                        }
+                        continue;
+                    }
+                    let Some(top) = me.top else { continue };
+                    if me.lily {
+                        s.floor([fx + 0.03, fx + 0.97], [fz + 0.03, fz + 0.97], fy + 0.015, top);
+                        continue;
+                    }
+                    let open = |them: Look| !them.opaque && !(me.leaves && them.leaves);
+                    if open(look([x, y + 1, z])) {
+                        s.floor([fx, fx + 1.0], [fz, fz + 1.0], fy + 1.0, top);
+                    }
+                    if open(look([x, y - 1, z])) {
+                        s.floor([fx, fx + 1.0], [fz, fz + 1.0], fy, me.side);
+                    }
+                    for (dx, dz) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+                        if !open(look([x + dx, y, z + dz])) {
+                            continue;
+                        }
+                        let (ax, az, bx, bz) = match (dx, dz) {
+                            (1, 0) => (fx + 1.0, fz, fx + 1.0, fz + 1.0),
+                            (-1, 0) => (fx, fz, fx, fz + 1.0),
+                            (0, 1) => (fx, fz + 1.0, fx + 1.0, fz + 1.0),
+                            _ => (fx, fz, fx + 1.0, fz),
+                        };
+                        s.quad([[ax, fy, az], [bx, fy, bz], [bx, fy + 1.0, bz], [ax, fy + 1.0, az]], me.side);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Past the near square, a cell of four blocks by its lattice column: its top (over water its bed and the
+    /// water's surface), and its sides down to its lower neighbours'.
+    fn far_scene(&self, s: &mut Scene) {
+        let [fx, fz, side, cell] = self.far;
+        let read = |i: i32, j: i32| -> Option<(f32, f32, Option<f32>)> {
+            if !(0..side).contains(&i) || !(0..side).contains(&j) {
+                return None;
+            }
+            let at = [fx + i * cell + cell / 2, fz + j * cell + cell / 2];
+            let c = scan::column_at(self, &self.classes, at)?;
+            if c.water {
+                let bed = c.bed.unwrap_or(c.ground_top - 3);
+                let k = self.looks[usize::from(self.id([at[0], bed, at[1]]))].top.unwrap_or(kind::SAND);
+                Some(((bed + 1) as f32, k, Some(c.ground_top as f32 + crate::water::SURFACE)))
+            } else {
+                let k = self.looks[usize::from(self.id([at[0], c.ground_top, at[1]]))].top.unwrap_or(kind::ROCK);
+                Some(((c.ground_top + 1) as f32, k, None))
+            }
+        };
+        let cells: Vec<Option<(f32, f32, Option<f32>)>> = (0..side * side).map(|k| read(k % side, k / side)).collect();
+        let at = |i: i32, j: i32| if (0..side).contains(&i) && (0..side).contains(&j) { cells[(j * side + i) as usize] } else { None };
+        let c = cell as f32;
+        for j in 0..side {
+            for i in 0..side {
+                let (x0, z0) = (fx + i * cell, fz + j * cell);
+                if self.in_near([x0, z0]) {
+                    continue;
+                }
+                let Some((top, k, water)) = at(i, j) else { continue };
+                let (ax, az) = (x0 as f32, z0 as f32);
+                s.floor([ax, ax + c], [az, az + c], top, k);
+                if let Some(y) = water {
+                    s.floor([ax, ax + c], [az, az + c], y, kind::WATER);
+                }
+                let side_kind = if k == kind::LAWN { kind::DIRT } else { k };
+                for (di, dj) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+                    let Some((theirs, _, _)) = at(i + di, j + dj) else { continue };
+                    if theirs >= top {
+                        continue;
+                    }
+                    let (px, pz, qx, qz) = match (di, dj) {
+                        (1, 0) => (ax + c, az, ax + c, az + c),
+                        (-1, 0) => (ax, az, ax, az + c),
+                        (0, 1) => (ax, az + c, ax + c, az + c),
+                        _ => (ax, az, ax + c, az),
+                    };
+                    s.quad([[px, theirs, pz], [qx, theirs, qz], [qx, top, qz], [px, top, pz]], side_kind);
+                }
+            }
+        }
+    }
+
+    /// The nearest fall to `eye` (within 48 blocks) as the game's senses would give it: its foot, how hard it
+    /// falls, how wide it is.
+    fn fall_near(&self, eye: [f64; 3]) -> Option<([f64; 3], f32, f32)> {
+        let [x0, z0, n] = self.near;
+        let falling = |p: [i32; 3]| {
+            let name = &self.names[usize::from(self.id(p))];
+            name.starts_with("minecraft:water[") && name.contains("level=") && name.split("level=").nth(1).and_then(|l| l.trim_end_matches(']').parse::<u32>().ok()).is_some_and(|l| l >= 8)
+        };
+        let mut best: Option<([i32; 3], f64)> = None;
+        for z in z0..z0 + n {
+            for x in x0..x0 + n {
+                let Some(col) = self.col([x, z]) else { continue };
+                for yi in 0..col.blocks.len() as i32 {
+                    let p = [x, self.y0 + yi, z];
+                    if falling(p) && !falling([x, p[1] - 1, z]) {
+                        let d = (f64::from(x) + 0.5 - eye[0]).hypot(f64::from(z) + 0.5 - eye[2]);
+                        if d < 48.0 && best.is_none_or(|b| d < b.1) {
+                            best = Some((p, d));
+                        }
+                    }
+                }
+            }
+        }
+        let (foot, _) = best?;
+        let mut top = foot[1];
+        while falling([foot[0], top + 1, foot[2]]) {
+            top += 1;
+        }
+        let drop = (top - foot[1] + 1) as f32;
+        let mut width = 0;
+        for dz in -4..=4 {
+            for dx in -4..=4 {
+                width += i32::from((foot[1] - 2..=foot[1] + 2).any(|y| falling([foot[0] + dx, y, foot[2] + dz])));
+            }
+        }
+        Some(([f64::from(foot[0]) + 0.5, f64::from(foot[1]), f64::from(foot[2]) + 0.5], drop, (width as f32).sqrt().max(1.0)))
+    }
+}
+
+impl World for Saved {
+    fn block(&self, p: [i32; 3]) -> u32 {
+        u32::from(self.id(p))
+    }
+    fn biome(&self, _: [i32; 3]) -> Option<u16> {
+        None
+    }
+    fn top(&self, column: [i32; 2]) -> i32 {
+        self.col(column).map_or(self.y0, |c| self.y0 + c.blocks.len() as i32)
+    }
+    fn bottom(&self) -> i32 {
+        self.y0
+    }
+}
+
+/// The water map's land, as lib.rs's `Shore` gives it: the read columns, the biome's tint.
+struct Land<'a> {
+    read: &'a Read,
+    saved: &'a Saved,
+}
+impl Terrain for Land<'_> {
+    fn column(&self, x: i32, z: i32) -> Option<Column> {
+        self.read.column(x, z)
+    }
+    fn bed(&self, x: i32, z: i32) -> Option<i32> {
+        self.read.bed(x, z)
+    }
+    fn bed_light(&self, x: i32, z: i32) -> Option<f32> {
+        self.read.bed_light(x, z)
+    }
+    fn water_tint(&self, x: i32, z: i32) -> Option<[f32; 3]> {
+        Some(self.saved.tint([x, z]))
+    }
+    fn covered(&self, x: i32, z: i32) -> Option<crate::motes::Covered> {
+        self.read.covered(x, z)
+    }
+}
+
+struct View {
+    name: String,
+    eye: [f64; 3],
+    look: [f32; 3],
+    seconds: f32,
+}
+
+#[test]
+fn saved_places() {
+    let (Ok(path), Ok(views)) = (std::env::var("WILDS_SAVED_SCENE"), std::env::var("WILDS_SAVED_VIEWS")) else {
+        eprintln!("(no WILDS_SAVED_SCENE and WILDS_SAVED_VIEWS: James's world was not drawn)");
+        return;
+    };
+    let Some(mut kit) = Kit::new() else {
+        eprintln!("no GPU here: James's world was not drawn");
+        return;
+    };
+    let started = std::time::Instant::now();
+    let saved = Saved::load(&path);
+    let mut world = Scene::new([0.0; 3], [0.0, 0.0, 1.0]);
+    saved.near_scene(&mut world);
+    saved.far_scene(&mut world);
+    eprintln!("saved world {path}: {} states, {} vertices, made in {:.1} s", saved.names.len(), world.verts.len(), started.elapsed().as_secs_f64());
+    let views: Vec<View> = std::fs::read_to_string(&views)
+        .unwrap()
+        .lines()
+        .filter(|l| !l.trim().is_empty() && !l.starts_with('#'))
+        .map(|l| {
+            let v: Vec<&str> = l.split_whitespace().collect();
+            let f = |k: usize| v[k].parse::<f64>().unwrap();
+            View { name: v[0].to_owned(), eye: [f(1), f(2), f(3)], look: [f(4) as f32, f(5) as f32, f(6) as f32], seconds: v.get(7).map_or(30.0, |s| s.parse().unwrap()) }
+        })
+        .collect();
+    let (w, h) = (SIZE[0] as usize, SIZE[1] as usize);
+    let version = || VERSION.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let mut walk: Option<[i32; 2]> = None;
+    let mut walk_map: Option<(Arc<WaterMap>, u64)> = None;
+    let mut walked = Vec::new();
+    let mut checked = false;
+    for view in &views {
+        let here = [view.eye[0].floor() as i32, view.eye[2].floor() as i32];
+        let wind = [0.3f32, 1.0];
+        let is_walk = view.name.starts_with("walk");
+        // (the map made again as the game makes it: on a walk, only 12 blocks on from where it was last made)
+        let centre = match walk {
+            Some(c) if is_walk && ((c[0] - here[0]) as f32).hypot((c[1] - here[1]) as f32) < 12.0 => c,
+            _ => here,
+        };
+        let (map, map_version) = match &walk_map {
+            Some((m, v)) if is_walk && walk == Some(centre) => (m.clone(), *v),
+            _ => {
+                let made = std::time::Instant::now();
+                let read = Read::new(&saved, &saved.classes, centre);
+                let map = Arc::new(WaterMap::build(&Land { read: &read, saved: &saved }, centre, wind));
+                eprintln!("  {}: water map round {centre:?} in {:.1} ms: {:?}", view.name, made.elapsed().as_secs_f64() * 1000.0, map.columns());
+                (map, version())
+            }
+        };
+        if is_walk {
+            walk = Some(centre);
+            walk_map = Some((map.clone(), map_version));
+        }
+        let made = std::time::Instant::now();
+        let far = Arc::new(crate::water::FarMap::build(&saved, &saved.classes, here, &|[x, _, z]| Some(saved.tint([x, z]))));
+        let (mut deep, mut shallow) = (0, 0);
+        for j in 0..crate::water::FAR_SIDE {
+            for i in 0..crate::water::FAR_SIDE {
+                if let Some((_, depth, ..)) = far.cell([i, j]).filter(|c| c.3 >= crate::water::far_kind::STILL) {
+                    if depth > 6.0 { deep += 1 } else { shallow += 1 }
+                }
+            }
+        }
+        eprintln!("  {}: far map at {:?} in {:.1} ms, {} cells of water ({deep} over 6 deep, {shallow} shallower)", view.name, far.origin, made.elapsed().as_secs_f64() * 1000.0, far.water);
+        let mut scene = Scene::new(view.eye, view.look);
+        scene.verts.clone_from(&world.verts);
+        scene.tint = saved.tint(here);
+        scene.seconds = view.seconds;
+        let mut sea = Sea { wind: [wind[0], wind[1], 0.25, 0.0], swell: 0.6, ..crate::render::CALM };
+        let mut motes = Vec::new();
+        if let Some((foot, drop, width)) = saved.fall_near(view.eye) {
+            let white = crate::env::smoothstep(3.0, 25.0, drop) * (0.5 + 0.5 * (width / 6.0).min(1.0));
+            sea.fall = [foot[0], foot[1], foot[2], f64::from(white)];
+            sea.pool = width * 0.6 + 1.0;
+            eprintln!("  {}: a fall at {foot:?}, {drop} high, {width:.1} wide", view.name);
+            let read = Read::new(&saved, &saved.classes, here);
+            let land = Land { read: &read, saved: &saved };
+            let env = Env { foam: 1.0, white, fall_at: foot, fall_width: width, sun: 1.0, waves: true, ..Env::default() };
+            motes = simulate(&env, &land, view.eye, view.look, view.seconds.min(20.0));
+        }
+        let mut f = waves_frame(&map, map_version, view.seconds, sea, motes.clone());
+        f.look = true;
+        f.sun = scene.sun;
+        f.far = Some(far.clone());
+        f.far_version = version();
+        let picture = kit.draw(&scene, &f);
+        save(&format!("saved-{}.png", view.name), w, h, &picture);
+        if is_walk {
+            // the same spot walked through, the camera bobbing as the game's does (four moments of a stride),
+            // against standing there: the water the passes drew (where they changed the picture) must keep its colour
+            let mut off = waves_frame(&map, map_version, view.seconds, sea, motes.clone());
+            (off.waves, off.look, off.sun) = (false, false, scene.sun);
+            let bare = kit.draw(&scene, &off);
+            let water: Vec<bool> = picture.chunks(4).zip(bare.chunks(4)).map(|(a, b)| a != b).collect();
+            let mean = |p: &[u8], mask: &[bool]| {
+                let (mut sum, mut n) = ([0.0f64; 3], 0.0f64);
+                for (px, _) in p.chunks(4).zip(mask).filter(|(_, m)| **m) {
+                    (0..3).for_each(|c| sum[c] += f64::from(px[c]));
+                    n += 1.0;
+                }
+                sum.map(|v| v / n.max(1.0))
+            };
+            let still = mean(&picture, &water);
+            let mut bobbed = Vec::new();
+            let mut worst_same = (0.0f64, 0usize);
+            for (k, phase) in [0.25f32, 0.5, 0.75, 1.0].into_iter().enumerate() {
+                let mut moving = Scene::new(view.eye, view.look);
+                moving.verts.clone_from(&scene.verts);
+                (moving.tint, moving.seconds) = (scene.tint, scene.seconds);
+                moving.bobbing(phase, 0.1);
+                let p = kit.draw(&moving, &f);
+                let p_bare = kit.draw(&moving, &off);
+                let mask: Vec<bool> = p.chunks(4).zip(p_bare.chunks(4)).map(|(a, b)| a != b).collect();
+                let m = mean(&p, &mask);
+                eprintln!(
+                    "saved {} bobbing {k}: the water's mean colour {:.1} {:.1} {:.1} over {} pixels (standing: {:.1} {:.1} {:.1} over {}); differs by {:.1} {:.1} {:.1}",
+                    view.name, m[0], m[1], m[2], mask.iter().filter(|m| **m).count(), still[0], still[1], still[2], water.iter().filter(|m| **m).count(),
+                    m[0] - still[0], m[1] - still[1], m[2] - still[2]
+                );
+                // the same eye and the same way, as a camera standing there (its pose not in the projection): the
+                // passes must draw just what they draw for the bobbing one
+                let (turn, _) = bob_pose(phase, 0.1);
+                let look = glam::Vec3::from(view.look).normalize();
+                let eye = (moving.pose * glam::Mat4::look_to_rh(glam::Vec3::ZERO, look, glam::Vec3::Y)).inverse().transform_point3(glam::Vec3::ZERO);
+                let mut standing = Scene::new([view.eye[0] + f64::from(eye.x), view.eye[1] + f64::from(eye.y), view.eye[2] + f64::from(eye.z)], view.look);
+                standing.verts.clone_from(&scene.verts);
+                (standing.tint, standing.seconds, standing.pose) = (scene.tint, scene.seconds, turn);
+                let q = kit.draw(&standing, &f);
+                let q_bare = kit.draw(&standing, &off);
+                let q_mask: Vec<bool> = q.chunks(4).zip(q_bare.chunks(4)).map(|(a, b)| a != b).collect();
+                let n = mean(&q, &q_mask);
+                let apart = p.chunks(4).zip(q.chunks(4)).filter(|(a, b)| (0..3).any(|c| a[c].abs_diff(b[c]) > 12)).count();
+                let gap = (0..3).map(|c| (m[c] - n[c]).abs()).fold(0.0, f64::max);
+                eprintln!(
+                    "saved {} bobbing {k} against the same eye standing: the water's mean colour {:.1} {:.1} {:.1} against {:.1} {:.1} {:.1} (differs by at most {gap:.2}); {apart} pixels differ by more than 12",
+                    view.name, m[0], m[1], m[2], n[0], n[1], n[2]
+                );
+                worst_same = (worst_same.0.max(gap), worst_same.1.max(apart));
+                if k == 1 {
+                    save(&format!("saved-{}-bob.png", view.name), w, h, &p);
+                }
+                if k == 0 {
+                    save(&format!("saved-{}-bob0.png", view.name), w, h, &p);
+                    save(&format!("saved-{}-bob0-camera.png", view.name), w, h, &q);
+                }
+                bobbed.push(m);
+            }
+            let worst = bobbed.iter().map(|m| (0..3).map(|c| (m[c] - still[c]).abs()).fold(0.0, f64::max)).fold(0.0, f64::max);
+            eprintln!("saved {}: walking against standing, the water's colour differs by at most {worst:.1} (of 255)", view.name);
+            eprintln!(
+                "saved {}: the bobbing eye against a camera standing there, the water's colour differs by at most {:.2}, at most {} pixels by more than 12",
+                view.name, worst_same.0, worst_same.1
+            );
+            walked.push(picture);
+        } else {
+            // (what it costs at James's size, the passes alone)
+            let big = [2560, 1417];
+            let mut off = waves_frame(&map, map_version, view.seconds, sea, motes.clone());
+            (off.waves, off.look, off.sun) = (false, false, scene.sun);
+            let _ = kit.draw_at(&scene, &f, big, 2);
+            let cost = |kit: &mut Kit, f: &Frame| (0..3).map(|_| kit.draw_at(&scene, f, big, 12).1).fold(f64::MAX, f64::min);
+            let (with, without) = (cost(&mut kit, &f), cost(&mut kit, &off));
+            eprintln!("saved cost {}: {:.3} ms a frame for the waves and the look ({with:.3} drawn and waited for, {without:.3} with both off), at 2560x1417", view.name, with - without);
+            save(&format!("saved-{}-off.png", view.name), w, h, &kit.draw(&scene, &off));
+            if !checked {
+                checked = true;
+                let vanilla = kit.draw_bare(&scene, &frame(Vec::new(), motes.clone(), view.seconds, [0.0, 1.0, 0.3, 0.4], [0.0; 3]));
+                let picture = kit.draw(&scene, &off);
+                let differ = picture.chunks(4).zip(vanilla.chunks(4)).filter(|(a, b)| a != b).count();
+                save(&format!("saved-{}-vanilla.png", view.name), w, h, &vanilla);
+                eprintln!("saved {}: waves and look off, {differ} pixels differ from the game's picture", view.name);
+                assert_eq!(differ, 0, "{}: the waves and the look off changed the picture", view.name);
+            }
+        }
+    }
+    if !walked.is_empty() {
+        let (sw, sh, picture) = sheet(&walked, walked.len().min(3));
+        save("saved-walk.png", sw, sh, &picture);
+    }
+}

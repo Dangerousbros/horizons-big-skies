@@ -20,6 +20,9 @@ struct Globals {
     // x: how many plants there are; y: 1 with the wind in plants on (wind.rs), else 0; zw: the undergrowth's anchor
     // block's x and z in the world, modulo 1024 (wind.rs `PLACE_WRAP`)
     extra: vec4<f32>,
+    // xyz: the eye from the camera (the game's view bobbing moves it off the camera as the player walks, by up to a
+    // tenth of a block); w: unused
+    eye: vec4<f32>,
 }
 @group(0) @binding(0) var<uniform> g: Globals;
 // the world's picture as it was before the wilds drew (a copy), and its depth, reversed: 1 near, 0 the sky

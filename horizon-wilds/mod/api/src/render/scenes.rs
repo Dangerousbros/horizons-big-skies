@@ -15,6 +15,8 @@ use crate::motes::{self, Column, Drawn, Terrain};
 use crate::scan::class;
 use horizon_client::mod_api::wgpu;
 
+mod saved;
+
 const SIZE: [u32; 2] = [1280, 720];
 /// The water's surface over a water block's top (8/9 of the block: vanilla's still water).
 const SURFACE: f32 = 8.0 / 9.0;
@@ -147,9 +149,15 @@ const WORLD: &str = r#"
             // leaves (a tree's: the wind's scenes shade them under the canopy, low down)
             c = vec3<f32>(0.2, 0.42, 0.13) * (0.7 + 0.5 * hash2(floor(i.at.xz * 16.0) + floor(i.at.yy * 16.0)))
                 * select(0.6, 1.0, i.at.y > 6.9);
-        } else {
+        } else if k < 9.5 {
             // mud
             c = vec3<f32>(0.24, 0.21, 0.17) * grain(i.at.xz);
+        } else if k < 10.5 {
+            // snow
+            c = vec3<f32>(0.9, 0.93, 0.96) * grain(i.at.xz + i.at.yy);
+        } else {
+            // a lily pad
+            c = vec3<f32>(0.13, 0.42, 0.16) * (0.8 + 0.3 * hash2(floor(i.at.xz * 16.0)));
         }
         // (the sides of blocks a little darker, as the game shades them)
         c *= select(0.8, 1.0, level);
@@ -170,8 +178,10 @@ const WORLD: &str = r#"
         if u.eye.y < u.tint.w {
             return vec4<f32>(vec3<f32>(0.03, 0.09, 0.24) * u.light.rgb, 1.0);
         }
-        let far = u.inv * vec4<f32>(i.ndc, 0.5, 1.0);
-        let dir = normalize(far.xyz / far.w);
+        // (the way from two points along the pixel's ray: the eye isn't the camera's origin while the view bobs)
+        let near = u.inv * vec4<f32>(i.ndc, 0.5, 1.0);
+        let far = u.inv * vec4<f32>(i.ndc, 0.001, 1.0);
+        let dir = normalize(far.xyz / far.w - near.xyz / near.w);
         let sun = normalize(u.sun.xyz);
         let day = u.sun.w;
         let cover = u.weather.x;
@@ -218,6 +228,17 @@ struct Scene {
     cover: f32,
     rain: f32,
     under: Option<f32>,
+    /// The camera's pose multiplied into the view as the game's is (its view bobbing as the player walks).
+    pose: glam::Mat4,
+}
+
+/// `GameRenderer.bobView`'s pose at walked distance `walked` and bob `bob`: its turn, and the shift it puts before it.
+fn bob_pose(walked: f32, bob: f32) -> (glam::Mat4, glam::Vec3) {
+    use std::f32::consts::PI;
+    let shift = glam::Vec3::new((walked * PI).sin() * bob * 0.5, -((walked * PI).cos() * bob).abs(), 0.0);
+    let turn = glam::Mat4::from_rotation_z(((walked * PI).sin() * bob * 3.0).to_radians())
+        * glam::Mat4::from_rotation_x((((walked * PI - 0.2).cos() * bob).abs() * 5.0).to_radians());
+    (turn, shift)
 }
 
 /// Vanilla's water tint (`0x3F76E4`), and a swamp's (`0x617B64`).
@@ -239,7 +260,14 @@ impl Scene {
             cover: 0.0,
             rain: 0.0,
             under: None,
+            pose: glam::Mat4::IDENTITY,
         }
+    }
+    /// The game's view bobbing (`GameRenderer.bobView`) at walked distance `walked` (its phase) and bob `bob` (0.1
+    /// walking or running, 0 standing).
+    fn bobbing(&mut self, walked: f32, bob: f32) {
+        let (turn, shift) = bob_pose(walked, bob);
+        self.pose = glam::Mat4::from_translation(shift) * turn;
     }
     /// Water as the game has it over x z: its bed's top at `bed` (`bed_kind`), its surface at `y`.
     fn water(&mut self, x: [f32; 2], z: [f32; 2], y: f32, bed: f32, bed_kind: f32) {
@@ -564,7 +592,7 @@ impl Kit {
         let depth = texture("world depth", DEPTH, wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING);
         let (color_view, depth_view) = (color.create_view(&Default::default()), depth.create_view(&Default::default()));
         let look = glam::Vec3::from(scene.look).normalize();
-        let view = glam::Mat4::look_to_rh(glam::Vec3::ZERO, look, glam::Vec3::Y);
+        let view = scene.pose * glam::Mat4::look_to_rh(glam::Vec3::ZERO, look, glam::Vec3::Y);
         let view_proj = glam::Mat4::perspective_rh(70f32.to_radians(), size[0] as f32 / size[1] as f32, 1000.0, 0.05) * view;
         let eye = scene.eye;
         // (the world's vertices from the camera's block, so f32 keeps them sharp; the water last, laid over what
@@ -744,6 +772,8 @@ fn frame(plants: Vec<Plant>, motes: Vec<Drawn>, seconds: f32, wind: [f32; 4], pl
         look: false,
         water: None,
         water_version: 0,
+        far: None,
+        far_version: 0,
         sea: super::CALM,
         breeze: super::NO_BREEZE,
     }

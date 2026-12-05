@@ -20,10 +20,16 @@ struct Water {
     // rgb: the map's water's tint on average (for water past it); w: the level of its still water from the camera,
     // or far below
     tint: vec4<f32>,
+    // the far map (water.rs `FarMap`): xy its corner (x, z) from the camera; z blocks to a cell; w cells across (0:
+    // none)
+    far: vec4<f32>,
 }
 @group(0) @binding(6) var<uniform> water: Water;
 // the water's tint (the biome's) and how light its bed is (0 mud to 1 sand), each column's (water.rs `c`)
 @group(0) @binding(8) var water_c: texture_2d<f32>;
+// the water out to the render distance, coarsely (water.rs `FarMap`): surface y, depth, tint packed, drop * 256 +
+// kind * 16 + bed
+@group(0) @binding(9) var water_far: texture_2d<f32>;
 // (`tally`, what the passes saw, comes from seen.wgsl, or does nothing where a pixel shader may not write)
 
 const TAU: f32 = 6.2831853;
@@ -73,6 +79,82 @@ fn smooth_c(u: vec2<f32>) -> vec4<f32> {
 }
 fn inside_map(u: vec2<f32>) -> bool {
     return all(u >= vec2<f32>(0.0)) && all(u < vec2<f32>(water.map.w));
+}
+
+// The far map's water about a point (from the camera): whether anything is known there, whether the game's water is
+// at this height there, and the water's depth, tint and bed, blended over the cells of water about it.
+struct Far {
+    known: bool,
+    water: bool,
+    // (found where a cell can't tell the water from the land beside it at its height: by a far shore, where a cell
+    // round it is dry, or at a stream's cells, at their level or down their drop, a stream being narrower than a
+    // cell; the picture is asked which, look.wgsl's `game_water_seen`)
+    ask: bool,
+    wet: f32,
+    depth: f32,
+    tint: vec3<f32>,
+    bed: f32,
+}
+fn far_at(p: vec3<f32>) -> Far {
+    var out: Far;
+    out.tint = water.tint.rgb;
+    out.depth = 24.0;
+    out.bed = 0.45;
+    let side = i32(water.far.w);
+    if side <= 0 {
+        return out;
+    }
+    let q = (p.xz - water.far.xy) / water.far.z - 0.5;
+    let i = vec2<i32>(floor(q));
+    let f = q - floor(q);
+    var known = 0.0;
+    var wet = 0.0;
+    var depth = 0.0;
+    var tint = vec3<f32>(0.0);
+    var bed = 0.0;
+    var offsets = array<vec2<i32>, 4>(vec2<i32>(0, 0), vec2<i32>(1, 0), vec2<i32>(0, 1), vec2<i32>(1, 1));
+    // (a little more height allowed far off, where the depth holds it less exactly)
+    let slack = 0.06 + 0.0005 * length(p);
+    for (var c = 0; c < 4; c++) {
+        let t = i + offsets[c];
+        if any(t < vec2<i32>(0)) || any(t >= vec2<i32>(side)) {
+            continue;
+        }
+        let v = textureLoad(water_far, t, 0);
+        let packed = u32(v.w);
+        let kind = f32((packed >> 4u) & 15u);
+        // (how far running water falls from here to its lowest neighbour: its surface lies anywhere between)
+        let drop = f32(packed >> 8u);
+        let w = mix(1.0 - f.x, f.x, f32(offsets[c].x)) * mix(1.0 - f.y, f.y, f32(offsets[c].y)) + 0.0001;
+        if kind > 0.5 {
+            known += w;
+        }
+        if kind > 1.5 {
+            let level = v.x - water.map.z;
+            // (its surface here: a stream may step down a block within a cell)
+            let stream = abs(kind - RUNNING) < 0.5;
+            if p.y < level + slack && p.y > level - 1.0 - slack && !stream {
+                out.water = true;
+            } else if p.y < level + slack && p.y > level - 1.0 - drop - slack {
+                out.ask = true;
+            }
+            let rgb = u32(v.z);
+            wet += w;
+            depth += v.y * w;
+            tint += vec3<f32>(f32((rgb >> 16u) & 255u), f32((rgb >> 8u) & 255u), f32(rgb & 255u)) / 255.0 * w;
+            bed += f32(packed & 15u) / 15.0 * w;
+        }
+    }
+    out.known = known > 0.0;
+    out.ask = (out.ask && !out.water) || (out.water && wet < 0.999);
+    out.water = out.water || out.ask;
+    out.wet = wet;
+    if wet > 0.0 {
+        out.depth = depth / wet;
+        out.tint = tint / wet;
+        out.bed = bed / wet;
+    }
+    return out;
 }
 
 fn hash(p: vec2<f32>) -> f32 {
@@ -193,7 +275,7 @@ fn sky_light() -> vec3<f32> {
 // where it faces away, and the sun's glint.
 fn water_light(base: vec3<f32>, n: vec3<f32>, p: vec3<f32>) -> vec3<f32> {
     let day = clamp(water.more.z, 0.0, 1.0);
-    let v = -normalize(p);
+    let v = -from_eye(p);
     let sun = normalize(g.sun.xyz);
     let up = vec3<f32>(0.0, 1.0, 0.0);
     let fresnel = 0.02 + 0.98 * pow(1.0 - clamp(dot(n, v), 0.0, 1.0), 5.0);
@@ -216,9 +298,17 @@ fn luma(c: vec3<f32>) -> f32 {
     return dot(c, vec3<f32>(0.2126, 0.7152, 0.0722));
 }
 // The way the picture's `uv` looks from the camera.
+// (from two points along its ray, not from the camera: the point a depth of 0.5 lands on is a tenth of a block out,
+// and the game's view bobbing moves the eye about as far off the camera, which would turn the way right round)
 fn way_at(uv: vec2<f32>) -> vec3<f32> {
-    let at = g.inv_view_proj * vec4<f32>(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, 0.5, 1.0);
-    return normalize(at.xyz / at.w);
+    let ndc = vec2<f32>(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
+    let near = g.inv_view_proj * vec4<f32>(ndc, 0.5, 1.0);
+    let far = g.inv_view_proj * vec4<f32>(ndc, 0.001, 1.0);
+    return normalize(far.xyz / far.w - near.xyz / near.w);
+}
+// The way from the eye to `p` (a point from the camera).
+fn from_eye(p: vec3<f32>) -> vec3<f32> {
+    return normalize(p - g.eye.xyz);
 }
 // What the picture has at `uv`.
 fn picture(uv: vec2<f32>) -> vec3<f32> {
@@ -248,7 +338,13 @@ fn sky_model(dir: vec3<f32>) -> vec3<f32> {
 }
 // The picture's open sky over the model's (so the sky the water mirrors is the one the game draws, Big Skies' or
 // vanilla's): a few points along the picture's top, 1 where none of them is sky.
+// Worked out once a frame, in the vertex shaders (`sky_gain_of_picture`), and handed on to the pixels as it is: the
+// same for every pixel, and a dozen reads of the picture a pixel otherwise.
+var<private> sky_gain_now: vec3<f32> = vec3<f32>(1.0);
 fn sky_gain() -> vec3<f32> {
+    return sky_gain_now;
+}
+fn sky_gain_of_picture() -> vec3<f32> {
     var seen = vec3<f32>(0.0);
     var model = vec3<f32>(0.0);
     for (var i = 0; i < 3; i++) {
@@ -500,6 +596,28 @@ struct Body {
     glint: f32,
 }
 
+// A body as the map has it at `u` (`p` from the camera), drawn toward the far map's over the map's last twenty
+// blocks: so the water looks the same either side of where the map ends.
+fn far_blend(p: vec3<f32>, u: vec2<f32>, body_in: Body) -> Body {
+    var body = body_in;
+    if water.far.w <= 0.0 {
+        return body;
+    }
+    let edge = min(min(u.x, u.y), min(water.map.w - u.x, water.map.w - u.y));
+    let w = 1.0 - smoothstep(0.0, 20.0, edge);
+    if w <= 0.0 {
+        return body;
+    }
+    let f = far_at(p);
+    if f.wet <= 0.0 {
+        return body;
+    }
+    body.depth = mix(body.depth, f.depth, w);
+    body.tint = mix(body.tint, f.tint, w);
+    body.bed = mix(body.bed, f.bed, w);
+    return body;
+}
+
 // The game's water's own light at the picture's `uv`: its colour as lit there over the colour it has in full day
 // (so torchlight, shade, night and whatever a shader pack does all carry over).
 fn light_of(seen: vec3<f32>) -> f32 {
@@ -511,7 +629,7 @@ fn light_of(seen: vec3<f32>) -> f32 {
 // murk, as its tint has it) with depth; the sky and the shore mirrored as the angle lowers; the sun's (or the moon's)
 // glitter; white water where it churns. `flat_uv`: where the water lies flat on the picture (the game's own).
 fn shade_water(p: vec3<f32>, n_in: vec3<f32>, uv: vec2<f32>, flat_uv: vec2<f32>, body: Body, footprint: f32) -> vec3<f32> {
-    let v = -normalize(p);
+    let v = -from_eye(p);
     var n = n_in;
     if dot(n, v) < 0.02 {
         n = normalize(n + v * (0.02 - dot(n, v)));
@@ -562,7 +680,10 @@ fn shade_water(p: vec3<f32>, n_in: vec3<f32>, uv: vec2<f32>, flat_uv: vec2<f32>,
     let glint_sun = pow(max(dot(n, normalize(sun + v)), 0.0), shine);
     let glint_moon = pow(max(dot(n, normalize(moon + v)), 0.0), shine);
     let strength = (0.4 + shine / 260.0) * (1.0 - 0.93 * cover) * (0.35 + 0.65 * fresnel * 4.0);
-    c += (sun_colour * glint_sun + moon_colour * glint_moon) * min(strength, 3.5) * body.glint;
+    // (bright, but not blown out to a white blob where the ripples that would break it into glitter are finer than
+    // a pixel, and the water a mirror: far off, a stream or a calm lake seen from high up toward the sun)
+    let peak = mix(0.6, 3.5, shown(0.9, footprint));
+    c += (sun_colour * glint_sun + moon_colour * glint_moon) * min(strength, peak) * body.glint;
     // white water where it churns, lit as the water is
     c = mix(c, foam_light(seen) * 0.92, clamp(body.white, 0.0, 1.0) * 0.85);
     return max(c, vec3<f32>(0.0));

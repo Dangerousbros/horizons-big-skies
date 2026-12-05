@@ -7,12 +7,15 @@
 
 struct Stage {
     @builtin(position) position: vec4<f32>,
+    // the picture's sky over the model's (`sky_gain`)
+    @location(0) @interpolate(flat) gain: vec3<f32>,
 }
 
 @vertex fn vs_main(@builtin(vertex_index) index: u32) -> Stage {
     var out: Stage;
     let corner = vec2<f32>(f32((index << 1u) & 2u), f32(index & 2u));
     out.position = vec4<f32>(corner * 2.0 - 1.0, 0.0, 1.0);
+    out.gain = sky_gain_of_picture();
     return out;
 }
 
@@ -102,22 +105,9 @@ fn river_height(x: vec2<f32>, run: vec4<f32>, near: f32, footprint: f32) -> f32 
 }
 
 
-// Whether the moving surface draws the still water at `u` (mesh.wgsl's cells: in its round, its columns known).
+// Whether the moving surface draws the still water at `u` (mesh.wgsl's cell there: sea.wgsl's `cell_drawn`).
 fn meshed(u: vec2<f32>) -> bool {
-    if water.more.y < 0.5 {
-        return false;
-    }
-    let centre = water.map.w * 0.5;
-    if length(u - vec2<f32>(centre)) > centre * 0.9 {
-        return false;
-    }
-    let low = floor((u - 0.25) * 2.0) * 0.5 + 0.25;
-    var known = true;
-    var corners = array<vec2<f32>, 4>(vec2<f32>(0.0, 0.0), vec2<f32>(0.5, 0.0), vec2<f32>(0.0, 0.5), vec2<f32>(0.5, 0.5));
-    for (var c = 0; c < 4; c++) {
-        known = known && load_a(vec2<i32>(floor(low + corners[c]))).x > -1000.0;
-    }
-    return known;
+    return cell_drawn(floor((u - 0.25) * 2.0) * 0.5 + 0.25);
 }
 
 // The mist at a fall's foot between the camera and `p` (the way `dir`, `far` away): a cloud round the pool, lying
@@ -129,8 +119,8 @@ fn mist(dir: vec3<f32>, far: f32) -> f32 {
         return 0.0;
     }
     // (a pool's width and a little: thick there, not a veil over the whole view)
-    let r = water.more.x * 0.7 + 2.0;
-    let squash = vec3<f32>(1.0, 1.5, 1.0);
+    let r = min(water.more.x * 0.5 + 1.5, 6.0);
+    let squash = vec3<f32>(1.0, 2.0, 1.0);
     let centre = (fall.xyz + vec3<f32>(0.0, 0.6, 0.0)) * squash;
     let way = dir * squash;
     let stretch = length(way);
@@ -142,24 +132,42 @@ fn mist(dir: vec3<f32>, far: f32) -> f32 {
     let t = water.sea.w;
     let x = (dir * clamp(along / stretch, 0.0, far) - fall.xyz).xz + water.sea.xy;
     let drift = 0.65 + 0.35 * noise(x * 0.5 + vec2<f32>(t * 0.4, -t * 0.25));
-    return min(clamp(fall.w, 0.0, 1.0) * 1.7 * exp(-aside / (r * r)) * clamp(passed, 0.0, 1.0) * drift, 0.85);
+    return min(clamp(fall.w, 0.0, 1.0) * 0.8 * exp(-aside / (r * r)) * clamp(passed, 0.0, 1.0) * drift, 0.4);
 }
 
-// The face of a fall at `p` (facing `facing`): white and streaked, the streaks running down it, sixteen texels a
-// block; a little of the game's own blue left in it between them.
-fn fall_face(p: vec3<f32>, facing: vec3<f32>, seen: vec3<f32>) -> vec3<f32> {
+// A face of water standing up at `p` (facing `facing`): shaded as the water is, clear, and streaked as it pours
+// down it, sixteen texels a block; `falls` 0 for a step a block high (a few streaks), 1 for a fall several blocks high
+// (fast, broken, white in streaks, the water still showing between them).
+fn fall_face(p: vec3<f32>, facing: vec3<f32>, uv: vec2<f32>, u: vec2<f32>, falls: f32, footprint: f32) -> vec3<f32> {
     let side = normalize(vec2<f32>(-facing.z, facing.x) + vec2<f32>(0.0001, 0.0));
     let x = p.xz - water.map.xy + water.sea.xy;
     let y = p.y + water.map.z;
     let texel = floor(vec2<f32>(dot(x, side), y) * 16.0);
     let t = water.sea.w;
     let lane = hash(vec2<f32>(texel.x, 3.0));
-    let fall_speed = (5.0 + 3.0 * lane) * 16.0;
+    let fall_speed = (3.0 + 5.0 * falls + 2.0 * lane) * 16.0;
     let streak = noise(vec2<f32>(texel.x * 0.45, (texel.y + t * fall_speed) * 0.035)) * 0.75 + lane * 0.25;
-    let white = smoothstep(0.35, 0.7, streak);
-    let blue = mix(vec3<f32>(0.42, 0.56, 0.7), seen / max(luma(seen), 0.02) * 0.6, 0.3);
-    let lit = foam_light(seen);
-    return lit * mix(blue, vec3<f32>(0.97, 0.98, 1.0), 0.3 + 0.65 * white) * (0.94 + 0.06 * hash(texel));
+    var body: Body;
+    let c = smooth_c(u);
+    body.tint = c.rgb;
+    body.bed = 0.0;
+    body.depth = 1.0;
+    body.paw = 0.0;
+    body.glint = 0.0;
+    body.white = 0.0;
+    // (the water itself, as it faces: what is behind it through it, the sky and the shore mirrored a little)
+    let n = normalize(vec3<f32>(facing.x, 0.08, facing.z));
+    let water_seen = shade_water(p, n, uv, uv, body, footprint);
+    let white = smoothstep(0.42, 0.72, streak) * mix(0.25, 0.85, falls) + 0.12 * falls;
+    let lit = foam_light(picture(uv));
+    return mix(water_seen, lit * (0.94 + 0.06 * hash(texel)), clamp(white, 0.0, 0.9));
+}
+
+// Whether the picture's colour `seen` is the game's water's, tinted `tint` (its hue, whatever the light; over a pale
+// bed too), not stone, sand, snow or grass: past the map, where the far map can't tell the water from the land
+// beside it at its height (by a far shore, along a stream).
+fn game_water_seen(seen: vec3<f32>, tint: vec3<f32>) -> bool {
+    return dot(normalize(seen + vec3<f32>(0.001)), normalize(tint + vec3<f32>(0.001))) > 0.94;
 }
 
 // The game's water far off past the map at `p`, seen so low its slope can't be read from its neighbours: its top
@@ -173,6 +181,7 @@ fn past_map(p: vec3<f32>, mapped: bool, low: bool) -> bool {
 }
 
 @fragment fn fs_main(in: Stage) -> @location(0) vec4<f32> {
+    sky_gain_now = in.gain;
     let uv = in.position.xy / g.screen.xy;
     let p = seen_at(uv);
     // (the surface's slope from its neighbours, and blocks across a pixel, before anything is left out)
@@ -232,7 +241,7 @@ fn past_map(p: vec3<f32>, mapped: bool, low: bool) -> bool {
                 foam = w.foam;
             }
             let n = normalize(vec3<f32>(-slope.x, 1.0, -slope.y));
-            let up = normalize(p);
+            let up = from_eye(p);
             let out = refract(up, -n, 1.33);
             var c = deep * 1.3;
             if dot(out, out) > 0.0 {
@@ -253,35 +262,55 @@ fn past_map(p: vec3<f32>, mapped: bool, low: bool) -> bool {
             color = seen * (1.0 + 0.9 * lines * fade * (1.0 - murk));
             drawn = true;
         }
-    } else if facing.y > 0.55 || past_map(p, mapped, true) {
-        // (a top; or far off past the map, seen so low that its slope can't be read from its neighbours, the game's
-        // water's own height)
+    } else {
+        // what the map has here: water (still or running) whose surface is this pixel's, or a block of it under
         let kind = b.w;
-        let running = mapped && abs(kind - RUNNING) < 0.5 && p.y < level + 0.06 && p.y > level - 1.0;
-        let still_here = mapped && (abs(kind - STILL) < 0.5 || abs(kind - GUESSED) < 0.1) && abs(p.y - level) < 0.08;
-        let past = past_map(p, mapped, false);
-        if running {
-            color = running_water(p, u, a, uv, footprint);
-            drawn = true;
-        } else if (still_here && !meshed(u)) || past {
-            color = still_water(p, u, uv, footprint, mapped);
-            drawn = true;
+        let is_running = abs(kind - RUNNING) < 0.5;
+        let wet = mapped && (is_running || abs(kind - STILL) < 0.5 || abs(kind - GUESSED) < 0.1);
+        let in_water = wet && p.y < level + 0.06 && p.y > level - 1.0;
+        // a face of water standing up: a fall, or a step in a stream (the column behind it holding water above here)
+        var face_of = -1.0;
+        if abs(facing.y) < 0.35 && look_on() {
+            let behind = p.xz - facing.xz * 0.05 - water.map.xy;
+            if inside_map(behind) {
+                let ka = load_a(vec2<i32>(floor(behind)));
+                let kb = load_b(vec2<i32>(floor(behind))).w;
+                let wet_behind = abs(kb - STILL) < 0.5 || abs(kb - RUNNING) < 0.5;
+                if wet_behind && ka.x - water.map.z > p.y + 0.1 {
+                    // (how much it falls: a column of water standing several blocks, not a step one block high)
+                    face_of = smoothstep(1.5, 4.0, ka.z);
+                }
+            }
         }
-    } else if abs(facing.y) < 0.35 && look_on() {
-        // the face of a fall: running water whose column's water stands higher than here
-        let behind = p.xz - facing.xz * 0.05 - water.map.xy;
-        if inside_map(behind) {
-            let ka = load_a(vec2<i32>(floor(behind)));
-            let kb = load_b(vec2<i32>(floor(behind))).w;
-            let wet = abs(kb - STILL) < 0.5 || abs(kb - RUNNING) < 0.5;
-            if wet && ka.x - water.map.z > p.y + 0.15 {
-                color = fall_face(p, facing, seen);
+        if face_of >= 0.0 {
+            color = fall_face(p, facing, uv, u, face_of, footprint);
+            drawn = true;
+        } else if facing.y > 0.55 || in_water || !mapped {
+            // (a top: by its slope, or wherever the map has water at this height, so no edge between blocks, no
+            // flowing block's slope and no seam where two waters meet is left out; or past the map, where the far
+            // map has the game's water at this height, or where nothing is known of it, the game's water's top)
+            var past = false;
+            var far: Far;
+            if !mapped {
+                far = far_at(p);
+                past = select((past_map(p, mapped, false) && facing.y > 0.55) || past_map(p, mapped, true), far.water, far.known);
+                if past && far.ask {
+                    past = game_water_seen(seen, far.tint);
+                }
+            }
+            if in_water && is_running {
+                color = running_water(p, u, a, uv, footprint);
+                drawn = true;
+            } else if (in_water && !meshed(u)) || past {
+                color = still_water(p, u, uv, footprint, mapped, far);
                 drawn = true;
             }
         }
     }
+    // (the mist hangs over the water and the fall; on the rock round it only faintly, never a halo)
     if haze > 0.002 {
-        color = mix(color, foam_light(seen) * 0.95, haze);
+        let on = select(0.3, 1.0, drawn || sky);
+        color = mix(color, foam_light(seen) * 0.95, haze * on);
         drawn = true;
     }
     if !drawn {
@@ -292,7 +321,7 @@ fn past_map(p: vec3<f32>, mapped: bool, low: bool) -> bool {
 
 // Still water at `p` (the picture's `uv`), the moving surface's way but flat: its waves' light and foam (the map's,
 // or past it the wind's on open water).
-fn still_water(p: vec3<f32>, u: vec2<f32>, uv: vec2<f32>, footprint: f32, mapped: bool) -> vec3<f32> {
+fn still_water(p: vec3<f32>, u: vec2<f32>, uv: vec2<f32>, footprint: f32, mapped: bool, far: Far) -> vec3<f32> {
     let x = u + water.sea.xy;
     let seen = picture(uv);
     let waves = water.more.y > 0.5;
@@ -311,6 +340,12 @@ fn still_water(p: vec3<f32>, u: vec2<f32>, uv: vec2<f32>, footprint: f32, mapped
         body.tint = c.rgb;
         body.bed = c.w;
         body.depth = max(here.depth, 0.05);
+        body = far_blend(p, u, body);
+    } else {
+        // (past the map: the far map's water, or where it has none, the map's on average, deep)
+        body.tint = far.tint;
+        body.depth = far.depth;
+        body.bed = far.bed;
     }
     if waves && mapped {
         let s = surface_at(u, here, footprint);
@@ -368,7 +403,9 @@ fn running_water(p: vec3<f32>, u: vec2<f32>, a: vec4<f32>, uv: vec2<f32>, footpr
     let x = u + water.sea.xy;
     let fall = water.fall;
     let near = select(0.0, fall.w * (1.0 - smoothstep(water.more.x * 0.4, water.more.x + 2.0, length(p.xz - fall.xz))), fall.w > 0.0);
-    let far = 1.0 - smoothstep(40.0, 60.0, length(p));
+    // (its detail let go only as it gets finer than the pixels: not by how far off it is, which would change as you
+    // walk)
+    let far = 1.0 - smoothstep(0.6, 2.0, footprint);
     // the light, tipped by the ripples
     let e = 0.06;
     let h = river_height(x, run, near, footprint);
@@ -407,6 +444,7 @@ fn running_water(p: vec3<f32>, u: vec2<f32>, a: vec4<f32>, uv: vec2<f32>, footpr
         body.tint = c.rgb;
         body.bed = c.w;
         body.depth = max(a.z, 0.1);
+        body = far_blend(p, u, body);
         // (shallow water running fast and rough: bright, aerated, the white showing through it)
         let shallow = 1.0 - smoothstep(0.6, 2.5, a.z);
         // (a riffle bright with broken water, rapids white)
