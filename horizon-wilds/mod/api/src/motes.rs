@@ -89,6 +89,9 @@ pub mod light {
     pub const VAPOUR: f32 = 2.0;
     /// Foam: white in the light falling on the water, which its picture (dark water) understates.
     pub const FOAM: f32 = 3.0;
+    /// A falling leaf (wind.rs): by the day's light, shaded where the picture behind it is in shadow, so it stays a
+    /// leaf against the sky and in a wood's shade alike.
+    pub const LEAF: f32 = 4.0;
 }
 
 /// A column of the land, as the motes need it.
@@ -210,6 +213,7 @@ pub struct Drawn {
     /// A turn about the view, in radians; for one lying flat, the way it points (radians from east toward south).
     pub spin: f32,
     /// 0: it faces the camera. Above 0: it lies flat on the water, this many times longer (along `spin`) than wide.
+    /// Below 0: it faces the camera, as wide across as its negative says (a leaf turned edge on is narrow).
     pub flat: f32,
 }
 
@@ -299,6 +303,20 @@ fn activity(kind: Kind, env: &Env) -> f32 {
 }
 
 /// Whether the kind lies on the water and fades out when it drifts off it.
+/// What the air carries when the wind in plants is on: how much of the air's speed it takes, how fast it catches up
+/// with it (a second's fraction), and how much of a gust's lift. None for what moves its own way.
+fn carried(kind: Kind) -> Option<(f32, f32, f32)> {
+    match kind {
+        Kind::Pollen => Some((0.85, 1.5, 1.0)),
+        // (dust hangs in still corners: a cave has no wind, an open plain's dust goes with it)
+        Kind::Dust => Some((0.35, 1.0, 0.5)),
+        Kind::Fluff => Some((0.9, 1.2, 1.2)),
+        Kind::Sand => Some((0.75, 3.0, 0.4)),
+        Kind::Spindrift => Some((0.85, 3.5, 0.5)),
+        _ => None,
+    }
+}
+
 fn on_water(kind: Kind) -> bool {
     matches!(kind, Kind::Foam | Kind::Eddy | Kind::Rapids | Kind::Swell | Kind::Whitecap)
 }
@@ -354,11 +372,40 @@ impl Motes {
         let time = self.time;
         let wind = [env.wind[0] * env.wind_speed, env.wind[1] * env.wind_speed];
         let gust = 0.6 + 0.8 * env.gust;
+        let air = env.air;
         // move and age them
         self.list.retain_mut(|m| {
             m.age += dt;
             let s = m.seed as f32 * (1.0 / 4_294_967_296.0) * 100.0;
+            // (with the wind in plants on, what the air carries rides the gusts where it is, as the leaves do)
+            let mut ridden = false;
+            if let Some(air) = &air
+                && let Some(carried) = carried(m.kind)
+            {
+                let v = air.velocity_at(m.pos[0], m.pos[1], m.pos[2]);
+                let (carry, rate, settle) = carried;
+                let near_ground = m.kind == Kind::Sand || m.kind == Kind::Spindrift;
+                let wander = 0.18 * (1.0 - air.strength);
+                let bob = match m.kind {
+                    Kind::Pollen => -0.02 + 0.07 * (time * 0.45 + s * 1.7).sin(),
+                    Kind::Dust => -0.02 + 0.05 * (time * 0.45 + s * 1.7).sin(),
+                    Kind::Fluff => 0.12 * (time * 0.8 + s).sin() - 0.05,
+                    Kind::Sand => 0.25 * (time * 3.0 + s).sin() - 0.1,
+                    _ => 0.35 * (time * 4.0 + s).sin() - 0.15,
+                };
+                let lift = if near_ground { v[1].min(0.8) } else { v[1] } * settle;
+                let target = [
+                    v[0] * carry + wander * (time * 0.7 + s).sin(),
+                    bob + lift,
+                    v[2] * carry + wander * (time * 0.6 + s * 2.3).cos(),
+                ];
+                for i in 0..3 {
+                    m.vel[i] += (target[i] - m.vel[i]) * (dt * rate).min(1.0);
+                }
+                ridden = true;
+            }
             match m.kind {
+                _ if ridden => {}
                 Kind::Pollen | Kind::Dust => {
                     let drift = if m.kind == Kind::Pollen { 2.2 } else { 0.25 };
                     let target = [

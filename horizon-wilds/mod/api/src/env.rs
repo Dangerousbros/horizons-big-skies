@@ -101,6 +101,8 @@ pub struct Env {
     pub sea_way: [f32; 2],
     /// The waves are drawn (the setting): the foam on the water is theirs, and the motes leave it be.
     pub waves: bool,
+    /// The wind in plants (the setting, wind.rs): the air the motes ride, gusts and all; None, they drift as before.
+    pub air: Option<crate::wind::Air>,
     /// The way to the sun (a unit vector, x east, y up), for what the sun lights (steam).
     pub sun_dir: [f32; 3],
 
@@ -170,6 +172,7 @@ impl Default for Env {
             sea: 0.0,
             sea_way: [0.0, 0.0],
             waves: false,
+            air: None,
             sun_dir: [0.0, 1.0, 0.0],
             flight: 0.0,
             aloft: 0.0,

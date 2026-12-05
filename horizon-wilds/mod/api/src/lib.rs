@@ -25,6 +25,7 @@ mod sprites;
 mod synth;
 mod watch;
 mod water;
+mod wind;
 
 use env::Env;
 use habitat::{Ground, SPECIES};
@@ -89,6 +90,9 @@ struct Settings {
     /// The water's own look (render.rs, look.wgsl): deep and dark over open sea, clear in the shallows, mirroring the
     /// sky and the shore when still, white where it runs shallow and fast. Off, the game's own water's colour.
     look: bool,
+    /// The wind in plants (wind.rs): the undergrowth leaning and swaying in the gusts, leaves torn off the trees and
+    /// carried downwind, the motes riding the gusts. Off, all as before.
+    wind: bool,
 }
 
 /// The setting's steps: a tenth each, from silence to full.
@@ -96,7 +100,7 @@ const SOUND_STEP: f32 = 0.1;
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { on: true, volume: soundscape::DEFAULT_SOUND, motes: 1.0, flora: 1.0, reach: 48.0, waves: true, look: true }
+        Self { on: true, volume: soundscape::DEFAULT_SOUND, motes: 1.0, flora: 1.0, reach: 48.0, waves: true, look: true, wind: true }
     }
 }
 
@@ -115,6 +119,7 @@ impl Settings {
             reach: number("reach", d.reach, 96.0).max(16.0),
             waves: flag("waves", d.waves),
             look: flag("look", d.look),
+            wind: flag("wind", d.wind),
         }
     }
     fn save(&self, host: &dyn Host) {
@@ -126,6 +131,7 @@ impl Settings {
         host.set_setting(ID, "reach", &self.reach.to_string());
         host.set_setting(ID, "waves", flag(self.waves));
         host.set_setting(ID, "look", flag(self.look));
+        host.set_setting(ID, "wind", flag(self.wind));
     }
 }
 
@@ -377,6 +383,8 @@ struct State {
     dirty: HashSet<[i32; 2]>,
     motes: motes::Motes,
     drawn: Vec<motes::Drawn>,
+    /// The wind in plants: the leaves in the air, the gusts (wind.rs).
+    breeze: wind::Breeze,
     seconds: f32,
     audio: Option<audio::Audio>,
     /// The game's Master times Ambient volume, read from its options now and then.
@@ -499,6 +507,7 @@ impl Default for State {
             dirty: HashSet::new(),
             motes: motes::Motes::new(),
             drawn: Vec::new(),
+            breeze: wind::Breeze::default(),
             seconds: 0.0,
             audio: None,
             game_volume: 1.0,
@@ -567,6 +576,7 @@ impl State {
         self.pending.clear();
         self.snapshot = None;
         self.motes.clear();
+        self.breeze.clear();
         self.plants_stale = true;
         self.water = None;
         self.water_stale = true;
@@ -596,12 +606,15 @@ impl State {
         let states = host.block_states();
         self.classes = Arc::new(classes_of(&states));
         self.heard = Arc::new(heard_classes_of(&states));
+        self.breeze.read_blocks(states.len(), states.iter().map(|(id, facts)| (id.0 as usize, &*facts.name)));
         let names: Vec<&str> = SPECIES.iter().map(|s| s.texture).collect();
         for (layer, sprite) in self.layers.iter_mut().zip(host.texture_sprites(&names)) {
             // (every vanilla texture is in the first array; one past it is left out rather than drawn wrong)
             *layer = sprite.filter(|s| s.array == 0).map(|s| s.layer);
         }
         let resources = host.client_resources();
+        // (the game's own falling leaves, for the wind's)
+        self.breeze.read_art(&|name| resources.texture(name).map(|t| (t.width, t.height, t.rgba)));
         for g in 0..Ground::COUNT {
             let Some(pixels) = resources.texture(Ground::from_index(g as u8).texture()) else {
                 continue;
@@ -984,9 +997,10 @@ impl State {
 
     /// Leaves let go in a gust, and drops fall from wet leaves after rain: vanilla's own particles, where the
     /// scan found leaves over open air.
-    fn shed(&mut self, host: &mut dyn Host, eye: [f64; 3], amount: f32) {
+    /// (With the wind in plants on, the leaves are the wind's own, wind.rs, and only the drops fall here.)
+    fn shed(&mut self, host: &mut dyn Host, eye: [f64; 3], amount: f32, wind: bool) {
         let env = self.env;
-        let gusts = env.wind_speed * env.gust * 1.4 * amount;
+        let gusts = if wind { 0.0 } else { env.wind_speed * env.gust * 1.4 * amount };
         let drops = if env.rain < 0.5 { env.wetness * 0.5 * amount } else { 0.0 };
         for (chance, drop) in [(gusts, false), (drops, true)] {
             if chance <= 0.0 || self.unit() >= chance {
@@ -1185,6 +1199,7 @@ impl Hooks for Wilds {
             format!("Undergrowth reach: {:.0} blocks", s.reach),
             format!("Waves: {}", if s.waves { "On" } else { "Off" }),
             format!("Water look: {}", if s.look { "On" } else { "Off" }),
+            format!("Wind in plants: {}", if s.wind { "On" } else { "Off" }),
         ]);
     }
 
@@ -1202,6 +1217,7 @@ impl Hooks for Wilds {
             4 => s.reach = if s.reach >= 80.0 { 32.0 } else { s.reach + 16.0 },
             5 => s.waves = !s.waves,
             6 => s.look = !s.look,
+            7 => s.wind = !s.wind,
             _ => return,
         }
         s.save(host);
@@ -1214,7 +1230,7 @@ impl Hooks for Wilds {
     }
 
     /// `/wilds`, `/wilds on|off`, `/wilds sound <0-100>`, `/wilds motes|undergrowth <0-200>`, `/wilds reach <16-96>`,
-    /// `/wilds waves on|off|status`.
+    /// `/wilds waves on|off|status`, `/wilds look on|off`, `/wilds wind on|off`.
     fn command(&self, host: &mut dyn Host, event: &mut CommandEvent<'_>) -> Flow {
         let mut words = event.command.trim_start_matches('/').split_whitespace();
         if words.next() != Some(COMMAND) || !host.window() {
@@ -1260,11 +1276,15 @@ impl Hooks for Wilds {
                 s.look = on;
                 format!("Wilds water look {}", if on { "on" } else { "off" })
             }
+            (Some("wind"), _, Some(on)) => {
+                s.wind = on;
+                format!("Wilds wind in plants {}", if on { "on" } else { "off" })
+            }
             (Some("reach"), Some(p), _) => {
                 s.reach = p.clamp(16.0, 96.0);
                 format!("Wilds undergrowth reach {:.0} blocks", s.reach)
             }
-            _ => "/wilds [on|off|status] | sound <0-100> | motes|undergrowth <0-200> | reach <16-96> | waves on|off|status | look on|off".to_owned(),
+            _ => "/wilds [on|off|status] | sound <0-100> | motes|undergrowth <0-200> | reach <16-96> | waves on|off|status | look on|off | wind on|off".to_owned(),
         };
         if Some(s) != state.settings {
             s.save(host);
@@ -1370,6 +1390,11 @@ impl Hooks for Wilds {
         if let Some(w) = &weather {
             (wind, speed) = env::sky_wind(w.wind, w.wind_speed, altitude, state.env.exposure);
         }
+        // (the wind in plants blows as hard as Big Skies says; without it, as the game's weather says)
+        #[cfg(feature = "big_skies")]
+        {
+            state.breeze.sky = weather.is_some();
+        }
         let e = &mut state.env;
         (e.sun, e.dawn, e.dusk) = (sun, dawn, dusk);
         e.sun_dir = env::sun_dir(clock.map_or(6000, |c| c.day_time));
@@ -1392,7 +1417,7 @@ impl Hooks for Wilds {
         }
         state.plant(feet, &settings);
         if state.stopped == 0 {
-            state.shed(host, eye, settings.motes.min(1.5));
+            state.shed(host, eye, settings.motes.min(1.5), settings.wind);
         }
 
         // the sound
@@ -1440,6 +1465,14 @@ impl Hooks for Wilds {
             flow: state.senses.as_deref().map(|s| &s.flow),
         };
         state.env.waves = settings.waves;
+        // the wind in plants: the air the motes ride, and the leaves it tears off the trees
+        let air = settings.wind.then(|| state.breeze.air(&state.env, dt, state.seconds));
+        state.env.air = air;
+        if let Some(air) = &air {
+            state.breeze.step(dt, camera.position, air, settings.motes, state.chunks.values().map(|c| &**c), &land);
+        } else if state.breeze.leaves.len() > 0 {
+            state.breeze.clear();
+        }
         state.motes.step(dt, camera.position, look, &state.env, settings.motes, &land);
         // the water round the player, for the waves: made again, on a thread of its own, when the land has changed,
         // the player has gone a way or the wind has turned (not more than once a second, so a stream of new chunks
@@ -1547,6 +1580,9 @@ impl Hooks for Wilds {
             new_water = true;
         }
         state.motes.draw(camera.position, &state.env, &mut state.drawn);
+        if settings.wind {
+            state.breeze.leaves.draw(camera.position, &mut state.drawn);
+        }
         // (in fog the far motes fade into it)
         let fog = state.env.fog;
         if fog > 0.01 {
@@ -1561,7 +1597,15 @@ impl Hooks for Wilds {
             frame.on = true;
             std::mem::swap(&mut frame.motes, &mut state.drawn);
             frame.seconds = state.seconds;
-            frame.wind = [env.wind[0], env.wind[1], env.wind_speed, env.gust];
+            frame.wind = match &env.air {
+                Some(air) => [air.dir[0], air.dir[1], air.strength, air.gust],
+                None => [env.wind[0], env.wind[1], env.wind_speed, env.gust],
+            };
+            frame.breeze.on = env.air.is_some();
+            frame.breeze.travel = state.breeze.travel;
+            if frame.breeze.leaf_art.as_ref().map(|a| a.0) != state.breeze.art.as_ref().map(|a| a.0) {
+                frame.breeze.leaf_art = state.breeze.art.clone();
+            }
             frame.sun = [env.sun_dir[0], env.sun_dir[1], env.sun_dir[2], env.sun];
             frame.player = [player.x, player.y, player.z];
             // (and the undergrowth, nearer)

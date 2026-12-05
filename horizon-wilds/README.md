@@ -57,6 +57,26 @@ light is read once a frame for each plant and kept from frame to frame, so a pla
 flowers, gnats dancing over water at dusk, mist lying on a pond at daybreak, glints on sunlit snow, sand lifted by a
 desert wind, dust hanging in a cave. In a gust the trees let go a few more leaves, and after rain they drip.
 
+**Wind in plants** (on by default; Options > Mods > Horizon Wilds, "Wind in plants: On/Off"). The wind is seen.
+- **The wind.** Big Skies' wind in the pack. Without it, the game's weather: still air when it's clear, a breeze in
+  rain, a gale in a thunderstorm.
+- **Gusts.** They come as patches of stronger air, wider across the wind than along it, and travel downwind at about
+  the wind's own speed. You can watch a gust cross a meadow.
+- **The undergrowth** leans downwind as hard as the wind blows. Each plant leans further as a gust reaches it and
+  settles after it passes. It sways about its lean and flutters faster the harder it blows. In still air it only
+  sways faintly, each plant on its own. Grass bent hard in a storm shows a touch paler.
+- **Leaves** let go from the trees round you: a few in still air, more as the wind rises, and in bursts as gusts
+  strike. They are drawn with the game's own falling-leaf sprites, so a resource pack's leaves are used too.
+  - They take the tree's colour: biome-tinted green, birch and azalea their own greens, pink cherry petals, grey
+    pale oak, and red, orange or yellow from the poplars.
+  - In still air they fall nearly straight down, swinging as they go. In wind they are carried downwind, flutter
+    edge-on and back, and are lifted by the gusts. They land, lie a few seconds and fade.
+- **Motes.** Pollen, seed fluff, dust, sand and blown snow ride the same gusts.
+- **Off.** Everything is as before.
+
+The game's own grass, flowers, crops and tree leaves don't move. On this Horizon, a mod without a shader pack can
+neither move the terrain's vertices nor steer the game's own particles.
+
 **Waves** (on by default; Options > Mods > Horizon Wilds, "Waves: On/Off"). The sea and lakes move. Out on open
 water the wind raises its own waves, small on a calm day or a pond, building with the wind (Big Skies' where it
 blows, the game's weather where it doesn't), the further it has blown over the water and in a storm. Near a shore,
@@ -141,6 +161,7 @@ Options > Mods > Horizon Wilds has the switches. In chat:
 | `/wilds reach <16-96>` | How far the undergrowth reaches, in blocks. |
 | `/wilds waves on`, `/wilds waves off` | The moving water (on by default). |
 | `/wilds look on`, `/wilds look off` | The water's look (on by default). With the waves and the look both off the game's water is left exactly as it is. |
+| `/wilds wind on`, `/wilds wind off` | The wind in plants (on by default). Off, the undergrowth and the motes move as before. |
 | `/wilds waves status` | Each step from the land to the picture, to tell why no waves show: the setting; the column under the player (the first block down that isn't air, with its fluid, y, and the class the mod gives it and why; the ground the map reads there, and the bed under water; and what the map made of it); the map of the water (where it is centred and where the player is; how many of its columns and chunks were read from the client's loaded chunks; columns of still and running water, shore, land, unread columns taken for open sea, and those far from water or unread; when it was made and how long that took; how many chunks the undergrowth's scan holds); whether a map is being made; whether the camera is under water; whether the pipelines were made; whether the waves were drawn last frame and why not; and the last count the shaders kept (pixels of sea drawn, how many of them over the game's own water in the world's depth, how many hidden behind something nearer, pixels of river). Shown in the action bar and written to the log in full. The log also has a line when the pipelines are made, one when the first map in a world is made, and a warning (at most once a minute) when the sea has been drawn for 10 s without finding the game's water in the depth. |
 
 ## How it works
@@ -162,7 +183,11 @@ world_drawn ── the plants' light ──► undergrowth ──► motes      
   its own beside the game's (the game's mixer plays recorded events; a soundscape that follows you from moment to
   moment has to be mixed as it is heard). `bank.rs` decodes the recordings, `sampler.rs` loops and places them,
   `synth.rs` mixes them. `tools/sounds.py` cuts them from the sources (docs/wilds-sample-playback-plan.md).
-- `motes.rs`, `sprites.rs`: the motes and their sprite sheet (drawn in code, not shipped).
+- `motes.rs`, `sprites.rs`: the motes and their sprite sheet (drawn in code, not shipped; its leaf cells are
+  replaced by the game's own leaf sprites once the resources are read).
+- `wind.rs`: the wind in plants. It holds the field of gusts (the same field is in `common.wgsl`, for the
+  undergrowth's shader) and the air the leaves and motes ride. It also holds the leaves: where they let go (the scan
+  keeps a sample of the open air under every kind of falling leaves), how they fall, drift, land and fade.
 - `water.rs`: the water round the player as the waves need it, made on a thread of its own every so often: 128 by
   128 columns, each with its water's surface, the distance to the shore, the depth (the bed under the water, which
   the scan now keeps), the fetch upwind, how far open water reaches, the current, and whether the shore is a beach or
@@ -183,6 +208,9 @@ world_drawn ── the plants' light ──► undergrowth ──► motes      
   sea calm and in a storm out to the horizon, rapids, a fall and the sea from under it), into `target/scenes`, and
   checks that with the waves and the look off the picture is untouched. It also times the water's passes at
   2560x1417.
+  `render/scenes/wind.rs` draws a meadow in still air, a breeze and a storm, blowing two ways, and three trees
+  shedding leaves. It checks that the plants lean downwind and harder as it blows, that leaves fall straight in still
+  air and stream downwind in a wind, and that with the setting off the gusts move nothing.
 
 ## What hasn't been checked
 
@@ -206,11 +234,18 @@ Everything below needs the game, and the game hasn't been run with the mod yet.
   its anti-aliasing. With a third-party shader pack the colour still comes from the pack's own water, but a pack that
   moves its water's surface itself would disagree with the waves where the two surfaces part; `/wilds waves off`
   then hands the water back to the pack.
-- **With Ranges and Big Skies**, the waves' code (the water map reading Ranges' current) has been type-checked
-  against the pack's engine with both mods' mixins applied, not built into the game or run with them.
+- **The wind in plants in the game.** It was tuned on stand-in scenes on the GPU (an RTX 3080, 1280x720), not in a
+  world. There, 10,600 swaying plants cost +0.1 to +1.1 ms a frame across two runs. That is a wall-clock difference
+  that includes reading the picture back, so it is noisy. 420 leaves take about 0.2 ms a frame on the game's thread,
+  in a debug build. The leaves are lit by the day and the picture behind them, not by the game's light levels: under
+  a dark roof at noon they may look too bright.
+- **With Ranges and Big Skies**, the waves' code (the water map reading Ranges' current) and the wind's (Big Skies'
+  wind) have been type-checked against the pack's engine with both mods' mixins applied, not built into the game or
+  run with them.
 
-Known limits by design: in multiplayer each player hears their own birds; the wind is the mod's own, steered by
-vanilla's weather, not yet Big Skies' wind; plants don't react to mobs.
+Known limits by design: in multiplayer each player hears their own birds; without Big Skies the wind is the mod's
+own, steered by the game's weather; plants don't react to mobs; the game's own plants and leaf particles don't move
+with the wind (see "Wind in plants").
 
 ## Working on it
 

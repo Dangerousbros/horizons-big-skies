@@ -45,6 +45,9 @@ mod kind {
     pub const MUD: f32 = 9.0;
 }
 
+// the wind in plants: the meadow and the trees in calm, a breeze and a storm (scenes/wind.rs)
+mod wind;
+
 const WORLD: &str = r#"
     struct U {
         view_proj: mat4x4<f32>,
@@ -141,8 +144,9 @@ const WORLD: &str = r#"
         } else if k < 7.5 {
             c = vec3<f32>(0.47, 0.34, 0.24) * grain(i.at.xz + i.at.yy);
         } else if k < 8.5 {
-            // leaves
-            c = vec3<f32>(0.2, 0.42, 0.13) * (0.7 + 0.5 * hash2(floor(i.at.xz * 16.0) + floor(i.at.yy * 16.0)));
+            // leaves (a tree's: the wind's scenes shade them under the canopy, low down)
+            c = vec3<f32>(0.2, 0.42, 0.13) * (0.7 + 0.5 * hash2(floor(i.at.xz * 16.0) + floor(i.at.yy * 16.0)))
+                * select(0.6, 1.0, i.at.y > 6.9);
         } else {
             // mud
             c = vec3<f32>(0.24, 0.21, 0.17) * grain(i.at.xz);
@@ -741,6 +745,7 @@ fn frame(plants: Vec<Plant>, motes: Vec<Drawn>, seconds: f32, wind: [f32; 4], pl
         water: None,
         water_version: 0,
         sea: super::CALM,
+        breeze: super::NO_BREEZE,
     }
 }
 
