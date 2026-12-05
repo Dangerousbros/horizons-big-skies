@@ -123,6 +123,21 @@ pub trait Terrain {
     fn bed_light(&self, _x: i32, _z: i32) -> Option<f32> {
         None
     }
+    /// Water under something at x z, where its top isn't water: under a lily pad, or under an overhang with air
+    /// between (the water map takes it for water where open water by it stands at the same level).
+    fn covered(&self, _x: i32, _z: i32) -> Option<Covered> {
+        None
+    }
+}
+
+/// Water under something (`Terrain::covered`): its top block, its bed (as `Terrain::bed`), how light the bed is,
+/// whether it runs.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Covered {
+    pub top: i32,
+    pub bed: Option<i32>,
+    pub bed_light: f32,
+    pub flowing: bool,
 }
 
 /// Whether `x z`, on water running `cx cz`, is in the slack water by a bank: land within a block and a half across

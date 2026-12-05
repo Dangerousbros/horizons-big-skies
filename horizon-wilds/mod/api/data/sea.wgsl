@@ -225,6 +225,38 @@ fn still_normal(u: vec2<f32>, here: Here, s: Surface, footprint: f32) -> vec4<f3
 // How far the moving surface still moves at `u`: all of it near, nothing by the map's edge (past it the water is
 // shaded the same, flat: look.wgsl), over a wide band so no line shows where it stops.
 fn moving_at(u: vec2<f32>) -> f32 {
+    // (by the distance from the camera, so it fades the same however the map lies round it as it is made again; and
+    // never out to the map's edge)
     let centre = water.map.w * 0.5;
-    return 1.0 - smoothstep(centre * 0.5, centre * 0.93, length(u - vec2<f32>(centre)));
+    let from_camera = length(u + water.map.xy);
+    let from_centre = length(u - vec2<f32>(centre));
+    return (1.0 - smoothstep(centre * 0.42, centre * 0.75, from_camera)) * (1.0 - smoothstep(centre * 0.85, centre * 0.95, from_centre));
+}
+
+// Whether the moving surface draws the half-block cell whose low corner is `low` (mesh.wgsl's grid; look.wgsl draws
+// the water it doesn't): where the waves still move, every corner's column known, one of them still water (or a
+// beach's swash), and no two of its corners at levels apart (a cell bridging the sea and a fall's or a stream's water
+// above it would stand on end; so would one bridging the sea and land carrying a fall's level, a rock in the fall's
+// foot).
+fn cell_drawn(low: vec2<f32>) -> bool {
+    if water.more.y < 0.5 || moving_at(low + vec2<f32>(0.25)) <= 0.0 {
+        return false;
+    }
+    var known = true;
+    var any = false;
+    var lowest = 1.0e9;
+    var highest = -1.0e9;
+    var corner_cells = array<vec2<f32>, 4>(vec2<f32>(0.0, 0.0), vec2<f32>(0.5, 0.0), vec2<f32>(0.0, 0.5), vec2<f32>(0.5, 0.5));
+    for (var c = 0; c < 4; c++) {
+        let t = vec2<i32>(floor(low + corner_cells[c]));
+        let a = load_a(t);
+        let k = load_b(t).w;
+        known = known && a.x > -1000.0;
+        let open = abs(k - STILL) < 0.5 || abs(k - SOFT) < 0.5;
+        any = any || open;
+        // (every corner: land's vertex stands at the level of the water nearest it)
+        lowest = min(lowest, a.x);
+        highest = max(highest, a.x);
+    }
+    return known && any && highest - lowest < 0.5;
 }

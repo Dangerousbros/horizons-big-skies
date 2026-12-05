@@ -84,8 +84,14 @@ bed seen through it, turquoise over sand with the sun's light playing on it. The
 navy, darker the deeper it is. A swamp keeps its biome's murky green-brown (each column's tint is the biome's, read
 from the game), and is murkier for it. The sun leaves a glitter path, warm and long as it sets; at night the moon
 does; under cloud the water mirrors a flat grey and the glitter goes. Rain rings spread on still water. Rivers
-mirror in their pools and brighten in their riffles, and fast shallow water runs white. A fall's face is white and
-streaked, the streaks running down it, with mist at its foot. Under the water, its surface shows from below: the sky
+mirror in their pools and brighten in their riffles, and fast shallow water runs white. Falling water stays
+see-through, white streaks running down it, more of them the harder it falls; a cascade's stepped, sloping water is lit
+as rapids; and a low, faint mist lies at a fall's foot. Water under a lily pad or a ledge is the same water as round
+it, with foam only where water meets a block at its surface. Out to the render distance a coarse map of the water
+(a column every four blocks, 512 blocks each way) carries its depth and tint on past the near map, so the sea far
+off is the same water as near, dark where it is deep and clear only in the shallows, with no edge anywhere, from the
+shore or from high up; and all of it stays put in the world as you move, looking the same whether you walk
+(the view bobbing) or stand still. Under the water, its surface shows from below: the sky
 through a bright window straight overhead, the depths mirrored beyond it, the same waves moving on it, foam dark
 against the light, and light lines playing on a sunlit bed. It keeps the game's pixel art (sixteen texels a block,
 the water texture's own grain) and the game's own lighting (torchlight, shade and night come from the game's water
@@ -166,7 +172,13 @@ world_drawn ── the plants' light ──► undergrowth ──► motes      
 - `water.rs`: the water round the player as the waves need it, made on a thread of its own every so often: 128 by
   128 columns, each with its water's surface, the distance to the shore, the depth (the bed under the water, which
   the scan now keeps), the fetch upwind, how far open water reaches, the current, and whether the shore is a beach or
-  rock; and each column's water tint (the biome's) and how light its bed is.
+  rock; and each column's water tint (the biome's) and how light its bed is. Water under a lily pad or an overhang
+  counts as water where open water beside it stands at its level. Past the map a coarse far map (`FarMap`: a column
+  every four blocks out to 512, its corner snapped to 64 blocks so its cells keep their place in the world) gives the
+  water's surface, depth, tint and bed, and for a stream how far it falls across its cell, made on another thread
+  when the player moves 64 blocks or the chunks change. Where a cell can't tell its water from the land beside it at
+  the same height (by a far shore, along a stream), the look relights only the pixels the game drew in the water's
+  colour.
 - `render.rs`, `mod/api/data/*.wgsl`: the passes (the plants' light, a compute pass; the undergrowth; the motes;
   the waves and the water's look). The water is two passes on the same hook. `look.wgsl`, over the whole picture,
   relights every water pixel the moving surface doesn't draw: running water (ripples and foam carried by the
@@ -182,7 +194,10 @@ world_drawn ── the plants' light ──► undergrowth ──► motes      
   foot of a fall; and the water's look in sixteen places, from a lake by day, at sunset and by night to a swamp, the
   sea calm and in a storm out to the horizon, rapids, a fall and the sea from under it), into `target/scenes`, and
   checks that with the waves and the look off the picture is untouched. It also times the water's passes at
-  2560x1417.
+  2560x1417. `render/scenes/saved.rs` does the same over a piece of a real save (`tools/save_scene.py` dumps it:
+  every block near the camera, a column every four blocks out to the far map's reach), its water map and far map
+  made from the save's blocks as the game's chunks would give them, from places named in a views file, a walk
+  among them (`WILDS_SAVED_SCENE`, `WILDS_SAVED_VIEWS`).
 
 ## What hasn't been checked
 
@@ -202,7 +217,10 @@ Everything below needs the game, and the game hasn't been run with the mod yet.
   size, which should work, untried).
 - **The waves and the look in the game.** They were tuned on stand-in scenes on the GPU (an RTX 3080 at 2560x1417:
   about 2.2 ms a frame for both passes over a lake or a stormy sea filling the view, 1.5 for a river or under the
-  water, 1.2 at a fall), not in a world. They are drawn after the game's post pass, so they aren't smoothed by
+  water, 1.2 at a fall), and on pieces of James's own save drawn the same way (`saved.rs`: 1 to 3 ms by a river
+  mouth, the lily pads, an overhang or a waterfall, 3 to 4 looking over a fjord or the sea from 100 blocks up,
+  mostly at or below the previous version in the same views drawn together; the readings swing by about a
+  millisecond run to run), not in a world. They are drawn after the game's post pass, so they aren't smoothed by
   its anti-aliasing. With a third-party shader pack the colour still comes from the pack's own water, but a pack that
   moves its water's surface itself would disagree with the waves where the two surfaces part; `/wilds waves off`
   then hands the water back to the pack.

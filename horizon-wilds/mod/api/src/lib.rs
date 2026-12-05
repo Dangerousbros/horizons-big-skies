@@ -288,6 +288,9 @@ impl motes::Terrain for Shore<'_> {
     fn bed_light(&self, x: i32, z: i32) -> Option<f32> {
         self.read.bed_light(x, z)
     }
+    fn covered(&self, x: i32, z: i32) -> Option<motes::Covered> {
+        self.read.covered(x, z)
+    }
     fn water_tint(&self, x: i32, z: i32) -> Option<[f32; 3]> {
         let y = self.read.column(x, z)?.ground_top;
         let biome = self.chunks.biome([x, y, z])?;
@@ -372,6 +375,14 @@ struct State {
     water_logged: (bool, bool),
     /// The client's chunks under the map as last read for it: when any has changed since, it is made again.
     water_snapshot: Option<NativeClientChunks>,
+    /// The water out to the render distance, coarsely, for the look past the map (water.rs `FarMap`): as last given
+    /// to the renderer, being made, where (its corner), how long ago, and the chunks it was read from.
+    far: Option<Arc<water::FarMap>>,
+    far_job: Option<std::sync::mpsc::Receiver<water::FarMap>>,
+    far_origin: Option<[i32; 2]>,
+    far_age: f32,
+    far_version: u64,
+    far_snapshot: Option<NativeClientChunks>,
     /// Chunks the scan has read that have changed since, not yet read again (so a change is never lost to the scan's
     /// pace: it reads only so many chunks at a time, and none while it is still reading the same one).
     dirty: HashSet<[i32; 2]>,
@@ -495,6 +506,12 @@ impl Default for State {
             water_coverage: None,
             water_started: None,
             water_logged: (false, false),
+            far: None,
+            far_job: None,
+            far_origin: None,
+            far_age: 0.0,
+            far_version: 0,
+            far_snapshot: None,
             water_snapshot: None,
             dirty: HashSet::new(),
             motes: motes::Motes::new(),
@@ -575,6 +592,10 @@ impl State {
         self.water_logged = (false, false);
         self.water_snapshot = None;
         self.water_coverage = None;
+        self.far = None;
+        self.far_job = None;
+        self.far_origin = None;
+        self.far_snapshot = None;
         self.dirty.clear();
         if let Ok(mut frame) = render::FRAME.lock() {
             frame.water = None;
@@ -1546,6 +1567,55 @@ impl Hooks for Wilds {
             state.water_job = None;
             new_water = true;
         }
+        // (and the water out to the render distance, coarsely, for the look past the map: made again when the player
+        // has gone far enough that its snapped corner moves, or every few seconds while chunks under it change)
+        state.far_age += event.elapsed.as_secs_f32().min(1.0);
+        let mut new_far = false;
+        if let Some(job) = &state.far_job {
+            match job.try_recv() {
+                Ok(far) => {
+                    state.far = Some(Arc::new(far));
+                    state.far_version += 1;
+                    state.far_job = None;
+                    new_far = true;
+                }
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => state.far_job = None,
+                Err(std::sync::mpsc::TryRecvError::Empty) => {}
+            }
+        }
+        if settings.look {
+            let here = [player.x.floor() as i32, player.z.floor() as i32];
+            let origin = water::FarMap::origin_for(here);
+            let changed = || state.far_snapshot.as_ref().is_none_or(|s| !host.client_chunks_changed(s).is_empty());
+            let due = state.far_origin != Some(origin) || (state.far_age >= 4.0 && changed());
+            if due && state.far_job.is_none() && !state.classes.is_empty() {
+                let span = water::FAR_SIDE as i32 * water::FAR_CELL;
+                let snapshot = host.client_chunks([origin[0] >> 4, origin[1] >> 4], [(origin[0] + span - 1) >> 4, (origin[1] + span - 1) >> 4]).ok();
+                if let Some(snapshot) = snapshot {
+                    state.far_snapshot = Some(snapshot.clone());
+                    let classes = state.classes.clone();
+                    let biomes = host.client_biomes();
+                    let (send, receive) = std::sync::mpsc::channel();
+                    let started = std::thread::Builder::new().name("wilds far water".to_owned()).spawn(move || {
+                        let tint = |[x, y, z]: [i32; 3]| {
+                            let biome = snapshot.biome([x, y, z])?;
+                            let rgb = biomes.as_ref()?.colors(biome, [x, z]).water;
+                            Some([(rgb >> 16 & 0xFF) as f32 / 255.0, (rgb >> 8 & 0xFF) as f32 / 255.0, (rgb & 0xFF) as f32 / 255.0])
+                        };
+                        let _ = send.send(water::FarMap::build(&Snapshot(&snapshot), &classes, here, &tint));
+                    });
+                    if started.is_ok() {
+                        state.far_job = Some(receive);
+                        (state.far_origin, state.far_age) = (Some(origin), 0.0);
+                    }
+                }
+            }
+        } else if state.far.is_some() || state.far_job.is_some() {
+            state.far = None;
+            state.far_job = None;
+            state.far_origin = None;
+            new_far = true;
+        }
         state.motes.draw(camera.position, &state.env, &mut state.drawn);
         // (in fog the far motes fade into it)
         let fog = state.env.fog;
@@ -1573,6 +1643,10 @@ impl Hooks for Wilds {
             if new_water {
                 frame.water = state.water.clone();
                 frame.water_version = state.water_version;
+            }
+            if new_far {
+                frame.far = state.far.clone();
+                frame.far_version = state.far_version;
             }
             // what moves the water: the wind and the storm (Big Skies', or the game's own weather), the sea near
             // (Ranges'), the fall near; and the camera under the water, where none is drawn

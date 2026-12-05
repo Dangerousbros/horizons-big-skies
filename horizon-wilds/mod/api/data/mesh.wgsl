@@ -11,6 +11,8 @@ struct Stage {
     @location(2) u: vec2<f32>,
     // 1 where there is water (or swash) to draw
     @location(3) shown: f32,
+    // the picture's sky over the model's (`sky_gain`)
+    @location(4) @interpolate(flat) gain: vec3<f32>,
 }
 
 @vertex fn vs_main(@builtin(vertex_index) index: u32) -> Stage {
@@ -26,19 +28,8 @@ struct Stage {
     let a = load_a(vec2<i32>(floor(u)));
     let kind = load_b(vec2<i32>(floor(u))).w;
     out.u = u;
-    // (a cell is drawn whole or not at all: not where any corner's column is unknown, nor where none shows water,
-    // nor out past where the waves have faded away)
-    var known = true;
-    var any = false;
-    var corner_cells = array<vec2<f32>, 4>(vec2<f32>(0.0, 0.0), vec2<f32>(0.5, 0.0), vec2<f32>(0.0, 0.5), vec2<f32>(0.5, 0.5));
-    for (var c = 0; c < 4; c++) {
-        let t = vec2<i32>(floor(low + corner_cells[c]));
-        let k = load_b(t).w;
-        known = known && load_a(t).x > -1000.0;
-        any = any || abs(k - STILL) < 0.5 || abs(k - SOFT) < 0.5;
-    }
-    let centre = water.map.w * 0.5;
-    if !known || !any || water.more.y < 0.5 || length(low + 0.25 - vec2<f32>(centre)) > centre * 0.95 {
+    // (a cell is drawn whole or not at all: sea.wgsl's `cell_drawn`)
+    if !cell_drawn(low) {
         out.position = vec4<f32>(0.0, 0.0, -2.0, 1.0);
         return out;
     }
@@ -61,11 +52,13 @@ struct Stage {
     }
     out.at = at;
     out.flat_at = flat_at;
+    out.gain = sky_gain_of_picture();
     out.position = g.view_proj * vec4<f32>(at, 1.0);
     return out;
 }
 
 @fragment fn fs_main(in: Stage) -> @location(0) vec4<f32> {
+    sky_gain_now = in.gain;
     // (blocks across a pixel here: where a texel of foam is smaller than a pixel or two, it is drawn as the share
     // of the water it covers, not texel by texel, so it can't shimmer or band)
     let footprint = max(length(dpdx(in.u)), length(dpdy(in.u)));
@@ -128,7 +121,7 @@ struct Stage {
         // (a sheet of water a finger deep: the sand through it, darker and bluer, the sky in it at a low look)
         let sand = textureSampleLevel(scene, scene_sampler, uv, 0.0).rgb;
         let wet_sand = sand * mix(1.0, 0.72, s.wet);
-        let v = -normalize(in.at);
+        let v = -from_eye(in.at);
         let fresnel = 0.02 + 0.98 * pow(1.0 - clamp(v.y, 0.0, 1.0), 5.0);
         let through = wet_sand * vec3<f32>(0.66, 0.8, 0.86);
         let sheen = 0.9 + 0.2 * noise((in.u + water.sea.xy) * vec2<f32>(2.2, 2.6) + here.toward * water.sea.w * 0.8);
@@ -147,6 +140,7 @@ struct Stage {
             body.white = 0.0;
             body.paw = tipped.w;
             body.glint = 1.0;
+            body = far_blend(in.flat_at, in.u, body);
             color = shade_water(in.at, n, uv, base_uv, body, footprint) * grain_at(in.flat_at, base_uv, footprint);
         } else {
             color = water_light(base, n, in.at);
@@ -160,7 +154,7 @@ struct Stage {
     let texel = floor((in.u + water.sea.xy) * 16.0);
     let middle = (texel + 0.5) / 16.0 - water.sea.xy;
     // (and how far the waves stretch the water here as it is seen: on a wave's face, texels would stand in bars)
-    let v = -normalize(in.at);
+    let v = -from_eye(in.at);
     let stretch = max(abs(dot(v, n)) / max(n.y * abs(v.y), 0.001), drawn_out);
     let fine = (1.0 - smoothstep(0.045, 0.11, footprint)) * (1.0 - smoothstep(1.3, 2.2, stretch));
     // (only where there is foam to place: `select` would work the surface out again everywhere)

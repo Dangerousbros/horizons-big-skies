@@ -87,6 +87,7 @@ struct WaterUniform {
     more: [f32; 4],
     look: [f32; 4],
     tint: [f32; 4],
+    far: [f32; 4],
 }
 
 /// What the game's thread gives the renderer's: the latest of everything to draw.
@@ -115,6 +116,10 @@ pub struct Frame {
     pub look: bool,
     pub water: Option<Arc<crate::water::WaterMap>>,
     pub water_version: u64,
+    /// The water out to the render distance, coarsely, for the look past the map (uploaded again when `far_version`
+    /// changes).
+    pub far: Option<Arc<crate::water::FarMap>>,
+    pub far_version: u64,
     pub sea: Sea,
 }
 
@@ -134,6 +139,8 @@ pub static FRAME: Mutex<Frame> = Mutex::new(Frame {
     look: false,
     water: None,
     water_version: 0,
+    far: None,
+    far_version: 0,
     sea: CALM,
 });
 
@@ -314,6 +321,9 @@ struct Gpu {
     water_map: Option<(u64, wgpu::TextureView, wgpu::TextureView, wgpu::TextureView)>,
     /// The map's stand-ins where there is none (the water's look past any map): a column each, nothing in it.
     no_map: (wgpu::TextureView, wgpu::TextureView, wgpu::TextureView),
+    /// The far map as last uploaded (its version), and its stand-in where there is none.
+    far_map: Option<(u64, wgpu::TextureView)>,
+    no_far: wgpu::TextureView,
     /// Reads the light on every plant's ground into `lights` (light.wgsl).
     light: wgpu::ComputePipeline,
     flora: wgpu::RenderPipeline,
@@ -407,6 +417,7 @@ impl Gpu {
                 texture(4, map, wgpu::TextureViewDimension::D2),
                 texture(5, map, wgpu::TextureViewDimension::D2),
                 texture(8, map, wgpu::TextureViewDimension::D2),
+                texture(9, map, wgpu::TextureViewDimension::D2),
                 entry(
                     6,
                     wgpu::BindingType::Buffer {
@@ -527,6 +538,7 @@ impl Gpu {
             one("Wilds no water b", [0.0; 4]),
             one("Wilds no water c", [plain[0], plain[1], plain[2], 0.45]),
         );
+        let no_far = one("Wilds no far water", [-1.0e4, 0.0, 0.0, 0.0]);
         let flora = pipeline(
             "Wilds undergrowth",
             &flora_layout,
@@ -608,6 +620,8 @@ impl Gpu {
             }),
             water_map: None,
             no_map,
+            far_map: None,
+            no_far,
             counted: counted.then(|| Counted::new(device)),
             frame: 0,
             water_layout,
@@ -727,6 +741,14 @@ impl RenderHooks for Renderer {
     }
 }
 
+/// The eye from the camera, by the world's projection back (`inverse`): where every ray through the picture starts.
+/// The camera itself, unless the game's view bobbing has moved the eye off it (as it does while the player walks).
+fn eye_of(inverse: glam::Mat4) -> glam::Vec3 {
+    // (the eye is what the projection takes to (0, 0, z, 0): the point its rays all meet at)
+    let e = inverse * glam::Vec4::new(0.0, 0.0, 1.0, 0.0);
+    if e.w.abs() < 1.0e-12 { glam::Vec3::ZERO } else { e.truncate() / e.w }
+}
+
 /// What a frame is drawn into and with: the world's picture and depth, its camera, and the block textures.
 struct Target<'a> {
     device: &'a wgpu::Device,
@@ -817,6 +839,32 @@ impl Gpu {
             };
             gpu.water_map = Some((frame.water_version, half("Wilds water a", &map.a), half("Wilds water b", &map.b), half("Wilds water c", &map.c)));
         }
+        // the water out to the render distance, coarsely, for the look past the map
+        let far = frame.far.as_ref().filter(|f| frame.look && f.water > 0);
+        if let Some(map) = far
+            && gpu.far_map.as_ref().is_none_or(|m| m.0 != frame.far_version)
+        {
+            let side = crate::water::FAR_SIDE as u32;
+            let extent = wgpu::Extent3d { width: side, height: side, depth_or_array_layers: 1 };
+            let texture = device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("Wilds far water"),
+                size: extent,
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba32Float,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                view_formats: &[],
+            });
+            queue.write_texture(
+                texture.as_image_copy(),
+                bytemuck::cast_slice(&map.cells),
+                wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(side * 16), rows_per_image: None },
+                extent,
+            );
+            gpu.far_map = Some((frame.far_version, texture.create_view(&Default::default())));
+        }
+        let far_drawn = far.is_some() && gpu.far_map.is_some();
         // the moving surface over the map's still water; the water's look (and the waves' far off, and on running
         // water) over every water pixel, the map's or not
         let waves = frame.waves && !frame.sea.under && water.is_some() && gpu.water_map.is_some();
@@ -843,6 +891,7 @@ impl Gpu {
             p.truncate() / p.w
         };
         let right = (at(1.0, 0.0) - at(-1.0, 0.0)).normalize_or_zero();
+        let eye = eye_of(inverse);
         let up = (at(0.0, 1.0) - at(0.0, -1.0)).normalize_or_zero();
         let from_camera = |p: [f64; 3]| [(p[0] - camera.x) as f32, (p[1] - camera.y) as f32, (p[2] - camera.z) as f32];
         let anchor = from_camera(frame.anchor.map(f64::from));
@@ -857,7 +906,7 @@ impl Gpu {
             right: [right.x, right.y, right.z, shimmer],
             up: [up.x, up.y, up.z, 0.0],
             sun: frame.sun,
-            extra: [if world.sprites.is_some() { gpu.plants_count as f32 } else { 0.0 }, 0.0, 0.0, 0.0],
+            extra: [if world.sprites.is_some() { gpu.plants_count as f32 } else { 0.0 }, eye.x, eye.y, eye.z],
         };
         queue.write_buffer(&gpu.globals, 0, bytemuck::bytes_of(&globals));
         if looked {
@@ -883,6 +932,16 @@ impl Gpu {
                 more: [sea.pool, if frame.waves && mapped { 1.0 } else { 0.0 }, frame.sun[3], if frame.look { 1.0 } else { 0.0 }],
                 look: [if frame.sea.under { sea.under_by.max(0.001) } else { 0.0 }, sea.rain, sea.cover, (camera.y.rem_euclid(1.0)) as f32],
                 tint: [tint[0], tint[1], tint[2], sea_level],
+                // (the far map's corner from the camera, its cell, its side; none: side 0)
+                far: match far.filter(|_| far_drawn) {
+                    Some(f) => [
+                        (f64::from(f.origin[0]) - camera.x) as f32,
+                        (f64::from(f.origin[1]) - camera.z) as f32,
+                        crate::water::FAR_CELL as f32,
+                        crate::water::FAR_SIDE as f32,
+                    ],
+                    None => [0.0, 0.0, crate::water::FAR_CELL as f32, 0.0],
+                },
             };
             queue.write_buffer(&gpu.water_uniform, 0, bytemuck::bytes_of(&uniform));
         }
@@ -986,6 +1045,8 @@ impl Gpu {
             entries.push(wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(a) });
             entries.push(wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::TextureView(b) });
             entries.push(wgpu::BindGroupEntry { binding: 8, resource: wgpu::BindingResource::TextureView(c) });
+            let far_view = gpu.far_map.as_ref().filter(|_| far_drawn).map_or(&gpu.no_far, |f| &f.1);
+            entries.push(wgpu::BindGroupEntry { binding: 9, resource: wgpu::BindingResource::TextureView(far_view) });
             entries.push(wgpu::BindGroupEntry { binding: 6, resource: gpu.water_uniform.as_entire_binding() });
             if let Some(counted) = &gpu.counted {
                 entries.push(wgpu::BindGroupEntry { binding: 7, resource: counted.counts.as_entire_binding() });
@@ -1074,6 +1135,21 @@ mod scenes;
 mod tests {
     use super::*;
     use wgpu::naga;
+
+    /// The eye is found where the game's view bobbing puts it, off the camera, and at the camera without it.
+    #[test]
+    fn the_eye_is_where_the_bobbing_puts_it() {
+        let projection = glam::Mat4::perspective_rh(70f32.to_radians(), 16.0 / 9.0, 1000.0, 0.05);
+        let view = glam::Mat4::look_to_rh(glam::Vec3::ZERO, glam::Vec3::new(0.4, -0.15, 0.9).normalize(), glam::Vec3::Y);
+        assert!(eye_of((projection * view).inverse()).length() < 1.0e-4);
+        let shift = glam::Vec3::new(0.05, -0.1, 0.0);
+        let bob = glam::Mat4::from_translation(shift) * glam::Mat4::from_rotation_z(0.3f32.to_radians()) * glam::Mat4::from_rotation_x(0.5f32.to_radians());
+        let eye = eye_of((projection * bob * view).inverse());
+        // (where the view takes the eye to the origin of its own space)
+        let back = (bob * view).inverse().transform_point3(glam::Vec3::ZERO);
+        assert!((eye - back).length() < 1.0e-4, "{eye} {back}");
+        assert!(eye.length() > 0.1);
+    }
 
     /// Every shader parses and validates as wgpu would have it, so a mistake in one is a failed test rather than a
     /// world with nothing drawn.
@@ -1396,6 +1472,8 @@ mod tests {
             waves: false,
             water: None,
             water_version: 0,
+            far: None,
+            far_version: 0,
             look: false,
             sea: CALM,
         }
@@ -1432,7 +1510,7 @@ mod tests {
         assert_eq!(size_of::<Plant>(), 40);
         assert_eq!(size_of::<Mote>(), 48);
         assert_eq!(size_of::<Globals>(), 256);
-        assert_eq!(size_of::<WaterUniform>(), 112);
+        assert_eq!(size_of::<WaterUniform>(), 128);
         // (motes.wgsl's cells are the sheet's)
         assert!(MOTES.contains(&format!("const CELLS: f32 = {}.0;", crate::sprites::CELLS)));
         assert!(MOTES.contains(&format!("const SOFT_FROM: f32 = {}.0;", crate::sprites::SOFT_FROM)));

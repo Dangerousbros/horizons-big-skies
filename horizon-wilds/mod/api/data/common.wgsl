@@ -17,7 +17,8 @@ struct Globals {
     up: vec4<f32>,
     // xyz: the way to the sun (a unit vector); w: daylight, 0 at night to 1 by day
     sun: vec4<f32>,
-    // x: how many plants there are
+    // x: how many plants there are; yzw: the eye from the camera (the game's view bobbing moves it off the camera
+    // as the player walks, by up to a tenth of a block)
     extra: vec4<f32>,
 }
 @group(0) @binding(0) var<uniform> g: Globals;
