@@ -209,8 +209,18 @@ impl Saved {
                 for (dx, dz) in [(-1, -1), (0, -1), (1, -1), (-1, 0), (1, 0), (-1, 1), (0, 1), (1, 1)] {
                     low = low.min(height(x + dx, z + dz));
                 }
-                // (down to its lowest neighbour's top, and 16 under its own: a cliff's face, an overhang's walls)
-                let from = (low - 6).min(col.blocks.len() as i32 - 16).max(0);
+                // (down to its lowest neighbour's top, and 16 under its own: a cliff's face, an overhang's walls; and
+                // to the lowest gap within 24 of its top, so the water under a thick ledge and the ledge's underside
+                // are drawn, as the game draws them)
+                let len = col.blocks.len() as i32;
+                let mut from = (low - 6).min(len - 16).max(0);
+                for yi in (len - 24).max(0)..len {
+                    let it = self.looks[usize::from(col.blocks[yi as usize])];
+                    if !it.opaque || it.water.is_some() {
+                        from = from.min(yi - 2).max(0);
+                        break;
+                    }
+                }
                 for yi in from..col.blocks.len() as i32 {
                     let y = self.y0 + yi;
                     let me = self.looks[usize::from(col.blocks[yi as usize])];

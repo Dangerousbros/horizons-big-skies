@@ -114,8 +114,9 @@ pub struct Read {
     coverage: Coverage,
 }
 
-/// How far under the top of a column water is looked for (an overhang's underside, a lily pad's water).
-const COVER_DEPTH: i32 = 12;
+/// How far under the top of a column water is looked for (an overhang's underside, a lily pad's water): a cliff's
+/// ledge over the sea may be a score of blocks thick.
+const COVER_DEPTH: i32 = 24;
 
 /// The water under the top of column `x z` (read as `read`, not water), if any: straight under a block lying on it (a
 /// lily pad), or under an overhang with air between; its top, bed and whether it runs.
@@ -791,6 +792,44 @@ mod tests {
         assert_eq!(cell(36, 4).3, far_kind::STILL);
         // (the lily pad's cell, its middle column the pad's own: the water under it)
         assert_eq!(cell(34, 2).3, far_kind::STILL);
+    }
+
+    /// The sea (water from y 50 to 62 on stone) with a ledge over it at x 10 to 19: air at 63 and 64, rock from 65
+    /// to 81 (as thick as one of James's cliffs over the sea).
+    struct Ledge;
+    impl crate::scan::World for Ledge {
+        fn block(&self, [x, y, z]: [i32; 3]) -> u32 {
+            let ledge = (10..20).contains(&x) && (0..8).contains(&z);
+            match y {
+                ..=49 => 1,
+                50..=62 => 2,
+                65..=81 if ledge => 1,
+                _ => 0,
+            }
+        }
+        fn biome(&self, _: [i32; 3]) -> Option<u16> {
+            None
+        }
+        fn top(&self, _: [i32; 2]) -> i32 {
+            90
+        }
+        fn bottom(&self) -> i32 {
+            0
+        }
+    }
+
+    /// The sea under a thick ledge is water at the sea's level, to the water map and the far map.
+    #[test]
+    fn the_sea_under_a_thick_ledge_is_water() {
+        let classes = [class::AIR, class::GROUND + crate::habitat::Ground::Stone as u8, class::WATER];
+        let read = crate::scan::column_at(&Ledge, &classes, [15, 4]).expect("a loaded column");
+        assert!(!read.water && read.ground_top == 81, "{read:?}");
+        let under = covered_at(&Ledge, &classes, [15, 4], &read).expect("the sea under the ledge");
+        assert_eq!(under.top, 62);
+        let far = FarMap::build(&Ledge, &classes, [0, 0], &|_| None);
+        let cell = far.cell([((14 - far.origin[0]) / FAR_CELL) as usize, ((2 - far.origin[1]) / FAR_CELL) as usize]).unwrap();
+        assert_eq!(cell.3, far_kind::STILL);
+        assert!((cell.0 - (62.0 + SURFACE)).abs() < 1e-4, "{cell:?}");
     }
 
     /// A stream running down a slope a block a block (x 0 to 63, z 0 to 7), each column's running water on stone.
