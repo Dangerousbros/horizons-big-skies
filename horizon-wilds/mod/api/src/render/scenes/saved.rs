@@ -430,6 +430,43 @@ impl Terrain for Land<'_> {
     fn covered(&self, x: i32, z: i32) -> Option<crate::motes::Covered> {
         self.read.covered(x, z)
     }
+    /// A stand-in for Ranges' current, which a saved world doesn't carry: with `WILDS_SAVED_FLOW` set ("dx,dz,speed":
+    /// the way downstream, roughly, and blocks a second), water in a channel runs along the channel (the long way of
+    /// the water within six blocks), downstream as that way has it; a lake or the sea (water nearly all round) none.
+    fn flow(&self, x: f64, z: f64) -> Option<[f32; 3]> {
+        let [hx, hz, speed] = saved_flow()?;
+        let (x, z) = (x.floor() as i32, z.floor() as i32);
+        let wet = |x: i32, z: i32| self.read.column(x, z).is_some_and(|c| c.water);
+        if !wet(x, z) {
+            return None;
+        }
+        const R: i32 = 6;
+        let (mut n, mut cxx, mut czz, mut cxz) = (0.0f32, 0.0f32, 0.0f32, 0.0f32);
+        for dz in -R..=R {
+            for dx in -R..=R {
+                if dx * dx + dz * dz <= R * R && wet(x + dx, z + dz) {
+                    let (fx, fz) = (dx as f32, dz as f32);
+                    n += 1.0;
+                    (cxx, czz, cxz) = (cxx + fx * fx, czz + fz * fz, cxz + fx * fz);
+                }
+            }
+        }
+        if n > 0.8 * std::f32::consts::PI * (R * R) as f32 {
+            return None;
+        }
+        let angle = 0.5 * (2.0 * cxz).atan2(cxx - czz);
+        let (mut ax, mut az) = (angle.cos(), angle.sin());
+        if ax * hx + az * hz < 0.0 {
+            (ax, az) = (-ax, -az);
+        }
+        Some([ax * speed, az * speed, 0.25])
+    }
+}
+
+/// `WILDS_SAVED_FLOW` read (Land's `flow`).
+fn saved_flow() -> Option<[f32; 3]> {
+    let v: Vec<f32> = std::env::var("WILDS_SAVED_FLOW").ok()?.split(',').filter_map(|v| v.trim().parse().ok()).collect();
+    (v.len() == 3).then(|| [v[0], v[1], v[2]])
 }
 
 struct View {

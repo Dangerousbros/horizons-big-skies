@@ -480,8 +480,8 @@ fn running_water(p: vec3<f32>, u: vec2<f32>, a: vec4<f32>, uv: vec2<f32>, footpr
         clumps += c.w[k] * noise_along(c.at[k] * vec2<f32>(0.45), dir, 1.0 + 2.5 * fast, false);
     }
     clumps = smoothstep(0.35, 0.75, clumps);
-    var amount = 0.03 * (1.0 - fast) + bank * (0.2 + 0.14 * fast) + rough * (0.08 + 0.18 * narrow) * (0.4 + 0.8 * clumps) + rapids * (0.05 + 0.2 * clumps);
-    amount = min(amount * (0.45 + 0.9 * streak), 0.4);
+    let white_water = (rough * (0.14 + 0.26 * narrow) * (0.5 + 0.8 * clumps) + rapids * (0.1 + 0.3 * clumps)) * (0.55 + 0.75 * streak);
+    var amount = min(0.03 * (1.0 - fast) + bank * (0.4 + 0.2 * fast) * (0.8 + 0.4 * clumps) + white_water, 0.5);
     amount += near * (0.45 + 0.5 * noise(x * 0.9 + vec2<f32>(t * 0.4, -t * 0.3))) * mix(0.6, 1.0, near);
     var color: vec3<f32>;
     if look_on() {
@@ -506,8 +506,8 @@ fn running_water(p: vec3<f32>, u: vec2<f32>, a: vec4<f32>, uv: vec2<f32>, footpr
     // the current's lines: paler water along the streaks and darker between, plain from the bank however far off its
     // ripples are finer than the pixels, so the water reads as running, not lying still
     if look_on() && runs > 0.0 {
-        let paler = smoothstep(0.5, 0.8, lines) * runs * (0.1 + 0.1 * size) * (1.0 - 0.6 * rapids);
-        let darker = (1.0 - smoothstep(0.2, 0.45, lines)) * runs * 0.11;
+        let paler = smoothstep(0.5, 0.8, lines) * runs * (0.17 + 0.1 * size) * (1.0 - 0.6 * rapids);
+        let darker = (1.0 - smoothstep(0.2, 0.45, lines)) * runs * 0.16;
         color = mix(color, foam_light(base) * 0.85, paler) * (1.0 - darker);
     }
     // (texel by texel while a texel is a pixel or more, thin at a clump's rim; further off, the share of the water it
@@ -520,12 +520,12 @@ fn running_water(p: vec3<f32>, u: vec2<f32>, a: vec4<f32>, uv: vec2<f32>, footpr
         let w = smoothstep(0.0, 0.35, c.w[k]);
         if fine > 0.0 && amount * w > 0.003 {
             let d = foam_depth(floor(c.at[k] * 16.0), min(amount, 1.0) * w, dir, stretch);
-            foam = max(foam, smoothstep(0.0, 0.16, d.x) * (0.7 + 0.25 * smoothstep(0.1, 0.3, d.x)));
+            foam = max(foam, smoothstep(0.0, 0.08, d.x) * (0.75 + 0.22 * smoothstep(0.08, 0.25, d.x)));
         }
         cover += c.w[k] * foam_cover(c.at[k], min(amount, 1.0) * 0.85, footprint);
     }
     foam *= fine;
-    cover = min(cover, 0.5) * (1.0 - fine) * (0.5 + 0.6 * streak);
+    cover = min(cover, 0.5) * (1.0 - fine) * (0.6 + 0.5 * streak);
     if foam > 0.0 || cover > 0.0 {
         let shade = 1.0 + 0.6 * (max(dot(n, normalize(g.sun.xyz)), 0.0) - max(g.sun.y, 0.0));
         let white = foam_light(base) * clamp(shade, 0.6, 1.1);
