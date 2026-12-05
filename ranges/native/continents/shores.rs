@@ -1,8 +1,8 @@
 //! The shores' detail (the coasts pass), built with the rest of the small-scale detail (detail.rs):
 //!
-//! - palms: on the warm seas' beaches (the mainland's and the islands', isles.rs), in groves with gaps between, palm
-//!   trees of vanilla's jungle wood: a trunk curving out over the sand toward the water, a crown of fronds drooping
-//!   from its top; short and tall, straight and leaning;
+//! - palms: on the warm seas' beaches (the mainland's and the islands', isles.rs), spaced in groves with gaps between,
+//!   palm trees of vanilla's jungle log and leaves: a tall thin trunk curving out over the sand toward the water,
+//!   stepping over every two or three blocks, and a star of five to seven long fronds drooping from its top;
 //! - shore ice: in the cold seas (where vanilla's sea, not frozen over, stays open water), the shallows along the
 //!   shore iced over a few blocks out, raggedly, and the narrow inlets frozen across.
 use super::{World, ecology, ops, smooth, surface};
@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 /// Palms: the cell (blocks) each may stand in, the share of cells with one where the grove noise is full, the grove
 /// noise's period (blocks), and the reach of a palm (blocks from its foot: lean and fronds) a chunk looks out for.
-const PALM: (i32, f64, f64, i32) = (6, 0.55, 70.0, 8);
+const PALM: (i32, f64, f64, i32) = (10, 0.45, 70.0, 10);
 /// Shore ice: how deep the shallows it covers (blocks of water at most, and the noise's swing), and how far across
 /// (blocks) an inlet freezes over.
 const ICE: (f32, f32, i32) = (2.5, 2.0, 14);
@@ -51,45 +51,52 @@ pub fn palm(world: &Arc<World>, x: i32, z: i32) -> Option<Vec<([i32; 3], &'stati
     let c = world.cached_column(x, z);
     let y0 = c.ground.ceil() as i32;
     let r = |k: u64| unit(seed, i, j, 10 + k);
-    // its size: a short one (5-6 tall) to a tall one (8-10, its fronds longer)
-    let h = 5 + (r(0) * 6.0) as i32;
-    let frond = 3 + i32::from(r(1) < 0.45 && h >= 8);
-    // its lean: down the beach (toward the water) mostly, a block to three over its height, or straight up
-    let a = c.aspect as f64 + (r(2) - 0.5) * 1.6;
-    let lean = if r(3) < 0.2 { 0.0 } else { 1.0 + 2.2 * r(4) * (f64::from(h) / 10.0).min(1.0) };
+    // a tall thin trunk, 9 to 13
+    let h = 9 + (r(0) * 5.0) as i32;
+    // its lean: out down the beach toward the water (its aspect), 2 to 4 blocks over its height, stepping over every 2
+    // or 3 blocks and more often near the top (a curve); one in six nearly straight
+    let a = c.aspect as f64 + (r(2) - 0.5) * 1.2;
+    let lean = if r(3) < 0.17 { 1.5 } else { 2.5 + 2.0 * r(4) };
+    let (ux, uz) = (a.cos(), a.sin());
     let mut v = Vec::new();
     let mut prev = (0, 0);
     let mut top = [x, y0, z];
     for k in 0..h {
-        let f = (f64::from(k) / f64::from(h - 1)).powi(2);
-        let off = ((lean * f * a.cos()).round() as i32, (lean * f * a.sin()).round() as i32);
-        // (where the trunk steps over, a log at the step too, so it stays joined)
+        let f = (f64::from(k) / f64::from(h - 1)).powf(1.6);
+        let off = ((lean * f * ux).round() as i32, (lean * f * uz).round() as i32);
+        // (where it steps over, a log at the step too, so the trunk stays joined face to face)
         if off != prev {
+            v.push(([x + prev.0, y0 + k, z + prev.1], LOG));
             if off.0 != prev.0 && off.1 != prev.1 {
                 v.push(([x + off.0, y0 + k, z + prev.1], LOG));
             }
-            v.push(([x + prev.0, y0 + k, z + prev.1], LOG));
         }
         top = [x + off.0, y0 + k, z + off.1];
         v.push((top, LOG));
         prev = off;
     }
-    // the crown: a tuft on top, fronds out from it every way (one or two missing), rising a block, then drooping
+    // the crown: a leaf capping the trunk and five to seven long fronds out from it, star-like and open: each level
+    // with the cap for two blocks, then drooping a block at a time to its tip, and a leaf hanging under the tip
     let [tx, ty, tz] = top;
     v.push(([tx, ty + 1, tz], LEAVES));
-    let gone = [(r(5) * 8.0) as usize, if r(6) < 0.5 { (r(7) * 8.0) as usize } else { 9 }];
-    let dirs = [(1, 0), (1, 1), (0, 1), (-1, 1), (-1, 0), (-1, -1), (0, -1), (1, -1)];
-    for (n, &(dx, dz)) in dirs.iter().enumerate() {
-        if gone.contains(&n) {
+    let n = 5 + (r(5) * 3.0) as usize;
+    let a0 = std::f64::consts::TAU * r(6);
+    let len = 4 + i32::from(r(1) < 0.35 && h >= 11);
+    let mut used = Vec::new();
+    for k in 0..n {
+        let ang = a0 + std::f64::consts::TAU * k as f64 / n as f64 + (r(20 + k as u64) - 0.5) * 0.4;
+        let (dx, dz) = (ang.cos().round() as i32, ang.sin().round() as i32);
+        if (dx, dz) == (0, 0) || used.contains(&(dx, dz)) {
             continue;
         }
-        let len = if dx != 0 && dz != 0 { frond - 1 } else { frond };
-        for k in 1..=len {
-            // (up a block near the top, level, then down at the tip; a long frond's tip hangs a block lower again)
-            let dy = if k <= (len + 1) / 2 { 1 } else if k < len { 0 } else { -1 + i32::from(len <= 2) };
-            v.push(([tx + dx * k, ty + dy, tz + dz * k], LEAVES));
-            if k == len && len >= 3 {
-                v.push(([tx + dx * k, ty + dy - 1, tz + dz * k], LEAVES));
+        used.push((dx, dz));
+        // (a diagonal frond a block shorter: its steps are longer)
+        let l = if dx != 0 && dz != 0 { len - 1 } else { len };
+        for s in 1..=l {
+            let y = ty + 1 - (s - 2).max(0);
+            v.push(([tx + dx * s, y, tz + dz * s], LEAVES));
+            if s == l {
+                v.push(([tx + dx * s, y - 1, tz + dz * s], LEAVES));
             }
         }
     }

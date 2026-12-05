@@ -198,8 +198,11 @@ const CLIFFED: (f64, f64) = (-0.3, 0.0);
 /// coast the headlands stand cliffed and the bays between are beaches.
 const CLIFF_RELIEF: (f64, f64, f64, f64) = (10.0, 30.0, 48.0, 18.0);
 /// Beaches (the coasts pass): off the cliffs, the ground within about BEACH.0 of the sea's level eased flatter (the
-/// slope at the waterline BEACH.1 of the land's), so the shore shelves gently into shallows and a beach lies along it.
-const BEACH: (f64, f64) = (6.0, 0.3);
+/// slope at the waterline BEACH.1 of the land's), so the shore shelves gently into shallows and a beach lies along it;
+/// under the water within about BEACH.2 only (a shelf a few blocks out, then the sea's own depth: eased as far as the
+/// land, the whole coastal sea had stood a block or two deep, every low swell of the coast a bar of sand in it); and
+/// the shore's raggedness lifts no sea floor out of the water where the map is BEACH.3 under the sea.
+const BEACH: (f64, f64, f64, f64) = (6.0, 0.3, 2.5, 3.0);
 /// How far in from the sea (the map's distance, blocks) the beach's easing reaches in full, and where it has faded out:
 /// a low plain behind the shore keeps its own ground (the easing had flattened 50 blocks of it to the sea's level,
 /// with ponds in its hollows).
@@ -260,6 +263,8 @@ pub const COARSE_DIRT: u8 = 9;
 pub struct Column {
     /// The ground's height (an absolute y: the blocks under it are ground), with fine detail.
     pub ground: f32,
+    /// Whether it is a tropical island's land (isles.rs): never arid; `to_sea` is its distance in from its waterline.
+    pub isle: bool,
     pub temperature: f32,
     pub humidity: f32,
     pub continentalness: f32,
@@ -307,6 +312,7 @@ impl Default for Column {
     fn default() -> Self {
         Column {
             ground: 0.0,
+            isle: false,
             temperature: 0.0,
             humidity: 0.0,
             continentalness: 0.0,
@@ -798,9 +804,19 @@ impl World {
         // beaches: the shore off the cliffs eased flatter near the sea's level, above and below it
         let beach = shore * (1.0 - smooth(0.0, 0.5, cliffy)) * (1.0 - smooth(BEACH_IN.0, BEACH_IN.1, sea));
         if beach > 0.0 {
+            // (out past the shoreline, the raggedness no longer lifts the sea's floor: on a beach coast it had raised
+            // the shallow sea into wide low bars and flats of sand, with ponds between, 50 blocks out from the beach;
+            // the cliffed coasts keep their stacks)
+            natural -= beach * ragged.max(0.0) * smooth(0.0, BEACH.3, -hs);
             let u = natural - 63.0;
-            let flat = u * (BEACH.1 + (1.0 - BEACH.1) * u * u / (u * u + BEACH.0 * BEACH.0));
-            natural += (flat - u) * beach;
+            let reach = if u < -1.0 { BEACH.2 } else { BEACH.0 };
+            let flat = u * (BEACH.1 + (1.0 - BEACH.1) * u * u / (u * u + reach * reach));
+            // (each column keeps its side of the waterline, ground 62: the easing had left a wide flat hovering
+            // about it, where the map's coarse fields decided wet or dry, as straight-edged slivers of water, ponds
+            // behind the beach and specks of sand in the shallows; the dry side's first block lies flush with the
+            // water)
+            let eased = u + (flat - u) * beach;
+            natural = 63.0 + if u >= -1.0 { eased.max(-0.95) } else { eased.min(-1.05) };
             // dunes: low mounds of sand behind a sand beach, in temperate and warm country
             let [d0, d1, d2, d3] = DUNES.2;
             let band = smooth(d0, d1, sea) * (1.0 - smooth(d2, d3, sea));
@@ -810,15 +826,29 @@ impl World {
             }
         }
         // tropical islands (isles.rs): out on the warm open sea, the ground raised to an island's (no cliff, no
-        // boulders on it)
+        // boulders, strata, crags or landforms on it: its slopes smooth); its land's distance in from its waterline
+        // stands for the distance to the sea (a sand rim, grass and wood inside)
         let mut isle = false;
+        let mut isle_in = None;
         if hs < isles::OPEN.0 && temperature > isles::WARM.0 {
             let warm = smooth(isles::WARM.0, isles::WARM.1, temperature) * smooth(isles::OPEN.0, isles::OPEN.1, hs);
-            if let Some(y) = isles::ground(s, px, pz)
-                && y > natural
+            if let Some((y, inland)) = isles::ground(s, px, pz)
+                // (and the lagoon and near shallows level even where the sea's own floor stands higher: it had
+                // shown through as patches of stone and dirt)
+                && (y > natural || (59.0..62.0).contains(&y))
+                // (whole or not at all: blended in part at the warm sea's edges, an island's ground had stood
+                // between its own and the sea floor's, in pits and ledges)
+                && warm >= 0.5
             {
-                natural += (y - natural) * warm;
+                natural = y;
                 isle = true;
+                if natural >= 62.0 {
+                    isle_in = Some(inland);
+                } else {
+                    // (the shallows: wet, the island's edge clean; their floor the island's sand, surface.rs)
+                    natural = natural.min(61.9);
+                    isle_in = Some(0.0);
+                }
             }
         }
         let cliffy = if isle { 0.0 } else { cliffy };
@@ -880,7 +910,7 @@ impl World {
         // less the dip; a dip of a few blocks across a bed's edge had stepped it down a whole bed, a sheer-walled pit
         // 5 to 35 deep with no way out)
         // (and a patch the beds' warp dips under a bed's edge, with higher beds all about, lifted onto the bench above)
-        let beds = tile::Beds::at(s, px, pz);
+        let beds = if isle { None } else { tile::Beds::at(s, px, pz) };
         let mut lifted = false;
         let (stepped, tier, wall) = match beds {
             Some(b) => {
@@ -914,11 +944,11 @@ impl World {
         // the landforms (landform.rs): crags on steep ground and a fine roughness everywhere; then the sites, shaped
         // from the land without them, never at the streams
         let (mut pond, mut rim): (Option<(f64, u8)>, f64) = (None, f64::NEG_INFINITY);
-        if forms && wet.is_none() {
+        if forms && wet.is_none() && !isle {
             // (never cut below the water's floor beside it)
             ground = (ground + landform::crag(s, px, pz, map_slope * (1.0 - PLAINS.1 * plain), room, calm)).max(below.min(ground));
         }
-        if forms && wet.is_none() {
+        if forms && wet.is_none() && !isle {
             let here = landform::Here { px, pz, hs, ground, to_stream: to_stream.max(0.0), to_mouth, room, temperature, humidity };
             let shaped = landform::shape(self, &here);
             ground = shaped.ground;
@@ -927,7 +957,7 @@ impl World {
         }
         // undercuts (carve.rs): alcoves and shallow caves at the foot of the strata's walls, sea caves under cliffs
         // (never by a pond or other still water, whose rim must hold its level)
-        if forms && wet.is_none() && pond.is_none() {
+        if forms && wet.is_none() && pond.is_none() && !isle {
             let at = carve::At { px, pz, ground, to_stream: to_stream.max(0.0), to_mouth, map_slope, cliffy, shore_height };
             match carve::hollow(s, &at, wall) {
                 Some(carve::Hollow::Roofed([lo, hi])) => c.hollow = [lo as f32, hi as f32],
@@ -1031,6 +1061,13 @@ impl World {
         // for the surface and biomes: water near, slope and aspect
         c.to_water = if c.water != DRY { 0.0 } else { to_stream.max(0.0).min(sea) as f32 };
         c.to_sea = sea as f32;
+        if let Some(d) = isle_in {
+            c.isle = true;
+            c.to_sea = d as f32;
+            if c.water == DRY && d > 0.0 {
+                c.to_water = d as f32;
+            }
+        }
         c.tier = tier as f32;
         c.slope = (map_slope * (1.0 - PLAINS.1 * plain)) as f32;
         c.aspect = (-gz).atan2(-gx) as f32;

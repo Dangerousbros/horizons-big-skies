@@ -751,3 +751,8 @@ snowy beaches and shore ice, and the warm seas get islands, archipelagos and ato
 - Vanilla 24/24; water probe unchanged (26 / 117 / 5); preview tests pass (column golden regenerated).
 - Cost: coastal squares +2.4% (+5.8% an earlier run), inland within noise.
 - Frames: playtest-5 feedback 35-coasts-*; places warm-isles, atoll, palm-beach, cold-shore.
+- Round 2 (review of 2332742): palms tall and thin with a stepped lean and a drooping star crown, ~30/km²; no palm
+  or jungle wood on a beach that isn't warm (tests/coasts.rs); islands a flat sand rim and a smooth hill on grass,
+  no strata on them (the red strips were the hot country's terracotta beds), sand shallows and lagoons (the grey pits
+  were vanilla's gravel ocean floor); the shallows no longer raised into wide bars and flats (the temperate beach's
+  50-block flat and ponds). Mix after: stone 16.8, sand 55.0, gravel 17.6, cliff 5.7, snow 2.7; sand width median 10.

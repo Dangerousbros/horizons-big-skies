@@ -103,7 +103,7 @@ const BANDS: [f32; 4] = [-0.45, -0.15, 0.2, 0.55];
 const LAPSE: f32 = 230.0;
 
 /// Shores: within this many blocks of the sea and at most this high over it.
-const SHORE: (f32, f32) = (14.0, 5.0);
+const SHORE: (f32, f32) = (10.0, 5.0);
 /// A stream's valley floor (blocks from the edge; the map's slope under
 /// this; the tier under this).
 const FLOOR: (f32, f32, f32) = (28.0, 0.22, 110.0);
@@ -161,6 +161,10 @@ pub fn arid(c: &Column) -> bool {
 
 /// How far into the arid country a column lies, by its climate (ARID): 0 at the edge, negative outside it.
 pub fn aridity(c: &Column) -> f32 {
+    // (a tropical island is never the arid country's: its desert and badlands had laid terracotta along its rim)
+    if c.isle {
+        return -1.0;
+    }
     let t = c.dry[0] + (c.ground - SEA - c.tier) / LAPSE;
     let h = c.dry[1];
     (-h).min(t - BANDS[3]).max((ARID.1 - h).min(t - ARID.0))
@@ -779,6 +783,9 @@ pub fn stock_chance(s: &Stand) -> f32 {
 }
 
 /// The share of form `i`'s candidates kept at a stand: its kind's chance there times the biome's weight for it.
+/// The jungle's wood (an index into trees::WOODS).
+const JUNGLE: u8 = 5;
+
 pub fn tree_chance(i: usize, s: &Stand) -> f32 {
     let Some(b) = s.biome else { return 0.0 };
     let w = biome_tables().1[b][i];
@@ -787,6 +794,11 @@ pub fn tree_chance(i: usize, s: &Stand) -> f32 {
     }
     let (open, g) = (1.0 - s.grove, s.grove);
     let kind = trees::FORMS[i].1;
+    // a beach (the coasts pass): a warm one's trees are its palms alone (shores.rs), whose silhouettes the beach's
+    // oaks and jungle bushes had hidden; and no jungle wood (its bushes and old palm form) on a cooler one
+    if b == B::Beach as usize && (s.warm || trees::FORMS[i].2 == JUNGLE) {
+        return 0.0;
+    }
     let hardy = kind == Kind::Landmark && landmark(i).is_some_and(|(h, _)| h >= 4);
     if s.stony && !hardy && !matches!(kind, Kind::Shrub | Kind::Krummholz | Kind::Windswept) {
         return 0.0;

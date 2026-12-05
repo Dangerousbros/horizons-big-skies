@@ -84,3 +84,54 @@ coast's mangroves, which now reach the shore's flush blocks.
 
 Frames: `ranges-playtest-5/feedback/35-coasts-*` (maps from the preview, scenes from the scene probe, before left).
 Places (go.cmd): warm-isles, atoll, palm-beach, cold-shore.
+
+## Round 2 (after the review of 2332742)
+
+- **Palms** (shores.rs): taller and thinner (9 to 13), the trunk stepping over every two or three blocks out toward
+  the water (2½ to 4½ blocks over its height, one in six nearly straight), a leaf capping it and a star of five to seven
+  fronds 4 long (3 on the diagonals): level with the cap for two blocks, then dropping a block a block, a leaf hanging
+  under each tip; a 10-block cell, so about 30 a km² of warm coast where there had been 110. A warm beach grows no
+  other tree: the beach's own table (oaks, jungle bushes, the library's old palm form) had hidden them (ecology.rs
+  `tree_chance`).
+- **No palm in the cold.** What looked like one on the cold shore was the beach table's own trees, which any beach
+  could grow: a jungle tree (the flat crown by the ice) and the Monterey cypress, a coastal landmark (the tall tree
+  with the arched crown, which had been a spruce where that ground was not beach). A beach that isn't warm grows no
+  jungle wood now; the cypress, a coastal species, stays. Test: `tests/coasts.rs` (no palm of either kind under the
+  warm class).
+- **Islands** (isles.rs `profile`): the ground is laid by the distance in from the waterline, in blocks: a sand rim
+  flush with the water at the line and a block over it 6 in (two steps, where the old profile's slow rise over the
+  whole island had drawn one-block contour rings in the sand), then the hill rising smoothly behind it on the grass,
+  a few blocks to a dozen. No strata, crags, landforms or undercuts on an island; its distance in from its waterline
+  stands for the distance to the sea, so sand lies only along the rim (about 9 blocks), grass and jungle inside.
+- **The red strips** on the island's and the atoll's rims were the hot country's rock beds, terracotta: where the
+  rim's step into the water read as a steep face for the rock rule, and where the mainland coast's shore kinds
+  reached onto the island (a rocky shore's bare rock). An island is never a bare face now (surface.rs `slope`), and
+  its cover is its own (`land_cover`): sand on the rim and shallows, the biome's ground inside; no landform's rock
+  or boulder on it either. A warm sea's shallows (4 deep or less) have a sand floor everywhere (`land_cover`). **The grey pits** in the atoll were its lagoon's floor: gravel, vanilla's
+  ocean floor (the lagoon a block or two deep, not vanilla's warm ocean). An island's shallows and lagoon are sand now
+  (surface.rs `land_cover`), which also clears the speckle of gravel and sand in the shallows about the islands.
+  The red lumps on an island's grass were the hot country's boulders (terracotta): none on an island now. The
+  shallows' floor is level a block deep a few blocks out, then two (it had hovered about a block's edge, dithering
+  between one deep and two: the speckle in the renders), the lagoon's level two deep (it had dipped in blotches, the
+  deep blue pits, and where the sea's own floor stood higher, patches of stone and dirt), and the passes through the ring 3–4 deep, out across the reef. An island stands whole or not at
+  all: at the warm sea's edges it had been blended in part with the sea floor, in pits and ledges.
+- **Atolls**: the ring wanders in and out and thickens and thins, with one or two passes out from the lagoon; the
+  lagoon's floor 2 under the water, sand. (The scene renders draw shallow water over its bed: `scene.py --clear`;
+  in the game the lagoon's water is vanilla's, lighter over the sand.)
+- **The waterline holds**: the beach's easing keeps each column on its side of the waterline (ground 62), the dry
+  side's first block flush with the water. The easing had left wide flats hovering about it, where the map's coarse
+  fields (the distance to the sea, a 32-block grid) decided wet or dry: the straight-edged sliver of water on the
+  temperate map (not a tile or chunk seam), the ponds behind that beach and the specks of sand in the shallows.
+- **Beach width** (mod.rs `BEACH`): under the water the easing reaches about 2.5 blocks down only (a shelf a few blocks
+  out, then the sea's own depth), and past the shoreline the coast's raggedness no longer lifts the sea's floor. Eased
+  as far as the land, the coastal sea had stood a block or two deep 50 blocks out, every low swell of the raggedness
+  a bar of sand in it: the temperate beach's 50-block flat with ponds. (Before this pass the cliffs had sunk the same
+  swells at their foot.) The shore's biome and cover reach 10 blocks from the sea, dunes and grass behind; fewer
+  patches of shingle on a temperate beach's sand.
+
+After round 2, `coast-mix 20261112` (R 7000, 42 900 waterline points: the bars in the shallows gone): cliff 5.7,
+sand 55.0, gravel 17.6, stone 16.8, snow 2.7, grass 2.1, mud 0.2; sand width median 10. Warm 76% sand, cold 48%
+gravel and 10% snow; low-relief coasts 61% sand and 0.6% cliff, high-relief 65% cliff. (Stone is up from 11.5: the
+exposed stony shores of the steeper western coasts, whose waterline the easing no longer pushes under.) The
+temperate beach at -4840 110 (R 600): sand 90%, width median 11. Vanilla 24 of 24; water probe 26 / 117 / 5; all
+preview tests pass.

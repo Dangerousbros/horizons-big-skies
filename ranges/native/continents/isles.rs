@@ -32,7 +32,7 @@ struct Islet {
 pub struct Isle {
     islets: Vec<Islet>,
     /// An atoll's ring: its radius and half-width about the cell's centre.
-    ring: Option<(f64, f64, f64, f64)>,
+    ring: Option<(f64, f64, f64, f64, [f64; 2])>,
 }
 
 fn unit(seed: u64, i: i64, j: i64, salt: u64) -> f64 {
@@ -65,7 +65,8 @@ pub fn cell(seed: u64, i: i64, j: i64) -> Option<(Isle, &'static str)> {
     Some(if kind < 0.4 {
         // a single island: 25 to 75 across the sand, a hill in it more often than not
         let r = 25.0 + 50.0 * u(0);
-        let hill = if u(1) < 0.65 { 3.0 + 13.0 * u(2) * (r / 75.0) } else { 0.0 };
+        // (higher ground inside, more for a bigger one: never a flat of sand)
+        let hill = 2.5 + (3.0 + 11.0 * u(2)) * (r / 75.0) * if u(1) < 0.65 { 1.0 } else { 0.4 };
         (Isle { islets: lobed(vec![Islet { x: cx, z: cz, r, hill }]), ring: None }, "island")
     } else if kind < 0.75 {
         // an archipelago: three to six islets within 140 of its centre
@@ -91,52 +92,71 @@ pub fn cell(seed: u64, i: i64, j: i64) -> Option<(Isle, &'static str)> {
                 Islet { x: cx + radius * a.cos(), z: cz + radius * a.sin(), r: half * (1.6 + 0.8 * u(4 + 2 * k as u64)), hill: 1.5 }
             })
             .collect();
-        (Isle { islets, ring: Some((cx, cz, radius, half)) }, "atoll")
+        // (its passes: one, or two apart)
+        let g0 = std::f64::consts::TAU * u(9);
+        let g1 = if u(8) < 0.5 { g0 + 2.0 + 2.0 * u(7) } else { g0 };
+        (Isle { islets, ring: Some((cx, cz, radius, half, [g0, g1])) }, "atoll")
     })
 }
 
-/// The ground (y) of a land profile at t (0 the middle, 1 the waterline, past 1 out into the shallows, `out` blocks
-/// past it): a sand rim a block or so over the water, rising to the hill inside; shallows a block or two deep, then the
+/// The ground (y) of a land profile `din` blocks in from its waterline (or `out` blocks out past it, din 0): a sand
+/// rim flush with the water at the line, a block over it by 6 in, flat (two steps, no contour rings on the sand);
+/// behind it the hill rising smoothly on the grass, in full `top` blocks in; shallows a block or two deep, then the
 /// drop to the sea's floor.
-fn profile(t: f64, out: f64, hill: f64) -> f64 {
-    if t < 1.0 {
-        63.3 + 1.4 * (1.0 - t).min(0.35) / 0.35 + hill * (1.0 - smooth(0.15, 0.8, t))
+fn profile(din: f64, out: f64, top: f64, hill: f64) -> f64 {
+    if din > 0.0 {
+        62.0 + 1.6 * smooth(0.0, 6.0, din) + hill * smooth(8.0, top.max(14.0), din)
     } else {
-        62.4 - 1.6 * smooth(0.0, SHALLOWS.0, out) - 14.0 * smooth(SHALLOWS.0, SHALLOWS.1, out)
+        // (wet from the waterline out: no dry speck flush with the water in the shallows; a block deep a few blocks
+        // out, then two, each level flat over a block's middle, not hovering about a block's edge, where the floor
+        // had dithered between one deep and two in specks)
+        61.5 - smooth(4.0, 9.0, out) - 14.5 * smooth(SHALLOWS.0, SHALLOWS.1, out)
     }
 }
 
-/// The islands' ground at map point px pz (y), where it stands over the sea's floor (None far from any).
-pub fn ground(seed: u64, px: f64, pz: f64) -> Option<f64> {
+/// The islands' ground at map point px pz (y), where it stands over the sea's floor (None far from any), and how far in
+/// from its waterline it lies (blocks; 0 off the land).
+pub fn ground(seed: u64, px: f64, pz: f64) -> Option<(f64, f64)> {
     let (i, j) = ((px / CELL).floor() as i64, (pz / CELL).floor() as i64);
     let (isle, _) = cell(seed, i, j)?;
     // (the shoreline wobbles: points and bays a few blocks out and in)
     let wobble = |r: f64| 1.0 + 0.3 * ops::fbm(seed ^ 0x15E6, px, pz, 28.0 + r, 3);
     let mut best = f64::NEG_INFINITY;
+    let mut inland: f64 = 0.0;
     for s in &isle.islets {
         let d = (px - s.x).hypot(pz - s.z);
         if d > s.r * 1.4 + SHALLOWS.1 {
             continue;
         }
         let dw = d / wobble(s.r);
-        best = best.max(profile(dw / s.r, (dw - s.r).max(0.0), s.hill));
+        best = best.max(profile(s.r - dw, (dw - s.r).max(0.0), 0.8 * s.r, s.hill));
+        inland = inland.max(s.r - dw);
     }
-    if let Some((cx, cz, radius, half)) = isle.ring {
+    if let Some((cx, cz, radius, half, gaps)) = isle.ring {
         let d = (px - cx).hypot(pz - cz);
         if d < radius + half * 1.3 + SHALLOWS.1 {
             // (the ring wanders in and out, thickens and thins, and is broken by a pass or two where it thins out)
             let radius = radius * (1.0 + 0.12 * ops::fbm(seed ^ 0x15E8, px, pz, 70.0, 2));
             let half = half * (0.35 + 1.3 * (0.5 + ops::fbm(seed ^ 0x15E9, px, pz, 55.0, 2)).clamp(0.0, 1.0));
             let off = (d - radius) / wobble(half);
-            let rim = profile(off.abs() / half, (off.abs() - half).max(0.0), 0.0);
+            // (a pass or two through the ring, out from the lagoon to the sea: the reef's gaps)
+            let ang = (pz - cz).atan2(px - cx);
+            let pass = gaps.iter().any(|&g| {
+                let da = (ang - g + std::f64::consts::PI).rem_euclid(std::f64::consts::TAU) - std::f64::consts::PI;
+                (da * radius).abs() < 5.0
+            });
+            let rim = if pass { 58.5 } else { profile(half - off.abs(), (off.abs() - half).max(0.0), half, 0.0) };
             best = best.max(rim);
-            // the lagoon inside: a sandy floor two or three blocks down, never deeper
+            if !pass {
+                inland = inland.max(half - off.abs());
+            }
+            // the lagoon inside: a level sandy floor two blocks down (it had dipped in blotches, deep blue pits in it)
             if off < 0.0 {
-                best = best.max(60.2 + 0.8 * ops::fbm(seed ^ 0x15E7, px, pz, 18.0, 2));
+                best = best.max(60.5 + 0.3 * ops::fbm(seed ^ 0x15E7, px, pz, 40.0, 2));
             }
         }
     }
-    best.is_finite().then_some(best)
+    best.is_finite().then_some((best, inland.max(0.0)))
 }
 
 /// The islands within `r` blocks (map) of px pz: their centres and kinds, for the places list.
