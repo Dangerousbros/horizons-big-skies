@@ -202,11 +202,11 @@ fn worker(jobs: Receiver<Job>, done: Sender<(u64, ChunkInfo)>) {
 
 // ---- the mod's state ------------------------------------------------------------------------------------------------
 
-/// The land as the motes see it: the client's chunks, and how the water runs (Ranges' flow round the player).
+/// The land as the motes see it: the client's chunks, and how the water runs (Ranges' current, as heard).
 struct Land<'a> {
     chunks: &'a HashMap<[i32; 2], Arc<ChunkInfo>>,
     #[cfg(feature = "ranges")]
-    flow: Option<&'a ranges::Flow>,
+    flow: Option<&'a motes::Currents>,
 }
 impl motes::Terrain for Land<'_> {
     #[cfg(feature = "ranges")]
@@ -272,7 +272,7 @@ struct Shore<'a> {
     chunks: &'a NativeClientChunks,
     biomes: Option<&'a NativeClientBiomes>,
     #[cfg(feature = "ranges")]
-    flow: Option<&'a ranges::Flow>,
+    flow: Option<&'a motes::Currents>,
 }
 impl motes::Terrain for Shore<'_> {
     #[cfg(feature = "ranges")]
@@ -398,6 +398,12 @@ struct State {
     /// The newest of Ranges' senses round the player (its flow, for the foam).
     #[cfg(feature = "ranges")]
     senses: Option<Arc<ranges::Senses>>,
+    /// Ranges' current by the world's column, from every one of its senses heard (motes.rs `Currents`), and the
+    /// senses heard last.
+    #[cfg(feature = "ranges")]
+    currents: Arc<motes::Currents>,
+    #[cfg(feature = "ranges")]
+    senses_heard: Option<Arc<ranges::Senses>>,
     rng: u64,
     /// Flying (high or fast), and the biome heard, by a vote held a few seconds (flight.rs).
     flight: flight::Flight,
@@ -523,6 +529,10 @@ impl Default for State {
             near_sea: 0.0,
             #[cfg(feature = "ranges")]
             senses: None,
+            #[cfg(feature = "ranges")]
+            currents: Arc::new(motes::Currents::default()),
+            #[cfg(feature = "ranges")]
+            senses_heard: None,
             rng: 0x853C_49E6_748F_EA9B,
             flight: flight::Flight::default(),
             riding: false,
@@ -877,6 +887,10 @@ impl State {
         }
         let breakers = (0.3 + 0.7 * s.cliffs) / (1.0 + (s.to_sea / 24.0).powi(2)) * (0.45 + 0.55 * e.wind_speed.min(1.0));
         follow(&mut e.breakers, breakers.min(1.0));
+        if !self.senses_heard.as_ref().is_some_and(|h| Arc::ptr_eq(h, &s)) {
+            Arc::make_mut(&mut self.currents).hear(s.flow.corner, ranges::FLOW_STEP, ranges::FLOW_N, &s.flow.points);
+            self.senses_heard = Some(s.clone());
+        }
         self.senses = Some(s);
     }
 
@@ -1458,7 +1472,7 @@ impl Hooks for Wilds {
         let land = Land {
             chunks: &state.chunks,
             #[cfg(feature = "ranges")]
-            flow: state.senses.as_deref().map(|s| &s.flow),
+            flow: Some(&*state.currents),
         };
         state.env.waves = settings.waves;
         state.motes.step(dt, camera.position, look, &state.env, settings.motes, &land);
@@ -1527,12 +1541,12 @@ impl Hooks for Wilds {
                 };
                 state.water_snapshot = snapshot.clone();
                 #[cfg(feature = "ranges")]
-                let senses = state.senses.clone();
+                let currents = state.currents.clone();
                 let (send, receive) = std::sync::mpsc::channel();
                 let started = std::thread::Builder::new().name("wilds water".to_owned()).spawn(move || {
                     let started = Instant::now();
                     #[cfg(feature = "ranges")]
-                    let flow = senses.as_deref().map(|s| &s.flow);
+                    let flow = Some(&*currents);
                     let (map, coverage) = match &snapshot {
                         Some(snapshot) => {
                             let read = water::Read::new(&Snapshot(snapshot), &classes, here);

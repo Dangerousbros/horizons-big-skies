@@ -124,7 +124,7 @@ pub trait Terrain {
         None
     }
     /// Water under something at x z, where its top isn't water: under a lily pad, or under an overhang with air
-    /// between (the water map takes it for water where open water by it stands at the same level).
+    /// between (the water map takes it for water where it reaches open water at the same level).
     fn covered(&self, _x: i32, _z: i32) -> Option<Covered> {
         None
     }
@@ -138,6 +138,75 @@ pub struct Covered {
     pub bed: Option<i32>,
     pub bed_light: f32,
     pub flowing: bool,
+}
+
+/// Ranges' current, kept by the world's column it was read at, from every lattice of it heard (`Senses::flow`).
+///
+/// Each lattice Ranges hands over is laid round the place last asked about (by this mod or by Big Skies), so its
+/// points fall on different columns as the player moves; read point by point (the point nearest), the current at a
+/// spot of a river changed with every step, and with it the river's look. What a column's current is doesn't change,
+/// so every point heard is kept under its own column, with the lattice it came in (the first to reach it: a point
+/// heard again keeps its first lattice). A column is read from the points round it of one lattice only, the first
+/// heard of those round it, blended by nearness: so the lattices heard after it, their points falling between, never
+/// change it, and a spot of a river reads the same whichever way the player came and however far they have gone. A
+/// river once heard keeps its current when the player has gone on (the lattice reaches only forty blocks).
+#[derive(Clone, Debug, Default)]
+pub struct Currents {
+    /// Each point heard: its current (None off a stream), and the lattice it came in.
+    points: std::collections::HashMap<[i32; 2], (Option<[f32; 3]>, u32)>,
+    /// The lattices heard.
+    heard: u32,
+}
+
+impl Currents {
+    /// How far round a column points are looked for (blocks): the lattice's spacing, corner to corner, and a little.
+    const REACH: i32 = 3;
+    /// Kept so many at most; past it, those furthest from the newest lattice go.
+    const MOST: usize = 400_000;
+
+    /// A lattice of points `step` blocks apart, `n` a side, its north-west point at `corner` (row by row).
+    pub fn hear(&mut self, corner: [i32; 2], step: i32, n: usize, points: &[Option<[f32; 3]>]) {
+        self.heard += 1;
+        for (k, p) in points.iter().enumerate().take(n * n) {
+            let at = [corner[0] + (k % n) as i32 * step, corner[1] + (k / n) as i32 * step];
+            self.points.entry(at).or_insert((*p, self.heard));
+        }
+        if self.points.len() > Self::MOST {
+            let middle = [corner[0] + step * n as i32 / 2, corner[1] + step * n as i32 / 2];
+            let far = |p: &[i32; 2]| (p[0] - middle[0]).abs().max((p[1] - middle[1]).abs());
+            let mut d: Vec<i32> = self.points.keys().map(far).collect();
+            let limit = *d.select_nth_unstable(Self::MOST * 3 / 4).1;
+            self.points.retain(|p, _| far(p) < limit);
+        }
+    }
+
+    /// The current at x z (as `Terrain::flow`): the points round it of the first lattice heard there, blended (its
+    /// own point counting most); None where nothing was heard round it, or where those points say more of it is off a
+    /// stream than on one.
+    pub fn at(&self, x: f64, z: f64) -> Option<[f32; 3]> {
+        let c = [x.floor() as i32, z.floor() as i32];
+        let round = || {
+            (-Self::REACH..=Self::REACH)
+                .flat_map(|dz| (-Self::REACH..=Self::REACH).map(move |dx| (dx, dz)))
+                .filter_map(|(dx, dz)| self.points.get(&[c[0] + dx, c[1] + dz]).map(|p| (dx, dz, p)))
+        };
+        let first = round().map(|(_, _, p)| p.1).min()?;
+        let (mut sum, mut on, mut off) = ([0.0f32; 3], 0.0f32, 0.0f32);
+        for (dx, dz, (p, lattice)) in round() {
+            if *lattice != first {
+                continue;
+            }
+            let w = 1.0 / (0.5 + (dx * dx + dz * dz) as f32);
+            match p {
+                Some(f) => {
+                    (0..3).for_each(|i| sum[i] += f[i] * w);
+                    on += w;
+                }
+                None => off += w,
+            }
+        }
+        (on > 0.0 && on >= off).then(|| sum.map(|v| v / on))
+    }
 }
 
 /// Whether `x z`, on water running `cx cz`, is in the slack water by a bank: land within a block and a half across

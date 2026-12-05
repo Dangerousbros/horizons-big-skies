@@ -851,6 +851,46 @@ fn river_scene(rock: bool) -> Scene {
     s
 }
 
+/// A big river, forty-eight blocks across (z 6 to 54), running east: fastest in its middle (2.6 blocks a second),
+/// slack by its banks, deeper in the middle (its bed 56 there, 60 by the banks), over a rapid from x 20 to 40 (the
+/// surface falling 0.15 a block there, as Ranges reads it); lawn either side, its top at 63.
+struct Wide;
+const WIDE_Z: [i32; 2] = [6, 54];
+impl Terrain for Wide {
+    fn column(&self, _x: i32, z: i32) -> Option<Column> {
+        Some(if (WIDE_Z[0]..WIDE_Z[1]).contains(&z) {
+            Column { ground_top: 62, ground: class::WATER, water: true, flowing: false }
+        } else {
+            Column { ground_top: 62, ground: class::GROUND, water: false, flowing: false }
+        })
+    }
+    fn bed(&self, _x: i32, z: i32) -> Option<i32> {
+        (WIDE_Z[0]..WIDE_Z[1]).contains(&z).then(|| 59 - (4.0 * (1.0 - wide_off(f64::from(z) + 0.5).powi(2))) as i32)
+    }
+    fn flow(&self, x: f64, z: f64) -> Option<[f32; 3]> {
+        let off = wide_off(z);
+        (off < 1.0).then(|| {
+            let speed = (0.5 + 2.1 * (1.0 - off * off)) as f32;
+            let fall = if (20.0..40.0).contains(&x) { 0.15 } else { 0.0 };
+            [speed, 0.0, roughness(fall, speed)]
+        })
+    }
+}
+/// How far z is off the big river's middle: 0 there, 1 at its banks.
+fn wide_off(z: f64) -> f64 {
+    let (a, b) = (f64::from(WIDE_Z[0]), f64::from(WIDE_Z[1]));
+    ((z - (a + b) / 2.0) / ((b - a) / 2.0)).abs()
+}
+fn wide_scene() -> Scene {
+    let mut s = Scene::new([-12.5, 68.5, 2.5], [1.0, -0.3, 0.6]);
+    let (z0, z1) = (WIDE_Z[0] as f32, WIDE_Z[1] as f32);
+    s.floor([-80.0, 140.0], [-30.0, z0], 63.0, kind::LAWN);
+    s.floor([-80.0, 140.0], [z1, 140.0], 63.0, kind::LAWN);
+    s.water([-80.0, 140.0], [z0, z1], 62.0 + SURFACE, 57.0, kind::DIRT);
+    s.quad([[-80.0, 57.0, z1], [140.0, 57.0, z1], [140.0, 63.0, z1], [-80.0, 63.0, z1]], kind::DIRT);
+    s
+}
+
 /// The river below a fall: a cliff west of x -2 (its top at 70), the water falling down its face into the stream,
 /// looked at from downstream.
 fn fall_scene() -> Scene {
@@ -1336,11 +1376,12 @@ fn waves_for_the_eye() {
         eprintln!("frame cost at {}x{}: waves off {:.2} ms, on {:.2} ms a frame (whole draw and read back): {:.2} ms for the waves", SIZE[0], SIZE[1], (a + c) / 2.0, (b + d) / 2.0, (b + d - a - c) / 2.0);
     }
 
-    // the rivers: a calm lowland one round a boulder, a fast steep stream, the foot of a fall
+    // the rivers: a calm lowland one round a boulder, a fast steep stream, the foot of a fall, and a big river over a rapid
     let fall_env = Env { foam: 1.0, white: 1.0, fall_at: [-1.5, 63.0, 10.0], fall_width: 8.0, sun: 1.0, waves: true, ..Env::default() };
     let fast = River { speed: 2.4, fall: 0.08, rock: false, steep_below: f64::MIN };
     let below = River { speed: 1.4, fall: 0.0, rock: false, steep_below: 5.0 };
-    let rivers: [(&str, Scene, &River); 3] = [("waves-river", river_scene(true), &CALM), ("waves-river-fast", river_scene(false), &fast), ("waves-river-fall", fall_scene(), &below)];
+    let rivers: [(&str, Scene, &dyn Terrain); 4] =
+        [("waves-river", river_scene(true), &CALM), ("waves-river-fast", river_scene(false), &fast), ("waves-river-fall", fall_scene(), &below), ("waves-river-wide", wide_scene(), &Wide)];
     for (name, scene, terrain) in rivers {
         let centre = [scene.eye[0].floor() as i32, scene.eye[2].floor() as i32];
         let made = std::time::Instant::now();
@@ -1373,6 +1414,45 @@ fn waves_for_the_eye() {
         let (sw, sh, picture) = strip(&moments, [420, 380, 740, 560], 2);
         save(&format!("{name}-flow.png"), sw, sh, &picture);
     }
+}
+
+/// James found a river's look start again as he went along it, the map being made again round him. The same river
+/// at the same moment, its map made round the eye and round places a dozen and two dozen blocks off (as it is made
+/// again while the player walks): the nearer half of the picture the same in all of them (the shaders read the
+/// world's columns and the time, nothing of where the map lies); and, for the measure, the same river 0.4 s on.
+#[test]
+fn a_river_is_drawn_the_same_wherever_its_map_is_made() {
+    let Some(mut kit) = Kit::new() else {
+        eprintln!("no GPU here: the river was not drawn");
+        return;
+    };
+    let (w, h) = (SIZE[0] as usize, SIZE[1] as usize);
+    let version = || VERSION.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let scene = river_scene(true);
+    let sea = Sea { wind: [0.0, 1.0, 0.3, 0.0], ..super::CALM };
+    let eye = [scene.eye[0].floor() as i32, scene.eye[2].floor() as i32];
+    let draw = |kit: &mut Kit, centre: [i32; 2], t: f32| {
+        let map = Arc::new(WaterMap::build(&CALM, centre, [0.0, 1.0]));
+        kit.draw(&scene, &waves_frame(&map, version(), t, sea, Vec::new()))
+    };
+    let first = draw(&mut kit, eye, 20.0);
+    // (pixels of the nearer half differing by more than two levels in any channel)
+    let differ = |a: &[u8], b: &[u8]| (w * h / 2..w * h).filter(|i| (0..3).any(|c| a[i * 4 + c].abs_diff(b[i * 4 + c]) > 2)).count();
+    let mut pictures = vec![first.clone()];
+    for off in [[12, 0], [-12, 0], [24, 5], [6, -12]] {
+        let picture = draw(&mut kit, [eye[0] + off[0], eye[1] + off[1]], 20.0);
+        let n = differ(&first, &picture);
+        eprintln!("the map made round {off:?} off the eye: {n} of {} pixels of the nearer half differ", w * h / 2);
+        assert!(n * 1000 < w * h / 2, "the river is drawn otherwise with its map made {off:?} off: {n} pixels");
+        pictures.push(picture);
+    }
+    let later = draw(&mut kit, eye, 20.4);
+    let moved = differ(&first, &later);
+    eprintln!("the same river 0.4 s on: {moved} pixels of the nearer half differ");
+    assert!(moved * 20 > w * h / 2, "the river moves with the time: {moved}");
+    pictures.push(later);
+    let (sw, sh, sheet) = sheet(&pictures, 3);
+    save("waves-river-recentred.png", sw, sh, &sheet);
 }
 
 /// The counts `/wilds waves status` and the log are made from, read back as the game's frames are: the beach and

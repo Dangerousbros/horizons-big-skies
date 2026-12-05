@@ -55,55 +55,72 @@ fn turned(dir: vec2<f32>, angle: f32) -> vec2<f32> {
     return vec2<f32>(dir.x * c - dir.y * s, dir.x * s + dir.y * c);
 }
 
-// Ripples at x (world columns, wrapped), drawn out along the current `dir`: three sizes, each a little askew of
-// the current and of each other, none finer than the pixel can hold.
-fn ripples(x: vec2<f32>, dir: vec2<f32>, footprint: f32) -> f32 {
-    var h = 0.0;
-    var angles = array<f32, 3>(0.0, 0.45, -0.6);
-    var scales = array<vec2<f32>, 3>(vec2<f32>(0.5, 1.3), vec2<f32>(1.1, 2.6), vec2<f32>(2.3, 4.8));
-    var weights = array<f32, 3>(1.0, 0.5, 0.25);
-    for (var i = 0; i < 3; i++) {
-        let d = turned(dir, angles[i]);
-        let q = vec2<f32>(dot(x, d), dot(x, vec2<f32>(-d.y, d.x)));
-        h += weights[i] * shown(1.0 / scales[i].y, footprint) * gnoise(q * scales[i] + vec2<f32>(3.7, 8.1) * f32(i));
+// A river's water carried by its current `flow` (blocks a second): two copies of a pattern sliding along it,
+// taking turns, each fading out before it has gone far (`period` seconds), so the pattern moves with the water but
+// never stretches, and how far it has slid is never more than the current carries it in a period: the same current
+// read a little differently (the map made again as the player goes) moves it a little, not across the river. The
+// phase (0 to 1) and weight of copy `k` now, and where at `x` it reads its pattern from.
+struct Carried {
+    at: array<vec2<f32>, 2>,
+    w: array<f32, 2>,
+}
+fn carried(x: vec2<f32>, flow: vec2<f32>, period: f32, seed: f32) -> Carried {
+    var c: Carried;
+    let t = water.sea.w;
+    for (var k = 0; k < 2; k++) {
+        let phase = fract(t / period + 0.5 * f32(k));
+        c.w[k] = 1.0 - abs(2.0 * phase - 1.0);
+        // (each turn of a copy starts its pattern somewhere new, so no stretch of it is seen to slide back)
+        let turn = floor(t / period + 0.5 * f32(k));
+        let start = vec2<f32>(hash(vec2<f32>(turn, seed + f32(k))), hash(vec2<f32>(seed + f32(k), turn + 7.1))) * 37.0;
+        c.at[k] = x - flow * phase * period + start;
     }
-    return h;
+    return c;
 }
 
-// The water's height (as far as the light is concerned) at x, its current `run`, the foot of a fall `near` (0 to 1),
-// a pixel `footprint` blocks across.
-fn river_height(x: vec2<f32>, run: vec4<f32>, near: f32, footprint: f32) -> f32 {
+// How big a river is, 0 (a brook) to 1 (a river forty blocks across or more), from its breadth (water.rs: running
+// water's fourth entry).
+fn river_size(breadth: f32) -> f32 {
+    return smoothstep(4.0, 40.0, breadth);
+}
+
+// The water's height (as far as the light is concerned) at x: ripples carried by the current and drawn out along
+// it (`run`: its current and roughness), the longer and stronger the faster it runs, and larger on a big river; slow
+// water nearly still (a pool mirrors); standing waves where it runs rough, staying where they are; the foot of a fall
+// `near` (0 to 1) boiling. A pixel `footprint` blocks across.
+fn river_height(x: vec2<f32>, run: vec4<f32>, size: f32, near: f32, footprint: f32) -> f32 {
     let t = water.sea.w;
     let flow = run.xy;
     let speed = length(flow);
     let dir = along(flow);
-    // two layers of ripples, carried along and taking turns, so the current shows without them stretching away
-    let period = 2.4;
+    let fast = smoothstep(0.15, 1.6, speed);
+    let long = 1.0 + (1.5 + 2.0 * size) * fast;
+    let scale = mix(1.0, 0.55, size);
     var h = 0.0;
+    let c = carried(x, flow, 2.4, 3.0);
     for (var k = 0; k < 2; k++) {
-        let phase = fract(t / period + 0.5 * f32(k));
-        let w = 1.0 - abs(2.0 * phase - 1.0);
-        h += w * ripples(x - flow * phase * period + vec2<f32>(17.0, 5.0) * f32(k), dir, footprint);
+        let y = c.at[k] * scale;
+        h += c.w[k] * (noise_along(y * 0.8, dir, long, true) + 0.5 * shown(0.6 / scale, footprint) * noise_along(y * 1.9 + 5.3, dir, long, true)
+            + 0.25 * shown(0.3 / scale, footprint) * noise_along(y * 3.7 + 9.1, dir, long, true));
     }
-    h *= 0.045 + 0.05 * min(speed, 2.0);
-    // standing waves where it runs rough: short crests across the current that stay where they are, three trains a
-    // little askew of each other, their phase and height wandering, so they lie in broken, uneven rows
+    h *= (0.012 + 0.07 * fast) / scale * mix(1.0, 1.3, size);
+    // standing waves where it runs rough: crests across the current that stay where they are, their shapes changing
+    // as one set fades into the next
     let rough = smoothstep(0.3, 1.0, run.z);
-    var angles = array<f32, 3>(0.0, 0.38, -0.33);
-    var sizes = array<f32, 3>(1.4, 1.05, 1.9);
-    var shares = array<f32, 3>(0.5, 0.3, 0.35);
-    for (var i = 0; i < 3; i++) {
-        let d = turned(dir, angles[i]);
-        let o = vec2<f32>(5.1, 2.7) * f32(i);
-        let phase = dot(x, d) * TAU / sizes[i] + 3.0 * gnoise(x * 0.3 + o) + 0.5 * sin(t * 2.1 + f32(i) * 1.7);
-        let height = shares[i] * smoothstep(0.4, 0.85, gnoise(x * vec2<f32>(0.33, 0.47) + o + 1.9));
-        h += rough * 0.14 * height * sin(phase) * shown(sizes[i], footprint);
+    if rough > 0.0 {
+        let across = vec2<f32>(-dir.y, dir.x);
+        for (var k = 0; k < 2; k++) {
+            let phase = fract(t / 1.7 + 0.5 * f32(k));
+            let w = 1.0 - abs(2.0 * phase - 1.0);
+            let turn = floor(t / 1.7 + 0.5 * f32(k));
+            let o = vec2<f32>(hash(vec2<f32>(turn, 1.3 + f32(k))), hash(vec2<f32>(2.9 + f32(k), turn))) * 29.0;
+            h += rough * 0.16 * w * shown(1.2, footprint) * (noise_along(x * 0.9 + o, across, 3.0, true) - 0.5);
+        }
     }
     // the foot of a fall, boiling
     h += near * 0.28 * (gnoise(x * 1.6 + vec2<f32>(t * 1.1, -t * 0.7)) + 0.6 * shown(0.3, footprint) * gnoise(x * 3.3 - vec2<f32>(t * 1.7, t * 0.4)));
     return h;
 }
-
 
 // Whether the moving surface draws the still water at `u` (mesh.wgsl's cell there: sea.wgsl's `cell_drawn`).
 fn meshed(u: vec2<f32>) -> bool {
@@ -267,7 +284,9 @@ fn past_map(p: vec3<f32>, mapped: bool, low: bool) -> bool {
         let kind = b.w;
         let is_running = abs(kind - RUNNING) < 0.5;
         let wet = mapped && (is_running || abs(kind - STILL) < 0.5 || abs(kind - GUESSED) < 0.1);
-        let in_water = wet && p.y < level + 0.06 && p.y > level - 1.0;
+        // (up to a block's top: the game raises a corner of water to it where water stands over a neighbour, a fall's
+        // foot in its pool; not so high as a lily pad lying on it)
+        let in_water = wet && p.y < level + 0.117 && p.y > level - 1.0;
         // a face of water standing up: a fall, or a step in a stream (the column behind it holding water above here)
         var face_of = -1.0;
         if abs(facing.y) < 0.35 && look_on() {
@@ -394,23 +413,31 @@ fn still_water(p: vec3<f32>, u: vec2<f32>, uv: vec2<f32>, footprint: f32, mapped
     return color;
 }
 
-// Running water at `p` (column entries `a`, the picture's `uv`): ripples carried by the current, standing waves
-// where it runs rough, the foot of a fall boiling, foam drifting with it; with the look, pools dark and mirroring,
-// riffles bright, rapids white.
+// Running water at `p` (column entries `a`, the picture's `uv`): ripples carried by the current and drawn out along
+// it, standing waves where it runs rough, the foot of a fall boiling; foam in lines along the banks, drawn out by the
+// current, white water where it runs rough over a steep or narrow bed; with the look, slow water dark and mirroring,
+// riffles bright, rapids white; a big river's features larger and its current plainer than a brook's. Everything
+// read from where it is in the world and the current there, carried no further than the current takes it in a few
+// seconds: as the map is made again round the player, the river's look goes on as it was.
 fn running_water(p: vec3<f32>, u: vec2<f32>, a: vec4<f32>, uv: vec2<f32>, footprint: f32) -> vec3<f32> {
     let run = running_at(u);
     let t = water.sea.w;
     let x = u + water.sea.xy;
     let fall = water.fall;
     let near = select(0.0, fall.w * (1.0 - smoothstep(water.more.x * 0.4, water.more.x + 2.0, length(p.xz - fall.xz))), fall.w > 0.0);
+    let round_about = smooth_a(u);
+    let size = river_size(max(a.w, round_about.w));
+    let speed = length(run.xy);
+    let fast = smoothstep(0.15, 1.6, speed);
+    let dir = along(run.xy);
     // (its detail let go only as it gets finer than the pixels: not by how far off it is, which would change as you
     // walk)
     let far = 1.0 - smoothstep(0.6, 2.0, footprint);
     // the light, tipped by the ripples
     let e = 0.06;
-    let h = river_height(x, run, near, footprint);
-    let hx = river_height(x + vec2<f32>(e, 0.0), run, near, footprint);
-    let hz = river_height(x + vec2<f32>(0.0, e), run, near, footprint);
+    let h = river_height(x, run, size, near, footprint);
+    let hx = river_height(x + vec2<f32>(e, 0.0), run, size, near, footprint);
+    let hz = river_height(x + vec2<f32>(0.0, e), run, size, near, footprint);
     var slope = vec2<f32>(hx - h, hz - h) / e * far;
     if look_on() {
         slope += rain_slope(x, footprint) * 0.6;
@@ -423,52 +450,69 @@ fn running_water(p: vec3<f32>, u: vec2<f32>, a: vec4<f32>, uv: vec2<f32>, footpr
     if abs(under.y - p.y) < 0.15 && abs(load_b(vec2<i32>(floor(under.xz - water.map.xy))).w - RUNNING) < 0.5 {
         base = picture(bent);
     }
-    // foam, carried along: a few flecks on calm water, lines by the banks and in the slack behind rocks, white water
-    // where it runs rough and at the foot of a fall
-    let dir = along(run.xy);
-    let q = vec2<f32>(dot(x, dir), dot(x, vec2<f32>(-dir.y, dir.x)));
-    let s = a.y;
-    let bank = smoothstep(0.3, 0.9, s) * (1.0 - smoothstep(1.3, 2.8, s));
-    var amount = 0.1 + 0.32 * bank * noise(q * vec2<f32>(0.25, 1.4) + vec2<f32>(-t * 0.3, 0.0));
+    // foam: lines along the banks (the shore's distance, read smoothly), broken and carried by the current; white
+    // water where it runs rough, the more where the bed is narrow; the foot of a fall; a few flecks on slow water
+    let s = round_about.y;
+    let bank = smoothstep(0.12, 0.35, s) * (1.0 - smoothstep(0.55, 1.0 + 0.8 * size, s));
     let rapids = smoothstep(0.55, 1.0, run.z);
-    let drift = q - vec2<f32>(t * length(run.xy) * 0.9, 0.0);
-    let clumps = smoothstep(0.42, 0.72, 0.65 * noise(drift * vec2<f32>(0.28, 0.75)) + 0.35 * noise(drift * vec2<f32>(0.7, 1.6) + 5.3));
-    let torn = smoothstep(0.3, 0.6, noise(drift * vec2<f32>(0.9, 3.2) + 9.1));
-    amount += rapids * (0.03 + 0.6 * clumps * mix(0.35, 1.0, torn));
+    let rough = smoothstep(0.1, 0.9, run.z);
+    let narrow = 1.0 - smoothstep(3.0, 12.0, max(a.w, 1.0));
+    let c = carried(x, run.xy, 3.0, 11.0);
+    var clumps = 0.0;
+    for (var k = 0; k < 2; k++) {
+        clumps += c.w[k] * noise_along(c.at[k] * vec2<f32>(0.45), dir, 1.0 + 2.5 * fast, false);
+    }
+    clumps = smoothstep(0.35, 0.75, clumps);
+    var amount = 0.04 * (1.0 - fast) + bank * (0.3 + 0.35 * fast) + rough * (0.12 + 0.4 * narrow) * (0.5 + 0.7 * clumps) + rapids * (0.1 + 0.4 * clumps);
     amount += near * (0.45 + 0.5 * noise(x * 0.9 + vec2<f32>(t * 0.4, -t * 0.3))) * mix(0.6, 1.0, near);
-    amount *= far;
     var color: vec3<f32>;
     if look_on() {
         var body: Body;
-        let c = smooth_c(u);
-        body.tint = c.rgb;
-        body.bed = c.w;
+        let tint = smooth_c(u);
+        body.tint = tint.rgb;
+        body.bed = tint.w;
         body.depth = max(a.z, 0.1);
         body = far_blend(p, u, body);
         // (shallow water running fast and rough: bright, aerated, the white showing through it)
         let shallow = 1.0 - smoothstep(0.6, 2.5, a.z);
-        // (a riffle bright with broken water, rapids white)
-        let rough = smoothstep(0.1, 0.9, run.z);
-        body.white = rough * (0.14 + 0.36 * shallow) * (0.6 + 0.4 * clumps) * (1.0 - 0.45 * rapids) + rapids * 0.1 + near * 0.35;
+        body.white = rough * (0.12 + 0.3 * shallow + 0.15 * narrow) * (0.6 + 0.4 * clumps) * (1.0 - 0.45 * rapids) + rapids * 0.1 + near * 0.35;
         body.paw = 0.0;
-        body.glint = 0.35 * (1.0 - 0.7 * near);
-        color = shade_water(p, n, uv, uv, body, footprint) * grain_at(p, uv, footprint);
+        // (slow water a mirror, its glitter whole; fast water's broken)
+        body.glint = mix(0.9, 0.35, fast) * (1.0 - 0.7 * near);
+        // (the game's own texture's grain only on slow water: on running water it stands still under the current,
+        // a lake's)
+        color = shade_water(p, n, uv, uv, body, footprint) * mix(grain_at(p, uv, footprint), 1.0, 0.8 * fast);
     } else {
         color = water_light(base, n, p);
     }
-    let period = 3.0;
-    var foam = 0.0;
-    // (texel by texel while a texel is a pixel or more; further off, the share of the water it covers)
-    let fine = 1.0 - smoothstep(0.045, 0.11, footprint);
-    if fine > 0.0 {
+    // the current's lines: paler water drawn out along it and carried by it, plainer the faster it runs and the bigger
+    // the river (a big river's longer and wider apart); seen however far off, where its ripples are finer than the
+    // pixels, so the water reads as running, not lying still
+    if look_on() && fast > 0.0 {
+        let scale = mix(0.5, 0.28, size);
+        var lines = 0.0;
         for (var k = 0; k < 2; k++) {
-            let phase = fract(t / period + 0.5 * f32(k));
-            let w = smoothstep(0.0, 0.35, 1.0 - abs(2.0 * phase - 1.0));
-            let texel = floor((x - run.xy * phase * period) * 16.0) + vec2<f32>(37.0, 91.0) * f32(k);
-            foam = max(foam, foam_texel_along(texel, min(amount, 1.0) * w, dir, 1.6 + 1.8 * rapids * (1.0 - near)));
+            lines += c.w[k] * noise_along(c.at[k] * scale, dir, 2.0 + 5.0 * fast, false);
         }
+        let paler = smoothstep(0.52, 0.8, lines) * fast * (0.07 + 0.08 * size) * (1.0 - rapids);
+        let darker = (1.0 - smoothstep(0.2, 0.45, lines)) * fast * 0.06;
+        color = mix(color, foam_light(base) * 0.85, paler) * (1.0 - darker);
     }
-    let cover = foam_cover(x - run.xy * t * 0.5, min(amount, 1.0) * 0.85, footprint) * (1.0 - fine);
+    var foam = 0.0;
+    // (texel by texel while a texel is a pixel or more; further off, the share of the water it covers; drawn out
+    // along the current, the more the faster it runs, and longest along the banks)
+    let fine = 1.0 - smoothstep(0.045, 0.11, footprint);
+    let stretch = 1.4 + 2.2 * fast + 4.0 * bank * (0.4 + fast) + 1.5 * rapids * (1.0 - near);
+    var cover = 0.0;
+    for (var k = 0; k < 2; k++) {
+        let w = smoothstep(0.0, 0.35, c.w[k]);
+        if fine > 0.0 {
+            let texel = floor(c.at[k] * 16.0);
+            foam = max(foam, foam_texel_along(texel, min(amount, 1.0) * w, dir, stretch));
+        }
+        cover += c.w[k] * foam_cover(c.at[k], min(amount, 1.0) * 0.85, footprint);
+    }
+    cover *= 1.0 - fine;
     if foam > 0.0 || cover > 0.0 {
         let shade = 1.0 + 0.6 * (max(dot(n, normalize(g.sun.xyz)), 0.0) - max(g.sun.y, 0.0));
         let white = foam_light(base) * clamp(shade, 0.6, 1.1);

@@ -84,10 +84,17 @@ bed seen through it, turquoise over sand with the sun's light playing on it. The
 navy, darker the deeper it is. A swamp keeps its biome's murky green-brown (each column's tint is the biome's, read
 from the game), and is murkier for it. The sun leaves a glitter path, warm and long as it sets; at night the moon
 does; under cloud the water mirrors a flat grey and the glitter goes. Rain rings spread on still water. Rivers
-mirror in their pools and brighten in their riffles, and fast shallow water runs white. Falling water stays
+run: their ripples and pale current lines are carried and drawn out along the current, faster and plainer the faster
+it runs, larger on a big river than on a brook; slow pools stay dark and mirroring; foam lies in lines along the
+banks, drawn out by the current; white broken water comes only where the bed is steep or the river narrow. A river
+looks the same wherever you are on it: Ranges' current is kept by the world's column it was heard at, so it doesn't
+shift as the map is made again round you. Falling water stays
 see-through, white streaks running down it, more of them the harder it falls; a cascade's stepped, sloping water is lit
-as rapids; and a low, faint mist lies at a fall's foot. Water under a lily pad or a ledge is the same water as round
-it, with foam only where water meets a block at its surface. Out to the render distance a coarse map of the water
+as rapids; and a low, faint mist lies at a fall's foot, its pool's water lit right up to the fall. Water under a lily pad or a
+ledge is the same water as round it, however far in among a ledge's pillars and through hollows in the rock above it
+(where it reaches open water at its level, in the near map and the far map alike; a pool in a cave under the land is
+left as the game draws it), with foam only where water meets a block at its surface; waterlogged blocks (a wreck's
+stairs, slabs and fences, a sunken sign) are water too. Out to the render distance a coarse map of the water
 (a column every four blocks, 512 blocks each way) carries its depth and tint on past the near map, so the sea far
 off is the same water as near, dark where it is deep and clear only in the shallows, with no edge anywhere, from the
 shore or from high up; and all of it stays put in the world as you move, looking the same whether you walk

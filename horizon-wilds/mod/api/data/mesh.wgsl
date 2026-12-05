@@ -47,7 +47,14 @@ struct Stage {
         // (held flat right round a camera close over the water, so the surface stays where the game has it; and
         // flattening out toward the map's edge)
         let near = smoothstep(0.6, 5.0, length(flat_at.xz)) + smoothstep(2.0, 4.0, -level);
-        let calm = min(near, 1.0) * moving_at(u);
+        // (and held flat where the cells stop, by a fall's foot or a step in the water: look.wgsl draws the water
+        // past them flat, so the edge must meet it there, not draw back from it and leave the game's water between)
+        var edge = false;
+        var round = array<vec2<f32>, 4>(vec2<f32>(0.0, 0.0), vec2<f32>(0.5, 0.0), vec2<f32>(0.0, 0.5), vec2<f32>(0.5, 0.5));
+        for (var c = 0; c < 4; c++) {
+            edge = edge || !cell_drawn(u - round[c]);
+        }
+        let calm = select(min(near, 1.0) * moving_at(u), 0.0, edge);
         at += vec3<f32>(s.push.x, s.h, s.push.y) * calm;
     }
     out.at = at;
@@ -70,7 +77,6 @@ struct Stage {
     let uv = in.position.xy / g.screen.xy;
     let here = here_at(in.u);
     let s = surface_at(in.u, here, footprint);
-    let land = here.s <= 0.0;
     // what the world has at this pixel: the game's water itself (drawn over, whatever the waves do), or something in
     // front of the waves (left be), or behind them
     let seen = seen_at(uv);
@@ -79,8 +85,15 @@ struct Stage {
     if inside_map(seen_u) {
         let a = load_a(vec2<i32>(floor(seen_u)));
         let kind = load_b(vec2<i32>(floor(seen_u))).w;
-        on_water = abs(kind - STILL) < 0.5 && abs(seen.y - (a.x - water.map.z)) < 0.08;
+        // (up to a block's top: the game raises a corner of its water there where water stands over a neighbour; not so
+        // high as a lily pad lying on it)
+        let over = seen.y - (a.x - water.map.z);
+        on_water = abs(kind - STILL) < 0.5 && over > -0.08 && over < 0.117;
     }
+    // (over the land: the swash; but where the game's water is what shows, water: a wave's trough by a block standing
+    // in the sea is seen past the block's foot, under its face, through the game's water, which would show there in
+    // a wedge of its own blue, or as wet sand)
+    let land = here.s <= 0.0 && !on_water;
     let me = length(in.at);
     // (over a column nothing was read of, or blended with one, only where the game's own water is, at the level the
     // sea was taken at: the four columns the surface is blended from, as smooth_a blends them)
