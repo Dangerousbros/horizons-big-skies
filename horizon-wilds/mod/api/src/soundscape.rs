@@ -24,10 +24,11 @@ pub fn scene(env: &Env, volume: f32, yaw: f32) -> Scene {
     };
     let still = env.water * env.water * (1.0 - env.flowing);
     // (the sea in a storm: how stormy, by Big Skies' storm or the game's thunder without it, times how near the open
-    // sea is: Ranges' map, the nearer the more, else the water round about on a beach or out at sea; a lake or a
-    // river never)
+    // sea is: Ranges' map, the nearer the more, else a beach or the sea itself, the more with water heard about; a
+    // lake or a river never. The soundscape hears little of the game's water itself, as it did before the waves:
+    // kelp and seagrass, so a beach is by its biome)
     let coast = match env.habitat.kind {
-        Kind::Beach | Kind::Ocean => env.water,
+        Kind::Beach | Kind::Ocean => 0.7 + 0.3 * env.water,
         _ => 0.0,
     };
     let mapped = env.sea * env.sea;
@@ -224,8 +225,9 @@ mod tests {
         assert!((thunder.storm_surf - 0.8).abs() < 1e-6, "the game's thunder: {}", thunder.storm_surf);
         assert_eq!(thunder.shore, at(beach).shore, "the shore's own bed unchanged");
         assert!((at(Env { storm: 0.6, ..beach }).storm_surf - 0.6).abs() < 1e-6, "Big Skies' storm");
-        // (less of it with less of the sea in earshot)
-        assert!(at(Env { thunder: 0.8, water: 0.4, ..beach }).storm_surf < 0.5 * thunder.storm_surf);
+        // (a beach with none of the game's water heard: still the sea's, a little less)
+        let dry = at(Env { thunder: 0.8, water: 0.0, ..beach }).storm_surf;
+        assert!(dry > 0.5 && dry < thunder.storm_surf, "a beach by its biome: {dry}");
         // a lake, a river, the woods: none
         for biome in ["minecraft:river", "minecraft:swamp", "minecraft:forest"] {
             let e = Env { habitat: habitat(biome), thunder: 1.0, storm: 1.0, ..beach };
