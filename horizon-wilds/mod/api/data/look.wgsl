@@ -420,7 +420,11 @@ fn still_water(p: vec3<f32>, u: vec2<f32>, uv: vec2<f32>, footprint: f32, mapped
 // read from where it is in the world and the current there, carried no further than the current takes it in a few
 // seconds: as the map is made again round the player, the river's look goes on as it was.
 fn running_water(p: vec3<f32>, u: vec2<f32>, a: vec4<f32>, uv: vec2<f32>, footprint: f32) -> vec3<f32> {
-    let run = running_at(u);
+    // (its running let in over a stretch, from 38 blocks off to 28: the current is known only round the player, out to
+    // about 40, and a river first heard there would otherwise start running all at once as you walk toward it)
+    let shown_run = 1.0 - smoothstep(28.0, 38.0, length(p.xz));
+    let run_heard = running_at(u);
+    let run = vec4<f32>(run_heard.xyz * shown_run, run_heard.w);
     let t = water.sea.w;
     let x = u + water.sea.xy;
     let fall = water.fall;
@@ -450,20 +454,34 @@ fn running_water(p: vec3<f32>, u: vec2<f32>, a: vec4<f32>, uv: vec2<f32>, footpr
     if abs(under.y - p.y) < 0.15 && abs(load_b(vec2<i32>(floor(under.xz - water.map.xy))).w - RUNNING) < 0.5 {
         base = picture(bent);
     }
-    // foam: lines along the banks (the shore's distance, read smoothly), broken and carried by the current; white
-    // water where it runs rough, the more where the bed is narrow; the foot of a fall; a few flecks on slow water
+    // the current's streaks: long, carried by it, a big river's longer and wider apart; what the lines on it and its
+    // white water follow
+    let c = carried(x, run.xy, 3.0, 11.0);
+    let runs = smoothstep(0.04, 0.7, speed);
+    var lines = 0.5;
+    if runs > 0.0 {
+        let scale = mix(0.5, 0.25, size);
+        lines = 0.0;
+        for (var k = 0; k < 2; k++) {
+            lines += c.w[k] * noise_along(c.at[k] * scale, dir, 3.0 + 6.0 * runs, false);
+        }
+    }
+    let streak = smoothstep(0.3, 0.75, lines);
+    // foam: lines along both banks (the shore's distance, read smoothly), broken and carried by the current; white
+    // water where it runs rough, the more where the bed is narrow, in streaks down the current; the foot of a fall; a
+    // few flecks on slow water. Never the most of it, even running fast: broken, see-through at its edges.
     let s = round_about.y;
-    let bank = smoothstep(0.12, 0.35, s) * (1.0 - smoothstep(0.55, 1.0 + 0.8 * size, s));
+    let bank = smoothstep(0.12, 0.35, s) * (1.0 - smoothstep(0.7, 1.4 + 1.6 * size, s));
     let rapids = smoothstep(0.55, 1.0, run.z);
     let rough = smoothstep(0.1, 0.9, run.z);
     let narrow = 1.0 - smoothstep(3.0, 12.0, max(a.w, 1.0));
-    let c = carried(x, run.xy, 3.0, 11.0);
     var clumps = 0.0;
     for (var k = 0; k < 2; k++) {
         clumps += c.w[k] * noise_along(c.at[k] * vec2<f32>(0.45), dir, 1.0 + 2.5 * fast, false);
     }
     clumps = smoothstep(0.35, 0.75, clumps);
-    var amount = 0.04 * (1.0 - fast) + bank * (0.3 + 0.35 * fast) + rough * (0.12 + 0.4 * narrow) * (0.5 + 0.7 * clumps) + rapids * (0.1 + 0.4 * clumps);
+    var amount = 0.03 * (1.0 - fast) + bank * (0.2 + 0.14 * fast) + rough * (0.08 + 0.18 * narrow) * (0.4 + 0.8 * clumps) + rapids * (0.05 + 0.2 * clumps);
+    amount = min(amount * (0.45 + 0.9 * streak), 0.4);
     amount += near * (0.45 + 0.5 * noise(x * 0.9 + vec2<f32>(t * 0.4, -t * 0.3))) * mix(0.6, 1.0, near);
     var color: vec3<f32>;
     if look_on() {
@@ -473,9 +491,9 @@ fn running_water(p: vec3<f32>, u: vec2<f32>, a: vec4<f32>, uv: vec2<f32>, footpr
         body.bed = tint.w;
         body.depth = max(a.z, 0.1);
         body = far_blend(p, u, body);
-        // (shallow water running fast and rough: bright, aerated, the white showing through it)
+        // (shallow water running fast and rough: brighter, aerated, a little white showing through it in streaks)
         let shallow = 1.0 - smoothstep(0.6, 2.5, a.z);
-        body.white = rough * (0.12 + 0.3 * shallow + 0.15 * narrow) * (0.6 + 0.4 * clumps) * (1.0 - 0.45 * rapids) + rapids * 0.1 + near * 0.35;
+        body.white = min(rough * (0.08 + 0.16 * shallow + 0.08 * narrow) * (0.5 + 0.5 * clumps) + rapids * 0.06, 0.24) * (0.3 + 0.9 * streak) + near * 0.35;
         body.paw = 0.0;
         // (slow water a mirror, its glitter whole; fast water's broken)
         body.glint = mix(0.9, 0.35, fast) * (1.0 - 0.7 * near);
@@ -485,38 +503,33 @@ fn running_water(p: vec3<f32>, u: vec2<f32>, a: vec4<f32>, uv: vec2<f32>, footpr
     } else {
         color = water_light(base, n, p);
     }
-    // the current's lines: paler water drawn out along it and carried by it, plainer the faster it runs and the bigger
-    // the river (a big river's longer and wider apart); seen however far off, where its ripples are finer than the
-    // pixels, so the water reads as running, not lying still
-    if look_on() && fast > 0.0 {
-        let scale = mix(0.5, 0.28, size);
-        var lines = 0.0;
-        for (var k = 0; k < 2; k++) {
-            lines += c.w[k] * noise_along(c.at[k] * scale, dir, 2.0 + 5.0 * fast, false);
-        }
-        let paler = smoothstep(0.52, 0.8, lines) * fast * (0.07 + 0.08 * size) * (1.0 - rapids);
-        let darker = (1.0 - smoothstep(0.2, 0.45, lines)) * fast * 0.06;
+    // the current's lines: paler water along the streaks and darker between, plain from the bank however far off its
+    // ripples are finer than the pixels, so the water reads as running, not lying still
+    if look_on() && runs > 0.0 {
+        let paler = smoothstep(0.5, 0.8, lines) * runs * (0.1 + 0.1 * size) * (1.0 - 0.6 * rapids);
+        let darker = (1.0 - smoothstep(0.2, 0.45, lines)) * runs * 0.11;
         color = mix(color, foam_light(base) * 0.85, paler) * (1.0 - darker);
     }
-    var foam = 0.0;
-    // (texel by texel while a texel is a pixel or more; further off, the share of the water it covers; drawn out
-    // along the current, the more the faster it runs, and longest along the banks)
+    // (texel by texel while a texel is a pixel or more, thin at a clump's rim; further off, the share of the water it
+    // covers; drawn out along the current, the more the faster it runs, and longest along the banks)
     let fine = 1.0 - smoothstep(0.045, 0.11, footprint);
     let stretch = 1.4 + 2.2 * fast + 4.0 * bank * (0.4 + fast) + 1.5 * rapids * (1.0 - near);
+    var foam = 0.0;
     var cover = 0.0;
     for (var k = 0; k < 2; k++) {
         let w = smoothstep(0.0, 0.35, c.w[k]);
-        if fine > 0.0 {
-            let texel = floor(c.at[k] * 16.0);
-            foam = max(foam, foam_texel_along(texel, min(amount, 1.0) * w, dir, stretch));
+        if fine > 0.0 && amount * w > 0.003 {
+            let d = foam_depth(floor(c.at[k] * 16.0), min(amount, 1.0) * w, dir, stretch);
+            foam = max(foam, smoothstep(0.0, 0.16, d.x) * (0.7 + 0.25 * smoothstep(0.1, 0.3, d.x)));
         }
         cover += c.w[k] * foam_cover(c.at[k], min(amount, 1.0) * 0.85, footprint);
     }
-    cover *= 1.0 - fine;
+    foam *= fine;
+    cover = min(cover, 0.5) * (1.0 - fine) * (0.5 + 0.6 * streak);
     if foam > 0.0 || cover > 0.0 {
         let shade = 1.0 + 0.6 * (max(dot(n, normalize(g.sun.xyz)), 0.0) - max(g.sun.y, 0.0));
         let white = foam_light(base) * clamp(shade, 0.6, 1.1);
-        color = mix(select(color, mix(color, white * foam, fine), foam > 0.0), white * 0.94, cover);
+        color = mix(mix(color, white, foam), white * 0.94, cover);
     }
     tally(3u, uv * g.screen.xy);
     return color;
