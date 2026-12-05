@@ -86,6 +86,9 @@ struct Settings {
     /// The water drawn moving (water.rs, render.rs): waves on the sea and lakes breaking on the shore, ripples and
     /// foam on running water. Off, the game's own water is left as it is, with the motes' light foam on it.
     waves: bool,
+    /// The water's own look (render.rs, look.wgsl): deep and dark over open sea, clear in the shallows, mirroring the
+    /// sky and the shore when still, white where it runs shallow and fast. Off, the game's own water's colour.
+    look: bool,
 }
 
 /// The setting's steps: a tenth each, from silence to full.
@@ -93,7 +96,7 @@ const SOUND_STEP: f32 = 0.1;
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { on: true, volume: soundscape::DEFAULT_SOUND, motes: 1.0, flora: 1.0, reach: 48.0, waves: true }
+        Self { on: true, volume: soundscape::DEFAULT_SOUND, motes: 1.0, flora: 1.0, reach: 48.0, waves: true, look: true }
     }
 }
 
@@ -111,6 +114,7 @@ impl Settings {
             flora: number("flora", d.flora, scan::MAX_DENSITY),
             reach: number("reach", d.reach, 96.0).max(16.0),
             waves: flag("waves", d.waves),
+            look: flag("look", d.look),
         }
     }
     fn save(&self, host: &dyn Host) {
@@ -121,6 +125,7 @@ impl Settings {
         host.set_setting(ID, "flora", &self.flora.to_string());
         host.set_setting(ID, "reach", &self.reach.to_string());
         host.set_setting(ID, "waves", flag(self.waves));
+        host.set_setting(ID, "look", flag(self.look));
     }
 }
 
@@ -153,6 +158,7 @@ struct Job {
     world: NativeClientChunks,
     biomes: NativeClientBiomes,
     classes: Arc<Vec<u8>>,
+    heard: Arc<Vec<u8>>,
     /// The level the job is of: an answer for another is dropped.
     level: u64,
 }
@@ -186,7 +192,7 @@ fn worker(jobs: Receiver<Job>, done: Sender<(u64, ChunkInfo)>) {
             }
         };
         for chunk in &job.chunks {
-            let info = scan::scan_chunk(&Snapshot(&job.world), &job.classes, *chunk, &mut facts, SEED);
+            let info = scan::scan_chunk(&Snapshot(&job.world), &job.classes, &job.heard, *chunk, &mut facts, SEED);
             if done.send((job.level, info)).is_err() {
                 return;
             }
@@ -238,9 +244,33 @@ fn classes_of(states: &BlockStates) -> Vec<u8> {
     classes
 }
 
+/// The classes the soundscape hears the water by: as `classes_of`, but the game's water (which may collide, its
+/// collision being contextual) solid, as the mod read it before the waves, when only seagrass and kelp at the surface
+/// were water to it. James found the coast as it sounded then good, and the lapping the water's being heard added
+/// not, so the sound keeps to it (`scan_chunk`, `State::sense`); the waves and the scan see the water as it is.
+fn heard_classes_of(states: &BlockStates) -> Vec<u8> {
+    let mut classes = vec![class::SOLID; states.len()];
+    for (id, facts) in states.iter() {
+        let kind = facts.fluid.kind();
+        let water = matches!(kind, FluidKind::Water | FluidKind::FlowingWater).then(|| facts.fluid.is_source());
+        let lava = matches!(kind, FluidKind::Lava | FluidKind::FlowingLava);
+        if let Some(slot) = classes.get_mut(id.0 as usize) {
+            *slot = if water.is_some() && facts.collides {
+                scan::classify(&facts.name, facts.air, None, lava, true)
+            } else {
+                scan::classify(&facts.name, facts.air, water, lava, facts.collides)
+            };
+        }
+    }
+    classes
+}
+
 /// The water map's land, read straight from the client's chunks (water.rs), and how the water runs (Ranges' flow).
 struct Shore<'a> {
     read: &'a water::Read,
+    /// The client's chunks and biomes, for the water's tint.
+    chunks: &'a NativeClientChunks,
+    biomes: Option<&'a NativeClientBiomes>,
     #[cfg(feature = "ranges")]
     flow: Option<&'a ranges::Flow>,
 }
@@ -254,6 +284,15 @@ impl motes::Terrain for Shore<'_> {
     }
     fn column(&self, x: i32, z: i32) -> Option<motes::Column> {
         self.read.column(x, z)
+    }
+    fn bed_light(&self, x: i32, z: i32) -> Option<f32> {
+        self.read.bed_light(x, z)
+    }
+    fn water_tint(&self, x: i32, z: i32) -> Option<[f32; 3]> {
+        let y = self.read.column(x, z)?.ground_top;
+        let biome = self.chunks.biome([x, y, z])?;
+        let rgb = self.biomes?.colors(biome, [x, z]).water;
+        Some([(rgb >> 16 & 0xFF) as f32 / 255.0, (rgb >> 8 & 0xFF) as f32 / 255.0, (rgb & 0xFF) as f32 / 255.0])
     }
 }
 
@@ -299,6 +338,8 @@ struct State {
     // what the game's resources say, read again when they load
     resources: Option<u64>,
     classes: Arc<Vec<u8>>,
+    /// The classes the soundscape hears the water by (`heard_classes_of`).
+    heard: Arc<Vec<u8>>,
     layers: [Option<u32>; SPECIES.len()],
     albedo: [[f32; 3]; Ground::COUNT],
     // the land
@@ -431,6 +472,7 @@ impl Default for State {
             level: 0,
             resources: None,
             classes: Arc::new(Vec::new()),
+            heard: Arc::new(Vec::new()),
             layers: [None; SPECIES.len()],
             albedo: [[0.5; 3]; Ground::COUNT],
             chunks: HashMap::new(),
@@ -551,7 +593,9 @@ impl State {
             return;
         }
         self.resources = Some(version);
-        self.classes = Arc::new(classes_of(&host.block_states()));
+        let states = host.block_states();
+        self.classes = Arc::new(classes_of(&states));
+        self.heard = Arc::new(heard_classes_of(&states));
         let names: Vec<&str> = SPECIES.iter().map(|s| s.texture).collect();
         for (layer, sprite) in self.layers.iter_mut().zip(host.texture_sprites(&names)) {
             // (every vanilla texture is in the first array; one past it is left out rather than drawn wrong)
@@ -639,7 +683,7 @@ impl State {
                 for c in &wanted {
                     self.dirty.remove(c);
                 }
-                let job = Job { chunks: wanted, world: world.clone(), biomes, classes: self.classes.clone(), level: self.level };
+                let job = Job { chunks: wanted, world: world.clone(), biomes, classes: self.classes.clone(), heard: self.heard.clone(), level: self.level };
                 if jobs.send(job).is_err() {
                     (self.jobs, self.done) = (None, None);
                     self.pending.clear();
@@ -659,9 +703,11 @@ impl State {
         e.startle = (e.startle - 1.0 / 160.0).max(0.0);
         let Some(w) = sky else {
             (e.snow, e.storm, e.fog) = (0.0, 0.0, 0.0);
+            e.cover = e.rain * 0.9;
             return;
         };
         let k = 0.05;
+        e.cover += (w.cover.clamp(0.0, 1.0).max(e.rain * 0.9) - e.cover) * k;
         let snowing = w.snow * env::smoothstep(0.04, 0.3, w.rain);
         e.snow += (snowing - e.snow) * k;
         e.storm += (w.storm - e.storm) * k;
@@ -817,7 +863,8 @@ impl State {
     /// the leaves and the water within earshot.
     fn sense(&mut self, eye: [f64; 3]) {
         let Some(world) = &self.snapshot else { return };
-        let classes = &self.classes;
+        // (as the soundscape always heard it: `heard_classes_of`)
+        let classes = &self.heard;
         let class_at = |pos: [i32; 3]| classes.get(world.block(pos).0 as usize).copied().unwrap_or(class::SOLID);
         let head = [eye[0].floor() as i32, eye[1].floor() as i32, eye[2].floor() as i32];
         // straight up from nine points round the head: leaves, rock, or sky?
@@ -1137,6 +1184,7 @@ impl Hooks for Wilds {
             format!("Undergrowth: {}", amount(s.flora)),
             format!("Undergrowth reach: {:.0} blocks", s.reach),
             format!("Waves: {}", if s.waves { "On" } else { "Off" }),
+            format!("Water look: {}", if s.look { "On" } else { "Off" }),
         ]);
     }
 
@@ -1153,6 +1201,7 @@ impl Hooks for Wilds {
             3 => s.flora = next_amount(s.flora),
             4 => s.reach = if s.reach >= 80.0 { 32.0 } else { s.reach + 16.0 },
             5 => s.waves = !s.waves,
+            6 => s.look = !s.look,
             _ => return,
         }
         s.save(host);
@@ -1207,11 +1256,15 @@ impl Hooks for Wilds {
                 s.waves = on;
                 format!("Wilds waves {}", if on { "on" } else { "off" })
             }
+            (Some("look"), _, Some(on)) => {
+                s.look = on;
+                format!("Wilds water look {}", if on { "on" } else { "off" })
+            }
             (Some("reach"), Some(p), _) => {
                 s.reach = p.clamp(16.0, 96.0);
                 format!("Wilds undergrowth reach {:.0} blocks", s.reach)
             }
-            _ => "/wilds [on|off|status] | sound <0-100> | motes|undergrowth <0-200> | reach <16-96> | waves on|off|status".to_owned(),
+            _ => "/wilds [on|off|status] | sound <0-100> | motes|undergrowth <0-200> | reach <16-96> | waves on|off|status | look on|off".to_owned(),
         };
         if Some(s) != state.settings {
             s.save(host);
@@ -1420,7 +1473,8 @@ impl Hooks for Wilds {
                 Err(std::sync::mpsc::TryRecvError::Empty) => {}
             }
         }
-        if settings.waves {
+        // (the map for the waves, and for the water's look: its depth, its tint, how it runs)
+        if settings.waves || settings.look {
             let here = [player.x.floor() as i32, player.z.floor() as i32];
             let wind = state.env.wind;
             let moved = (here[0] - state.water_at[0]).abs().max((here[1] - state.water_at[1]).abs()) >= 12;
@@ -1438,6 +1492,7 @@ impl Hooks for Wilds {
                     .client_chunks([(here[0] - margin) >> 4, (here[1] - margin) >> 4], [(here[0] + margin) >> 4, (here[1] + margin) >> 4])
                     .ok();
                 let classes = state.classes.clone();
+                let biomes = host.client_biomes();
                 let reach = water::SIDE as i32 / 32 + 1;
                 let chunks: HashMap<[i32; 2], Arc<ChunkInfo>> = if snapshot.is_some() {
                     HashMap::new()
@@ -1462,6 +1517,8 @@ impl Hooks for Wilds {
                             let read = water::Read::new(&Snapshot(snapshot), &classes, here);
                             let shore = Shore {
                                 read: &read,
+                                chunks: snapshot,
+                                biomes: biomes.as_ref(),
                                 #[cfg(feature = "ranges")]
                                 flow,
                             };
@@ -1512,6 +1569,7 @@ impl Hooks for Wilds {
             // (the heat shimmer is off for now: James's call, 2026-11-29; render.rs keeps it for when it returns)
             frame.shimmer = 0.0;
             frame.waves = settings.waves;
+            frame.look = settings.look;
             if new_water {
                 frame.water = state.water.clone();
                 frame.water_version = state.water_version;
@@ -1519,9 +1577,13 @@ impl Hooks for Wilds {
             // what moves the water: the wind and the storm (Big Skies', or the game's own weather), the sea near
             // (Ranges'), the fall near; and the camera under the water, where none is drawn
             let eye = camera.position;
-            let under = state.water.as_ref().and_then(|m| m.at(eye[0].floor() as i32, eye[2].floor() as i32)).is_some_and(|(a, b)| {
-                (b[3] == water::kind::STILL || b[3] == water::kind::RUNNING) && (eye[1] as f32) < a[0] && (eye[1] as f32) > a[0] - 64.0
-            });
+            let under_by = state
+                .water
+                .as_ref()
+                .and_then(|m| m.at(eye[0].floor() as i32, eye[2].floor() as i32))
+                .filter(|(a, b)| (b[3] == water::kind::STILL || b[3] == water::kind::RUNNING) && (eye[1] as f32) < a[0] && (eye[1] as f32) > a[0] - 64.0)
+                .map(|(a, _)| a[0] - eye[1] as f32);
+            let under = under_by.is_some();
             let falling = if env.fall_width > 0.0 { env.white } else { 0.0 };
             frame.sea = render::Sea {
                 wind: [env.wind[0], env.wind[1], env.wind_speed, (env.thunder + 0.4 * env.rain).min(1.0)],
@@ -1529,6 +1591,9 @@ impl Hooks for Wilds {
                 fall: [env.fall_at[0], env.fall_at[1], env.fall_at[2], f64::from(falling)],
                 pool: env.fall_width * 0.6 + 1.0,
                 under,
+                under_by: under_by.unwrap_or(0.0),
+                rain: env.rain * (1.0 - env.snow),
+                cover: env.cover.max(env.rain * 0.9),
             };
         }
     }

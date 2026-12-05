@@ -41,10 +41,25 @@ mod kind {
     pub const LAWN: f32 = 5.0;
     pub const TRAVERTINE: f32 = 6.0;
     pub const DIRT: f32 = 7.0;
+    pub const LEAVES: f32 = 8.0;
+    pub const MUD: f32 = 9.0;
 }
 
 const WORLD: &str = r#"
-    struct U { view_proj: mat4x4<f32>, eye: vec4<f32>, light: vec4<f32>, sky: vec4<f32>, wind: vec4<f32> }
+    struct U {
+        view_proj: mat4x4<f32>,
+        eye: vec4<f32>,
+        light: vec4<f32>,
+        sky: vec4<f32>,
+        wind: vec4<f32>,
+        inv: mat4x4<f32>,
+        // xyz the way to the sun, w daylight
+        sun: vec4<f32>,
+        // rgb the water's tint (the biome's), w the water's surface (y) the eye may be under, or far below everything
+        tint: vec4<f32>,
+        // x the cloud cover, y the rain
+        weather: vec4<f32>,
+    }
     @group(0) @binding(0) var<uniform> u: U;
     @group(0) @binding(1) var tuft: texture_2d_array<f32>;
     @group(0) @binding(2) var tuft_sampler: sampler;
@@ -69,11 +84,38 @@ const WORLD: &str = r#"
         o.uv = more.xy;
         return o;
     }
+    fn hash2(p: vec2<f32>) -> f32 {
+        return fract(sin(dot(p, vec2<f32>(12.9898, 78.233))) * 43758.5453);
+    }
     fn grain(at: vec2<f32>) -> f32 {
         let texel = floor(at * 16.0);
-        return 0.9 + 0.2 * fract(sin(dot(texel, vec2<f32>(12.9898, 78.233))) * 43758.5453);
+        return 0.9 + 0.2 * hash2(texel);
+    }
+    fn vnoise(p: vec2<f32>) -> f32 {
+        let i = floor(p);
+        let f = p - i;
+        let s = f * f * (3.0 - 2.0 * f);
+        return mix(mix(hash2(i), hash2(i + vec2<f32>(1.0, 0.0)), s.x), mix(hash2(i + vec2<f32>(0.0, 1.0)), hash2(i + vec2<f32>(1.0, 1.0)), s.x), s.y);
+    }
+    // A stand-in for vanilla's still water texture: grey, lighter in soft wandering bands, sixteen texels a block,
+    // a frame of its slow animation every tenth of a second.
+    fn water_texel(at: vec2<f32>) -> f32 {
+        let texel = floor(at * 16.0);
+        let frame = floor(u.eye.w * 10.0) % 32.0;
+        let band = sin(texel.x * 0.55 + texel.y * 0.21 + frame * 0.39) * sin(texel.y * 0.43 - texel.x * 0.17 - frame * 0.27);
+        return 0.6 + 0.14 * band + 0.05 * hash2(texel + vec2<f32>(frame, 0.0));
+    }
+    // Under the water's surface: vanilla's water fog, dark blue, near.
+    fn under_fog(c: vec3<f32>, at: vec3<f32>) -> vec3<f32> {
+        if u.eye.y >= u.tint.w {
+            return c;
+        }
+        let d = length(at - u.eye.xyz);
+        return mix(c, vec3<f32>(0.03, 0.09, 0.24) * u.light.rgb, 1.0 - exp(-d / 14.0));
     }
     @fragment fn fs(i: V) -> @location(0) vec4<f32> {
+        // (which way the face lies, read before anything branches)
+        let level = abs(dpdx(i.at.y)) + abs(dpdy(i.at.y)) < 1e-4;
         var c = vec3<f32>(0.0);
         let k = i.kind;
         if k < 0.5 {
@@ -81,12 +123,10 @@ const WORLD: &str = r#"
         } else if k < 1.5 {
             c = vec3<f32>(0.42, 0.40, 0.38) * grain(i.at.xz + i.at.yy);
         } else if k < 2.5 {
-            // water: deep blue-green, the sky in it at a glancing look, small ripples
-            let to = normalize(i.at - u.eye.xyz);
-            let fresnel = 0.04 + 0.6 * pow(1.0 - abs(to.y), 5.0);
-            let ripple = 0.94 + 0.06 * sin(i.at.x * 3.1 + i.at.z * 1.7) * sin(i.at.z * 2.3 - i.at.x * 0.8);
-            c = mix(vec3<f32>(0.11, 0.25, 0.36) * ripple, u.sky.rgb, fresnel);
-            return vec4<f32>(c * select(u.light.rgb, vec3<f32>(1.0), false), 1.0);
+            // the game's water: its texture times the biome's tint, lit, laid over what is under it
+            let along = select(vec2<f32>(i.at.z + i.at.x, i.at.y), i.at.xz, level);
+            c = water_texel(along) * u.tint.rgb;
+            return vec4<f32>(under_fog(c * u.light.rgb, i.at), 0.73);
         } else if k < 3.5 {
             c = vec3<f32>(0.84, 0.78, 0.58) * grain(i.at.xz);
         } else if k < 4.5 {
@@ -98,10 +138,61 @@ const WORLD: &str = r#"
             c = vec3<f32>(0.45, 0.62, 0.25) * grain(i.at.xz);
         } else if k < 6.5 {
             c = vec3<f32>(0.80, 0.68, 0.52) * grain(i.at.xz);
-        } else {
+        } else if k < 7.5 {
             c = vec3<f32>(0.47, 0.34, 0.24) * grain(i.at.xz + i.at.yy);
+        } else if k < 8.5 {
+            // leaves
+            c = vec3<f32>(0.2, 0.42, 0.13) * (0.7 + 0.5 * hash2(floor(i.at.xz * 16.0) + floor(i.at.yy * 16.0)));
+        } else {
+            // mud
+            c = vec3<f32>(0.24, 0.21, 0.17) * grain(i.at.xz);
         }
-        return vec4<f32>(c * u.light.rgb, 1.0);
+        // (the sides of blocks a little darker, as the game shades them)
+        c *= select(0.8, 1.0, level);
+        return vec4<f32>(under_fog(c * u.light.rgb, i.at), 1.0);
+    }
+
+    // The sky: a gradient from the horizon up, the sun's glow and disc (the moon's at night), clouds, and an overcast's
+    // grey; seen from under the water, the water's fog.
+    struct S { @builtin(position) p: vec4<f32>, @location(0) ndc: vec2<f32> }
+    @vertex fn vs_sky(@builtin(vertex_index) index: u32) -> S {
+        var o: S;
+        let corner = vec2<f32>(f32((index << 1u) & 2u), f32(index & 2u));
+        o.p = vec4<f32>(corner * 2.0 - 1.0, 0.0, 1.0);
+        o.ndc = corner * 2.0 - 1.0;
+        return o;
+    }
+    @fragment fn fs_sky(i: S) -> @location(0) vec4<f32> {
+        if u.eye.y < u.tint.w {
+            return vec4<f32>(vec3<f32>(0.03, 0.09, 0.24) * u.light.rgb, 1.0);
+        }
+        let far = u.inv * vec4<f32>(i.ndc, 0.5, 1.0);
+        let dir = normalize(far.xyz / far.w);
+        let sun = normalize(u.sun.xyz);
+        let day = u.sun.w;
+        let cover = u.weather.x;
+        let horizon = min(u.sky.rgb * vec3<f32>(1.3, 1.22, 1.08) + vec3<f32>(0.06) * day, vec3<f32>(1.0));
+        let zenith = u.sky.rgb * vec3<f32>(0.68, 0.78, 0.95);
+        var c = mix(horizon, zenith, smoothstep(0.0, 0.55, max(dir.y, 0.0)));
+        let low = 1.0 - smoothstep(0.0, 0.35, sun.y);
+        let toward = max(dot(dir, sun), 0.0);
+        c += vec3<f32>(1.0, 0.55, 0.25) * pow(toward, 6.0) * low * 0.6 * day * (1.0 - cover);
+        if toward > 0.9994 && sun.y > -0.05 {
+            c = mix(c, vec3<f32>(1.0, 0.92, 0.75) * 1.4, (1.0 - cover * 0.9));
+        }
+        let moon = max(dot(dir, -sun), 0.0);
+        if moon > 0.9996 && day < 0.3 {
+            c = mix(c, vec3<f32>(0.85, 0.88, 0.95), 1.0 - cover);
+        }
+        if dir.y > 0.01 {
+            let q = dir.xz / dir.y * 30.0 + vec2<f32>(u.eye.w * 0.3, 0.0);
+            let n = vnoise(q * 0.03) * 0.6 + vnoise(q * 0.09 + 3.1) * 0.3 + vnoise(q * 0.3) * 0.1;
+            let cloud = smoothstep(0.62 - 0.5 * cover, 0.82, n) * smoothstep(0.01, 0.12, dir.y);
+            let white = mix(vec3<f32>(0.97, 0.97, 1.0) * mix(0.12, 1.0, day), vec3<f32>(0.55, 0.57, 0.6) * mix(0.1, 1.0, day), cover);
+            c = mix(c, white, cloud * 0.9);
+        }
+        c = mix(c, vec3<f32>(0.56, 0.58, 0.62) * mix(0.1, 1.0, day), cover * 0.75);
+        return vec4<f32>(c, 1.0);
     }
 "#;
 
@@ -116,11 +207,93 @@ struct Scene {
     /// The world's clock, for the vanilla tufts' waving, and the wind they wave in (x, z).
     seconds: f32,
     wind: [f32; 2],
+    /// The way to the sun and the daylight (as `Frame::sun`), the water's tint (the biome's), the cloud cover and the
+    /// rain, and the water's surface the eye is under (fogged), if it is.
+    sun: [f32; 4],
+    tint: [f32; 3],
+    cover: f32,
+    rain: f32,
+    under: Option<f32>,
 }
+
+/// Vanilla's water tint (`0x3F76E4`), and a swamp's (`0x617B64`).
+const PLAIN_WATER: [f32; 3] = [0.247, 0.463, 0.894];
+const SWAMP_WATER: [f32; 3] = [0.38, 0.482, 0.392];
 
 impl Scene {
     fn new(eye: [f64; 3], look: [f32; 3]) -> Self {
-        Self { verts: Vec::new(), eye, look, light: [1.0; 3], sky: [0.5, 0.69, 0.95], seconds: 0.0, wind: [1.0, 0.0] }
+        Self {
+            verts: Vec::new(),
+            eye,
+            look,
+            light: [1.0; 3],
+            sky: [0.5, 0.69, 0.95],
+            seconds: 0.0,
+            wind: [1.0, 0.0],
+            sun: SUN,
+            tint: PLAIN_WATER,
+            cover: 0.0,
+            rain: 0.0,
+            under: None,
+        }
+    }
+    /// Water as the game has it over x z: its bed's top at `bed` (`bed_kind`), its surface at `y`.
+    fn water(&mut self, x: [f32; 2], z: [f32; 2], y: f32, bed: f32, bed_kind: f32) {
+        self.floor(x, z, bed, bed_kind);
+        self.floor(x, z, y, kind::WATER);
+    }
+    /// The land and water of `terrain` over x z (blocks), as the game would draw them: each column's top, and its
+    /// sides down to its neighbours'; over water its bed (`bed_kind`) and the water's surface.
+    fn terrain(&mut self, terrain: &dyn Terrain, x: [i32; 2], z: [i32; 2], bed_kind: f32) {
+        // (the top of what is solid in a column, its kind, and the water's surface over it)
+        let solid = |cx: i32, cz: i32| -> Option<(f32, f32, Option<f32>)> {
+            let c = terrain.column(cx, cz)?;
+            if c.water {
+                let bed = terrain.bed(cx, cz).unwrap_or(c.ground_top - 3);
+                Some(((bed + 1) as f32, bed_kind, Some(c.ground_top as f32 + SURFACE)))
+            } else {
+                let g = c.ground.wrapping_sub(class::GROUND);
+                use crate::habitat::Ground;
+                let k = if c.ground < class::GROUND {
+                    kind::ROCK
+                } else if g == Ground::Sand as u8 || g == Ground::RedSand as u8 {
+                    kind::SAND
+                } else if g == Ground::Grass as u8 {
+                    kind::LAWN
+                } else if g == Ground::Mud as u8 {
+                    kind::MUD
+                } else if g == Ground::Dirt as u8 || g == Ground::Podzol as u8 {
+                    kind::DIRT
+                } else {
+                    kind::ROCK
+                };
+                Some(((c.ground_top + 1) as f32, k, None))
+            }
+        };
+        for cz in z[0]..z[1] {
+            for cx in x[0]..x[1] {
+                let Some((top, k, water)) = solid(cx, cz) else { continue };
+                let (x0, z0) = (cx as f32, cz as f32);
+                self.floor([x0, x0 + 1.0], [z0, z0 + 1.0], top, k);
+                if let Some(y) = water {
+                    self.floor([x0, x0 + 1.0], [z0, z0 + 1.0], y, kind::WATER);
+                }
+                let side = if k == kind::LAWN { kind::DIRT } else { k };
+                for (dx, dz) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+                    let Some((theirs, _, _)) = solid(cx + dx, cz + dz) else { continue };
+                    if theirs >= top {
+                        continue;
+                    }
+                    let (ax, az, bx, bz) = match (dx, dz) {
+                        (1, 0) => (x0 + 1.0, z0, x0 + 1.0, z0 + 1.0),
+                        (-1, 0) => (x0, z0, x0, z0 + 1.0),
+                        (0, 1) => (x0, z0 + 1.0, x0 + 1.0, z0 + 1.0),
+                        _ => (x0, z0, x0 + 1.0, z0),
+                    };
+                    self.quad([[ax, theirs, az], [bx, theirs, bz], [bx, top, bz], [ax, top, az]], side);
+                }
+            }
+        }
     }
     fn quad(&mut self, corners: [[f32; 3]; 4], kind: f32) {
         for i in [0, 1, 2, 0, 2, 3] {
@@ -242,6 +415,8 @@ struct Kit {
     /// frame to frame, as the game's does.
     bare: Gpu,
     world: wgpu::RenderPipeline,
+    world_layout: wgpu::BindGroupLayout,
+    sky: wgpu::RenderPipeline,
     tuft: wgpu::TextureView,
     nearest: wgpu::Sampler,
 }
@@ -257,9 +432,38 @@ impl Kit {
         let bare = Gpu::new(&device, &queue, format).expect("the pipelines");
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: None, source: wgpu::ShaderSource::Wgsl(WORLD.into()) });
         let attributes = wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x4];
+        // (one layout for the world and its sky: a pipeline's own made layout can't be shared)
+        let visible = wgpu::ShaderStages::VERTEX_FRAGMENT;
+        let world_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("world"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: visible,
+                    ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: visible,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2Array,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry { binding: 2, visibility: visible, ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering), count: None },
+            ],
+        });
+        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: None,
+            bind_group_layouts: &[Some(&world_layout)],
+            ..Default::default()
+        });
         let world = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: None,
-            layout: None,
+            layout: Some(&pipeline_layout),
             vertex: wgpu::VertexState {
                 module: &module,
                 entry_point: Some("vs"),
@@ -275,7 +479,29 @@ impl Kit {
                 bias: Default::default(),
             }),
             multisample: Default::default(),
-            fragment: Some(wgpu::FragmentState { module: &module, entry_point: Some("fs"), compilation_options: Default::default(), targets: &[Some(format.into())] }),
+            fragment: Some(wgpu::FragmentState {
+                module: &module,
+                entry_point: Some("fs"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState { format, blend: Some(wgpu::BlendState::ALPHA_BLENDING), write_mask: wgpu::ColorWrites::ALL })],
+            }),
+            multiview_mask: None,
+            cache: None,
+        });
+        let sky = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("sky"),
+            layout: Some(&pipeline_layout),
+            vertex: wgpu::VertexState { module: &module, entry_point: Some("vs_sky"), compilation_options: Default::default(), buffers: &[] },
+            primitive: Default::default(),
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: DEPTH,
+                depth_write_enabled: Some(false),
+                depth_compare: Some(wgpu::CompareFunction::Always),
+                stencil: Default::default(),
+                bias: Default::default(),
+            }),
+            multisample: Default::default(),
+            fragment: Some(wgpu::FragmentState { module: &module, entry_point: Some("fs_sky"), compilation_options: Default::default(), targets: &[Some(format.into())] }),
             multiview_mask: None,
             cache: None,
         });
@@ -305,7 +531,7 @@ impl Kit {
         let tuft = tuft.create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::D2Array), ..Default::default() });
         // (as the game's sprite sampler: nearest, mip levels nearest)
         let nearest = device.create_sampler(&wgpu::SamplerDescriptor { address_mode_u: wgpu::AddressMode::Repeat, address_mode_v: wgpu::AddressMode::Repeat, ..Default::default() });
-        Some(Self { device, queue, gpu, bare, world, tuft, nearest })
+        Some(Self { device, queue, gpu, bare, world, world_layout, sky, tuft, nearest })
     }
 
     /// `draw` with the second set of passes.
@@ -318,9 +544,15 @@ impl Kit {
 
     /// Draws `scene`, then `frame` over it with the mod's passes; the picture, RGBA.
     fn draw(&mut self, scene: &Scene, frame: &Frame) -> Vec<u8> {
+        self.draw_at(scene, frame, SIZE, 1).0
+    }
+
+    /// `draw` at `size`, the passes drawn `repeat` times over: the picture, and what the passes cost the GPU a frame
+    /// (ms; the world drawn and waited for before them).
+    fn draw_at(&mut self, scene: &Scene, frame: &Frame, size: [u32; 2], repeat: u32) -> (Vec<u8>, f64) {
         let (device, queue) = (&self.device, &self.queue);
         let format = wgpu::TextureFormat::Rgba8Unorm;
-        let extent = wgpu::Extent3d { width: SIZE[0], height: SIZE[1], depth_or_array_layers: 1 };
+        let extent = wgpu::Extent3d { width: size[0], height: size[1], depth_or_array_layers: 1 };
         let texture = |label, format, usage| {
             device.create_texture(&wgpu::TextureDescriptor { label: Some(label), size: extent, mip_level_count: 1, sample_count: 1, dimension: wgpu::TextureDimension::D2, format, usage, view_formats: &[] })
         };
@@ -329,10 +561,12 @@ impl Kit {
         let (color_view, depth_view) = (color.create_view(&Default::default()), depth.create_view(&Default::default()));
         let look = glam::Vec3::from(scene.look).normalize();
         let view = glam::Mat4::look_to_rh(glam::Vec3::ZERO, look, glam::Vec3::Y);
-        let view_proj = glam::Mat4::perspective_rh(70f32.to_radians(), SIZE[0] as f32 / SIZE[1] as f32, 1000.0, 0.05) * view;
+        let view_proj = glam::Mat4::perspective_rh(70f32.to_radians(), size[0] as f32 / size[1] as f32, 1000.0, 0.05) * view;
         let eye = scene.eye;
-        // (the world's vertices from the camera's block, so f32 keeps them sharp)
-        let verts: Vec<V> = scene.verts.clone();
+        // (the world's vertices from the camera's block, so f32 keeps them sharp; the water last, laid over what
+        // is under it, as the game draws its translucent terrain after the rest)
+        let water = |v: &V| (v.kind - kind::WATER).abs() < 0.1;
+        let verts: Vec<V> = scene.verts.iter().filter(|v| !water(v)).chain(scene.verts.iter().filter(|v| water(v))).copied().collect();
         let buffer = |usage, bytes: &[u8]| {
             let buffer = device.create_buffer(&wgpu::BufferDescriptor { label: None, size: bytes.len() as u64, usage: usage | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
             queue.write_buffer(&buffer, 0, bytes);
@@ -344,10 +578,14 @@ impl Kit {
         uniform.extend([scene.light[0], scene.light[1], scene.light[2], 1.0]);
         uniform.extend([scene.sky[0], scene.sky[1], scene.sky[2], 1.0]);
         uniform.extend([scene.wind[0], scene.wind[1], 0.0, 0.0]);
+        uniform.extend(view_proj.inverse().to_cols_array());
+        uniform.extend(scene.sun);
+        uniform.extend([scene.tint[0], scene.tint[1], scene.tint[2], scene.under.unwrap_or(-1.0e4)]);
+        uniform.extend([scene.cover, scene.rain, 0.0, 0.0]);
         let uniform = buffer(wgpu::BufferUsages::UNIFORM, bytemuck::cast_slice(&uniform));
         let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: None,
-            layout: &self.world.get_bind_group_layout(0),
+            layout: &self.world_layout,
             entries: &[
                 wgpu::BindGroupEntry { binding: 0, resource: uniform.as_entire_binding() },
                 wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&self.tuft) },
@@ -372,37 +610,52 @@ impl Kit {
                 }),
                 ..Default::default()
             });
-            pass.set_pipeline(&self.world);
             pass.set_bind_group(0, &group, &[]);
+            pass.set_pipeline(&self.sky);
+            pass.draw(0..3, 0..1);
+            pass.set_pipeline(&self.world);
             pass.set_vertex_buffer(0, vertex_buffer.slice(..));
             pass.draw(0..verts.len() as u32, 0..1);
         }
+        // (the world drawn and waited for, so what follows is the passes' alone)
+        queue.submit([encoder.finish()]);
+        device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
         let validation = device.push_error_scope(wgpu::ErrorFilter::Validation);
-        self.gpu.draw(
-            frame,
-            Target {
-                device,
-                queue,
-                encoder: &mut encoder,
-                color: &color,
-                color_view: &color_view,
-                size: SIZE,
-                depth: &depth_view,
-                depth_size: SIZE,
-                view_proj,
-                camera: glam::DVec3::from(eye),
-                sprites: Some((&self.tuft, &self.nearest)),
-            },
-        );
+        // (each draw submitted and waited for on its own, as a frame is: the passes read back what they counted
+        // between frames)
+        let started = std::time::Instant::now();
+        for _ in 0..repeat {
+            let mut encoder = device.create_command_encoder(&Default::default());
+            self.gpu.draw(
+                frame,
+                Target {
+                    device,
+                    queue,
+                    encoder: &mut encoder,
+                    color: &color,
+                    color_view: &color_view,
+                    size,
+                    depth: &depth_view,
+                    depth_size: size,
+                    view_proj,
+                    camera: glam::DVec3::from(eye),
+                    sprites: Some((&self.tuft, &self.nearest)),
+                },
+            );
+            queue.submit([encoder.finish()]);
+            device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+        }
+        let cost = started.elapsed().as_secs_f64() * 1000.0 / f64::from(repeat);
+        let mut encoder = device.create_command_encoder(&Default::default());
         let read = device.create_buffer(&wgpu::BufferDescriptor {
             label: None,
-            size: u64::from(SIZE[0] * SIZE[1] * 4),
+            size: u64::from(size[0] * size[1] * 4),
             usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
             mapped_at_creation: false,
         });
         encoder.copy_texture_to_buffer(
             color.as_image_copy(),
-            wgpu::TexelCopyBufferInfo { buffer: &read, layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(SIZE[0] * 4), rows_per_image: None } },
+            wgpu::TexelCopyBufferInfo { buffer: &read, layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(size[0] * 4), rows_per_image: None } },
             extent,
         );
         queue.submit([encoder.finish()]);
@@ -411,7 +664,7 @@ impl Kit {
         }
         read.slice(..).map_async(wgpu::MapMode::Read, |r| r.unwrap());
         device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
-        read.slice(..).get_mapped_range().unwrap().to_vec()
+        (read.slice(..).get_mapped_range().unwrap().to_vec(), cost)
     }
 }
 
@@ -484,6 +737,7 @@ fn frame(plants: Vec<Plant>, motes: Vec<Drawn>, seconds: f32, wind: [f32; 4], pl
         shimmer: 0.0,
         sun: SUN,
         waves: false,
+        look: false,
         water: None,
         water_version: 0,
         sea: super::CALM,
@@ -559,7 +813,7 @@ fn river_scene(rock: bool) -> Scene {
     let (z0, z1) = (RIVER_Z[0] as f32, RIVER_Z[1] as f32);
     s.floor([-60.0, 80.0], [-30.0, z0], 63.0, kind::LAWN);
     s.floor([-60.0, 80.0], [z1, 90.0], 63.0, kind::LAWN);
-    s.floor([-60.0, 80.0], [z0, z1], 62.0 + SURFACE, kind::WATER);
+    s.water([-60.0, 80.0], [z0, z1], 62.0 + SURFACE, 60.0, kind::DIRT);
     if rock {
         s.cube([1.0, 60.0, 9.0], [3.0, 63.4, 11.0], kind::ROCK);
     }
@@ -596,7 +850,7 @@ impl Terrain for Shore {
 fn shore_scene() -> Scene {
     let mut s = Scene::new([0.5, 65.4, 1.0], [0.2, -0.3, 1.0]);
     s.floor([-80.0, 80.0], [-30.0, 10.0], 63.0, kind::SAND);
-    s.floor([-80.0, 80.0], [10.0, 400.0], 62.0 + SURFACE, kind::WATER);
+    s.water([-80.0, 80.0], [10.0, 400.0], 62.0 + SURFACE, 58.0, kind::SAND);
     s
 }
 
@@ -628,7 +882,7 @@ fn spring_scene() -> Scene {
     s.floor([-4.0, 5.0], [15.0, 16.0], 63.0, kind::TRAVERTINE);
     s.floor([-4.0, -3.0], [9.0, 15.0], 63.0, kind::TRAVERTINE);
     s.floor([4.0, 5.0], [9.0, 15.0], 63.0, kind::TRAVERTINE);
-    s.floor([-3.0, 4.0], [9.0, 15.0], 62.0 + SURFACE, kind::WATER);
+    s.water([-3.0, 4.0], [9.0, 15.0], 62.0 + SURFACE, 60.0, kind::TRAVERTINE);
     s
 }
 
@@ -752,7 +1006,7 @@ fn scenes_for_the_eye() {
         // (how much of the water shows foam: its pixels that are the water's in the bare picture)
         let (water, foamy) = (0..w * h).fold((0usize, 0usize), |(n, f), i| {
             let (p, q) = (&bare[i * 4..i * 4 + 3], &full[i * 4..i * 4 + 3]);
-            let is_water = p[2] > p[0] + 25 && p[2] > p[1] && i / w > 160;
+            let is_water = u16::from(p[2]) > u16::from(p[0]) + 25 && p[2] > p[1] && i / w > 160;
             (n + usize::from(is_water), f + usize::from(is_water && q.iter().zip(p).any(|(a, b)| a.abs_diff(*b) > 24)))
         });
         eprintln!("{name}: env foam {:.2}, {} motes; {foamy} of {water} water pixels show foam ({:.1}%)", env.foam, drawn.len(), 100.0 * foamy as f32 / water.max(1) as f32);
@@ -872,12 +1126,22 @@ impl Terrain for Beach {
     fn bed(&self, _x: i32, z: i32) -> Option<i32> {
         (z >= 10).then(|| (61 - (z - 10) / 4).max(48))
     }
+    fn bed_light(&self, _x: i32, z: i32) -> Option<f32> {
+        (z >= 10).then_some(0.95)
+    }
 }
 
 fn beach_scene() -> Scene {
     let mut s = Scene::new([0.5, 65.0, 3.0], [0.35, -0.24, 1.0]);
     s.floor([-80.0, 80.0], [-30.0, 10.0], 63.0, kind::SAND);
     s.cube([12.0, 60.0, 2.0], [80.0, 67.0, 10.0], kind::ROCK);
+    // (the bed shelving, a block down for every four out, from 61 to 48)
+    for step in 0..14 {
+        let (z0, z1) = (10.0 + 4.0 * step as f32, if step == 13 { 400.0 } else { 14.0 + 4.0 * step as f32 });
+        let top = 62.0 - step as f32;
+        s.floor([-80.0, 80.0], [z0, z1], top, kind::SAND);
+        s.quad([[-80.0, top - 1.0, z1], [80.0, top - 1.0, z1], [80.0, top, z1], [-80.0, top, z1]], kind::SAND);
+    }
     s.floor([-80.0, 80.0], [10.0, 400.0], 62.0 + SURFACE, kind::WATER);
     s
 }
@@ -1071,7 +1335,7 @@ fn waves_for_the_eye() {
         // (how much of the water shows foam: its pixels that are the water's in the bare picture)
         let (water, foamy) = (0..w * h).fold((0usize, 0usize), |(n, f), i| {
             let (p, q) = (&bare[i * 4..i * 4 + 3], &moments[0][i * 4..i * 4 + 3]);
-            let is_water = p[2] > p[0] + 25 && p[2] > p[1] && i / w > 160;
+            let is_water = u16::from(p[2]) > u16::from(p[0]) + 25 && p[2] > p[1] && i / w > 160;
             (n + usize::from(is_water), f + usize::from(is_water && q.iter().all(|c| *c > 170)))
         });
         eprintln!("{name}: map made in {ms:.1} ms; {foamy} of {water} water pixels foam ({:.1}%)", 100.0 * foamy as f32 / water.max(1) as f32);
@@ -1160,4 +1424,260 @@ fn the_waves_count_what_they_find() {
     let _ = kit.draw(&beach_scene(), &off);
     assert_eq!(kit.gpu.counted_now(&kit.device), None, "no count when no waves are drawn");
     assert_eq!(super::waves_not_drawn(&off), Some("the waves are off"));
+}
+
+// ---- the water's look ---------------------------------------------------------------------------------------------
+
+/// A lake round (0, 34), `radius` blocks across its middle, shelving half a block down for every block out to
+/// `depth`; lawn round it (its top at 63).
+struct Lake {
+    radius: f32,
+    depth: f32,
+    /// The biome's tint of its water, and how light its bed is.
+    tint: [f32; 3],
+    bed: f32,
+}
+impl Lake {
+    fn out(&self, x: i32, z: i32) -> f32 {
+        self.radius - ((x as f32 + 0.5).powi(2) + (z as f32 + 0.5 - 34.0).powi(2)).sqrt()
+    }
+}
+impl Terrain for Lake {
+    fn column(&self, x: i32, z: i32) -> Option<Column> {
+        Some(if self.out(x, z) > 0.0 {
+            Column { ground_top: 62, ground: class::WATER, water: true, flowing: false }
+        } else {
+            Column { ground_top: 62, ground: class::GROUND + crate::habitat::Ground::Grass as u8, water: false, flowing: false }
+        })
+    }
+    fn bed(&self, x: i32, z: i32) -> Option<i32> {
+        let out = self.out(x, z);
+        (out > 0.0).then(|| 61 - (out * 0.5).min(self.depth - 1.0) as i32)
+    }
+    fn water_tint(&self, _x: i32, _z: i32) -> Option<[f32; 3]> {
+        Some(self.tint)
+    }
+    fn bed_light(&self, _x: i32, _z: i32) -> Option<f32> {
+        Some(self.bed)
+    }
+}
+
+/// The lake seen from its near bank, trees and a ridge on the far side.
+fn lake_scene(lake: &Lake, bed: f32) -> Scene {
+    let mut s = Scene::new([0.5, 65.2, 3.5], [0.05, -0.13, 1.0]);
+    s.terrain(lake, [-70, 70], [-20, 100], bed);
+    for (x, z, h) in [(-14.0, 64.0, 6.0), (-6.0, 68.0, 7.0), (5.0, 67.0, 5.0), (13.0, 63.0, 6.0), (22.0, 57.0, 7.0), (-24.0, 55.0, 5.0)] {
+        s.cube([x - 0.5, 63.0, z - 0.5], [x + 0.5, 63.0 + h - 2.0, z + 0.5], kind::DIRT);
+        s.cube([x - 2.5, 63.0 + h - 3.0, z - 2.5], [x + 2.5, 63.0 + h + 0.5, z + 2.5], kind::LEAVES);
+    }
+    s.cube([-70.0, 63.0, 80.0], [70.0, 76.0, 100.0], kind::ROCK);
+    s
+}
+
+/// Open sea: deep water everywhere (its bed's top at 45), an island far off to the north, out past the map.
+struct Ocean;
+fn island(x: i32, z: i32) -> bool {
+    ((x - 20) as f32).hypot((z - 120) as f32) < 14.0
+}
+impl Terrain for Ocean {
+    fn column(&self, x: i32, z: i32) -> Option<Column> {
+        Some(if island(x, z) {
+            Column { ground_top: 67, ground: class::GROUND + crate::habitat::Ground::Grass as u8, water: false, flowing: false }
+        } else {
+            Column { ground_top: 62, ground: class::WATER, water: true, flowing: false }
+        })
+    }
+    fn bed(&self, x: i32, z: i32) -> Option<i32> {
+        (!island(x, z)).then_some(44)
+    }
+    fn bed_light(&self, _x: i32, _z: i32) -> Option<f32> {
+        Some(0.95)
+    }
+}
+
+/// The sea from `eye`, out to the island and the horizon past the map's edge.
+fn ocean_scene(eye: [f64; 3], look: [f32; 3]) -> Scene {
+    let mut s = Scene::new(eye, look);
+    s.terrain(&Ocean, [-70, 70], [-70, 140], kind::SAND);
+    // (past what the blocks were made for: the sea on to the horizon)
+    for (x, z) in [([-600.0, -70.0], [-600.0, 600.0]), ([70.0, 600.0], [-600.0, 600.0]), ([-70.0, 70.0], [140.0, 600.0]), ([-70.0, 70.0], [-600.0, -70.0])] {
+        s.water(x, z, 62.0 + SURFACE, 45.0, kind::SAND);
+    }
+    s
+}
+
+/// The river below a fall (`fall_scene`): over the cliff west of x -2, the fall's water, its top at 69.
+struct Fall(River);
+impl Terrain for Fall {
+    fn column(&self, x: i32, z: i32) -> Option<Column> {
+        if x < -2 && (RIVER_Z[0]..RIVER_Z[1]).contains(&z) {
+            return Some(Column { ground_top: 69, ground: class::FLOWING, water: true, flowing: true });
+        }
+        self.0.column(x, z)
+    }
+    fn flow(&self, x: f64, z: f64) -> Option<[f32; 3]> {
+        self.0.flow(x, z)
+    }
+}
+
+/// One of the water's places: its name, the stand-in world, the land the map is made of, and what moves the water.
+struct Place {
+    name: &'static str,
+    scene: Scene,
+    terrain: Box<dyn Terrain>,
+    sea: Sea,
+    motes: Vec<Drawn>,
+    seconds: f32,
+}
+
+fn places() -> Vec<Place> {
+    let mut out = Vec::new();
+    let calm = Sea { wind: [0.3, 1.0, 0.25, 0.0], swell: 0.6, ..super::CALM };
+    let lake = || Lake { radius: 30.0, depth: 7.0, tint: PLAIN_WATER, bed: 0.95 };
+    // the lake by day, at sunset (the sun ahead, low) and by night (the moon ahead)
+    out.push(Place { name: "lake-day", scene: lake_scene(&lake(), kind::SAND), terrain: Box::new(lake()), sea: Sea { wind: [0.3, 1.0, 0.12, 0.0], ..calm }, motes: Vec::new(), seconds: 30.0 });
+    let mut sunset = lake_scene(&lake(), kind::SAND);
+    sunset.sun = [0.15, 0.09, 0.98, 0.75];
+    sunset.light = [1.0, 0.78, 0.6];
+    sunset.sky = [0.62, 0.5, 0.55];
+    out.push(Place { name: "lake-sunset", scene: sunset, terrain: Box::new(lake()), sea: Sea { wind: [0.3, 1.0, 0.12, 0.0], ..calm }, motes: Vec::new(), seconds: 30.0 });
+    let mut night = lake_scene(&lake(), kind::SAND);
+    night.sun = [-0.15, -0.3, -0.94, 0.0];
+    night.light = [0.13, 0.15, 0.24];
+    night.sky = [0.03, 0.04, 0.09];
+    out.push(Place { name: "lake-night", scene: night, terrain: Box::new(lake()), sea: Sea { wind: [0.3, 1.0, 0.12, 0.0], ..calm }, motes: Vec::new(), seconds: 30.0 });
+    // rain on the lake
+    let mut rain = lake_scene(&lake(), kind::SAND);
+    rain.sun = [-0.55, 0.5, -0.67, 0.6];
+    rain.light = [0.62, 0.65, 0.7];
+    rain.sky = [0.5, 0.53, 0.57];
+    rain.cover = 0.95;
+    rain.rain = 1.0;
+    out.push(Place { name: "lake-rain", scene: rain, terrain: Box::new(lake()), sea: Sea { wind: [0.3, 1.0, 0.35, 0.4], rain: 1.0, cover: 0.95, ..calm }, motes: Vec::new(), seconds: 30.0 });
+    // a swamp: shallow, murky, under the trees
+    let swamp_lake = || Lake { radius: 24.0, depth: 2.5, tint: SWAMP_WATER, bed: 0.12 };
+    let mut swamp = lake_scene(&swamp_lake(), kind::MUD);
+    swamp.tint = SWAMP_WATER;
+    swamp.light = [0.72, 0.76, 0.62];
+    swamp.sky = [0.55, 0.62, 0.6];
+    for (x, z) in [(-9.0, 30.0), (8.0, 40.0), (-3.0, 48.0), (12.0, 24.0)] {
+        swamp.cube([x - 0.5, 61.0, z - 0.5], [x + 0.5, 68.0, z + 0.5], kind::DIRT);
+        swamp.cube([x - 3.5, 67.0, z - 3.5], [x + 3.5, 69.0, z + 3.5], kind::LEAVES);
+    }
+    out.push(Place { name: "swamp", scene: swamp, terrain: Box::new(swamp_lake()), sea: Sea { wind: [0.3, 1.0, 0.08, 0.0], ..calm }, motes: Vec::new(), seconds: 30.0 });
+    // the open sea, calm and in a storm, and the same out to the horizon from higher up
+    let storm = Sea { wind: [0.25, 1.0, 1.0, 1.0], swell: 1.0, rain: 0.6, cover: 0.9, ..super::CALM };
+    let grey = |mut s: Scene| {
+        s.light = [0.6, 0.63, 0.68];
+        s.sky = [0.44, 0.48, 0.53];
+        s.sun = [-0.55, 0.5, -0.67, 0.55];
+        s.cover = 0.9;
+        s
+    };
+    out.push(Place { name: "ocean-calm", scene: ocean_scene([0.5, 66.5, 0.5], [0.2, -0.12, 1.0]), terrain: Box::new(Ocean), sea: calm, motes: Vec::new(), seconds: 30.0 });
+    out.push(Place { name: "ocean-storm", scene: grey(ocean_scene([0.5, 66.5, 0.5], [0.2, -0.12, 1.0])), terrain: Box::new(Ocean), sea: storm, motes: Vec::new(), seconds: 30.0 });
+    out.push(Place { name: "horizon-calm", scene: ocean_scene([0.5, 76.0, 0.5], [0.2, -0.16, 1.0]), terrain: Box::new(Ocean), sea: calm, motes: Vec::new(), seconds: 30.0 });
+    out.push(Place { name: "horizon-storm", scene: grey(ocean_scene([0.5, 76.0, 0.5], [0.2, -0.16, 1.0])), terrain: Box::new(Ocean), sea: storm, motes: Vec::new(), seconds: 30.0 });
+    // under the sea, looking up at its surface
+    let mut under = ocean_scene([0.5, 56.0, 0.5], [0.15, 0.55, 1.0]);
+    under.under = Some(62.0 + SURFACE);
+    out.push(Place { name: "underwater", scene: under, terrain: Box::new(Ocean), sea: Sea { under: true, under_by: 62.0 + SURFACE - 56.0, ..calm }, motes: Vec::new(), seconds: 30.0 });
+    // the shallows over sand, looked down into from the beach
+    let mut shallows = beach_scene();
+    shallows.eye = [2.5, 66.0, 7.0];
+    shallows.look = [0.1, -0.75, 1.0];
+    out.push(Place { name: "shallows", scene: shallows, terrain: Box::new(Beach), sea: Sea { wind: [0.0, -1.0, 0.2, 0.0], swell: 0.5, ..super::CALM }, motes: Vec::new(), seconds: 30.0 });
+    // the rivers: a pool round a boulder, a riffle running fast, and the foot of a fall with its spray
+    let river_sea = Sea { wind: [0.0, 1.0, 0.3, 0.0], ..super::CALM };
+    out.push(Place { name: "river-pool", scene: river_scene(true), terrain: Box::new(CALM), sea: river_sea, motes: Vec::new(), seconds: 20.0 });
+    out.push(Place { name: "river-riffle", scene: river_scene(false), terrain: Box::new(River { speed: 1.6, fall: 0.03, rock: false, steep_below: f64::MIN }), sea: river_sea, motes: Vec::new(), seconds: 20.0 });
+    out.push(Place { name: "rapids", scene: river_scene(false), terrain: Box::new(River { speed: 2.4, fall: 0.08, rock: false, steep_below: f64::MIN }), sea: river_sea, motes: Vec::new(), seconds: 20.0 });
+    let below = River { speed: 1.4, fall: 0.0, rock: false, steep_below: 5.0 };
+    let fall_env = Env { foam: 1.0, white: 1.0, fall_at: [-1.5, 63.0, 10.0], fall_width: 8.0, sun: 1.0, waves: true, ..Env::default() };
+    let scene = fall_scene();
+    let mist = simulate(&fall_env, &below, scene.eye, scene.look, 20.0);
+    let below = Fall(below);
+    out.push(Place { name: "waterfall", scene, terrain: Box::new(below), sea: Sea { fall: [-1.5, 63.0, 10.0, 1.0], pool: 5.8, ..river_sea }, motes: mist, seconds: 20.0 });
+    out
+}
+
+/// A frame of `place` at `seconds`: the waves and the water's look as the settings give them.
+fn place_frame(place: &Place, map: &Arc<WaterMap>, version: u64, seconds: f32, waves: bool, look: bool) -> Frame {
+    let sea = Sea { rain: place.scene.rain.max(place.sea.rain), cover: place.scene.cover.max(place.sea.cover), ..place.sea };
+    let mut f = waves_frame(map, version, seconds, sea, place.motes.clone());
+    f.sun = place.scene.sun;
+    f.waves = waves;
+    f.look = look;
+    f
+}
+
+/// Every place the water was asked to look right in, drawn as it is now (`WILDS_FRAME_TAG` tells a run before a
+/// change from one after): `target/scenes/water-<place>.png`, the storm's shore over several moments, and with the
+/// waves and the look both off, the game's picture left exactly as it was.
+#[test]
+fn water_for_the_eye() {
+    let Some(mut kit) = Kit::new() else {
+        eprintln!("no GPU here: the water was not drawn");
+        return;
+    };
+    let (w, h) = (SIZE[0] as usize, SIZE[1] as usize);
+    let version = || VERSION.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    for mut place in places() {
+        let centre = [place.scene.eye[0].floor() as i32, place.scene.eye[2].floor() as i32];
+        let map = Arc::new(WaterMap::build(place.terrain.as_ref(), centre, [place.sea.wind[0], place.sea.wind[1]]));
+        place.scene.seconds = place.seconds;
+        let v = version();
+        let picture = kit.draw(&place.scene, &place_frame(&place, &map, v, place.seconds, true, true));
+        save(&format!("water-{}.png", place.name), w, h, &picture);
+        // (and the game's own, the passes all off: it must be left exactly as the game drew it)
+        if matches!(place.name, "lake-day" | "ocean-calm" | "underwater" | "rapids") {
+            let vanilla = kit.draw_bare(&place.scene, &frame(Vec::new(), place.motes.clone(), place.seconds, [0.0, 1.0, 0.3, 0.4], [0.0; 3]));
+            let off = kit.draw(&place.scene, &place_frame(&place, &map, v, place.seconds, false, false));
+            let differ = off.chunks(4).zip(vanilla.chunks(4)).filter(|(a, b)| a != b).count();
+            save(&format!("water-{}-vanilla.png", place.name), w, h, &vanilla);
+            eprintln!("water {}: waves and look off, {differ} pixels differ from the game's picture", place.name);
+            assert_eq!(differ, 0, "{}: the waves and the look off changed the picture", place.name);
+        }
+    }
+    // the storm's shore over a swell's period
+    let beach = Arc::new(WaterMap::build(&Beach, [0, 3], [0.0, -1.0]));
+    let mut scene = beach_scene();
+    scene.light = [0.6, 0.63, 0.68];
+    scene.sky = [0.44, 0.48, 0.53];
+    scene.sun = [-0.55, 0.5, -0.67, 0.55];
+    scene.cover = 0.9;
+    let storm = Sea { wind: [0.0, -1.0, 1.0, 1.0], swell: 1.0, rain: 0.6, cover: 0.9, ..super::CALM };
+    let place = Place { name: "storm-shore", scene, terrain: Box::new(Beach), sea: storm, motes: Vec::new(), seconds: 30.0 };
+    let v = version();
+    let mut pictures = Vec::new();
+    for k in 0..6 {
+        let t = 30.0 + k as f32 * 1.1;
+        let mut scene = beach_scene();
+        (scene.light, scene.sky, scene.sun, scene.cover, scene.seconds) = (place.scene.light, place.scene.sky, place.scene.sun, place.scene.cover, t);
+        let picture = kit.draw(&scene, &place_frame(&place, &beach, v, t, true, true));
+        save(&format!("water-storm-shore-{k}.png"), w, h, &picture);
+        pictures.push(picture);
+    }
+    let (sw, sh, picture) = sheet(&pictures, 3);
+    save("water-storm-shore.png", sw, sh, &picture);
+
+    // what the water costs at James's size (2560x1417): the passes alone, drawn over and over, on and off
+    let big = [2560, 1417];
+    for place in places().into_iter().filter(|p| matches!(p.name, "lake-day" | "horizon-storm" | "rapids" | "underwater" | "waterfall")) {
+        let centre = [place.scene.eye[0].floor() as i32, place.scene.eye[2].floor() as i32];
+        let map = Arc::new(WaterMap::build(place.terrain.as_ref(), centre, [place.sea.wind[0], place.sea.wind[1]]));
+        let v = version();
+        let on = place_frame(&place, &map, v, place.seconds, true, true);
+        let off = place_frame(&place, &map, v, place.seconds, false, false);
+        let _ = kit.draw_at(&place.scene, &on, big, 2);
+        let cost = |kit: &mut Kit, f: &Frame| (0..3).map(|_| kit.draw_at(&place.scene, f, big, 20).1).fold(f64::MAX, f64::min);
+        let (with, without) = (cost(&mut kit, &on), cost(&mut kit, &off));
+        eprintln!(
+            "water cost {}: {:.3} ms a frame for the waves and the look ({with:.3} ms drawn and waited for, {without:.3} ms with both off), at {}x{}",
+            place.name,
+            with - without,
+            big[0],
+            big[1]
+        );
+    }
 }

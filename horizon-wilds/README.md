@@ -63,15 +63,35 @@ blows, the game's weather where it doesn't), the further it has blown over the w
 the swell comes in (from wide water only, the more so near Ranges' sea): its crests slow and bunch as the water
 shallows, steepen, pitch forward and break into white water, and on a beach the swash runs up the sand and drains
 back, leaving wet sand and a lace of foam. Against rock or a high bank the swell slams into the foot and bursts
-white instead. In a storm the surf stands about two blocks from trough to crest where it breaks; the waves die away
-toward a wall, and wherever the water round them isn't known yet. Rivers ripple along their current at its speed in
+white instead. A storm's sea is long and heavy: a swell forty blocks from crest to crest rolling in at a deep sea's
+slow pace, the surf about two blocks from trough to crest where it breaks, whitecaps in patches along the crests with
+foam trailing behind them, streaks of foam blown out down the wind, spray torn off the tops, and the whole surf zone
+churning white, its foam lingering and drifting in. A gust shows as a dark cat's-paw running across the water. The
+waves die away toward a wall, and wherever the water round them isn't known yet. Past the moving surface (it moves
+for about 30 blocks round you, flattening out by 60) the water keeps the same waves' light and whitecaps out to the
+horizon, past the map too, so there is no edge where the waves stop. Rivers ripple along their current at its speed in
 several directions at once, never in rows, stand in waves where they run rough and boil at the foot of a fall. Foam
 lies on the water in texels sixteen to a block: crests as they break, white water, lace on the sand, flecks and eddy
 lines on a river, clumps and torn streaks in rapids; further off, and on a wave's steep face, it is drawn as broken
 patches instead, so it can't shimmer or stand in bars. It is all drawn: no block, collision, swimming or boat
 changes, and the surface keeps still right round a camera close over it.
 
-**Water, with the waves off.** The game's own water, exactly as it draws it, with light foam (motes): flecks and
+**Water look** (on by default; "Water look: On/Off", separate from the waves). A look of its own for all the game's
+water, drawn by Wilds over the plain game (no shader pack needed): still, deep water mirrors the sky and the far
+shore, more as the angle lowers (the sky the game draws, Big Skies' clouds and all, read off the picture; the shore
+found by marching the reflected ray across the world's depth), and stays clear looking down into the shallows, the
+bed seen through it, turquoise over sand with the sun's light playing on it. The open sea is a dark blue-green to
+navy, darker the deeper it is. A swamp keeps its biome's murky green-brown (each column's tint is the biome's, read
+from the game), and is murkier for it. The sun leaves a glitter path, warm and long as it sets; at night the moon
+does; under cloud the water mirrors a flat grey and the glitter goes. Rain rings spread on still water. Rivers
+mirror in their pools and brighten in their riffles, and fast shallow water runs white. A fall's face is white and
+streaked, the streaks running down it, with mist at its foot. Under the water, its surface shows from below: the sky
+through a bright window straight overhead, the depths mirrored beyond it, the same waves moving on it, foam dark
+against the light, and light lines playing on a sunlit bed. It keeps the game's pixel art (sixteen texels a block,
+the water texture's own grain) and the game's own lighting (torchlight, shade and night come from the game's water
+under it). Off leaves the game's water exactly as it draws it.
+
+**Water, with the waves and the look off.** The game's own water, exactly as it draws it, with light foam (motes): flecks and
 streaks ride a river's current, eddies turn behind rocks, white water spreads from the foot of a fall, surf washes
 up the beach and crests and whitecaps roll in at sea. (With the waves on, these motes leave the water to the waves;
 the spray off a fall stays.) Hot
@@ -119,7 +139,8 @@ Options > Mods > Horizon Wilds has the switches. In chat:
 | `/wilds motes <0-200>` | How many motes (100 is as made). |
 | `/wilds undergrowth <0-200>` | How thick the undergrowth is. |
 | `/wilds reach <16-96>` | How far the undergrowth reaches, in blocks. |
-| `/wilds waves on`, `/wilds waves off` | The moving water (on by default). Off leaves the game's water as it is. |
+| `/wilds waves on`, `/wilds waves off` | The moving water (on by default). |
+| `/wilds look on`, `/wilds look off` | The water's look (on by default). With the waves and the look both off the game's water is left exactly as it is. |
 | `/wilds waves status` | Each step from the land to the picture, to tell why no waves show: the setting; the column under the player (the first block down that isn't air, with its fluid, y, and the class the mod gives it and why; the ground the map reads there, and the bed under water; and what the map made of it); the map of the water (where it is centred and where the player is; how many of its columns and chunks were read from the client's loaded chunks; columns of still and running water, shore, land, unread columns taken for open sea, and those far from water or unread; when it was made and how long that took; how many chunks the undergrowth's scan holds); whether a map is being made; whether the camera is under water; whether the pipelines were made; whether the waves were drawn last frame and why not; and the last count the shaders kept (pixels of sea drawn, how many of them over the game's own water in the world's depth, how many hidden behind something nearer, pixels of river). Shown in the action bar and written to the log in full. The log also has a line when the pipelines are made, one when the first map in a world is made, and a warning (at most once a minute) when the sea has been drawn for 10 s without finding the game's water in the depth. |
 
 ## How it works
@@ -145,15 +166,23 @@ world_drawn ── the plants' light ──► undergrowth ──► motes      
 - `water.rs`: the water round the player as the waves need it, made on a thread of its own every so often: 128 by
   128 columns, each with its water's surface, the distance to the shore, the depth (the bed under the water, which
   the scan now keeps), the fetch upwind, how far open water reaches, the current, and whether the shore is a beach or
-  rock.
+  rock; and each column's water tint (the biome's) and how light its bed is.
 - `render.rs`, `mod/api/data/*.wgsl`: the passes (the plants' light, a compute pass; the undergrowth; the motes;
-  the waves). The waves are two passes on the same hook: `river.wgsl` relights the game's own running water with
-  ripples and foam carried by the current, and `sea.wgsl` draws still water again as a grid of half-block cells
-  moved in its vertex shader (trochoid waves, the swell's shoaling and breaking, the swash), coloured from the game's
-  own water under it, so it keeps the game's lighting and fog.
+  the waves and the water's look). The water is two passes on the same hook. `look.wgsl`, over the whole picture,
+  relights every water pixel the moving surface doesn't draw: running water (ripples and foam carried by the
+  current), still water past the moving surface (and past the map: the game's water's top lies 8/9 up its block),
+  a fall's face and its mist, and from under the water the surface's underside and the bed's light. `mesh.wgsl`
+  draws the still water near again as a grid of half-block cells moved in its vertex shader by `sea.wgsl`'s surface
+  (trochoid waves, the swell's shoaling and breaking, the swash), its movement flattening out toward the map's edge
+  where `look.wgsl` takes over, shaded the same. `water.wgsl` has what they share: the map, foam, and the look (the
+  depth's colour, the mirrored sky and shore, glitter, rain rings, the far field's waves). Both take their light
+  from the game's own water under them, so they keep the game's lighting.
   `render/scenes.rs` draws stand-in scenes through them on the GPU for a look (a river, a shore, a hot spring by day
   and night, a swaying meadow, and the waves on a beach in three weathers, a headland, a river, a fast stream and the
-  foot of a fall), into `target/scenes`, and checks that with the waves off the picture is untouched.
+  foot of a fall; and the water's look in sixteen places, from a lake by day, at sunset and by night to a swamp, the
+  sea calm and in a storm out to the horizon, rapids, a fall and the sea from under it), into `target/scenes`, and
+  checks that with the waves and the look off the picture is untouched. It also times the water's passes at
+  2560x1417.
 
 ## What hasn't been checked
 
@@ -171,8 +200,9 @@ Everything below needs the game, and the game hasn't been run with the mod yet.
   one for the motes, a worker for the scan), but that is a design, not a measurement.
 - **HDR and linear-light output**, frame generation, and resolution scale below 100% (the depth is read at its own
   size, which should work, untried).
-- **The waves in the game.** They were tuned on stand-in scenes on the GPU (an RTX 3080: about 1.1 ms a frame at
-  1280x720 for both passes), not in a world. They are drawn after the game's post pass, so they aren't smoothed by
+- **The waves and the look in the game.** They were tuned on stand-in scenes on the GPU (an RTX 3080 at 2560x1417:
+  about 2.2 ms a frame for both passes over a lake or a stormy sea filling the view, 1.5 for a river or under the
+  water, 1.2 at a fall), not in a world. They are drawn after the game's post pass, so they aren't smoothed by
   its anti-aliasing. With a third-party shader pack the colour still comes from the pack's own water, but a pack that
   moves its water's surface itself would disagree with the waves where the two surfaces part; `/wilds waves off`
   then hands the water back to the pack.
