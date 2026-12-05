@@ -164,10 +164,11 @@ fn surface_of(u: vec2<f32>, here: Here, footprint: f32, wind_on: bool) -> Surfac
             out.foam = max(out.foam, churn * 0.62);
             // against a hard shore: the crest arriving heaves the water up its foot and bursts white, the foam
             // spreading back off it and thinning
-            let foot = here.hard * (1.0 - smoothstep(0.0, 2.8, here.s));
+            // (in a calm, a narrow ring hugging it)
+            let foot = here.hard * (1.0 - smoothstep(0.0, mix(1.1, 2.8, energy), here.s));
             let slam = exp(-5.0 * fract(theta + 0.08));
             out.h += foot * sw.x * 0.5 * slam;
-            out.foam = max(out.foam, foot * mix(0.16, 1.0, energy) * (1.1 * slam + 0.35 * exp(-1.5 * theta) * (1.0 - smoothstep(0.0, 4.0, here.s))));
+            out.foam = max(out.foam, foot * mix(0.45, 1.0, energy) * (1.1 * slam + 0.35 * exp(-1.5 * theta) * (1.0 - smoothstep(0.0, 4.0, here.s))));
         } else if here.soft > 0.5 {
             // the swash up the beach: the bore reaching the water's edge (the phase there) runs up the sand, slowing,
             // then drains back; the foam on its front, and a lace of it left on the sand as it goes
