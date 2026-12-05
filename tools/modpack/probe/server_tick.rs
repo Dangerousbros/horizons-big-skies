@@ -11,7 +11,9 @@
 //!    - `new`: `climate_slices`: a point at a time through Ranges' `read_if_built` (the map read only where it is
 //!      built), 400 us of the tick at most, and asked again 30 s after an answer with cells unread.
 //!
-//! server_tick <client resource dir> off|old|new [seconds]
+//! server_tick <client resource dir> off|old|new [seconds] [x,z]
+//!
+//! `x,z`: generate round that block instead of spawn (a coast, say), the map's first tile there too.
 //!
 //! Staged and run by `python tools/build_modpack.py --probe` (beside features_probe, in horizon-world's examples).
 use horizon_core::{position::ChunkPos, ranges_continents as rc};
@@ -40,6 +42,11 @@ fn main() -> Result<(), Error> {
     let resources = Path::new(&args[1]);
     let mode = args.get(2).map_or("new", String::as_str).to_owned();
     let seconds: u64 = args.get(3).map_or(60, |s| s.parse().unwrap());
+    let at: (i32, i32) = args.get(4).map_or(SPAWN, |s| {
+        let (x, z) = s.split_once(',').expect("x,z");
+        (x.trim().parse().unwrap(), z.trim().parse().unwrap())
+    });
+    let label = if at == SPAWN { mode.clone() } else { format!("{mode} at {} {}", at.0, at.1) };
     assert!(matches!(mode.as_str(), "off" | "old" | "new"), "mode: off, old or new");
 
     let registry = registry(resources)?;
@@ -52,8 +59,8 @@ fn main() -> Result<(), Error> {
 
     // 1. the world opens
     let t = Instant::now();
-    map.column(SPAWN.0, SPAWN.1);
-    println!("[{mode}] the first tile (the server's spawn search): {:.2} s", t.elapsed().as_secs_f64());
+    map.column(at.0, at.1);
+    println!("[{label}] the first tile (the server's spawn search): {:.2} s", t.elapsed().as_secs_f64());
 
     // 2. worldgen round spawn
     let mut order: Vec<(i32, i32)> = (-R..=R).flat_map(|j| (-R..=R).map(move |i| (i, j))).collect();
@@ -63,7 +70,7 @@ fn main() -> Result<(), Error> {
     let done = Arc::new(AtomicUsize::new(0));
     let stop = Arc::new(AtomicBool::new(false));
     let threads = std::thread::available_parallelism().map_or(4, |n| n.get()).saturating_sub(2).max(1);
-    let (cx, cz) = (SPAWN.0 >> 4, SPAWN.1 >> 4);
+    let (cx, cz) = (at.0 >> 4, at.1 >> 4);
     let started = Instant::now();
     let all_done = Arc::new(Mutex::new(None::<f64>));
     for _ in 0..threads {
@@ -85,7 +92,7 @@ fn main() -> Result<(), Error> {
     // a watch on the server thread (the old read can hold it for minutes): what it has done, and an end
     let busy = Arc::new(Mutex::new(None::<Instant>));
     {
-        let (busy, done, map, mode) = (busy.clone(), done.clone(), map.clone(), mode.clone());
+        let (busy, done, map, mode, label) = (busy.clone(), done.clone(), map.clone(), mode.clone(), label.clone());
         std::thread::spawn(move || {
             let deadline = Duration::from_secs(seconds + 5);
             loop {
@@ -93,12 +100,12 @@ fn main() -> Result<(), Error> {
                 let held = busy.lock().unwrap().map(|b| b.elapsed());
                 if let Some(h) = held.filter(|h| *h > Duration::from_secs(1)) {
                     println!(
-                        "[{mode}] {:>5.1} s: the server thread held {:.1} s in one tick; chunks {}; tiles built {}",
+                        "[{label}] {:>5.1} s: the server thread held {:.1} s in one tick; chunks {}; tiles built {}",
                         started.elapsed().as_secs_f64(), h.as_secs_f64(), done.load(Ordering::Relaxed), map.tiles_built()
                     );
                 }
                 if started.elapsed() > deadline {
-                    println!("[{mode}] END: the server thread still in one tick after {seconds} s (tiles built {})", map.tiles_built());
+                    println!("[{label}] END: the server thread still in one tick after {seconds} s (tiles built {})", map.tiles_built());
                     std::process::exit(0);
                 }
             }
@@ -107,7 +114,7 @@ fn main() -> Result<(), Error> {
 
     // 3. the server thread
     let points: Vec<(i32, i32)> = {
-        let (px, pz) = (f64::from(SPAWN.0), f64::from(SPAWN.1));
+        let (px, pz) = (f64::from(at.0), f64::from(at.1));
         let ox = (px / CELL).round() * CELL - CELL * N as f64 / 2.0;
         let oz = (pz / CELL).round() * CELL - CELL * N as f64 / 2.0;
         (0..N).flat_map(|j| (0..N).map(move |i| ((ox + (i as f64 + 0.5) * CELL) as i32, (oz + (j as f64 + 0.5) * CELL) as i32))).collect()
@@ -166,18 +173,18 @@ fn main() -> Result<(), Error> {
     let pct = |p: f64| ms[((ms.len() - 1) as f64 * p) as usize];
     let over = ms.iter().filter(|&&m| m > 50.0).count();
     println!(
-        "[{mode}] {tick} ticks in {seconds} s; Skies' work a tick: max {:.3} ms, p99 {:.3} ms, mean {:.4} ms, total {:.1} ms; ticks over 50 ms: {over}",
+        "[{label}] {tick} ticks in {seconds} s; Skies' work a tick: max {:.3} ms, p99 {:.3} ms, mean {:.4} ms, total {:.1} ms; ticks over 50 ms: {over}",
         pct(1.0), pct(0.99), total / ms.len() as f64, total
     );
     println!(
-        "[{mode}] worldgen: {} of {} chunks{}; tiles built {}",
+        "[{label}] worldgen: {} of {} chunks{}; tiles built {}",
         done.load(Ordering::Relaxed),
         order.len(),
         all_done.lock().unwrap().map_or(String::new(), |s| format!(" (all in {s:.2} s)")),
         map.tiles_built()
     );
     for (s, known) in &answers {
-        println!("[{mode}] climate answered at {s:.1} s: {known} of {} cells", points.len());
+        println!("[{label}] climate answered at {s:.1} s: {known} of {} cells", points.len());
     }
     Ok(())
 }

@@ -20,7 +20,10 @@ deletes a lock it doesn't hold. The pinned source is only read.
 --probe also builds and runs Ranges' features_probe (vanilla worlds unchanged: 24 of 24) in the same stage.
 --server-tick also builds and runs tools/modpack/probe/server_tick.rs in the same stage: the server thread's tick
 while a new Continents world generates round spawn, with Big Skies' server half off, as it was and as it is (each
-a process of its own, SECONDS each, 60 by default; docs/modpack-synergy.md section 9).
+a process of its own, SECONDS each, 60 by default; docs/modpack-synergy.md section 9). --tick-at X,Z (again for
+more) also runs it, as it is, generating round that block instead of spawn: a coast, say.
+--water-probe also builds and runs Ranges' water_probe (ranges/tools/probe/water_probe.rs: loose water, channels not
+full, stream beds at sea...) in the same stage.
 --test runs the pack's own tests (tools/modpack/tests, staged into crates/native-game/tests) in the same crates the game
 links: the land, the weather and a geyser's eruption are one for all three mods.
 --frames DIR draws Big Skies' pass offscreen over stand-in scenes of Ranges' ground (tools/modpack/examples/skies_frames.rs):
@@ -58,6 +61,9 @@ ap.add_argument("--without", default="", help="mods to leave out, by id (comma-s
 ap.add_argument("--probe", action="store_true", help="also run Ranges' features_probe (vanilla unchanged)")
 ap.add_argument("--server-tick", nargs="?", const=60, type=int, metavar="SECONDS",
                 help="also run the server-tick probe (Big Skies' server half off, old, new)")
+ap.add_argument("--tick-at", action="append", default=[], metavar="X,Z",
+                help="with --server-tick: also run it (new) generating round block X,Z instead of spawn")
+ap.add_argument("--water-probe", action="store_true", help="also run Ranges' water_probe")
 ap.add_argument("--test", action="store_true", help="also run the pack's tests (tools/modpack/tests) in the combined build")
 ap.add_argument("--frames", metavar="DIR", help="also draw Big Skies' pass offscreen into DIR (PNGs)")
 ap.add_argument("--install", metavar="DIR", help="copy the game into DIR/bin (DIR/pending while its game runs)")
@@ -312,6 +318,15 @@ def main():
             cargo("build", "--offline", "--profile", "fast", "-p", "horizon-world", "--example", "server_tick")
             for mode in ("off", "old", "new"):
                 run([TARGET / "fast" / "examples" / "server_tick.exe", RESOURCES, mode, str(args.server_tick)], cwd=STAGE)
+            for at in args.tick_at:
+                run([TARGET / "fast" / "examples" / "server_tick.exe", RESOURCES, "new", str(args.server_tick), at], cwd=STAGE)
+        if args.water_probe:
+            examples = STAGE / "crates" / "horizon-world" / "examples"
+            examples.mkdir(exist_ok=True)
+            for f in ("water_probe.rs", "vanilla_hash.rs"):
+                shutil.copy(HERE / "ranges" / "tools" / "probe" / f, examples / f)
+            cargo("build", "--offline", "--profile", "fast", "-p", "horizon-world", "--example", "water_probe")
+            run([TARGET / "fast" / "examples" / "water_probe.exe", RESOURCES], cwd=STAGE)
         if args.test and order:
             tests = STAGE / "crates" / "native-game" / "tests"
             tests.mkdir(exist_ok=True)
