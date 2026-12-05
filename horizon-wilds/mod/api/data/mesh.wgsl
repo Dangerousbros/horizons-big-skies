@@ -168,14 +168,15 @@ struct Stage {
     if fine > 0.0 && s.foam > 0.0 {
         amount = surface_at(middle, here, footprint).foam;
     }
-    let foam = foam_texel(texel, amount);
+    let texel_foam = foam_texel_sea(texel, amount);
+    let foam = texel_foam.x;
     let cover = foam_cover(in.u + water.sea.xy, s.foam, footprint) * (1.0 - fine) * (1.0 - 0.5 * smoothstep(0.3, 3.0, footprint));
     if foam > 0.0 || cover > 0.0 {
         // (lit as the water under it faces the sun)
         let shade = 0.8 + 0.3 * (max(dot(n, normalize(g.sun.xyz)), 0.0) - max(g.sun.y, 0.0)) + 0.2;
         let white = foam_light(base) * clamp(shade, 0.6, 1.1);
         // (the texels fading out as the cover fades in, never darkened)
-        color = mix(select(color, mix(color, white * foam, fine), foam > 0.0), white * 0.94, cover);
+        color = mix(select(color, mix(color, white * foam, fine * texel_foam.y), foam > 0.0), white * 0.94, cover);
     }
     return vec4<f32>(color, 1.0);
 }

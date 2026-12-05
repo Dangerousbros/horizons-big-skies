@@ -347,12 +347,13 @@ fn still_water(p: vec3<f32>, u: vec2<f32>, uv: vec2<f32>, footprint: f32, mapped
     // foam, as the moving surface has it: texel by texel near, the share it covers further off
     let fine = 1.0 - smoothstep(0.045, 0.11, footprint);
     let texel = floor(x * 16.0);
-    let f = foam_texel(texel, foam) * fine;
+    let texel_foam = foam_texel_sea(texel, foam);
+    let f = texel_foam.x * fine;
     let cover = foam_cover(x, foam, footprint) * (1.0 - fine) * (1.0 - 0.5 * smoothstep(0.3, 3.0, footprint));
     if f > 0.0 || cover > 0.0 {
         let shade = 0.8 + 0.3 * (max(dot(n, normalize(g.sun.xyz)), 0.0) - max(g.sun.y, 0.0)) + 0.2;
         let white = foam_light(seen) * clamp(shade, 0.6, 1.1);
-        color = mix(select(color, mix(color, white * f, fine), f > 0.0), white * 0.94, cover);
+        color = mix(select(color, mix(color, white * f, fine * texel_foam.y), f > 0.0), white * 0.94, cover);
     }
     color = mix(color, foam_light(seen), clamp(spray, 0.0, 1.0) * 0.4);
     return color;

@@ -112,13 +112,10 @@ fn gnoise(p: vec2<f32>) -> f32 {
 
 // What foam looks like at a texel of it (sixteen to a block, as the game's textures are): `amount` 0 to 1 of the
 // texels show, in clumps a few texels across with ragged edges, the clumps' hearts the brightest, drawn out
-// `stretch` times along `dir` (a unit vector: the way the water carries it). 0 bare, else its brightness. Even the
-// thickest foam keeps a few holes in it, so it never lies as a flat slab.
-fn foam_texel_along(texel: vec2<f32>, amount_in: f32, dir: vec2<f32>, stretch: f32) -> f32 {
-    if amount_in <= 0.003 {
-        return 0.0;
-    }
-    // (in a gale, netted by veins: the thick foam of a storm a lace over the darker water, never a slab with holes)
+// `stretch` times along `dir` (a unit vector: the way the water carries it). How far into a clump the texel lies
+// (below 0 bare), and the amount as it is drawn. Even the thickest foam keeps a few holes in it.
+fn foam_depth(texel: vec2<f32>, amount_in: f32, dir: vec2<f32>, stretch: f32) -> vec2<f32> {
+    // (in a gale, netted by veins and drawn into streaks down the wind: a lace over the darker water)
     let lacy = gale();
     let amount = min(amount_in, 0.78) * (1.0 - 0.3 * lacy);
     let p = vec2<f32>(dot(texel, dir) / stretch, dot(texel, vec2<f32>(-dir.y, dir.x)));
@@ -126,17 +123,45 @@ fn foam_texel_along(texel: vec2<f32>, amount_in: f32, dir: vec2<f32>, stretch: f
     var clump = blobs;
     if lacy > 0.0 {
         let vein = smoothstep(0.45, 0.9, 1.0 - abs(2.0 * noise(p * 0.06 + vec2<f32>(3.1, 8.7)) - 1.0));
-        clump = mix(blobs, vein * 0.5 + noise(p * 0.2) * 0.35 + hash(texel) * 0.15, lacy);
+        let streak = noise(vec2<f32>(p.x * 0.04, p.y * 0.13) + vec2<f32>(1.3, 6.1));
+        clump = mix(blobs, vein * 0.45 + noise(p * 0.2) * 0.32 + streak * 0.1 + hash(texel) * 0.13, lacy);
     }
-    let cut = 1.0 - amount;
-    if clump < cut {
+    return vec2<f32>(clump - (1.0 - amount), amount);
+}
+// The same as a brightness: 0 bare, the heart of a clump white, its rim a little grey.
+fn foam_texel_along(texel: vec2<f32>, amount_in: f32, dir: vec2<f32>, stretch: f32) -> f32 {
+    if amount_in <= 0.003 {
         return 0.0;
     }
-    // (the heart of a clump white, its rim a little grey)
-    return select(0.82, 1.0, clump > cut + 0.08 + 0.1 * (1.0 - amount));
+    let d = foam_depth(texel, amount_in, dir, stretch);
+    if d.x < 0.0 {
+        return 0.0;
+    }
+    return select(0.82, 1.0, d.x > 0.08 + 0.1 * (1.0 - d.y));
 }
 fn foam_texel(texel: vec2<f32>, amount: f32) -> f32 {
     return foam_texel_along(texel, amount, vec2<f32>(1.0, 0.0), 1.0);
+}
+// The sea's foam at a texel: its brightness and how much of the water it hides. As `foam_texel`, but in a gale
+// streaked down the wind and see-through: thin at a clump's rim, the water showing through it, thickest at its heart,
+// and its edge breaking up into scattered bubbles rather than cut off.
+fn foam_texel_sea(texel: vec2<f32>, amount: f32) -> vec2<f32> {
+    if amount <= 0.003 {
+        return vec2<f32>(0.0);
+    }
+    let lacy = gale();
+    let dir = select(vec2<f32>(1.0, 0.0), wind_dir(), lacy > 0.0);
+    let d = foam_depth(texel, amount, dir, 1.0 + 1.6 * lacy);
+    if d.x < 0.0 {
+        if lacy > 0.0 && d.x > -0.12 && hash(texel + vec2<f32>(11.3, 4.7)) > 0.6 + 2.5 * -d.x {
+            return vec2<f32>(1.0, 0.5 * lacy);
+        }
+        return vec2<f32>(0.0);
+    }
+    let bright = select(0.82, 1.0, d.x > 0.08 + 0.1 * (1.0 - d.y));
+    let thick = smoothstep(0.0, 0.22, d.x);
+    let hides = mix(1.0, (0.5 + 0.45 * thick) * (0.82 + 0.18 * hash(texel + vec2<f32>(5.9, 2.3))), lacy);
+    return vec2<f32>(mix(bright, 1.0, lacy * 0.5), hides);
 }
 // Foam seen from far off, where its texels are smaller than a pixel: the share of the water it covers (about as
 // `foam_texel` would cover it), broken up a little at the scale of a block while blocks are still a few pixels

@@ -149,7 +149,7 @@ fn surface_of(u: vec2<f32>, here: Here, footprint: f32, wind_on: bool) -> Surfac
             out.push += mix(push, here.toward * (bore_height * 0.25 * mix(behind, 1.0, rise)), broken);
             // foam: its crest whitening as it breaks, and the white water behind
             let crest = smoothstep(0.2, 0.7, breaking) * smoothstep(0.86, 1.0, cos(phi - 0.2));
-            let white = broken * (0.1 + 0.85 * mix(exp(-3.0 * (1.0 - 0.65 * gale()) * theta), 1.0, rise)) * (0.6 + 0.7 * noise(x / 2.5 + vec2<f32>(0.0, t * 0.2)));
+            let white = broken * (0.1 + 0.85 * mix(exp(-3.0 * (1.0 - 0.4 * gale()) * theta), 1.0, rise)) * (0.6 + 0.7 * noise(x / 2.5 + vec2<f32>(0.0, t * 0.2)));
             out.foam = max(out.foam, max(crest, white));
             out.spray = max(out.spray, gale() * crest * 0.8);
             // in a storm the whole surf churns white, the foam lingering and drifting in
@@ -158,7 +158,7 @@ fn surface_of(u: vec2<f32>, here: Here, footprint: f32, wind_on: bool) -> Surfac
             let vein = 1.0 - smoothstep(0.0, 0.2, abs(noise(drifting / 3.5) - 0.5));
             let thick = smoothstep(0.5, 0.82, noise(drifting / 1.3 + vec2<f32>(t * 0.1, 0.0)));
             let churn = gale() * (1.0 - smoothstep(4.0, 24.0, here.s)) * (0.12 + 0.6 * vein + 0.3 * thick);
-            out.foam = max(out.foam, churn * 0.85);
+            out.foam = max(out.foam, churn * 0.62);
             // against a hard shore: the crest arriving heaves the water up its foot and bursts white, the foam
             // spreading back off it and thinning
             let foot = here.hard * (1.0 - smoothstep(0.0, 2.8, here.s));
