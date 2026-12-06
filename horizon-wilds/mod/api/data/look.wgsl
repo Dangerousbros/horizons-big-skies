@@ -237,6 +237,27 @@ fn on_fall(q: vec3<f32>) -> bool {
     return false;
 }
 
+// The way a fall's side faces at `p`, where `p` is on one: its column's side nearest the point, level (the faces
+// are the game's blocks', upright and square). At a fall's outline the slope read from the neighbouring pixels runs
+// off onto what is behind, and says nothing; this doesn't. w 0 off a fall's sides.
+fn fall_facing(p: vec3<f32>) -> vec4<f32> {
+    let u = p.xz - water.map.xy;
+    for (var k = 0; k < 4; k++) {
+        let off = select(vec2<f32>(0.0, select(-0.04, 0.04, k == 3)), vec2<f32>(select(-0.04, 0.04, k == 1), 0.0), k < 2);
+        let cell = vec2<i32>(floor(u + off));
+        if load_d(cell).y > 0.9 {
+            let a = load_a(cell);
+            let top = a.x - water.map.z;
+            let local = u - (vec2<f32>(cell) + 0.5);
+            if p.y < top - 0.02 && p.y > top - a.z - 0.05 && max(abs(local.x), abs(local.y)) > 0.45 {
+                let n = select(vec2<f32>(0.0, sign(local.y)), vec2<f32>(sign(local.x), 0.0), abs(local.x) > abs(local.y));
+                return vec4<f32>(n.x, 0.0, n.y, 1.0);
+            }
+        }
+    }
+    return vec4<f32>(0.0);
+}
+
 // What is behind a fall at the picture's `uv` (its water at `p`, `footprint` blocks a pixel), where the water frays
 // away and the fall is narrower than the block it stands in: the nearest thing beside it in the picture, across the
 // screen either way, that is further off and is neither the fall's water nor any other water (the game's own,
@@ -255,7 +276,8 @@ fn behind_fall(uv: vec2<f32>, p: vec3<f32>, footprint: f32) -> vec4<f32> {
                 return vec4<f32>(picture(uv2), 1.0);
             }
             let q = seen_at(uv2);
-            if length(q) < far + 0.05 || on_fall(q) {
+            // (the rock a fall stands against may be as far off as the back of its side: not nearer than that)
+            if length(q) < far - 0.25 || on_fall(q) {
                 continue;
             }
             let u2 = q.xz - water.map.xy;
@@ -391,6 +413,13 @@ fn past_map(p: vec3<f32>, mapped: bool, low: bool) -> bool {
         // a side of it is, 0 at the front, 1 at the back)
         var down = vec2<f32>(0.0);
         var back = 0.0;
+        // (on a fall's side, its own way, whatever the neighbouring pixels say at its outline)
+        if look_on() && mapped && facing.y < 0.9 {
+            let snapped = fall_facing(p);
+            if snapped.w > 0.5 {
+                facing = snapped.xyz;
+            }
+        }
         if abs(facing.y) < 0.35 && look_on() {
             var behind = p.xz - facing.xz * 0.05 - water.map.xy;
             // (at a fall's corner the point is on two of its faces at once: its column the one either way along)

@@ -177,11 +177,11 @@ pub fn finds(map: &WaterMap, land: &dyn Terrain) -> Vec<Find> {
             let color = colour(what, hue, warm);
             let (size, long) = match what {
                 w if w == cell::STARFISH => (0.3 + 0.12 * hash(x, z, 4), 1.0),
-                w if w == cell::PEBBLE => (0.14 + 0.08 * hash(x, z, 4), 1.0),
+                w if w == cell::PEBBLE => (0.17 + 0.08 * hash(x, z, 4), 1.0),
                 w if w == cell::DRIFTWOOD => (0.22 + 0.08 * hash(x, z, 4), 2.6 + 1.2 * hash(x, z, 5)),
                 w if w == cell::KELP => (0.35 + 0.15 * hash(x, z, 4), 1.6),
                 w if w == cell::CONCH => (0.24 + 0.08 * hash(x, z, 4), 1.0),
-                _ => (0.2 + 0.1 * hash(x, z, 4), 1.0),
+                _ => (0.24 + 0.1 * hash(x, z, 4), 1.0),
             };
             let (fx, fz) = (0.2 + 0.6 * hash(x, z, 6), 0.2 + 0.6 * hash(x, z, 7));
             out.push(Find {
