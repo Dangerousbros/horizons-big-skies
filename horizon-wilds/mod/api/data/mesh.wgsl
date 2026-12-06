@@ -187,7 +187,7 @@ struct Stage {
     }
     // (white water where a fall lands, churned: with the look)
     if look_on() && !land {
-        let ch = churned(in.u + water.sea.xy, smooth_d(in.u).x, footprint);
+        let ch = churned(in.u + water.sea.xy, in.u, smooth_d(in.u).x, footprint);
         color = mix(color, foam_light(base) * ch.y, ch.x);
     }
     return vec4<f32>(color, 1.0);

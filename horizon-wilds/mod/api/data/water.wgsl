@@ -93,17 +93,34 @@ fn smooth_d(u: vec2<f32>) -> vec4<f32> {
     return mix(a, b, f.y);
 }
 
-// White water where a fall lands (`churn` 0 to 1, water.rs `d`), at world columns `x`: the water boiling, aerated,
-// smooth swells of white over it moving as it churns and a fizz of bubbles texel by texel near; how white (0 to 1)
-// and how bright its white is (about 1). Not foam's clumps: churned water has no edges.
-fn churned(x: vec2<f32>, churn: f32, footprint: f32) -> vec2<f32> {
+// White water where a fall lands (`churn` 0 to 1, water.rs `d`), at world columns `x` (the map's `u`): the water
+// boiling, and white foam in broken streaks driven out from the plunge (down the churn's slope), thinning as it goes,
+// a ring of disturbed, flecked water round its edge, and a fizz of bubbles texel by texel near; how white (0 to 1) and
+// how bright its white is (about 1).
+fn churned(x: vec2<f32>, u: vec2<f32>, churn: f32, footprint: f32) -> vec2<f32> {
     if churn <= 0.01 {
         return vec2<f32>(0.0, 1.0);
     }
     let t = water.sea.w;
     let boil = noise(x * 1.1 + vec2<f32>(t * 0.8, -t * 0.55)) * 0.6 + noise(x * 2.6 - vec2<f32>(t * 1.3, t * 0.45)) * 0.4;
+    // (out from the plunge: down the churn's slope)
+    let e = 0.6;
+    let slope = vec2<f32>(smooth_d(u + vec2<f32>(e, 0.0)).x - smooth_d(u - vec2<f32>(e, 0.0)).x, smooth_d(u + vec2<f32>(0.0, e)).x - smooth_d(u - vec2<f32>(0.0, e)).x);
+    let out = select(vec2<f32>(0.7071, 0.7071), -normalize(slope), length(slope) > 0.004);
+    let across = vec2<f32>(-out.y, out.x);
+    var streaks = 0.0;
+    for (var k = 0; k < 2; k++) {
+        let phase = fract(t / 1.3 + 0.5 * f32(k));
+        let w = 1.0 - abs(2.0 * phase - 1.0);
+        let xx = x - out * (phase * 1.3 * 1.5) + vec2<f32>(17.3, 5.1) * f32(k);
+        streaks += w * noise(vec2<f32>(dot(xx, out) * 1.1, dot(xx, across) * 4.0));
+    }
+    let broken = smoothstep(0.3, 0.78, 0.65 * streaks + 0.45 * boil);
     let fizz = shown(0.12, footprint) * (hash(floor(x * 16.0) + vec2<f32>(floor(t * 6.0), 0.0)) - 0.5);
-    let white = clamp(churn * (0.5 + 0.75 * boil) * 1.15 + 0.18 * fizz * churn - 0.06, 0.0, 0.94);
+    // (the ring past the white: the water still disturbed, flecked)
+    let ring = smoothstep(0.03, 0.14, churn) * (1.0 - smoothstep(0.2, 0.45, churn));
+    let flecks = smoothstep(0.62, 0.85, noise(x * 3.2 + out * t * 1.2)) * ring * 0.45;
+    let white = clamp(churn * 1.3 * (0.2 + 0.85 * broken) + 0.18 * fizz * churn + flecks - 0.05, 0.0, 0.94);
     return vec2<f32>(white, 0.86 + 0.16 * boil);
 }
 

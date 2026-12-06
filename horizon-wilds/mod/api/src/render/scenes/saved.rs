@@ -546,6 +546,10 @@ fn saved_places() {
         scene.verts.clone_from(&world.verts);
         scene.tint = saved.tint(here);
         scene.seconds = view.seconds;
+        // (WILDS_SAVED_NIGHT: the same place by night, under the moon, as the lake by night)
+        if std::env::var_os("WILDS_SAVED_NIGHT").is_some() {
+            (scene.sun, scene.light, scene.sky) = ([-0.15, -0.3, -0.94, 0.0], [0.13, 0.15, 0.24], [0.03, 0.04, 0.09]);
+        }
         let mut sea = Sea { wind: [wind[0], wind[1], 0.25, 0.0], swell: 0.6, ..crate::render::CALM };
         let mut motes = Vec::new();
         if let Some((foot, drop, width)) = saved.fall_near(view.eye) {

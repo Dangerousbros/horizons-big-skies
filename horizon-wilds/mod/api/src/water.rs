@@ -280,10 +280,11 @@ fn falls_of(origin: [i32; 2], water: &[bool], flowing: &[bool], surface: &[f32],
                     continue;
                 }
                 let k2 = at(ni, nj);
-                if !water[k2] || fall[k2].is_some() {
+                if !water[k2] {
                     continue;
                 }
-                if (surface[k2] - surface[k]).abs() < 0.5 {
+                // (a cascade's next fall may be what it lands on: its top churned white, not a still step)
+                if fall[k2].is_none() && (surface[k2] - surface[k]).abs() < 0.5 {
                     d[k2][1] = d[k2][1].max(0.5);
                 } else if surface[k2] < landing + 0.6 {
                     sources.push((ni, nj, drop, surface[k2]));
@@ -292,8 +293,8 @@ fn falls_of(origin: [i32; 2], water: &[bool], flowing: &[bool], surface: &[f32],
         }
     }
     for &(si, sj, drop, level) in &sources {
-        let strength = 0.45 + 0.55 * crate::env::smoothstep(1.0, 10.0, drop);
-        let r = (1.0 + 0.3 * drop).min(4.5);
+        let strength = 0.6 + 0.4 * crate::env::smoothstep(1.0, 10.0, drop);
+        let r = (1.5 + 0.35 * drop).min(6.0);
         let reach = r.ceil() as i32 + 1;
         for dj in -reach..=reach {
             for di in -reach..=reach {
@@ -302,7 +303,7 @@ fn falls_of(origin: [i32; 2], water: &[bool], flowing: &[bool], surface: &[f32],
                     continue;
                 }
                 let k = at(i, j);
-                if !water[k] || fall[k].is_some() || (surface[k] - level).abs() > 1.2 {
+                if !water[k] || (surface[k] - level).abs() > 1.2 {
                     continue;
                 }
                 let churn = strength * (-((di * di + dj * dj) as f32) / (r * r)).exp();
