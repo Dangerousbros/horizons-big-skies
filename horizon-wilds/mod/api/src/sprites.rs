@@ -506,8 +506,6 @@ mod tests {
         assert_eq!(leaf::YELLOW_POPLAR as usize, leaf::FROM + leaf::COUNT - 1);
         assert_eq!(leaf::FROM + leaf::COUNT, BEACH_FROM);
         assert_eq!(BEACH_FROM + BEACH_ART.len(), CELLS);
-        assert_eq!(crate::beach::cell::SCALLOP as usize, BEACH_FROM);
-        assert_eq!(crate::beach::cell::KELP as usize, CELLS - 1);
     }
 
     #[test]

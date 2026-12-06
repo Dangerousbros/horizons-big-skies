@@ -118,7 +118,7 @@ fn river_height(x: vec2<f32>, run: vec4<f32>, size: f32, near: f32, footprint: f
         }
     }
     // the foot of a fall, boiling
-    h += near * 0.28 * (gnoise(x * 1.6 + vec2<f32>(t * 1.1, -t * 0.7)) + 0.6 * shown(0.3, footprint) * gnoise(x * 3.3 - vec2<f32>(t * 1.7, t * 0.4)));
+    h += near * 0.1 * (gnoise(x * 1.6 + vec2<f32>(t * 1.1, -t * 0.7)) + 0.6 * shown(0.3, footprint) * gnoise(x * 3.3 - vec2<f32>(t * 1.7, t * 0.4)));
     return h;
 }
 
@@ -200,7 +200,7 @@ fn fall_face(p: vec3<f32>, facing: vec3<f32>, uv: vec2<f32>, u: vec2<f32>, falls
     // block, even a short step's; the bigger the fall the whiter, only a few darker streaks of water left through it)
     let lip = 1.0 - smoothstep(0.0, 0.7, below);
     let aerated = mix(0.5, 1.0, smoothstep(0.0, 0.8, below)) * mix(0.8, 0.97, falls);
-    var white = aerated * (0.5 + 0.6 * streak + 0.2 * clump) - 0.08 * (1.0 - aerated);
+    var white = aerated * (0.28 + 0.85 * streak + 0.22 * clump) - 0.08 * (1.0 - aerated);
     // (ragged and thin at an edge, gaps through it, the water behind showing)
     let rag = noise(vec2<f32>(across * 5.0 + 3.0, y * 0.9 + t * speed * 0.5));
     white *= 1.0 - edge * smoothstep(0.3, 0.8, rag) * 0.5;
@@ -245,7 +245,7 @@ fn on_fall(q: vec3<f32>) -> bool {
 fn behind_fall(uv: vec2<f32>, p: vec3<f32>, footprint: f32) -> vec4<f32> {
     let far = length(p);
     let step = max(0.06 / max(footprint, 0.0005), 1.0) / g.screen.x;
-    for (var k = 1; k <= 16; k++) {
+    for (var k = 1; k <= 24; k++) {
         for (var s = -1; s <= 1; s += 2) {
             let uv2 = uv + vec2<f32>(f32(s * k) * step, 0.0);
             if uv2.x < 0.0 || uv2.x > 1.0 {
@@ -385,6 +385,10 @@ fn past_map(p: vec3<f32>, mapped: bool, low: bool) -> bool {
         var open = 9.0;
         var open_way = 0.0;
         var column = vec2<f32>(0.0);
+        // (the way the fall pours: to the lowest water beside its column; and how far back from its front a point on
+        // a side of it is, 0 at the front, 1 at the back)
+        var down = vec2<f32>(0.0);
+        var back = 0.0;
         if abs(facing.y) < 0.35 && look_on() {
             let behind = p.xz - facing.xz * 0.05 - water.map.xy;
             if inside_map(behind) {
@@ -397,6 +401,17 @@ fn past_map(p: vec3<f32>, mapped: bool, low: bool) -> bool {
                     // (how much it falls: a column of water standing several blocks, not a step one block high)
                     face_of = smoothstep(1.5, 4.0, ka.z);
                     column = vec2<f32>(cell);
+                    var low = 1.0e9;
+                    for (var r = 0; r < 4; r++) {
+                        let way = select(vec2<i32>(0, select(-1, 1, r == 3)), vec2<i32>(select(-1, 1, r == 1), 0), r < 2);
+                        let na = load_a(cell + way);
+                        let nk = load_b(cell + way).w;
+                        if (abs(nk - STILL) < 0.5 || abs(nk - RUNNING) < 0.5) && na.x < low && na.x < ka.x - 0.9 {
+                            low = na.x;
+                            down = vec2<f32>(way);
+                        }
+                    }
+                    back = 0.5 - dot(behind - (vec2<f32>(cell) + 0.5), down);
                     below = max(ka.x - water.map.z - p.y, 0.0);
                     // (its edges: either way along the face, where the column beside holds no water at this height)
                     let along = vec2<f32>(-facing.z, facing.x);
@@ -417,23 +432,32 @@ fn past_map(p: vec3<f32>, mapped: bool, low: bool) -> bool {
                 }
             }
         }
-        // (a fall narrower than its block, a ribbon: frayed away at its open edges, raggedly, the rags carried down
-        // with the water and flickering, so its sides are never a box's; less at the lip, where it pours over whole)
+        // (a fall is a sheet poured off the front of its lip, not a block: seen from the side only a thin edge of
+        // water at the front, wavering; seen from the front narrower than its block, a ribbon, frayed away at its open
+        // edges in long ragged lobes carried down with the water, so its sides are never a box's; whole at the lip,
+        // where it pours over, and fraying the more the further it has fallen)
         var frayed = false;
-        if face_of >= 0.0 && open < 0.5 {
-            let speed = 2.0 + 0.8 * sqrt(19.6 * below);
-            let yy = p.y + water.map.z;
+        let poured = smoothstep(0.0, 0.6, face_of) * mix(0.3, 1.0, smoothstep(0.0, 1.2, below));
+        let speed = 2.0 + 0.8 * sqrt(19.6 * below);
+        let yy = p.y + water.map.z;
+        let sheet_side = face_of >= 0.0 && dot(down, down) > 0.5 && abs(dot(facing.xz, down)) < 0.5;
+        var cut = false;
+        if sheet_side {
+            let seed = dot(column, vec2<f32>(1.7, 9.3)) + 11.0 + dot(facing.xz, vec2<f32>(3.1, 7.7));
+            let thick = 0.1 + 0.16 * noise(vec2<f32>((yy + t * speed * 0.7) * 0.8, seed));
+            cut = back > mix(1.0, thick, poured);
+        } else if face_of >= 0.0 && open < 0.5 {
             let seed = dot(column, vec2<f32>(1.7, 9.3)) + open_way * 5.3;
-            var fray = 0.06 + 0.24 * noise(vec2<f32>((yy + t * speed * 0.8) * 1.4, seed));
-            fray += 0.07 * (hash(vec2<f32>(floor((yy + t * speed) * 16.0), seed)) - 0.5);
-            fray *= smoothstep(0.0, 0.6, face_of) * mix(0.35, 1.0, smoothstep(0.0, 1.0, below));
-            if open < fray {
-                let gap = behind_fall(uv, p, footprint);
-                if gap.w > 0.5 {
-                    color = gap.rgb;
-                    drawn = true;
-                    frayed = true;
-                }
+            var fray = 0.02 + 0.3 * noise(vec2<f32>((yy + t * speed * 0.8) * 0.55, seed)) + 0.1 * noise(vec2<f32>((yy + t * speed) * 1.6, seed + 3.1));
+            fray = min(fray * poured * (1.0 + 0.4 * smoothstep(3.0, 12.0, below)), 0.36);
+            cut = open < fray;
+        }
+        if cut {
+            let gap = behind_fall(uv, p, footprint);
+            if gap.w > 0.5 {
+                color = gap.rgb;
+                drawn = true;
+                frayed = true;
             }
         }
         if frayed {

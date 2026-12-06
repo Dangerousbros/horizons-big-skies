@@ -107,20 +107,21 @@ fn churned(x: vec2<f32>, u: vec2<f32>, churn: f32, footprint: f32) -> vec2<f32> 
     let e = 0.6;
     let slope = vec2<f32>(smooth_d(u + vec2<f32>(e, 0.0)).x - smooth_d(u - vec2<f32>(e, 0.0)).x, smooth_d(u + vec2<f32>(0.0, e)).x - smooth_d(u - vec2<f32>(0.0, e)).x);
     let out = select(vec2<f32>(0.7071, 0.7071), -normalize(slope), length(slope) > 0.004);
-    let across = vec2<f32>(-out.y, out.x);
+    // (streaks: the foam's pattern carried out along that way and drawn out along it, smeared over a block of its
+    // way; in the world's own directions, so no whorls where the way turns)
     var streaks = 0.0;
     for (var k = 0; k < 2; k++) {
         let phase = fract(t / 1.3 + 0.5 * f32(k));
         let w = 1.0 - abs(2.0 * phase - 1.0);
-        let xx = x - out * (phase * 1.3 * 1.5) + vec2<f32>(17.3, 5.1) * f32(k);
-        streaks += w * noise(vec2<f32>(dot(xx, out) * 1.1, dot(xx, across) * 4.0));
+        let xx = (x - out * (phase * 1.3 * 1.5)) * 1.7 + vec2<f32>(17.3, 5.1) * f32(k);
+        streaks += w * (noise(xx) + noise(xx + out * 0.6) + noise(xx - out * 0.6) + noise(xx + out * 1.2)) * 0.25;
     }
-    let broken = smoothstep(0.3, 0.78, 0.65 * streaks + 0.45 * boil);
-    let fizz = shown(0.12, footprint) * (hash(floor(x * 16.0) + vec2<f32>(floor(t * 6.0), 0.0)) - 0.5);
+    let broken = smoothstep(0.32, 0.72, 0.7 * streaks + 0.4 * boil);
+    let fizz = shown(0.12, footprint) * (hash(floor(x * 16.0) + vec2<f32>(floor(t * 6.0), 0.0)) - 0.5) * smoothstep(0.3, 0.7, churn);
     // (the ring past the white: the water still disturbed, flecked)
     let ring = smoothstep(0.03, 0.14, churn) * (1.0 - smoothstep(0.2, 0.45, churn));
-    let flecks = smoothstep(0.62, 0.85, noise(x * 3.2 + out * t * 1.2)) * ring * 0.45;
-    let white = clamp(churn * 1.3 * (0.2 + 0.85 * broken) + 0.18 * fizz * churn + flecks - 0.05, 0.0, 0.94);
+    let flecks = smoothstep(0.66, 0.85, noise(x * 2.4 + out * t * 1.2)) * ring * 0.3;
+    let white = clamp(churn * 1.3 * (0.15 + 0.9 * broken) + 0.1 * fizz + flecks - 0.05, 0.0, 0.94);
     return vec2<f32>(white, 0.86 + 0.16 * boil);
 }
 

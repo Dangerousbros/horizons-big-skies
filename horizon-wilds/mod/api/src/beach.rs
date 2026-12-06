@@ -299,6 +299,12 @@ mod tests {
     }
 
     #[test]
+    fn the_finds_take_the_sheets_last_cells() {
+        assert_eq!(cell::SCALLOP as usize, crate::sprites::BEACH_FROM);
+        assert_eq!(cell::KELP as usize, crate::sprites::CELLS - 1);
+    }
+
+    #[test]
     fn no_finds_by_a_lake() {
         let map = WaterMap::build(&Shore { lake: true }, [0, 0], [0.0, 0.0]);
         assert!(map.sea.is_some());
