@@ -207,7 +207,7 @@ fn fall_face(p: vec3<f32>, facing: vec3<f32>, uv: vec2<f32>, u: vec2<f32>, falls
     let seen = picture(uv) * (0.7 / shade);
     // (and the white itself rushing down, texel by texel: droplets and threads in it, carried at the water's speed)
     let rush = noise(vec2<f32>(across * 16.0, (y + t * speed) * 2.2)) * shown(0.1, footprint);
-    let lit = foam_light(seen) * (0.8 + 0.14 * streak + 0.16 * rush);
+    let lit = foam_light(seen) * (0.72 + 0.14 * streak + 0.28 * rush);
     var color = mix(water_seen, lit, white);
     // (where the water thins at an edge, what is behind it through it more than the water)
     color = mix(color, water_seen, edge * (1.0 - white) * 0.3);
