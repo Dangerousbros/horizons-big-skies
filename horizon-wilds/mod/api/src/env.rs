@@ -498,19 +498,20 @@ mod tests {
             stream_voices([Water { width, speed, dir: [1.0, 0.0], distance, spacing: 8.0 }]).levels()
         };
         let voice = |v: [f32; 3]| (0..3).max_by(|&a, &b| v[a].total_cmp(&v[b])).unwrap();
-        // (a trickle, a stream, a mid river, a big one: each in its own voice, plainly heard from its bank)
-        for (width, want) in [(1.0, 0), (2.5, 0), (6.0, 1), (8.0, 1), (16.0, 2), (24.0, 2)] {
+        // (a trickle, a stream, a river, a big one, on Ranges' widths: each in its own voice, plainly heard from its
+        // bank)
+        for (width, want) in [(1.0, 0), (3.2, 0), (4.65, 1), (5.0, 1), (7.0, 2), (11.0, 2)] {
             let v = at(width, 0.8, 4.0);
             assert_eq!(voice(v), want, "a stream {width} wide: {v:?}");
             assert!(v[want] > 0.3, "a stream {width} wide barely heard at its bank: {v:?}");
         }
         // (the bigger the louder within a voice, and the faster)
-        assert!(at(2.5, 0.8, 4.0)[0] > at(1.0, 0.8, 4.0)[0]);
-        assert!(at(9.0, 0.8, 4.0)[1] > at(5.0, 0.8, 4.0)[1]);
-        assert!(at(6.0, 1.5, 4.0)[1] > at(6.0, 0.15, 4.0)[1] * 1.8);
+        assert!(at(3.2, 0.8, 4.0)[0] > at(1.0, 0.8, 4.0)[0]);
+        assert!(at(5.0, 0.8, 4.0)[1] > at(4.0, 0.8, 4.0)[1]);
+        assert!(at(6.0, 2.0, 4.0)[2] > at(6.0, 0.3, 4.0)[2] * 1.8);
         // (a brook is a few blocks' sound, a big river is heard far off)
         assert!(at(1.5, 0.8, 40.0)[0] < 0.1 * at(1.5, 0.8, 4.0)[0]);
-        assert!(at(20.0, 0.8, 60.0)[2] > 0.3);
+        assert!(at(11.0, 0.8, 60.0)[2] > 0.3);
         // (the loudest of each size, and the way to it)
         let two = stream_voices([
             Water { width: 2.0, speed: 0.8, dir: [1.0, 0.0], distance: 30.0, spacing: 8.0 },

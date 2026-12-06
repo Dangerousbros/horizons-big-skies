@@ -12,6 +12,7 @@ mod places;
 mod recheck;
 mod relief;
 mod render;
+mod riversound;
 mod scan;
 mod section;
 mod streams;
@@ -21,6 +22,7 @@ use std::{error::Error, path::Path, str::FromStr};
 
 const USAGE: &str = "ranges-preview view SEED X Z SIZE STEP OUT.png [--mode shade|climate|slope|relief|streams]
 ranges-preview measure SEED [SEED ...]
+ranges-preview river-sound SEED [X,Z ...]
 ranges-preview relief SEED [SEED ...]
 ranges-preview glacial|deserts|coast|arcs|boulders|glaciers SEED [SEED ...]
 ranges-preview landforms SEED [SEED ...]
@@ -319,6 +321,15 @@ fn run(args: &[String]) -> Result<(), Box<dyn Error>> {
                 let seed = number(seed, "seed")?;
                 terrain::print(seed, &terrain::report(&continents::world(seed)));
             }
+        }
+        ["river-sound", seed, places @ ..] => {
+            // (places as X,Z: the streams the senses report round each)
+            let mut at = Vec::new();
+            for p in places {
+                let (x, z) = p.split_once(',').ok_or("a place is X,Z")?;
+                at.push((number(x, "x")?, number(z, "z")?));
+            }
+            riversound::run(&continents::world(number(seed, "seed")?), &at);
         }
         ["streams", seeds @ ..] if !seeds.is_empty() => {
             for seed in seeds {

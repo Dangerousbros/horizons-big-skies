@@ -31,10 +31,12 @@ files, cut and credited in `mod/api/data/sounds/NOTICE.md`), looped without a se
   field. Driving snow in a blizzard.
 - *Water*: a brook (a mountain stream up high), a waterfall's roar near or far (a big fall in a heavier
   recording of its own), a shore lapping. Streams and rivers sound by their width, each size a recording of its
-  own: a small stream babbles, a mid river (5 blocks and over) rushes, a big one (from 16; blending in from 9) roars
-  with the rush under it, duller the further off and the slower it runs. The widths are Ranges' in the pack; in a
-  vanilla world the blocks show them (water much longer than it is wide is a river that wide, source blocks or
-  running), and a pond or a lake laps rather than flows. It comes from where the water is, and turns as you turn.
+  own: a small stream babbles, a river rushes, a big one roars with the rush under it (the widths Ranges reports:
+  babble to rush from 3.4 to 4.6 blocks, rush to roar from 4.7 to 6.15, so the widest sixth of its rivers roars in
+  full); a fast, steep river is heard as a wider one, so a gorge roars where a lowland river rushes. Duller the
+  further off and the slower it runs. The widths are Ranges' in the pack; in a vanilla world the blocks show them
+  (water much longer than it is wide is a river, source blocks or running: 6 blocks across rushes, the roar coming
+  in, 12 roars), and a pond or a lake laps rather than flows. It comes from where the water is, and turns as you turn.
 - *Crickets* from dusk through the night, quicker where it is warm; *cicadas* in the heat of the day, in bursts
   with gaps (never a drone); *frogs* near water at night and in the rain. No bed with voices in it repeats in under
   45 s.

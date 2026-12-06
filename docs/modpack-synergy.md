@@ -182,14 +182,22 @@ second fall by over 15 %, or worldgen's own CPU time rises by over 10 %.
 - **Heat haze** is off for now: never drawn, no setting. Its shader stays for when it returns.
 - **Every stream heard, by its size** (James, 2026-12-05: every river sounded like "water from a fountain flowing
   into a pond"). Ranges' streams round the player (the 8 nearest channels) go by width and current
-  (`rivers::stream_voices`), each in a recording of its own: small streams (under 2.5 blocks) babble (a creek), mid
-  rivers (5 to 9) rush (a mid-size river), big ones (from 16) roar (rapids) with the rush 6 dB under the roar for its
-  body; the beds cross at equal power from 2.5 to 5 and from 9 to 16 blocks. Each is the louder the wider and the
-  faster, heard from its bank (a brook over a few blocks, a big river far off), duller the further off and the slower
-  it runs. A river wider than a brook near mutes the block scan's brook and the shore's lapping. A fall plays the big
+  (`rivers::stream_voices`), each in a recording of its own: small streams babble (a creek), rivers rush (a mid-size
+  river), big ones roar (rapids) with the rush 6 dB under the roar for its body. The crossings follow the widths
+  Ranges' rivers are (James's seed 20261112, by length along the network, `ranges-preview river-sound`: p50 3.8 wide,
+  p75 5.1, p90 6.6, p99 9.5, none over 11.3; heard by their currents p50 3.75, p75 5.3, p85 6.2, p90 6.8, max 13.2):
+  the beds cross at equal power from 3.4 to 4.6 (babble to rush) and from 4.7 to 6.15 (rush to roar), so 15% of the
+  network roars in full and 15% more blends rush and roar (`rivers::RUSH`, `ROAR`). A fast river
+  is heard as a wider one (`rivers::gorge`: Ranges' current is its slope as much as its size), up to a third again
+  from 0.8 to 2 blocks a second for a river 4 to 6 wide and over (a brook, Ranges' fastest water, keeps its babble),
+  a tenth less when it barely moves: a steep 6 to 8 block river in a gorge roars where a lowland one rushes more.
+  Each is the louder the wider and the faster, heard from its bank (a brook over a few blocks, a big river far off),
+  duller the further off and the slower it runs. A river wider than a brook near mutes the block scan's brook and the shore's lapping. A fall plays the big
   waterfall's bed by its size (from 10 to 28 blocks' drop, or wide and dropping 3 or more). Without Ranges' map (a
   vanilla world) the blocks round the player show the streams (`rivers::block_streams`): water at least three times as
-  long as it is wide is a river that wide, standing source blocks or running; running water that isn't is a trickle;
+  long as it is wide is a river, standing source blocks or running, heard by how wide it is across on Ranges' scale
+  (`rivers::vanilla_heard`: 2 blocks babble, 6 rush with the roar coming in, 9 roar over the rush, 12 and over
+  roar in full); running water that isn't is a trickle;
   a pond, a lake or the sea is no stream; never on a beach or the ocean, whose sound James kept. Its falls are the
   game's running water falling under running water (`ChunkInfo::drop_count`).
 - **Foam.** Ranges' senses carry the water's flow round the place (`Senses::flow`: a 4-block lattice 84 blocks

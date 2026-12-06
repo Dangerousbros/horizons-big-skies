@@ -2,17 +2,21 @@
 //! pond"; rivers wider than a few blocks should roar).
 //!
 //! Each stream plays in three recorded beds by its width, crossfaded at equal power so a blend never dips: a small
-//! stream babbles (under about 2.5 blocks), a mid river rushes (from 5), a big river roars (from 16, blending in from
-//! 9), with the rush kept under the roar 6 dB down so a big river has its body (`tiers`). A stream is the louder the
-//! wider and the faster, heard from its bank (`stream_voices`); the slower the duller (`Voices::flow`, the synth's
-//! low-pass) and the further the duller (`Voice::near`, the air). How much of the water near is wider than a brook
-//! (`Voices::wide`) mutes the block scan's brook and keeps the shore's lapping off a river.
+//! stream babbles, a river rushes, a big river roars, with the rush kept under the roar 6 dB down so a big river has
+//! its body (`tiers`). The widths are Ranges' (senses.rs, by the area a channel drains), and the crossings follow
+//! what its rivers are (James's seed 20261112, by length along the network: half under 3.8 wide, a quarter over 5.1,
+//! a tenth over 6.6, none over 11.3; heard by their currents, 3.75, 5.3, 6.8 and 13.2; `RUSH`, `ROAR`). A fast river is heard as a wider one (`gorge`: Ranges' current
+//! is its slope as much as its size), so a steep one in a gorge roars where a lowland one of its width rushes; and the
+//! faster the louder. A stream is heard from its bank (`stream_voices`); the slower the duller (`Voices::flow`, the
+//! synth's low-pass) and the further the duller (`Voice::near`, the air). How much of the water near is wider than a
+//! brook (`Voices::wide`) mutes the block scan's brook and keeps the shore's lapping off a river.
 //!
 //! The streams come from Ranges' map in the pack (its widths and currents), else from the blocks round the listener
-//! (`block_streams`: a vanilla world, or Ranges' map not read yet): water long and narrow is a river as wide as it
-//! is across, running water that isn't is a trickle, and standing water that isn't (a pond, a lake, the sea) is no
-//! river at all. A fall is heard by its drop and width; a big one (tall, or tall enough and wide) in the big
-//! waterfall's bed (`fall_heard`, `block_fall_size`).
+//! (`block_streams`: a vanilla world, or Ranges' map not read yet): water long and narrow is a river, heard by how
+//! wide it is across (`vanilla_heard`: a vanilla river is 6 to 12 blocks, and rushes, the roar coming in), running
+//! water that isn't is a trickle, and standing water that isn't (a pond, a lake, the sea) is no river at all. A fall
+//! is heard by its drop and width; a big one (tall, or tall enough and wide) in the big waterfall's bed (`fall_heard`,
+//! `block_fall_size`).
 //!
 //! Nothing here touches the game.
 use crate::env::smoothstep;
@@ -32,15 +36,32 @@ pub struct Water {
 /// How loud the rush stays under a big river's roar: -6 dB.
 pub const BODY: f32 = 0.5;
 
-/// Each bed's share of a stream `width` blocks wide, as gains (babble, rush, roar): the babble giving way to the rush
-/// from 2.5 to 5 blocks and the rush to the roar from 9 to 16, each crossing at equal power (the shares' squares sum
-/// to 1), and the rush kept under the roar at `BODY`.
+/// Where the babble gives way to the rush (blocks wide, as Ranges reports them): a stream under 3.4 babbles, all of
+/// the network's wider half rushes or roars (its median is 3.8: the brooks of the hills against the rivers).
+pub const RUSH: (f32, f32) = (3.4, 4.6);
+/// Where the rush gives way to the roar: in full from 6.15, the widest sixth of the network's length as heard (by
+/// `gorge`: its 85th percentile 6.16, its 90th 6.8; 15% roars in full, 15% between); a river at its 75th (5.3)
+/// rushes with the roar coming in.
+pub const ROAR: (f32, f32) = (4.7, 6.15);
+
+/// Each bed's share of a stream heard `width` blocks wide, as gains (babble, rush, roar): the babble giving way to
+/// the rush across `RUSH` and the rush to the roar across `ROAR`, each crossing at equal power (the shares' squares
+/// sum to 1), and the rush kept under the roar at `BODY`.
 pub fn tiers(width: f32) -> [f32; 3] {
     let w = width.max(1.0);
-    let up = smoothstep(2.5, 5.0, w);
-    let roar = smoothstep(9.0, 16.0, w);
+    let up = smoothstep(RUSH.0, RUSH.1, w);
+    let roar = smoothstep(ROAR.0, ROAR.1, w);
     let (babble, rush) = (1.0 - up, up * (1.0 - roar));
     [babble.sqrt(), rush.sqrt().max(BODY * roar.sqrt()), roar.sqrt()]
+}
+
+/// How much wider than it is a stream `width` wide running `speed` blocks a second sounds: a river (from 4 wide to 6)
+/// a third again when fast (from 0.8 a second to 2), any stream a tenth less when it barely moves (under 0.3 to 0.8).
+/// Ranges' current is a channel's slope as much as its size (senses.rs: 3 times the root of drop over run), so a
+/// steep river in a gorge, 6 to 8 wide at 2 a second, roars like the widest where a lowland one of its width at 0.6
+/// rushes more; a brook, steep or not, babbles (Ranges' brooks are its fastest water: half over 1.3 a second).
+pub fn gorge(speed: f32, width: f32) -> f32 {
+    1.0 + 0.35 * smoothstep(0.8, 2.0, speed) * smoothstep(4.0, 6.0, width) - 0.1 * (1.0 - smoothstep(0.3, 0.8, speed))
 }
 
 /// One bed's voice: how loud, the way to it (a unit vector x z) and how near (its distance's share of its loudness,
@@ -70,23 +91,23 @@ impl Voices {
     }
 }
 
-/// Every stream heard by its width (`tiers`), its current and its distance: the loudest of each bed and the way to
-/// it. A brook is a few blocks' sound, a big river is heard far off.
+/// Every stream heard by its width and current (`gorge`, `tiers`) and its distance: the loudest of each bed and the
+/// way to it. A brook is a few blocks' sound, a big river is heard far off.
 pub fn stream_voices(streams: impl IntoIterator<Item = Water>) -> Voices {
     let mut out = Voices::default();
     let mut loudest = 0.0f32;
     for s in streams {
-        let w = s.width.max(1.0);
+        let w = s.width.max(1.0) * gorge(s.speed, s.width);
         let [b, r, o] = tiers(w);
-        // (a fast stream louder than a slow one of its size)
-        let fast = smoothstep(0.1, 1.5, s.speed);
-        let flow = 0.35 + 0.65 * fast;
+        // (a fast stream louder than a slow one of its size: Ranges' run from 0.3 to 3 a second, half of them over
+        // 1.2)
+        let flow = 0.55 + 0.45 * smoothstep(0.3, 2.2, s.speed);
         let bank = (s.distance - 0.5 * s.spacing).max(0.0);
         // (the louder the wider within each bed, and the further each carries)
         let beds = [
-            (b * (0.55 + 0.45 * smoothstep(1.0, 3.0, w)), 4.0 + 1.5 * w),
-            (r * (0.6 + 0.4 * smoothstep(4.0, 9.0, w)), 8.0 + 2.0 * w),
-            (o * (0.75 + 0.25 * smoothstep(16.0, 24.0, w)), 12.0 + 2.5 * w),
+            (b * (0.55 + 0.45 * smoothstep(2.6, 3.6, w)), 4.0 + 1.5 * w),
+            (r * (0.6 + 0.4 * smoothstep(4.0, 6.0, w)), 8.0 + 2.0 * w),
+            (o * (0.75 + 0.25 * smoothstep(6.0, 9.5, w)), 12.0 + 5.0 * w),
         ];
         let mut total = 0.0;
         for (k, (size, reach)) in beds.into_iter().enumerate() {
@@ -104,10 +125,11 @@ pub fn stream_voices(streams: impl IntoIterator<Item = Water>) -> Voices {
         }
         if total > loudest {
             loudest = total;
-            out.flow = fast;
+            // (the slower the duller: still water dull, from 1.2 a second bright)
+            out.flow = smoothstep(0.2, 1.2, s.speed);
         }
         let near = 1.0 / (1.0 + (bank / (8.0 + 2.0 * w)).powi(2));
-        out.wide = out.wide.max(smoothstep(2.5, 5.0, w) * near);
+        out.wide = out.wide.max(smoothstep(RUSH.0, RUSH.1, w) * near);
     }
     out
 }
@@ -226,6 +248,17 @@ impl Columns {
 const BLOCK_REACH: f32 = 32.0;
 /// The widest water still taken for a river.
 const RIVER_MOST: f32 = 24.0;
+/// How wide a vanilla river `across` blocks sounds, on Ranges' scale (`tiers`): a vanilla river is 6 to 12 wide and
+/// rushes at 6, the roar blending in to the full at 12; a 2-block stream babbles, 4 is half a rush. (Ranges' widths
+/// are a channel's for the area it drains, its water often wider: 13 blocks of water at a mouth it calls 6.)
+pub fn vanilla_heard(across: f32) -> f32 {
+    const MAP: [(f32, f32); 7] = [(1.0, 2.7), (2.0, 3.0), (4.0, 4.0), (6.0, 4.95), (9.0, 5.5), (12.0, 6.3), (24.0, 8.0)];
+    let a = across.clamp(MAP[0].0, MAP[MAP.len() - 1].0);
+    let k = MAP.windows(2).position(|p| a <= p[1].0).unwrap_or(MAP.len() - 2);
+    let ((x0, y0), (x1, y1)) = (MAP[k], MAP[k + 1]);
+    y0 + (y1 - y0) * (a - x0) / (x1 - x0)
+}
+
 /// The current given a river whose water stands (a vanilla river's source blocks: it is a river all the same) and
 /// running water's.
 const STANDING_SPEED: f32 = 0.8;
@@ -234,11 +267,11 @@ const RUNNING_SPEED: f32 = 1.2;
 /// The streams the blocks round `eye` show: at each column of water within reach, how wide it is across (the
 /// shortest of four lines through it, the diagonals counted at their length) and how long it runs (the longest).
 /// Water at least three times as long as it is wide (and 16 blocks) and at most `RIVER_MOST` across is a river of
-/// that width, running or standing; running water that isn't is a trickle (2 blocks); standing water that isn't is a
-/// pond, a lake or the sea, and none of it a stream. In a river the next shortest line is at most about 1.4 times
-/// the shortest (a line square across it, and one at 45 degrees); a column by a lake's corner, short across the
-/// corner only, isn't one. Where the shortest line runs into columns not read the column says nothing (the sea at
-/// the edge of what's read is no river).
+/// that width (heard as `vanilla_heard` says), running or standing; running water that isn't is a trickle (2 blocks);
+/// standing water that isn't is a pond, a lake or the sea, and none of it a stream. In a river the next shortest
+/// line is at most about 1.4 times the shortest (a line square across it, and one at 45 degrees); a column by a
+/// lake's corner, short across the corner only, isn't one. Where the shortest line runs into columns not read the
+/// column says nothing (the sea at the edge of what's read is no river).
 pub fn block_streams(cols: &Columns, eye: [f32; 3]) -> Vec<Water> {
     let diagonal = std::f32::consts::SQRT_2;
     let lines = [([1, 0], 1.0), ([0, 1], 1.0), ([1, 1], diagonal), ([1, -1], diagonal)].map(|(d, len)| (cols.runs(d), len));
@@ -275,7 +308,7 @@ pub fn block_streams(cols: &Columns, eye: [f32; 3]) -> Vec<Water> {
                 let dy = f32::from(cols.top[k]) + 1.0 - eye[1];
                 let dir = if flat > 1e-3 { [dx / flat, dz / flat] } else { [0.0, 0.0] };
                 let distance = (flat * flat + dy * dy).sqrt();
-                out.push(Water { width, speed, dir, distance, spacing: 1.0 });
+                out.push(Water { width: vanilla_heard(width), speed, dir, distance, spacing: 1.0 });
             }
         }
     }
@@ -298,28 +331,82 @@ pub(crate) mod tests {
     #[test]
     fn each_width_has_its_tier_at_equal_power() {
         let power = |t: [f32; 3]| t[0] * t[0] + t[1] * t[1] + t[2] * t[2];
-        // (one bed alone below 2.5, from 5 to 9, and from 16; the rush under the roar there)
-        assert_eq!(tiers(2.0), [1.0, 0.0, 0.0]);
-        assert_eq!(tiers(6.0), [0.0, 1.0, 0.0]);
-        assert_eq!(tiers(20.0), [0.0, BODY, 1.0]);
+        // (one bed alone below 3.4, from 4.6 to 4.7, and from 6; the rush under the roar there)
+        assert_eq!(tiers(3.0), [1.0, 0.0, 0.0]);
+        assert_eq!(tiers(4.65), [0.0, 1.0, 0.0]);
+        assert_eq!(tiers(7.0), [0.0, BODY, 1.0]);
         // (through each crossing the power holds: no dip)
-        for w in [2.5f32, 3.0, 3.75, 4.5, 5.0, 9.0, 10.0, 11.0] {
+        for w in [3.4f32, 3.8, 4.0, 4.4, 4.6, 4.7, 5.0] {
             assert!((power(tiers(w)) - 1.0).abs() < 1e-5, "{w}: {:?}", tiers(w));
         }
         // (the rush's body under a roar adds at most 1 dB)
-        for w in [12.0f32, 14.0, 16.0, 30.0] {
+        for w in [5.4f32, 5.7, 6.0, 11.0] {
             let p = power(tiers(w));
             assert!((1.0..1.26).contains(&p), "{w}: {p}");
         }
     }
 
+    /// The widths Ranges' rivers are heard on James's seed (20261112, by length, by their currents: `ranges-preview
+    /// river-sound`) each in the beds they should be: the median brook mostly babbling, a river of the widest quarter
+    /// rushing with the roar coming in, the widest sixth roaring in full, the widest of all (13.2) no louder a bed.
+    #[test]
+    fn the_seed_s_rivers_fall_in_their_beds() {
+        let [b, r, o] = tiers(3.75);
+        assert!(b > 0.8 && r < 0.6 && o == 0.0, "p50: {b} {r} {o}");
+        let [b, r, o] = tiers(5.27);
+        assert!(b == 0.0 && r > 0.8 && (0.3..0.6).contains(&o), "p75: {b} {r} {o}");
+        assert!(tiers(6.16)[2] > 0.99, "p85: {:?}", tiers(6.16));
+        assert_eq!(tiers(6.77), [0.0, BODY, 1.0], "p90");
+        assert_eq!(tiers(13.23), tiers(6.77));
+        // (the narrowest Ranges reports, 2.7, babbles, slow or fast)
+        assert_eq!(tiers(2.7 * gorge(0.0, 2.7)), [1.0, 0.0, 0.0]);
+        assert_eq!(tiers(3.3 * gorge(3.0, 3.3)), [1.0, 0.0, 0.0]);
+    }
+
+    /// A river fast and steep roars where a slow one of its width rushes: the fastest of the seed's 6 to 8.5 wide
+    /// (7.9 at 2.23 a second) against one at a lowland's 0.6.
+    #[test]
+    fn a_river_in_a_gorge_roars_more_than_a_lowland_one() {
+        let at = |width: f32, speed: f32| stream_voices([Water { width, speed, dir: [1.0, 0.0], distance: 6.0, spacing: 8.0 }]);
+        let (gorge, lowland) = (at(7.9, 2.23), at(7.9, 0.6));
+        let db = |a: f32, b: f32| 20.0 * (a / b).log10();
+        assert!(db(gorge.roar.level, lowland.roar.level) > 3.0, "{gorge:?} {lowland:?}");
+        assert!(gorge.flow > 0.99 && lowland.flow < 0.5, "the slow one duller");
+        // (one 6 wide: roaring fast, rushing as much as roaring slow, and its roar twice as loud fast)
+        let (fast, slow) = (at(6.0, 2.0), at(6.0, 0.3));
+        assert!(fast.roar.level > 1.6 * fast.rush.level, "{fast:?}");
+        assert!(slow.rush.level > slow.roar.level, "{slow:?}");
+        assert!(fast.roar.level > 2.0 * slow.roar.level, "{fast:?} {slow:?}");
+    }
+
     #[test]
     fn a_river_wider_than_a_brook_mutes_the_brook() {
         let at = |width: f32, distance: f32| stream_voices([Water { width, speed: 0.8, dir: [1.0, 0.0], distance, spacing: 8.0 }]);
-        assert!(at(2.0, 4.0).wide < 0.01, "a brook: {}", at(2.0, 4.0).wide);
-        assert!(at(6.0, 4.0).wide > 0.95 && at(20.0, 10.0).wide > 0.9);
+        assert!(at(3.0, 4.0).wide < 0.01, "a brook: {}", at(3.0, 4.0).wide);
+        assert!(at(4.7, 4.0).wide > 0.95 && at(11.0, 10.0).wide > 0.9);
         // (a big river far off leaves a brook at hand alone)
-        assert!(at(20.0, 150.0).wide < 0.1, "{}", at(20.0, 150.0).wide);
+        assert!(at(11.0, 150.0).wide < 0.1, "{}", at(11.0, 150.0).wide);
+    }
+
+    /// A vanilla river (6 to 12 blocks) rushes, the roar blending in: half and half at 9, the roar in full at 12; a
+    /// 2-block stream babbles.
+    #[test]
+    fn a_vanilla_river_rushes_and_the_wider_roars() {
+        let beds = |across: f32| tiers(vanilla_heard(across) * gorge(STANDING_SPEED, vanilla_heard(across)));
+        let [b, r, o] = beds(2.0);
+        assert!(b == 1.0 && r == 0.0 && o == 0.0);
+        let [b, r, o] = beds(6.0);
+        assert!(b == 0.0 && r > 0.95 && (0.1..0.4).contains(&o), "6: {r} {o}");
+        let [_, r, o] = beds(9.0);
+        assert!((0.55..0.85).contains(&r) && (0.55..0.85).contains(&o), "9: {r} {o}");
+        assert_eq!(beds(12.0), [0.0, BODY, 1.0]);
+        // (it only grows)
+        let mut last = 0.0;
+        for a in 0..30 {
+            let h = vanilla_heard(a as f32);
+            assert!(h >= last, "{a}");
+            last = h;
+        }
     }
 
     #[test]
@@ -341,14 +428,15 @@ pub(crate) mod tests {
         for (width, kind) in [(2, RUNNING), (6, STILL), (6, RUNNING), (12, STILL), (20, STILL)] {
             let c = river(width, 4, kind);
             let w = widest(&c);
-            assert!((w - width as f32).abs() < 0.6, "a river {width} wide read as {w}");
+            let (lo, hi) = (vanilla_heard(width as f32 - 0.6), vanilla_heard(width as f32 + 0.6));
+            assert!((lo..=hi).contains(&w), "a river {width} wide heard as {w}");
             let near = block_streams(&c, EYE).iter().map(|w| w.distance).fold(f32::MAX, f32::min);
             assert!(near < 6.5, "its bank 4 blocks off read at {near}");
         }
         // (a river across the diagonal: no wider than it is)
         let diagonal = land(80, |x, z| if (x - z).abs() <= 4 { STILL } else { DRY });
         let w = widest(&diagonal);
-        assert!((6.0..=10.5).contains(&w), "a diagonal river 9 across the axes, {:.1} square to its banks, read as {w}", 9.0 / 2f32.sqrt());
+        assert!((vanilla_heard(6.0)..=vanilla_heard(10.5)).contains(&w), "a diagonal river 9 across the axes, {:.1} square to its banks, read as {w}", 9.0 / 2f32.sqrt());
         // (a pond 7 across, a lake 30 by 40, the sea: none)
         let pond = land(80, |x, z| if (x - 6) * (x - 6) + z * z <= 12 { STILL } else { DRY });
         assert!(block_streams(&pond, EYE).is_empty());
@@ -358,9 +446,9 @@ pub(crate) mod tests {
         assert!(block_streams(&sea, EYE).is_empty());
         // (a spring's water spreading down a slope: a trickle)
         let spill = land(80, |x, z| if (x - 6).abs() + z.abs() <= 5 { RUNNING } else { DRY });
-        assert!(!block_streams(&spill, EYE).is_empty() && widest(&spill) <= 2.0);
+        assert!(!block_streams(&spill, EYE).is_empty() && widest(&spill) <= vanilla_heard(2.0));
         // (what isn't read yet stops the water: a river not taken for a lake at the edge)
         let edge = land(80, |x, z| if z > 30 { UNKNOWN } else if (4..10).contains(&x) { STILL } else { DRY });
-        assert!((widest(&edge) - 6.0).abs() < 0.6);
+        assert!((vanilla_heard(5.4)..=vanilla_heard(6.6)).contains(&widest(&edge)));
     }
 }

@@ -1324,7 +1324,7 @@ mod tests {
             }
         }
         println!("water beds (gain)   babble  rush   roar   brook  shore  f.near f.far  f.big");
-        for name in ["river-stream-2", "river-6", "river-20", "river-pond", "river-falls-big"] {
+        for name in ["river-stream-2", "river-6", "river-20", "river-pond", "river-falls-big", "river-mouth-13", "river-fast-gorge"] {
             let b = places[name].1;
             let g = [b.babble, b.rush, b.roar, b.brook, b.shore, b.falls_near, b.falls_far, b.falls_big].map(|w| w.gain);
             println!("{name:<18} {}", g.map(|x| format!("{x:6.3}")).join(" "));
@@ -1333,19 +1333,26 @@ mod tests {
         let (scene, b) = places["river-stream-2"];
         assert!(b.babble.gain > 0.2 && none(b.rush) && none(b.roar), "a stream 2 wide: {b:?}");
         assert!(scene.babble_far < 0.35 && scene.stream_slow < 0.5, "heard from its bank, running: {scene:?}");
-        let (_, b) = places["river-6"];
-        assert!(b.rush.gain > 0.4 && none(b.babble) && none(b.roar), "a river 6 wide: {b:?}");
+        let (scene, b) = places["river-6"];
+        assert!(b.rush.gain > 0.3 && none(b.babble), "a river 6 wide: {b:?}");
+        assert!(b.roar.gain > 0.03 && scene.river < 0.5 * scene.rush, "a river 6 wide rushes, the roar coming in: {scene:?}");
         let (scene, b) = places["river-20"];
         assert!(b.roar.gain > 0.5 && none(b.babble), "a river 20 wide: {b:?}");
         // (the rush under the roar: 6 dB down at the source, a little more by its size and reach)
         let under = 20.0 * (scene.rush / scene.river).log10();
         assert!((-8.0..=-4.0).contains(&under), "the rush {under:+.1} dB under the roar");
+        // (Ranges' widest round James's mouth mostly roars; its fastest mid river roars, brighter)
+        let (mouth, b) = places["river-mouth-13"];
+        assert!(b.roar.gain > 0.2 && mouth.river > 1.3 * mouth.rush && none(b.babble), "the mouth: {mouth:?} {b:?}");
+        let (gorge, b) = places["river-fast-gorge"];
+        assert!(b.roar.gain > 0.5 && gorge.river > 1.6 * gorge.rush && none(b.babble), "the gorge: {gorge:?} {b:?}");
+        assert!(gorge.stream_slow < 0.05 && mouth.stream_slow > 0.4 && b.roar.air > water_beds(&mouth).roar.air, "{gorge:?} {mouth:?}");
         let (scene, b) = places["river-pond"];
         assert!(scene.babble + scene.rush + scene.river == 0.0, "a pond is no stream: {scene:?}");
         assert!(b.shore.gain > 0.1, "a pond laps: {b:?}");
         let (_, b) = places["river-falls-big"];
         assert!(b.falls_big.gain > 0.3 && b.falls_near.gain < 1e-3 && b.falls_far.gain < 1e-3, "a big fall: {b:?}");
-        for name in ["river-stream-2", "river-6", "river-20", "river-falls-big"] {
+        for name in ["river-stream-2", "river-6", "river-20", "river-falls-big", "river-mouth-13", "river-fast-gorge"] {
             let b = places[name].1;
             assert!(none(b.brook) && none(b.shore), "{name}: the brook or the shore under a river: {b:?}");
         }
@@ -1367,7 +1374,8 @@ mod tests {
         let on = |w: Wet| w.gain > 0.05;
         for (name, cols, want) in [
             ("a stream 2 wide, running", river(2, 4, RUNNING), [true, false, false]),
-            ("a river 6 wide, standing", river(6, 4, STILL), [false, true, false]),
+            // (a vanilla river 6 wide rushes, the roar coming in; 20 wide roars over the rush)
+            ("a river 6 wide, standing", river(6, 4, STILL), [false, true, true]),
             ("a river 20 wide, standing", river(20, 4, STILL), [false, true, true]),
         ] {
             let b = beds(&cols);

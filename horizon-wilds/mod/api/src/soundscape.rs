@@ -204,12 +204,17 @@ pub fn previews() -> Vec<Preview> {
             e.wetness = 1.0;
             e.wind_speed = 0.4;
         }),
-        // the rivers by their size (James's feedback 36), each heard from its bank to the east as the map gives
-        // it (rivers.rs): a stream 2 blocks wide, a river 6 wide, one 20 wide, a still pond (no stream: the blocks
-        // show none, and its lapping is the shore's), and a big waterfall 30 blocks high and 8 wide, 20 blocks off
-        place("river-stream-2", "minecraft:river", 6000, |e| stream(e, 2.0, 0.9, 5.0)),
-        place("river-6", "minecraft:river", 6000, |e| stream(e, 6.0, 0.9, 6.0)),
-        place("river-20", "minecraft:river", 6000, |e| stream(e, 20.0, 1.0, 8.0)),
+        // the rivers by their size (James's feedback 36), each heard from its bank to the east (rivers.rs): a
+        // stream 2 blocks of water wide, a river 6 wide, one 20 wide (heard as the blocks show them,
+        // `vanilla_heard`), a still pond (no stream: the blocks show none, and its lapping is the shore's), and a big
+        // waterfall 30 blocks high and 8 wide, 20 blocks off; and two as Ranges' map gives them on James's seed
+        // (20261112): the widest stream round the mouth at 268 326, 13 blocks of water that the map calls 5.9 wide,
+        // running 0.6 a second, and the fastest of its 6 to 8.5 wide, 7.9 at 2.23 a second (steep: a gorge)
+        place("river-stream-2", "minecraft:river", 6000, |e| stream(e, crate::rivers::vanilla_heard(2.0), 0.9, 5.0)),
+        place("river-6", "minecraft:river", 6000, |e| stream(e, crate::rivers::vanilla_heard(6.0), 0.9, 6.0)),
+        place("river-20", "minecraft:river", 6000, |e| stream(e, crate::rivers::vanilla_heard(20.0), 1.0, 8.0)),
+        place("river-mouth-13", "minecraft:river", 6000, |e| stream(e, 5.9, 0.6, 6.0)),
+        place("river-fast-gorge", "minecraft:river", 6000, |e| stream(e, 7.9, 2.23, 6.0)),
         place("river-pond", "minecraft:plains", 6000, |e| {
             e.wind_speed = 0.12;
             let pond = crate::rivers::Columns::painted(40, |x, z| if (x - 5) * (x - 5) + z * z <= 12 { crate::rivers::STILL } else { crate::rivers::DRY });
@@ -226,8 +231,8 @@ pub fn previews() -> Vec<Preview> {
     ]
 }
 
-/// A stream of the map `width` blocks wide running at `speed` (blocks a second), its water `distance` blocks to the
-/// east, heard into `e` at once; a light wind.
+/// A stream heard `width` blocks wide (Ranges' scale, rivers.rs `tiers`) running at `speed` (blocks a second), its
+/// water `distance` blocks to the east, heard into `e` at once; a light wind.
 #[allow(dead_code)]
 fn stream(e: &mut Env, width: f32, speed: f32, distance: f32) {
     e.wind_speed = 0.12;
