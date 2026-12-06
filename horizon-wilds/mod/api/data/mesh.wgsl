@@ -185,5 +185,10 @@ struct Stage {
         // (the texels fading out as the cover fades in, never darkened)
         color = mix(select(color, mix(color, white * foam, fine * texel_foam.y), foam > 0.0), white * 0.94, cover);
     }
+    // (white water where a fall lands, churned: with the look)
+    if look_on() && !land {
+        let ch = churned(in.u + water.sea.xy, smooth_d(in.u).x, footprint);
+        color = mix(color, foam_light(base) * ch.y, ch.x);
+    }
     return vec4<f32>(color, 1.0);
 }

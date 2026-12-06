@@ -1587,6 +1587,26 @@ impl Hooks for Wilds {
         } else if state.breeze.leaves.len() > 0 {
             state.breeze.clear();
         }
+        // (a fall the water map shows near, the game's own falling water, where Ranges' map has none nearer: its spray,
+        // its mist and its pool's boil as Ranges' falls have them)
+        if let Some(map) = state.water.as_ref() {
+            let eye = camera.position;
+            let from = |at: [f64; 3]| (at[0] - eye[0]).hypot(at[2] - eye[2]);
+            let near = map
+                .falls
+                .iter()
+                .filter(|f| f.drop >= 2.0)
+                .map(|f| (f, from([f64::from(f.foot[0]), f64::from(f.foot[1]), f64::from(f.foot[2])])))
+                .filter(|(_, d)| *d < 40.0)
+                .min_by(|a, b| a.1.total_cmp(&b.1));
+            if let Some((f, d)) = near
+                && (state.env.fall_width <= 0.0 || d + 4.0 < from(state.env.fall_at))
+            {
+                state.env.fall_at = [f64::from(f.foot[0]), f64::from(f.foot[1]), f64::from(f.foot[2])];
+                state.env.fall_width = f.width.max(1.0);
+                state.env.white = env::smoothstep(2.0, 20.0, f.drop) * (0.55 + 0.45 * (f.width / 6.0).min(1.0));
+            }
+        }
         state.motes.step(dt, camera.position, look, &state.env, settings.motes, &land);
         // the water round the player, for the waves: made again, on a thread of its own, when the land has changed,
         // the player has gone a way or the wind has turned (not more than once a second, so a stream of new chunks

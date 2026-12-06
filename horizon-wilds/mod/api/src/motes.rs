@@ -981,7 +981,7 @@ impl Motes {
                         size: m.size * (1.0 + 2.8 * t.sqrt()),
                         spin: s * 6.0 + m.more[0] * m.age,
                         glow: light::VAPOUR,
-                        ..plain([1.0, 1.0, 1.0], alpha.min(1.0), sprite::PLUME)
+                        ..plain([1.0, 1.0, 1.0], alpha.min(0.5), sprite::PLUME)
                     });
                 }
                 Kind::Glint => {

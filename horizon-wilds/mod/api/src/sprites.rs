@@ -258,7 +258,8 @@ pub fn sheet() -> Vec<u8> {
         }
     }
     // 8: a patch of foam, lacy (holes through it), soft at its edge; 9: a streak of foam, long along x, lumpy;
-    // 10: a plume of steam, wisps in it; 11: a swirl, an arc winding in toward its middle
+    // 10: a plume of steam, soft all through, faintly lumpy (not banded: wisps in bands, spun and drawn large and
+    // bright, read as hard crescents hanging in the air); 11: a swirl, an arc winding in toward its middle
     for y in 0..CELL {
         for x in 0..CELL {
             let (dx, dy) = ((x as f32 + 0.5) / CELL as f32 * 2.0 - 1.0, (y as f32 + 0.5) / CELL as f32 * 2.0 - 1.0);
@@ -271,8 +272,8 @@ pub fn sheet() -> Vec<u8> {
             let foam = edge(r * 1.06) * (0.35 + 0.65 * lace);
             let long = (dx * dx + (dy / 0.42) * (dy / 0.42)).sqrt();
             let streak = edge(long * 1.04) * (0.45 + 0.55 * ((noise(2, 23) - 0.25) * 2.2).clamp(0.0, 1.0));
-            let wisp = 0.5 + 0.5 * ((dx * 5.0 + 2.0 * (dy * 4.0).sin()).sin() * (dy * 3.0 + dx * 2.0).cos());
-            let plume = ((1.0 - r * 1.08).clamp(0.0, 1.0)).powf(1.2) * (0.35 + 0.4 * noise(4, 31) + 0.35 * wisp);
+            let lumps = 0.5 * noise(6, 31) + 0.3 * noise(10, 37) + 0.2 * noise(3, 43);
+            let plume = (-3.4 * r * r).exp() * edge(r * 1.02) * (0.62 + 0.38 * lumps);
             let angle = dy.atan2(dx).rem_euclid(std::f32::consts::TAU);
             let mut swirl = 0.0f32;
             for turn in 0..2 {

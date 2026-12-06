@@ -339,9 +339,9 @@ struct Gpu {
     counted: Option<Counted>,
     frame: u64,
     /// The water's map as last uploaded (its version, and its two halves).
-    water_map: Option<(u64, wgpu::TextureView, wgpu::TextureView, wgpu::TextureView)>,
+    water_map: Option<(u64, wgpu::TextureView, wgpu::TextureView, wgpu::TextureView, wgpu::TextureView)>,
     /// The map's stand-ins where there is none (the water's look past any map): a column each, nothing in it.
-    no_map: (wgpu::TextureView, wgpu::TextureView, wgpu::TextureView),
+    no_map: (wgpu::TextureView, wgpu::TextureView, wgpu::TextureView, wgpu::TextureView),
     /// The far map as last uploaded (its version), and its stand-in where there is none.
     far_map: Option<(u64, wgpu::TextureView)>,
     no_far: wgpu::TextureView,
@@ -442,6 +442,7 @@ impl Gpu {
                 texture(5, map, wgpu::TextureViewDimension::D2),
                 texture(8, map, wgpu::TextureViewDimension::D2),
                 texture(9, map, wgpu::TextureViewDimension::D2),
+                texture(10, map, wgpu::TextureViewDimension::D2),
                 entry(
                     6,
                     wgpu::BindingType::Buffer {
@@ -561,6 +562,7 @@ impl Gpu {
             one("Wilds no water a", [-1.0e4, -crate::water::SHORE_REACH, 0.0, 0.0]),
             one("Wilds no water b", [0.0; 4]),
             one("Wilds no water c", [plain[0], plain[1], plain[2], 0.45]),
+            one("Wilds no water d", [0.0; 4]),
         );
         let no_far = one("Wilds no far water", [-1.0e4, 0.0, 0.0, 0.0]);
         let flora = pipeline(
@@ -883,7 +885,13 @@ impl Gpu {
                 );
                 texture.create_view(&Default::default())
             };
-            gpu.water_map = Some((frame.water_version, half("Wilds water a", &map.a), half("Wilds water b", &map.b), half("Wilds water c", &map.c)));
+            gpu.water_map = Some((
+                frame.water_version,
+                half("Wilds water a", &map.a),
+                half("Wilds water b", &map.b),
+                half("Wilds water c", &map.c),
+                half("Wilds water d", &map.d),
+            ));
         }
         // the water out to the render distance, coarsely, for the look past the map
         let far = frame.far.as_ref().filter(|f| frame.look && f.water > 0);
@@ -1095,14 +1103,15 @@ impl Gpu {
         let flora_group = world.sprites.filter(|_| plants > 0).map(|sprites| group("Wilds undergrowth", &gpu.flora_layout, Some(sprites)));
         let motes_group = (!motes.is_empty()).then(|| group("Wilds motes", &gpu.motes_layout, Some((&gpu.sheet, &gpu.sharp))));
         let water_group = looked.then(|| {
-            let (a, b, c) = match gpu.water_map.as_ref().filter(|_| mapped) {
-                Some((_, a, b, c)) => (a, b, c),
-                None => (&gpu.no_map.0, &gpu.no_map.1, &gpu.no_map.2),
+            let (a, b, c, d) = match gpu.water_map.as_ref().filter(|_| mapped) {
+                Some((_, a, b, c, d)) => (a, b, c, d),
+                None => (&gpu.no_map.0, &gpu.no_map.1, &gpu.no_map.2, &gpu.no_map.3),
             };
             let mut entries = base.to_vec();
             entries.push(wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(a) });
             entries.push(wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::TextureView(b) });
             entries.push(wgpu::BindGroupEntry { binding: 8, resource: wgpu::BindingResource::TextureView(c) });
+            entries.push(wgpu::BindGroupEntry { binding: 10, resource: wgpu::BindingResource::TextureView(d) });
             let far_view = gpu.far_map.as_ref().filter(|_| far_drawn).map_or(&gpu.no_far, |f| &f.1);
             entries.push(wgpu::BindGroupEntry { binding: 9, resource: wgpu::BindingResource::TextureView(far_view) });
             entries.push(wgpu::BindGroupEntry { binding: 6, resource: gpu.water_uniform.as_entire_binding() });

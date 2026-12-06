@@ -152,18 +152,35 @@ fn mist(dir: vec3<f32>, far: f32) -> f32 {
     return min(clamp(fall.w, 0.0, 1.0) * 0.8 * exp(-aside / (r * r)) * clamp(passed, 0.0, 1.0) * drift, 0.4);
 }
 
-// A face of water standing up at `p` (facing `facing`): shaded as the water is, clear, and streaked as it pours
-// down it, sixteen texels a block; `falls` 0 for a step a block high (a few streaks), 1 for a fall several blocks high
-// (fast, broken, white in streaks, the water still showing between them).
-fn fall_face(p: vec3<f32>, facing: vec3<f32>, uv: vec2<f32>, u: vec2<f32>, falls: f32, footprint: f32) -> vec3<f32> {
+// A face of water standing up at `p` (facing `facing`): a fall pouring down it, or a step in a stream. `falls` 0 for
+// a step a block high, 1 for a fall several blocks high; `below` how far under the lip the point is; `edge` how near
+// the point is to an edge of the fall the water doesn't go on past (0 none, 1 at it). The sheet poured over the lip
+// clear and dark, breaking up and whitening as it falls, a narrow mountain fall mostly white, in broken wavy streaks
+// carried down at the speed the water has fallen to (faster lower down); ragged and thin at its edges, so a fall a
+// block wide is a ribbon of water, not a box; lit the same on every side (the game's own shade on a block's sides,
+// darker one way than the other, taken out), so its corners don't show. Texel by texel, sixteen a block.
+fn fall_face(p: vec3<f32>, facing: vec3<f32>, uv: vec2<f32>, u: vec2<f32>, falls: f32, below: f32, edge: f32, footprint: f32) -> vec3<f32> {
     let side = normalize(vec2<f32>(-facing.z, facing.x) + vec2<f32>(0.0001, 0.0));
     let x = p.xz - water.map.xy + water.sea.xy;
-    let y = p.y + water.map.z;
-    let texel = floor(vec2<f32>(dot(x, side), y) * 16.0);
     let t = water.sea.w;
-    let lane = hash(vec2<f32>(texel.x, 3.0));
-    let fall_speed = (3.0 + 5.0 * falls + 2.0 * lane) * 16.0;
-    let streak = noise(vec2<f32>(texel.x * 0.45, (texel.y + t * fall_speed) * 0.035)) * 0.75 + lane * 0.25;
+    let across = floor(dot(x, side) * 16.0) / 16.0;
+    let y = floor((p.y + water.map.z) * 16.0) / 16.0;
+    // (blocks a second: falling from rest at the lip, as a body does, though slowed by the air)
+    let speed = 2.0 + 0.8 * sqrt(19.6 * max(below, 0.0));
+    var streak = 0.0;
+    var clump = 0.0;
+    let period = 0.7;
+    for (var k = 0; k < 2; k++) {
+        let phase = fract(t / period + 0.5 * f32(k));
+        let w = 1.0 - abs(2.0 * phase - 1.0);
+        let turn = floor(t / period + 0.5 * f32(k));
+        let start = hash(vec2<f32>(turn, 5.0 + f32(k))) * 41.0;
+        let yy = y + speed * phase * period + start;
+        // (each streak wandering a little side to side as it falls)
+        let wave = across + 0.1 * (noise(vec2<f32>(across * 1.5, yy * 0.4)) - 0.5);
+        streak += w * noise(vec2<f32>(wave * 9.0, yy * 0.5 + 3.0 * hash(vec2<f32>(floor(wave * 9.0), 2.0))));
+        clump += w * noise(vec2<f32>(wave * 3.0 + 7.0, yy * 1.4));
+    }
     var body: Body;
     let c = smooth_c(u);
     body.tint = c.rgb;
@@ -172,12 +189,26 @@ fn fall_face(p: vec3<f32>, facing: vec3<f32>, uv: vec2<f32>, u: vec2<f32>, falls
     body.paw = 0.0;
     body.glint = 0.0;
     body.white = 0.0;
-    // (the water itself, as it faces: what is behind it through it, the sky and the shore mirrored a little)
-    let n = normalize(vec3<f32>(facing.x, 0.08, facing.z));
+    // (the water itself, as it faces: what is behind it through it, the sky and the shore mirrored a little; turned
+    // toward the eye, so a fall's sides are lit as its front is)
+    let toward = -from_eye(p);
+    let n = normalize(vec3<f32>(facing.x, 0.08, facing.z) + vec3<f32>(toward.x, 0.0, toward.z) * 0.8);
     let water_seen = shade_water(p, n, uv, uv, body, footprint);
-    let white = smoothstep(0.42, 0.72, streak) * mix(0.25, 0.85, falls) + 0.12 * falls;
-    let lit = foam_light(picture(uv));
-    return mix(water_seen, lit * (0.94 + 0.06 * hash(texel)), clamp(white, 0.0, 0.9));
+    // (aerated as it falls: dark glassy water at the lip, white within a block or two, the more the bigger the fall)
+    let aerated = smoothstep(0.1, 1.8, below) * mix(0.35, 0.92, falls);
+    var white = aerated * (0.42 + 0.7 * streak + 0.25 * clump) - 0.12 * (1.0 - aerated);
+    // (ragged and thin at an edge, gaps through it, the water behind showing)
+    let rag = noise(vec2<f32>(across * 5.0 + 3.0, y * 0.9 + t * speed * 0.5));
+    white *= 1.0 - edge * smoothstep(0.25, 0.75, rag) * 0.75;
+    white = clamp(white, 0.0, 0.96);
+    // (the game shades a block's x sides darker than its z sides: lit as if all one, not a box's faces)
+    let shade = select(0.8, 0.6, abs(facing.x) > abs(facing.z));
+    let seen = picture(uv) * (0.7 / shade);
+    let lit = foam_light(seen) * (0.84 + 0.16 * streak);
+    var color = mix(water_seen, lit, white);
+    // (where the water thins at an edge, what is behind it through it more than the water)
+    color = mix(color, water_seen, edge * (1.0 - white) * 0.4);
+    return color;
 }
 
 // Whether the picture's colour `seen` is the game's water's, tinted `tint` (its hue, whatever the light; over a pale
@@ -289,20 +320,36 @@ fn past_map(p: vec3<f32>, mapped: bool, low: bool) -> bool {
         let in_water = wet && p.y < level + 0.117 && p.y > level - 1.0;
         // a face of water standing up: a fall, or a step in a stream (the column behind it holding water above here)
         var face_of = -1.0;
+        var below = 0.0;
+        var edge = 0.0;
         if abs(facing.y) < 0.35 && look_on() {
             let behind = p.xz - facing.xz * 0.05 - water.map.xy;
             if inside_map(behind) {
-                let ka = load_a(vec2<i32>(floor(behind)));
-                let kb = load_b(vec2<i32>(floor(behind))).w;
+                let cell = vec2<i32>(floor(behind));
+                let ka = load_a(cell);
+                let kb = load_b(cell).w;
                 let wet_behind = abs(kb - STILL) < 0.5 || abs(kb - RUNNING) < 0.5;
                 if wet_behind && ka.x - water.map.z > p.y + 0.1 {
                     // (how much it falls: a column of water standing several blocks, not a step one block high)
                     face_of = smoothstep(1.5, 4.0, ka.z);
+                    below = ka.x - water.map.z - p.y;
+                    // (its edges: either way along the face, where the column beside holds no water at this height)
+                    let along = vec2<f32>(-facing.z, facing.x);
+                    let step = vec2<i32>(round(along / max(abs(along.x), abs(along.y))));
+                    let q = dot(behind - (vec2<f32>(cell) + 0.5), vec2<f32>(step));
+                    for (var e = -1; e <= 1; e += 2) {
+                        let n = load_a(cell + step * e);
+                        let nb = load_b(cell + step * e).w;
+                        let holds = (abs(nb - STILL) < 0.5 || abs(nb - RUNNING) < 0.5) && n.x - water.map.z > p.y && n.x - water.map.z - n.z < p.y;
+                        if !holds {
+                            edge = max(edge, 1.0 - smoothstep(0.0, 0.4, 0.5 - q * f32(e)));
+                        }
+                    }
                 }
             }
         }
         if face_of >= 0.0 {
-            color = fall_face(p, facing, uv, u, face_of, footprint);
+            color = fall_face(p, facing, uv, u, face_of, below, edge * face_of, footprint);
             drawn = true;
         } else if facing.y > 0.55 || in_water || !mapped {
             // (a top: by its slope, or wherever the map has water at this height, so no edge between blocks, no
@@ -410,6 +457,11 @@ fn still_water(p: vec3<f32>, u: vec2<f32>, uv: vec2<f32>, footprint: f32, mapped
         color = mix(select(color, mix(color, white * f, fine * texel_foam.y), f > 0.0), white * 0.94, cover);
     }
     color = mix(color, foam_light(seen), clamp(spray, 0.0, 1.0) * 0.4);
+    // (white water where a fall lands, churned)
+    if look_on() && mapped {
+        let ch = churned(x, smooth_d(u).x, footprint);
+        color = mix(color, foam_light(seen) * ch.y, ch.x);
+    }
     return color;
 }
 
@@ -482,7 +534,12 @@ fn running_water(p: vec3<f32>, u: vec2<f32>, a: vec4<f32>, uv: vec2<f32>, footpr
     clumps = smoothstep(0.35, 0.75, clumps);
     let white_water = (rough * (0.14 + 0.26 * narrow) * (0.5 + 0.8 * clumps) + rapids * (0.1 + 0.3 * clumps)) * (0.55 + 0.75 * streak);
     var amount = min(0.03 * (1.0 - fast) + bank * (0.4 + 0.2 * fast) * (0.8 + 0.4 * clumps) + white_water, 0.5);
-    amount += near * (0.45 + 0.5 * noise(x * 0.9 + vec2<f32>(t * 0.4, -t * 0.3))) * mix(0.6, 1.0, near);
+    // (a fall's lip: the water smooth and quick as it goes over, no foam lying on it; where a fall lands, churned
+    // white, drawn below, not foam's clumps)
+    let falling = smooth_d(u);
+    amount *= 1.0 - 0.85 * falling.y;
+    amount *= 1.0 - smoothstep(0.2, 0.6, falling.x);
+    amount += near * (0.12 + 0.2 * noise(x * 0.9 + vec2<f32>(t * 0.4, -t * 0.3)));
     var color: vec3<f32>;
     if look_on() {
         var body: Body;
@@ -530,6 +587,10 @@ fn running_water(p: vec3<f32>, u: vec2<f32>, a: vec4<f32>, uv: vec2<f32>, footpr
         let shade = 1.0 + 0.6 * (max(dot(n, normalize(g.sun.xyz)), 0.0) - max(g.sun.y, 0.0));
         let white = foam_light(base) * clamp(shade, 0.6, 1.1);
         color = mix(mix(color, white, foam), white * 0.94, cover);
+    }
+    if look_on() {
+        let ch = churned(x, max(falling.x, near * 0.8), footprint);
+        color = mix(color, foam_light(base) * ch.y, ch.x);
     }
     tally(3u, uv * g.screen.xy);
     return color;

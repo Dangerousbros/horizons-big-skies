@@ -30,6 +30,8 @@ struct Water {
 // the water out to the render distance, coarsely (water.rs `FarMap`): surface y, depth, tint packed, drop * 256 +
 // kind * 16 + bed
 @group(0) @binding(9) var water_far: texture_2d<f32>;
+// the falls (water.rs `d`): how churned the water is where one lands, whether a column is a fall's lip, the drop
+@group(0) @binding(10) var water_d: texture_2d<f32>;
 // (`tally`, what the passes saw, comes from seen.wgsl, or does nothing where a pixel shader may not write)
 
 const TAU: f32 = 6.2831853;
@@ -77,6 +79,33 @@ fn smooth_c(u: vec2<f32>) -> vec4<f32> {
     let b = mix(load_c(i + vec2<i32>(0, 1)), load_c(i + vec2<i32>(1, 1)), f.x);
     return mix(a, b, f.y);
 }
+fn load_d(t: vec2<i32>) -> vec4<f32> {
+    let side = i32(water.map.w);
+    return textureLoad(water_d, clamp(t, vec2<i32>(0), vec2<i32>(side - 1)), 0);
+}
+fn smooth_d(u: vec2<f32>) -> vec4<f32> {
+    let p = u - 0.5;
+    let i = vec2<i32>(floor(p));
+    let f = p - floor(p);
+    let a = mix(load_d(i), load_d(i + vec2<i32>(1, 0)), f.x);
+    let b = mix(load_d(i + vec2<i32>(0, 1)), load_d(i + vec2<i32>(1, 1)), f.x);
+    return mix(a, b, f.y);
+}
+
+// White water where a fall lands (`churn` 0 to 1, water.rs `d`), at world columns `x`: the water boiling, aerated,
+// smooth swells of white over it moving as it churns and a fizz of bubbles texel by texel near; how white (0 to 1)
+// and how bright its white is (about 1). Not foam's clumps: churned water has no edges.
+fn churned(x: vec2<f32>, churn: f32, footprint: f32) -> vec2<f32> {
+    if churn <= 0.01 {
+        return vec2<f32>(0.0, 1.0);
+    }
+    let t = water.sea.w;
+    let boil = noise(x * 1.1 + vec2<f32>(t * 0.8, -t * 0.55)) * 0.6 + noise(x * 2.6 - vec2<f32>(t * 1.3, t * 0.45)) * 0.4;
+    let fizz = shown(0.12, footprint) * (hash(floor(x * 16.0) + vec2<f32>(floor(t * 6.0), 0.0)) - 0.5);
+    let white = clamp(churn * (0.5 + 0.75 * boil) * 1.15 + 0.18 * fizz * churn - 0.06, 0.0, 0.94);
+    return vec2<f32>(white, 0.86 + 0.16 * boil);
+}
+
 fn inside_map(u: vec2<f32>) -> bool {
     return all(u >= vec2<f32>(0.0)) && all(u < vec2<f32>(water.map.w));
 }

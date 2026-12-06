@@ -49,12 +49,29 @@ pub struct WaterMap {
     /// The water's tint (the biome's, 0 to 1) and how light its bed is (0 mud to 1 sand); on land, the nearest
     /// water's.
     pub c: Vec<[f32; 4]>,
+    /// Falls (the game's falling water: a column of it standing a block and a half or more over water a block or more
+    /// lower beside it): how churned the water is where one lands, 0 to 1, spreading out over its pool and fading;
+    /// whether the column is a fall's (1: its top is the lip the water pours over; 0.5 the water just above, running
+    /// to it); and how far the fall here or the one landing here drops, in blocks. 0 elsewhere.
+    pub d: Vec<[f32; 4]>,
+    /// The falls on it, a group of falling columns side by side each: where the water lands, how far it drops and
+    /// how wide it is (for the spray and the mist at its foot).
+    pub falls: Vec<MapFall>,
     /// Whether any water is on it.
     pub wet: bool,
     /// The tint of its water on average, and the level of its still water most of it lies at (for the water past
     /// the map), if it has any.
     pub tint: [f32; 3],
     pub sea: Option<f32>,
+}
+
+/// A fall on the water map (`WaterMap::falls`): the middle of where its water lands (x, the level it lands at, z),
+/// how far it drops and how many columns wide it is.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MapFall {
+    pub foot: [f32; 3],
+    pub drop: f32,
+    pub width: f32,
 }
 
 /// Vanilla's water tint (`0x3F76E4`), where no biome's is known.
@@ -216,6 +233,118 @@ impl Terrain for Read {
 
 /// What the surface of a source's water is above the block it fills (vanilla's 8/9).
 pub const SURFACE: f32 = 8.0 / 9.0;
+
+/// The falls on a map (`WaterMap::d` and `falls`), from its columns: which hold water (`water`), the game's running
+/// water (`flowing`), their water's surface and their entries `a` (the depth third).
+fn falls_of(origin: [i32; 2], water: &[bool], flowing: &[bool], surface: &[f32], a: &[[f32; 4]]) -> (Vec<[f32; 4]>, Vec<MapFall>) {
+    let side = SIDE as i32;
+    let n = water.len();
+    let at = |i: i32, j: i32| (j * side + i) as usize;
+    let inside = |i: i32, j: i32| (0..side).contains(&i) && (0..side).contains(&j);
+    const ROUND: [(i32, i32); 4] = [(1, 0), (-1, 0), (0, 1), (0, -1)];
+    let mut d = vec![[0.0f32; 4]; n];
+    // the falling columns: the game's running water standing a block and a half or more, beside water a block or
+    // more lower (its water pours over to it); how far it drops, and the level its water lands at (the lowest beside)
+    let mut fall = vec![None::<(f32, f32)>; n];
+    for j in 0..side {
+        for i in 0..side {
+            let k = at(i, j);
+            let depth = a[k][2];
+            if !water[k] || !flowing[k] || depth < 1.5 {
+                continue;
+            }
+            let lowest = ROUND
+                .iter()
+                .filter(|(di, dj)| inside(i + di, j + dj) && water[at(i + di, j + dj)])
+                .map(|(di, dj)| surface[at(i + di, j + dj)])
+                .fold(f32::INFINITY, f32::min);
+            if surface[k] - lowest >= 1.0 {
+                fall[k] = Some((surface[k] - lowest, lowest));
+            }
+        }
+    }
+    // where each lands: the water beside it at about its bed's level, churned, the churn spreading over that water
+    // and fading, the further the bigger the fall; a fall's own column a lip, the water just above running to it
+    let mut sources: Vec<(i32, i32, f32, f32)> = Vec::new();
+    for j in 0..side {
+        for i in 0..side {
+            let k = at(i, j);
+            let Some((drop, landing)) = fall[k] else { continue };
+            d[k][1] = 1.0;
+            d[k][2] = d[k][2].max(drop);
+            for (di, dj) in ROUND {
+                let (ni, nj) = (i + di, j + dj);
+                if !inside(ni, nj) {
+                    continue;
+                }
+                let k2 = at(ni, nj);
+                if !water[k2] || fall[k2].is_some() {
+                    continue;
+                }
+                if (surface[k2] - surface[k]).abs() < 0.5 {
+                    d[k2][1] = d[k2][1].max(0.5);
+                } else if surface[k2] < landing + 0.6 {
+                    sources.push((ni, nj, drop, surface[k2]));
+                }
+            }
+        }
+    }
+    for &(si, sj, drop, level) in &sources {
+        let strength = 0.45 + 0.55 * crate::env::smoothstep(1.0, 10.0, drop);
+        let r = (1.0 + 0.3 * drop).min(4.5);
+        let reach = r.ceil() as i32 + 1;
+        for dj in -reach..=reach {
+            for di in -reach..=reach {
+                let (i, j) = (si + di, sj + dj);
+                if !inside(i, j) {
+                    continue;
+                }
+                let k = at(i, j);
+                if !water[k] || fall[k].is_some() || (surface[k] - level).abs() > 1.2 {
+                    continue;
+                }
+                let churn = strength * (-((di * di + dj * dj) as f32) / (r * r)).exp();
+                if churn > d[k][0] {
+                    d[k][0] = churn;
+                    d[k][2] = d[k][2].max(drop);
+                }
+            }
+        }
+    }
+    // the falls one by one: the falling columns side by side (any way round) as one, landing where its columns do
+    let mut falls = Vec::new();
+    let mut seen = vec![false; n];
+    for start in 0..n {
+        if fall[start].is_none() || seen[start] {
+            continue;
+        }
+        let (mut sum, mut count, mut drop) = ([0.0f32; 3], 0.0f32, 0.0f32);
+        let mut group = vec![start];
+        seen[start] = true;
+        while let Some(k) = group.pop() {
+            let (i, j) = ((k % SIDE) as i32, (k / SIDE) as i32);
+            let (h, landing) = fall[k].unwrap_or((0.0, 0.0));
+            sum = [sum[0] + i as f32 + 0.5, sum[1] + landing, sum[2] + j as f32 + 0.5];
+            count += 1.0;
+            drop = drop.max(h);
+            for dj in -1..=1 {
+                for di in -1..=1 {
+                    let (ni, nj) = (i + di, j + dj);
+                    if inside(ni, nj) && fall[at(ni, nj)].is_some() && !seen[at(ni, nj)] {
+                        seen[at(ni, nj)] = true;
+                        group.push(at(ni, nj));
+                    }
+                }
+            }
+        }
+        falls.push(MapFall {
+            foot: [origin[0] as f32 + sum[0] / count, sum[1] / count, origin[1] as f32 + sum[2] / count],
+            drop,
+            width: count,
+        });
+    }
+    (d, falls)
+}
 
 impl WaterMap {
     /// The map round block `centre`, the wind blowing `wind` (x, z).
@@ -507,7 +636,8 @@ impl WaterMap {
                 tints[k] = [tint[0], tint[1], tint[2], 0.45];
             }
         }
-        Self { origin, a, b, c: tints, wet, tint, sea: commonest }
+        let (d, falls) = falls_of(origin, &water, &flowing, &surface, &a);
+        Self { origin, a, b, c: tints, d, falls, wet, tint, sea: commonest }
     }
 
     /// Column `x z`'s entries, if it is on the map.
@@ -1335,4 +1465,39 @@ mod tests {
         // (as it was, a good part of them changed as the map was made again)
         assert!(changed_then.len() * 4 > first.len(), "{} of {}", changed_then.len(), first.len());
     }
+
+    /// A fall: the game's falling water a block wide, seven blocks over its pool: its column a lip, the water above
+    /// running to it, the pool churned where it lands and less further off, nothing churned away from it.
+    #[test]
+    fn a_fall_is_known_where_it_pours_over_and_where_it_lands() {
+        struct Drop;
+        impl Terrain for Drop {
+            fn column(&self, x: i32, z: i32) -> Option<Column> {
+                let water = |top, flowing| Some(Column { ground_top: top, ground: class::WATER, water: true, flowing });
+                let land = |top| Some(Column { ground_top: top, ground: class::GROUND, water: false, flowing: false });
+                match (x, z) {
+                    (..=-1, 0) => water(70, true),
+                    (..=-1, _) => land(72),
+                    (0, 0) => water(70, true),
+                    (0..=12, -5..=5) => water(63, false),
+                    _ => land(66),
+                }
+            }
+            fn bed(&self, x: i32, _z: i32) -> Option<i32> {
+                Some(if x < 0 { 69 } else { 59 })
+            }
+        }
+        let map = WaterMap::build(&Drop, [0, 0], [0.0, 0.0]);
+        let d = |x: i32, z: i32| map.d[((z - map.origin[1]) as usize) * SIDE + (x - map.origin[0]) as usize];
+        assert_eq!(d(0, 0)[1], 1.0, "the falling column is a lip");
+        assert!((d(0, 0)[2] - 7.0).abs() < 0.01, "it drops seven blocks: {:?}", d(0, 0));
+        assert_eq!(d(-1, 0)[1], 0.5, "the water above runs to it");
+        assert!(d(1, 0)[0] > 0.8, "churned where it lands: {:?}", d(1, 0));
+        assert!(d(3, 0)[0] > 0.05 && d(3, 0)[0] < d(1, 0)[0], "less further off: {:?}", d(3, 0));
+        assert_eq!(d(11, 4)[0], 0.0, "none across the pool");
+        assert_eq!(map.falls.len(), 1);
+        let f = map.falls[0];
+        assert!((f.foot[0] - 0.5).abs() < 0.01 && (f.foot[1] - (63.0 + SURFACE)).abs() < 0.01 && f.width == 1.0, "{f:?}");
+    }
+
 }
