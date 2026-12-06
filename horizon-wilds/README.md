@@ -29,8 +29,8 @@ files, cut and credited in `mod/api/data/sounds/NOTICE.md`), looped without a se
 - *Wind* that swells with the gusts and moans over high, bare ground; leaves rustling when there are trees round
   you, and gusts roaring through them. The same gusts bend the grass, so you hear a gust as you see it cross the
   field. Driving snow in a blizzard.
-- *Water*: a brook (a mountain stream up high), a waterfall's roar near or far (a big fall in a heavier
-  recording of its own), a shore lapping. Streams and rivers sound by their width, each size a recording of its
+- *Water*: a brook (a mountain stream up high), a waterfall's roar near or far by its drop (a big fall, 9 blocks
+  and over, in a heavier recording of its own; a cascade's step a splash close by), a shore lapping. Streams and rivers sound by their width, each size a recording of its
   own: a small stream babbles, a river rushes, a big one roars with the rush under it (the widths Ranges reports:
   babble to rush from 3.4 to 4.6 blocks, rush to roar from 4.7 to 6.15, so the widest sixth of its rivers roars in
   full); a fast, steep river is heard as a wider one, so a gorge roars where a lowland river rushes. Duller the

@@ -36,8 +36,11 @@ pub struct Scene {
     /// Running water the block scan hears (a brook; a mountain stream on high open ground).
     pub brook: f32,
     pub falls: f32,
-    /// How big the fall is (0 a cascade, 1 a big one: the big waterfall's bed).
+    /// How big the fall is (0 a cascade, 1 a big one: the big waterfall's bed); how close (0 to 1: its splash
+    /// heard, the near bed, however loud); and where (-1 hard left, 1 hard right).
     pub falls_big: f32,
+    pub falls_close: f32,
+    pub falls_pan: f32,
     pub shore: f32,
     /// Where the water is: -1 hard left, 1 hard right.
     pub water_pan: f32,
@@ -714,7 +717,8 @@ pub fn water_beds(now: &Scene) -> WaterBeds {
     let bright = running_air(now.stream_slow);
     let stream = |level: f32, g: f32, pan: f32, far: f32| Wet { gain: level * g, pan, air: air(1.0 - far).min(bright) };
     let falls = now.falls.powf(1.1) * gain::FALLS * water_open;
-    let near = smooth(0.25, 0.7, now.falls);
+    // (the near bed's splash for a loud fall, and for any fall close by: a cascade at hand splashes)
+    let near = smooth(0.25, 0.7, now.falls).max(now.falls_close.clamp(0.0, 1.0));
     let big = now.falls_big.clamp(0.0, 1.0);
     let (other, big) = ((1.0 - big).sqrt(), big.sqrt());
     WaterBeds {
@@ -723,9 +727,9 @@ pub fn water_beds(now: &Scene) -> WaterBeds {
         babble: stream(now.babble, gain::BABBLE * water_open, now.babble_pan, now.babble_far),
         rush: stream(now.rush, gain::RUSH * water_open, now.rush_pan, now.rush_far),
         roar: stream(now.river, gain::ROAR * (0.4 + 0.6 * open), now.river_pan, now.river_far),
-        falls_near: Wet { gain: falls * near * other, pan: now.water_pan, air: 0.0 },
-        falls_far: Wet { gain: falls * (1.0 - near) * other, pan: now.water_pan, air: air(now.falls) },
-        falls_big: Wet { gain: falls * big * gain::FALLS_BIG / gain::FALLS, pan: now.water_pan, air: air(now.falls.max(near)) },
+        falls_near: Wet { gain: falls * near * other, pan: now.falls_pan, air: 0.0 },
+        falls_far: Wet { gain: falls * (1.0 - near) * other, pan: now.falls_pan, air: air(now.falls) },
+        falls_big: Wet { gain: falls * big * gain::FALLS_BIG / gain::FALLS, pan: now.falls_pan, air: air(now.falls.max(near)) },
         shore: Wet { gain: now.shore * gain::SHORE * water_open, pan: now.water_pan, air: air(now.shore.max(0.5)) },
     }
 }
@@ -795,6 +799,8 @@ impl Synth {
             (&mut n.brook, scene.brook),
             (&mut n.falls, scene.falls),
             (&mut n.falls_big, scene.falls_big),
+            (&mut n.falls_close, scene.falls_close),
+            (&mut n.falls_pan, scene.falls_pan),
             (&mut n.shore, scene.shore),
             (&mut n.water_pan, scene.water_pan),
             (&mut n.birds, scene.birds),
@@ -1324,7 +1330,7 @@ mod tests {
             }
         }
         println!("water beds (gain)   babble  rush   roar   brook  shore  f.near f.far  f.big");
-        for name in ["river-stream-2", "river-6", "river-20", "river-pond", "river-falls-big", "river-mouth-13", "river-fast-gorge"] {
+        for name in ["river-stream-2", "river-6", "river-20", "river-pond", "river-falls-big", "river-mouth-13", "river-fast-gorge", "river-bigfall-spot", "river-cascade-small"] {
             let b = places[name].1;
             let g = [b.babble, b.rush, b.roar, b.brook, b.shore, b.falls_near, b.falls_far, b.falls_big].map(|w| w.gain);
             println!("{name:<18} {}", g.map(|x| format!("{x:6.3}")).join(" "));
@@ -1359,6 +1365,53 @@ mod tests {
         // (slow water and far water duller: the low-pass shut down from 18 kHz)
         let at = |far: f32, slow: f32| water_beds(&Scene { rush: 0.5, rush_far: far, stream_slow: slow, ..Scene::default() }).rush.air;
         assert!(at(0.0, 0.0) > 17_000.0 && at(0.0, 1.0) < 3_100.0 && at(0.9, 0.0) < 4_000.0, "{} {} {}", at(0.0, 0.0), at(0.0, 1.0), at(0.9, 0.0));
+    }
+
+    /// The seed's tallest fall (James's rs-bigfall: 16 high, 3.1 wide, a fast stream 3.1 wide at its foot) plays
+    /// the big waterfall's bed, plainly over the stream, from beside it out to 30 blocks (`river-bigfall-spot`); a cascade's step 5 high
+    /// splashes in the falls' near bed close by. (James heard nothing there on 3137861: the map's fall came in at
+    /// 0.06, and the game's own falling water wasn't heard where the map is read.)
+    #[test]
+    fn a_big_fall_is_plain_and_a_cascade_splashes() {
+        use crate::rivers::{Water, fall_heard, stream_voices};
+        let beds = |fall: crate::rivers::Fall, stream: bool| {
+            let mut e = crate::env::Env { habitat: crate::habitat::habitat("minecraft:river"), ..crate::env::Env::default() };
+            if stream {
+                let water = Water { width: 3.1, speed: 2.87, dir: [1.0, 0.0], distance: 9.0, spacing: 8.0 };
+                e.hear_streams(&stream_voices([water]), 1.0);
+            }
+            (e.far_falls, e.falls_dir, e.falls_big, e.falls_close) = (fall.level, fall.dir, fall.size, fall.close);
+            water_beds(&crate::soundscape::scene(&e, 1.0, 0.0))
+        };
+        println!("rs-bigfall (gain)  falls near  far    big    babble");
+        let mut big = Vec::new();
+        for d in [5.0f32, 15.0, 30.0, 60.0] {
+            let b = beds(fall_heard(16.0, 3.1, d, [0.6, -0.8]), true);
+            println!("{d:>4} blocks off      {:6.3} {:6.3} {:6.3} {:6.3}", b.falls_near.gain, b.falls_far.gain, b.falls_big.gain, b.babble.gain);
+            big.push(b);
+        }
+        // (beside it and at the camera the big bed in full, 6 dB and more over the stream, at 30 still 3.5 dB over
+        // it; heard at 60)
+        for (b, (d, over)) in big.iter().zip([(5, 2.0), (15, 2.0), (30, 1.5)]) {
+            assert!(b.falls_big.gain > 0.7 && b.falls_big.gain > over * b.babble.gain, "{d} blocks off: {b:?}");
+            assert!(b.falls_near.gain < 1e-3 && b.falls_far.gain < 1e-3);
+        }
+        assert!(big[3].falls_big.gain > 0.3, "60 blocks off: {:?}", big[3]);
+        // (a cascade's step, 5 high, 2 wide: its splash at hand, the far bed's hush under it, no big bed)
+        println!("small cascade      falls near  far    big");
+        for d in [3.0f32, 10.0, 30.0] {
+            let b = beds(fall_heard(5.0, 2.0, d, [1.0, 0.0]), false);
+            println!("{d:>4} blocks off      {:6.3} {:6.3} {:6.3}", b.falls_near.gain, b.falls_far.gain, b.falls_big.gain);
+            if d == 3.0 {
+                assert!(b.falls_near.gain > 0.3 && b.falls_near.gain > 3.0 * b.falls_far.gain && b.falls_big.gain < 1e-3, "{b:?}");
+            }
+            if d == 30.0 {
+                assert!(b.falls_near.gain + b.falls_far.gain < 0.2, "{b:?}");
+            }
+        }
+        // (and from where the fall is: west is the right hand facing south)
+        let b = beds(fall_heard(16.0, 3.1, 15.0, [-1.0, 0.0]), false);
+        assert!(b.falls_big.pan > 0.99, "{b:?}");
     }
 
     /// Without Ranges, the blocks show the rivers (rivers.rs `block_streams`): the same beds by the same widths, a

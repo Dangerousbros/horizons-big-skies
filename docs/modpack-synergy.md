@@ -192,14 +192,25 @@ second fall by over 15 %, or worldgen's own CPU time rises by over 10 %.
   from 0.8 to 2 blocks a second for a river 4 to 6 wide and over (a brook, Ranges' fastest water, keeps its babble),
   a tenth less when it barely moves: a steep 6 to 8 block river in a gorge roars where a lowland one rushes more.
   Each is the louder the wider and the faster, heard from its bank (a brook over a few blocks, a big river far off),
-  duller the further off and the slower it runs. A river wider than a brook near mutes the block scan's brook and the shore's lapping. A fall plays the big
-  waterfall's bed by its size (from 10 to 28 blocks' drop, or wide and dropping 3 or more). Without Ranges' map (a
-  vanilla world) the blocks round the player show the streams (`rivers::block_streams`): water at least three times as
+  duller the further off and the slower it runs. A river wider than a brook near mutes the block scan's brook and the
+  shore's lapping.
+- **Falls by their drop** (James, playtest of 3137861: nothing heard at `go.cmd rs-bigfall`, the seed's tallest fall,
+  16 blocks, from 15 blocks off: the map's fall came in at 0.06 under a fast stream at its foot, and the game's own
+  falling water went unheard wherever the map was read). Every fall is heard by its drop and width
+  (`rivers::fall_heard`): the seed's tallest loud and plain to 30 blocks (0.65 there) and heard to 60, a cascade's
+  5-block step a splash at hand. The seed's falls (`ranges-preview river-sound`: 2,760 of 4 blocks or more) are
+  mostly steps, half 5 or under, 17% 6 or more, under 1% 8 or more, 9 of 10 or more; the big waterfall's bed comes in
+  from 5.5 blocks and is full from 9 (`rivers::BIG_FALL`), so every fall the map tells (10 or more) is big and a
+  6-block step keeps the falls' own splash; a wide low one is big too (4 to 10 blocks wide, dropping 3 to 6). The
+  falls' near bed plays for a fall close by (`rivers::Fall::close`) as well as a loud one. The map tells the falls of
+  10 blocks or more, out of sight; the game's own falling water tells every fall of 3 or more close by, Ranges' world
+  or vanilla (`rivers::block_fall`: as tall as its tallest column of running water falling under running water,
+  `ChunkInfo::drop_tallest`, as wide as its water over that); the louder is heard, from where it is.
+- **Rivers without Ranges.** Without Ranges' map (a vanilla world) the blocks round the player show the streams (`rivers::block_streams`): water at least three times as
   long as it is wide is a river, standing source blocks or running, heard by how wide it is across on Ranges' scale
   (`rivers::vanilla_heard`: 2 blocks babble, 6 rush with the roar coming in, 9 roar over the rush, 12 and over
   roar in full); running water that isn't is a trickle;
-  a pond, a lake or the sea is no stream; never on a beach or the ocean, whose sound James kept. Its falls are the
-  game's running water falling under running water (`ChunkInfo::drop_count`).
+  a pond, a lake or the sea is no stream; never on a beach or the ocean, whose sound James kept.
 - **Foam.** Ranges' senses carry the water's flow round the place (`Senses::flow`: a 4-block lattice 84 blocks
   across, each stream point's current and roughness: how fast its surface falls downstream and how fast it runs).
   Wilds draws three more mote kinds in the motes' one batch, lying flat on the water and stretched along their
