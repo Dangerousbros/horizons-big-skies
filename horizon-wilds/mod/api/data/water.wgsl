@@ -121,7 +121,7 @@ fn churned(x: vec2<f32>, u: vec2<f32>, churn: f32, footprint: f32) -> vec2<f32> 
     // (the ring past the white: the water still disturbed, flecked)
     let ring = smoothstep(0.03, 0.14, churn) * (1.0 - smoothstep(0.2, 0.45, churn));
     let flecks = smoothstep(0.66, 0.85, noise(x * 2.4 + out * t * 1.2)) * ring * 0.3;
-    let white = clamp(churn * 1.3 * (0.15 + 0.9 * broken) + 0.1 * fizz + flecks - 0.05, 0.0, 0.94);
+    let white = clamp(churn * 1.3 * (0.35 + 0.72 * broken) + 0.12 * fizz + flecks - 0.05, 0.0, 0.94);
     return vec2<f32>(white, 0.86 + 0.16 * boil);
 }
 

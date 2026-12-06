@@ -313,6 +313,8 @@ fn past_map(p: vec3<f32>, mapped: bool, low: bool) -> bool {
     let under = water.look.x;
     var color = seen;
     var drawn = false;
+    // (what is behind a fall where it frays, shown in its place: the rock's, hazed as the rock is)
+    var beside = false;
 
     if sky {
         // (only the mist)
@@ -390,7 +392,16 @@ fn past_map(p: vec3<f32>, mapped: bool, low: bool) -> bool {
         var down = vec2<f32>(0.0);
         var back = 0.0;
         if abs(facing.y) < 0.35 && look_on() {
-            let behind = p.xz - facing.xz * 0.05 - water.map.xy;
+            var behind = p.xz - facing.xz * 0.05 - water.map.xy;
+            // (at a fall's corner the point is on two of its faces at once: its column the one either way along)
+            if load_d(vec2<i32>(floor(behind))).y < 0.9 {
+                let tangent = vec2<f32>(-facing.z, facing.x) * 0.06;
+                if load_d(vec2<i32>(floor(behind + tangent))).y > 0.9 {
+                    behind += tangent;
+                } else if load_d(vec2<i32>(floor(behind - tangent))).y > 0.9 {
+                    behind -= tangent;
+                }
+            }
             if inside_map(behind) {
                 let cell = vec2<i32>(floor(behind));
                 let ka = load_a(cell);
@@ -458,6 +469,7 @@ fn past_map(p: vec3<f32>, mapped: bool, low: bool) -> bool {
                 color = gap.rgb;
                 drawn = true;
                 frayed = true;
+                beside = true;
             }
         }
         if frayed {
@@ -489,7 +501,7 @@ fn past_map(p: vec3<f32>, mapped: bool, low: bool) -> bool {
     }
     // (the mist hangs over the water and the fall; on the rock round it only faintly, never a halo)
     if haze > 0.002 {
-        let on = select(0.3, 1.0, drawn || sky);
+        let on = select(0.3, 1.0, (drawn && !beside) || sky);
         color = mix(color, foam_light(seen) * 0.95, haze * on);
         drawn = true;
     }
