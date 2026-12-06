@@ -13,6 +13,8 @@ mod flight;
 mod habitat;
 #[path = "../../mod/api/src/motes.rs"]
 mod motes;
+#[path = "../../mod/api/src/rivers.rs"]
+mod rivers;
 #[path = "../../mod/api/src/scan.rs"]
 mod scan;
 #[path = "../../mod/api/src/soundscape.rs"]

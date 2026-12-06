@@ -23,6 +23,8 @@ pub fn scene(env: &Env, volume: f32, yaw: f32) -> Scene {
         _ => 0.3,
     };
     let still = env.water * env.water * (1.0 - env.flowing);
+    // (a river wider than a brook near: the block scan's brook and the shore's lapping give way to its own beds)
+    let narrow = 1.0 - env.wide.clamp(0.0, 1.0);
     // (the sea in a storm: how stormy, by Big Skies' storm or the game's thunder without it, times how near the open
     // sea is: Ranges' map, the nearer the more, else a beach or the sea itself, the more with water heard about; a
     // lake or a river never. The soundscape hears little of the game's water itself, as it did before the waves:
@@ -42,10 +44,11 @@ pub fn scene(env: &Env, volume: f32, yaw: f32) -> Scene {
         howl: env.altitude.max(0.8 * env.exposure) * (1.0 - 0.7 * env.trees),
         enclosed: env.enclosed,
         underwater: if env.submerged { 1.0 } else { 0.0 },
-        brook: (env.water * env.flowing * 1.4).min(1.0),
+        brook: (env.water * env.flowing * 1.4).min(1.0) * narrow,
         // (the falls the blocks show, or the map's out of sight: the louder, so never both)
         falls: env.falls.max(env.far_falls),
-        shore: still * big_water,
+        falls_big: env.falls_big,
+        shore: still * big_water * narrow,
         water_pan: if env.far_falls > env.falls { pan(env.falls_dir, right) } else { env.water_dir[0] * right[0] + env.water_dir[1] * right[1] },
         birds: env.birds(),
         crickets: env.crickets(),
@@ -67,10 +70,14 @@ pub fn scene(env: &Env, volume: f32, yaw: f32) -> Scene {
         },
         babble: env.babble,
         babble_pan: pan(env.babble_dir, right),
+        babble_far: env.babble_far,
         rush: env.rush,
         rush_pan: pan(env.rush_dir, right),
+        rush_far: env.rush_far,
         river: env.river,
         river_pan: pan(env.river_dir, right),
+        river_far: env.river_far,
+        stream_slow: env.stream_slow,
         surf: env.surf,
         surf_pan: pan(env.sea_dir, right),
         storm_surf,
@@ -197,7 +204,35 @@ pub fn previews() -> Vec<Preview> {
             e.wetness = 1.0;
             e.wind_speed = 0.4;
         }),
+        // the rivers by their size (James's feedback 36), each heard from its bank to the east as the map gives
+        // it (rivers.rs): a stream 2 blocks wide, a river 6 wide, one 20 wide, a still pond (no stream: the blocks
+        // show none, and its lapping is the shore's), and a big waterfall 30 blocks high and 8 wide, 20 blocks off
+        place("river-stream-2", "minecraft:river", 6000, |e| stream(e, 2.0, 0.9, 5.0)),
+        place("river-6", "minecraft:river", 6000, |e| stream(e, 6.0, 0.9, 6.0)),
+        place("river-20", "minecraft:river", 6000, |e| stream(e, 20.0, 1.0, 8.0)),
+        place("river-pond", "minecraft:plains", 6000, |e| {
+            e.wind_speed = 0.12;
+            let pond = crate::rivers::Columns::painted(40, |x, z| if (x - 5) * (x - 5) + z * z <= 12 { crate::rivers::STILL } else { crate::rivers::DRY });
+            e.hear_streams(&crate::rivers::stream_voices(crate::rivers::block_streams(&pond, [0.5, 65.6, 0.5])), 1.0);
+            // (still water lapping, as the block scan hears it)
+            e.water = 0.7;
+            e.water_dir = [1.0, 0.0];
+        }),
+        place("river-falls-big", "minecraft:river", 6000, |e| {
+            e.wind_speed = 0.12;
+            let (level, size) = crate::rivers::fall_heard(30.0, 8.0, 20.0);
+            (e.far_falls, e.falls_dir, e.falls_big) = (level, [1.0, 0.0], size);
+        }),
     ]
+}
+
+/// A stream of the map `width` blocks wide running at `speed` (blocks a second), its water `distance` blocks to the
+/// east, heard into `e` at once; a light wind.
+#[allow(dead_code)]
+fn stream(e: &mut Env, width: f32, speed: f32, distance: f32) {
+    e.wind_speed = 0.12;
+    let water = crate::rivers::Water { width, speed, dir: [1.0, 0.0], distance, spacing: 1.0 };
+    e.hear_streams(&crate::rivers::stream_voices([water]), 1.0);
 }
 
 #[cfg(test)]

@@ -180,10 +180,18 @@ second fall by over 15 %, or worldgen's own CPU time rises by over 10 %.
   `native_rows`), so it has two buttons, "Volume: 50%   +" (the setting on its label) and "Volume   -", a tenth a click, and no slider; the game's own Ambient slider (Music
   & Sounds) turns the wilds down too.
 - **Heat haze** is off for now: never drawn, no setting. Its shader stays for when it returns.
-- **Every stream heard.** Ranges' streams round the player (the 8 nearest channels) go by width and current
-  (`env::stream_voices`): small streams (under about 3 blocks) babble in the brook's bed, mid rivers (5 to 9) rush in
-  the mountain stream's, big ones (from 12) roar in the big river's. Each is the louder the wider and the faster, heard
-  from its bank (a brook over a few blocks, a big river far off). The block scan's own brook adds to it.
+- **Every stream heard, by its size** (James, 2026-12-05: every river sounded like "water from a fountain flowing
+  into a pond"). Ranges' streams round the player (the 8 nearest channels) go by width and current
+  (`rivers::stream_voices`), each in a recording of its own: small streams (under 2.5 blocks) babble (a creek), mid
+  rivers (5 to 9) rush (a mid-size river), big ones (from 16) roar (rapids) with the rush 6 dB under the roar for its
+  body; the beds cross at equal power from 2.5 to 5 and from 9 to 16 blocks. Each is the louder the wider and the
+  faster, heard from its bank (a brook over a few blocks, a big river far off), duller the further off and the slower
+  it runs. A river wider than a brook near mutes the block scan's brook and the shore's lapping. A fall plays the big
+  waterfall's bed by its size (from 10 to 28 blocks' drop, or wide and dropping 3 or more). Without Ranges' map (a
+  vanilla world) the blocks round the player show the streams (`rivers::block_streams`): water at least three times as
+  long as it is wide is a river that wide, standing source blocks or running; running water that isn't is a trickle;
+  a pond, a lake or the sea is no stream; never on a beach or the ocean, whose sound James kept. Its falls are the
+  game's running water falling under running water (`ChunkInfo::drop_count`).
 - **Foam.** Ranges' senses carry the water's flow round the place (`Senses::flow`: a 4-block lattice 84 blocks
   across, each stream point's current and roughness: how fast its surface falls downstream and how fast it runs).
   Wilds draws three more mote kinds in the motes' one batch, lying flat on the water and stretched along their

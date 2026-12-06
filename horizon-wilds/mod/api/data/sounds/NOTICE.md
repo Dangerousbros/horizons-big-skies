@@ -13,7 +13,6 @@ to 44.1 kHz, filtered (a 25 Hz high-pass), normalised and encoded as OGG Vorbis 
 | `mountain_stream.ogg` | bed | 40.8 | `water/376192_3874114-hq.ogg` |
 | `shore_lapping.ogg` | bed | 50.0 | `water/484489_10119507-hq.ogg` |
 | `snow_blizzard.ogg` | bed | 38.5 | `ice-snow/720876_15615043-hq.ogg` |
-| `river_big.ogg` | bed | 46.5 | `water/516298_8992398-hq.ogg` |
 | `falls_near.ogg` | bed | 25.0 | `water/690224_9250976-hq.ogg` |
 | `falls_far.ogg` | bed | 34.2 | `water/507710_7207544-hq.ogg` |
 | `surf_rocky.ogg` | bed | 50.0 | `water/510896_4539960-hq.ogg` |
@@ -38,6 +37,10 @@ to 44.1 kHz, filtered (a 25 Hz high-pass), normalised and encoded as OGG Vorbis 
 | `savanna_day.ogg` | bed | 66.0 | `savanna/70308_177850-hq.ogg` |
 | `savanna_dusk.ogg` | bed | 52.0 | `savanna/718412_6315426-hq.ogg` |
 | `surf_storm.ogg` | bed | 80.0 | `water/544119_11519060-hq.ogg` |
+| `river_babble.ogg` | bed | 120.0 | `water/690325_11519060-hq.ogg` |
+| `river_rush.ogg` | bed | 125.0 | `water/126014_430339-hq.ogg` |
+| `river_roar.ogg` | bed | 58.4 | `water/682204_10938187-hq.ogg` |
+| `falls_big.ogg` | bed | 75.0 | `water/656632_11673893-hq.ogg` |
 | `calving_1.ogg` | shot | 2.9 | `ice-snow/271008_4119059-hq.ogg` |
 | `calving_2.ogg` | shot | 2.9 | `ice-snow/271008_4119059-hq.ogg` |
 | `calving_3.ogg` | shot | 2.9 | `ice-snow/271008_4119059-hq.ogg` |
@@ -256,6 +259,17 @@ Added 2026-12-04. Same rules as the other Freesound tables: **CC0**, checked on 
 | Folder | File | Title (as listed on Freesound) | Author | Source page | Licence |
 |---|---|---|---|---|---|
 | water | `544119_11519060-hq.ogg` | atlantic storm.wav | bruno.auzet | <https://freesound.org/people/bruno.auzet/sounds/544119/> | CC0 (preview) |
+
+## Freesound previews: rivers and waterfall
+
+Added 2026-12-05. Same rules as the other Freesound tables: **CC0**, checked on each page at download time, and each file is the public lossy HQ preview (Ogg Vorbis), not the original upload.
+
+| Folder | File | Title (as listed on Freesound) | Author | Source page | Licence |
+|---|---|---|---|---|---|
+| water | `690325_11519060-hq.ogg` | Kervijen babbling creek .wav | bruno.auzet | <https://freesound.org/people/bruno.auzet/sounds/690325/> | CC0 (preview) |
+| water | `126014_430339-hq.ogg` | River Rushing Medium Size S.wav | gchase | <https://freesound.org/people/gchase/sounds/126014/> | CC0 (preview) |
+| water | `682204_10938187-hq.ogg` | Rapids Near.wav | HenKonen | <https://freesound.org/people/HenKonen/sounds/682204/> | CC0 (preview) |
+| water | `656632_11673893-hq.ogg` | Waterfall | Tom_Kaszuba | <https://freesound.org/people/Tom_Kaszuba/sounds/656632/> | CC0 (preview) |
 
 ## BigSoundBank (not downloaded; replaced by the swaps above)
 

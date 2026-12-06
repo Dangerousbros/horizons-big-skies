@@ -257,6 +257,10 @@ pub struct ChunkInfo {
     pub water_count: u32,
     pub flowing_count: u32,
     pub falling_count: u32,
+    /// The game's own falling water, as the waves see it (`classes`, not `heard`): running water under running water
+    /// in a column's top water, and the middle of it (the falls without Ranges: rivers.rs).
+    pub drop_count: u32,
+    pub drop_center: [f32; 3],
     /// The mean position of the open water's surface, for where its sound comes from.
     pub water_center: [f32; 3],
 }
@@ -336,6 +340,8 @@ pub fn scan_chunk<W: World>(
         water_count: 0,
         flowing_count: 0,
         falling_count: 0,
+        drop_count: 0,
+        drop_center: [0.0; 3],
         water_center: [0.0; 3],
     };
     let (x0, z0) = (chunk[0] * 16, chunk[1] * 16);
@@ -344,6 +350,7 @@ pub fn scan_chunk<W: World>(
     let (mut leaves_seen, mut edges_seen, mut flowers_seen) = (0u32, 0u32, 0u32);
     let mut wind_seen = 0u32;
     let mut water_sum = [0.0f64; 3];
+    let mut drop_sum = [0.0f64; 3];
     for dz in 0..16 {
         for dx in 0..16 {
             let (x, z) = (x0 + dx, z0 + dz);
@@ -352,6 +359,8 @@ pub fn scan_chunk<W: World>(
             let mut over = 0u8;
             let (mut above1, mut above2) = (AIR, AIR);
             let mut surfaces = 0u32;
+            // (in the column's top water, from its surface down)
+            let mut top_water = false;
             for y in (bottom..top).rev() {
                 let c = class_at([x, y, z]);
                 if c == AIR {
@@ -416,11 +425,22 @@ pub fn scan_chunk<W: World>(
                 if !is_water(c) && info.flags[column] & COLUMN_WATER != 0 && info.bed[column] == NO_Y {
                     info.bed[column] = y as i16;
                 }
+                if is_water(c) {
+                    if top_water && c == FLOWING && above1 == FLOWING {
+                        info.drop_count += 1;
+                        drop_sum[0] += f64::from(x) + 0.5;
+                        drop_sum[1] += f64::from(y) + 0.5;
+                        drop_sum[2] += f64::from(z) + 0.5;
+                    }
+                } else {
+                    top_water = false;
+                }
                 if is_ground(c) && info.ground_top[column] == NO_Y {
                     info.ground_top[column] = y as i16;
                     info.ground[column] = c;
                     if is_water(c) {
                         info.flags[column] |= COLUMN_WATER;
+                        top_water = true;
                     }
                     if c == FLOWING {
                         info.flags[column] |= COLUMN_FLOWING;
@@ -530,6 +550,10 @@ pub fn scan_chunk<W: World>(
     if info.water_count > 0 {
         let n = f64::from(info.water_count);
         info.water_center = [(water_sum[0] / n) as f32, (water_sum[1] / n) as f32, (water_sum[2] / n) as f32];
+    }
+    if info.drop_count > 0 {
+        let n = f64::from(info.drop_count);
+        info.drop_center = [(drop_sum[0] / n) as f32, (drop_sum[1] / n) as f32, (drop_sum[2] / n) as f32];
     }
     info
 }
@@ -661,6 +685,35 @@ mod tests {
         assert_eq!(info.flags[c] & COLUMN_CANOPY, COLUMN_CANOPY);
         assert_eq!(info.flags[info.column(5, 5)] & COLUMN_WATER, COLUMN_WATER);
         assert!(info.flora.iter().all(|f| f.pos != [5, 64, 5] && f.pos != [9, 64, 9]));
+    }
+
+    /// The game's falling water (running water under running water, from the column's top water down) is counted
+    /// for the falls the blocks show, by the scan's own classes; the soundscape's own counts are untouched.
+    #[test]
+    fn the_game_s_falling_water_is_counted() {
+        // block states as `classes()`, and 6 running water
+        let mut with_running = classes();
+        with_running.push(class::FLOWING);
+        let mut world = Flat { floor: 4, blocks: HashMap::new() };
+        // a fall 12 blocks high, 2 wide, down a cliff's face into a pool; a stream's running water lying flat
+        for y in 64..76 {
+            for z in [4, 5] {
+                world.blocks.insert([6, y, z], 6);
+                world.blocks.insert([7, y, z], 4);
+            }
+        }
+        for x in 10..14 {
+            world.blocks.insert([x, 63, 10], 6);
+        }
+        // (and running water under a roof: not the column's top water, not counted)
+        world.blocks.insert([2, 70, 2], 4);
+        world.blocks.insert([2, 66, 2], 6);
+        world.blocks.insert([2, 65, 2], 6);
+        let info = scan_chunk(&world, &with_running, &classes(), [0, 0], &mut plains, 7);
+        assert_eq!(info.drop_count, 2 * 11, "the fall's columns, each its height but the top");
+        assert!((info.drop_center[1] - 69.5).abs() < 0.6 && (info.drop_center[0] - 6.5).abs() < 1e-3);
+        assert_eq!(info.flags[info.column(11, 10)] & COLUMN_FLOWING, COLUMN_FLOWING);
+        assert_eq!((info.water_count, info.falling_count), (0, 0), "the soundscape's own: it hears none of it");
     }
 
     #[test]

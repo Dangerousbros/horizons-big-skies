@@ -18,6 +18,7 @@ mod flight;
 mod habitat;
 mod motes;
 mod render;
+mod rivers;
 mod sampler;
 mod scan;
 mod soundscape;
@@ -425,6 +426,12 @@ struct State {
     /// The newest thunder heard (Big Skies' clock), and how near the sea is (Ranges: for its fog).
     heard_at: f64,
     near_sea: f32,
+    /// The streams heard (rivers.rs): from Ranges' map while it is read (and the size of its fall heard most), else
+    /// from the blocks round about (and the size of the falls they show).
+    map_streams: Option<rivers::Voices>,
+    map_falls_big: f32,
+    block_streams: rivers::Voices,
+    block_falls_big: f32,
     /// The newest of Ranges' senses round the player (its flow, for the foam).
     #[cfg(feature = "ranges")]
     senses: Option<Arc<ranges::Senses>>,
@@ -489,6 +496,7 @@ pub fn __pack_inputs(host: &dyn Host, eye: [f64; 3], seconds: f64, ticks: usize)
         state.read_land(host, eye, seconds);
         #[cfg(feature = "big_skies")]
         state.read_sky(big_skies::weather().as_ref());
+        state.hear_water();
     }
     let e = &state.env;
     PackInputs {
@@ -559,6 +567,10 @@ impl Default for State {
             game_volume: 1.0,
             heard_at: 0.0,
             near_sea: 0.0,
+            map_streams: None,
+            map_falls_big: 0.0,
+            block_streams: rivers::Voices::default(),
+            block_falls_big: 0.0,
             #[cfg(feature = "ranges")]
             senses: None,
             #[cfg(feature = "ranges")]
@@ -801,9 +813,11 @@ impl State {
         let e = &mut self.env;
         let k = 0.1;
         let Some(s) = ranges::senses(eye[0], eye[2]) else {
-            for v in [&mut e.sea, &mut e.foam, &mut e.white, &mut e.breakers, &mut e.babble, &mut e.rush, &mut e.river, &mut e.far_falls, &mut e.surf, &mut e.springs, &mut e.geyser, &mut e.ice, &mut e.exposure, &mut e.arid, &mut e.salt, &mut e.still] {
+            for v in [&mut e.sea, &mut e.foam, &mut e.white, &mut e.breakers, &mut e.far_falls, &mut e.surf, &mut e.springs, &mut e.geyser, &mut e.ice, &mut e.exposure, &mut e.arid, &mut e.salt, &mut e.still] {
                 *v *= 1.0 - k;
             }
+            // (the streams the blocks show are heard instead: `hear_water`)
+            self.map_streams = None;
             self.near_sea = 0.0;
             self.senses = None;
             return;
@@ -814,18 +828,20 @@ impl State {
             let dy = y - eye[1] as f32;
             ([d[0] / flat, d[1] / flat], (flat * flat + dy * dy).sqrt())
         };
-        // every stream of the map, by its size and its current: babbling, rushing, roaring
-        let [babble, rush, river] = env::stream_voices(s.streams.iter().map(|st| {
+        // every stream of the map, by its size and its current: babbling, rushing, roaring (heard: `hear_water`;
+        // the map's points are on a lattice 8 blocks apart)
+        self.map_streams = Some(rivers::stream_voices(s.streams.iter().map(|st| {
             let (dir, distance) = from(st.x, st.y, st.z);
-            env::Water { width: st.width, speed: st.speed, dir, distance }
-        }));
+            rivers::Water { width: st.width, speed: st.speed, dir, distance, spacing: 8.0 }
+        })));
+        // (the fall heard most, and how big it is)
         let mut falls = (0.0f32, [0.0f32; 2]);
         for f in &s.falls {
-            let power = env::smoothstep(8.0, 50.0, f.drop) * (0.4 + 0.6 * (f.width / 6.0).min(1.0));
             let (dir, d) = from(f.x, f.y, f.z);
-            let heard = power / (1.0 + (d / (20.0 + 1.5 * f.drop)).powi(2));
+            let (heard, size) = rivers::fall_heard(f.drop, f.width, d);
             if heard > falls.0 {
                 falls = (heard, dir);
+                self.map_falls_big = size;
             }
         }
         let (mut springs, mut geyser, mut salt) = ((0.0f32, [0.0f32; 2]), (0.0f32, [0.0f32; 2]), 0.0f32);
@@ -864,12 +880,6 @@ impl State {
                 now[1] += (to[1] - now[1]) * k;
             }
         };
-        follow(&mut e.babble, babble.0.min(1.0));
-        turn(&mut e.babble_dir, babble.1, babble.0);
-        follow(&mut e.rush, rush.0.min(1.0));
-        turn(&mut e.rush_dir, rush.1, rush.0);
-        follow(&mut e.river, river.0.min(1.0));
-        turn(&mut e.river_dir, river.1, river.0);
         follow(&mut e.far_falls, falls.0.min(1.0));
         turn(&mut e.falls_dir, falls.1, falls.0);
         follow(&mut e.surf, surf.min(1.0));
@@ -962,9 +972,29 @@ impl State {
         let (mut leaves, mut water, mut flowing, mut falling) = (0.0f32, 0.0f32, 0.0f32, 0.0f32);
         let mut toward = [0.0f32; 2];
         let centre = [head[0] >> 4, head[2] >> 4];
+        // (the game's own water, as the waves see it, for the streams and falls the blocks show: rivers.rs)
+        let mut cols = rivers::Columns::new([(centre[0] - 2) * 16, (centre[1] - 2) * 16], 80);
+        let (mut drops, mut most_drops) = (0.0f32, 0u32);
         for dz in -2..=2 {
             for dx in -2..=2 {
                 let Some(info) = self.chunks.get(&[centre[0] + dx, centre[1] + dz]) else { continue };
+                for (c, (&flags, &top)) in info.flags.iter().zip(&info.ground_top).enumerate() {
+                    let k = ((dz + 2) * 16 + c as i32 / 16) as usize * 80 + ((dx + 2) * 16 + c as i32 % 16) as usize;
+                    cols.water[k] = match (flags & scan::COLUMN_WATER != 0, flags & scan::COLUMN_FLOWING != 0) {
+                        (false, _) => rivers::DRY,
+                        (true, false) => rivers::STILL,
+                        (true, true) => rivers::RUNNING,
+                    };
+                    cols.top[k] = top;
+                }
+                // (the game's falls where Ranges' map isn't read: the map's own are its far falls, and its channels
+                // may hold running water deep)
+                if info.drop_count > 0 && self.map_streams.is_none() {
+                    let from = [info.drop_center[0] - eye[0] as f32, info.drop_center[1] - eye[1] as f32, info.drop_center[2] - eye[2] as f32];
+                    let d = (from[0] * from[0] + from[1] * from[1] + from[2] * from[2]).sqrt();
+                    drops += info.drop_count as f32 / (1.0 + (d / 10.0) * (d / 10.0));
+                    most_drops = most_drops.max(info.drop_count);
+                }
                 // (the middle of the chunk for its leaves, the middle of its water for its water)
                 let middle = [(info.pos[0] * 16 + 8) as f32 - eye[0] as f32, (info.pos[1] * 16 + 8) as f32 - eye[2] as f32];
                 let d = (middle[0] * middle[0] + middle[1] * middle[1]).sqrt();
@@ -990,13 +1020,35 @@ impl State {
         e.trees += ((leaves / 1500.0).min(1.0) - e.trees) * k;
         e.water += ((water / 45.0).min(1.0) - e.water) * k;
         e.flowing += ((if water > 0.5 { (flowing / water).min(1.0) } else { 0.0 }) - e.flowing) * k;
-        e.falls += ((falling / 30.0).min(1.0) - e.falls) * k;
+        // (falling water: the soundscape's own, or the game's as the waves see it)
+        e.falls += ((falling.max(drops) / 30.0).min(1.0) - e.falls) * k;
         // (water all round is in no one direction: the pull toward it is how one-sided it is)
         let pull = (toward[0] * toward[0] + toward[1] * toward[1]).sqrt();
         let target = if water > 0.5 { [toward[0] / water.max(pull), toward[1] / water.max(pull)] } else { [0.0, 0.0] };
         e.water_dir[0] += (target[0] - e.water_dir[0]) * k;
         e.water_dir[1] += (target[1] - e.water_dir[1]) * k;
         e.submerged = class::is_water(class_at(head));
+        // the streams the blocks show, heard where Ranges' map isn't read (`hear_water`); never on the coast, which
+        // keeps the sound James approved (the sea is no river anyway: too wide)
+        let coast = matches!(e.habitat.kind, habitat::Kind::Beach | habitat::Kind::Ocean);
+        let eye = [eye[0] as f32, eye[1] as f32, eye[2] as f32];
+        self.block_streams = if coast || self.map_streams.is_some() {
+            rivers::Voices::default()
+        } else {
+            rivers::stream_voices(rivers::block_streams(&cols, eye))
+        };
+        self.block_falls_big = rivers::block_fall_size(most_drops);
+    }
+
+    /// The streams heard into the env, each tick: Ranges' map's while it is read, else what the blocks show; and how
+    /// big the fall heard most is (the map's out of sight, or the blocks').
+    fn hear_water(&mut self) {
+        let k = 0.1;
+        let voices = self.map_streams.unwrap_or(self.block_streams);
+        let e = &mut self.env;
+        e.hear_streams(&voices, k);
+        let size = if e.far_falls > e.falls { self.map_falls_big } else { self.block_falls_big };
+        e.falls_big += (size - e.falls_big) * k;
     }
 
     /// The undergrowth within reach of `feet`, for the renderer, when the land or the player has moved enough.
@@ -1473,6 +1525,7 @@ impl Hooks for Wilds {
             state.look_at_the_land(host, block, settings.reach);
             state.sense(eye);
         }
+        state.hear_water();
         state.plant(feet, &settings);
         if state.stopped == 0 {
             state.shed(host, eye, settings.motes.min(1.5), settings.wind);

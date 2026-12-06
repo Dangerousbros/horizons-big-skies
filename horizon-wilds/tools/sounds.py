@@ -45,7 +45,6 @@ BEDS = [
     ("mountain_stream", "water/376192_3874114-hq.ogg", 0.5, 40.8, 3.0),
     ("shore_lapping", "water/484489_10119507-hq.ogg", 2.0, 50.0, 4.0),
     ("snow_blizzard", "ice-snow/720876_15615043-hq.ogg", 0.5, 38.5, 3.0),
-    ("river_big", "water/516298_8992398-hq.ogg", 1.0, 46.5, 3.0),
     ("falls_near", "water/690224_9250976-hq.ogg", 0.0, None, 1.5),
     ("falls_far", "water/507710_7207544-hq.ogg", 0.5, 34.2, 3.0),
     ("surf_rocky", "water/510896_4539960-hq.ogg", 60.0, 50.0, 4.0),
@@ -79,6 +78,17 @@ BEDS = [
     # (6 dB at the top, measured); 25-105 s has its two ends within 1 dB of each other in every third-octave band and
     # in level, so the 5 s crossfade into its first third is unheard
     ("surf_storm", "water/544119_11519060-hq.ogg", 25.0, 80.0, 5.0),
+    # the streams by their width (rivers.rs; James: every river sounded like "water from a fountain flowing into a
+    # pond", 2026-12-05), each a recording of its own, picked by a scan for birds (narrow-band bursts over 1.8 kHz
+    # standing 15 dB over the bin's usual) and for an even level and colour. A small stream babbling: a creek's
+    # first two minutes (Kervijen; after 2:30 it thins and brightens). A mid river rushing: 1:00-3:05 of gchase's
+    # morning river (birds at 0:20-0:35 and from 3:10 on, none between). A big river's roar: HenKonen's rapids, the
+    # whole minute (no birds, level within 0.6 dB throughout), looped over 8 s. A big waterfall: 75 s of
+    # Tom_Kaszuba's, as steady (within 0.2 dB) and heavy in the lows.
+    ("river_babble", "water/690325_11519060-hq.ogg", 5.0, 120.0, 4.0),
+    ("river_rush", "water/126014_430339-hq.ogg", 60.0, 125.0, 4.0),
+    ("river_roar", "water/682204_10938187-hq.ogg", 0.3, 58.4, 8.0),
+    ("falls_big", "water/656632_11673893-hq.ogg", 1.0, 75.0, 4.0),
 ]
 
 # name, source, how, [fade s, default 0.008]: ("whole",) the file; ("peaks", n, before, after) its n loudest moments, cut

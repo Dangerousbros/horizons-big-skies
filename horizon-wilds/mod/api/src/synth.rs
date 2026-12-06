@@ -1,6 +1,6 @@
 //! The soundscape, all of it recorded (`bank.rs`, `sampler.rs`; the files and their credits in `data/sounds`): looped
 //! beds that never repeat the same way (wind, leaves and gusts, a blizzard, a cave's air, brooks and mountain
-//! streams, falls near and far, a shore, a big river, surf on rock, hot springs and a geyser, glacier ice, rain on
+//! streams, streams babbling, rivers rushing and roaring by their width, falls near, far and big, a shore, surf on rock, hot springs and a geyser, glacier ice, rain on
 //! leaves and on rock, a temperate night's crickets, frogs, a desert's still air and its sand on the wind, a
 //! savanna's grass in the wind, its day and its dusk, and each place's birds) and one-shots placed round the listener
 //! (woodpeckers, crows, gulls, egrets, ducks, larks, owls, a desert's hawk, a savanna's hornbills, guineafowl,
@@ -33,8 +33,11 @@ pub struct Scene {
     pub enclosed: f32,
     /// The listener's head is under water.
     pub underwater: f32,
+    /// Running water the block scan hears (a brook; a mountain stream on high open ground).
     pub brook: f32,
     pub falls: f32,
+    /// How big the fall is (0 a cascade, 1 a big one: the big waterfall's bed).
+    pub falls_big: f32,
     pub shore: f32,
     /// Where the water is: -1 hard left, 1 hard right.
     pub water_pan: f32,
@@ -56,15 +59,20 @@ pub struct Scene {
     pub right: [f32; 2],
 
     // ---- heard through the pack's other mods (docs/modpack-synergy.md): 0 without them ----
-    /// The map's small streams babbling (the brook's bed) and its mid rivers rushing (the mountain stream's), and
-    /// where each is (-1 left .. 1 right): heard as well as what the blocks round about say (`brook`).
+    /// The streams by their width (rivers.rs: Ranges' map, else what the blocks show): a small stream babbling, a mid
+    /// river rushing, a big river's roar (the rush under it), each where it is (-1 left .. 1 right) and how far off
+    /// (0 at its bank, 1 far: the further the duller); and how slow the water heard most runs (0 fast, 1 still: the
+    /// slower the duller).
     pub babble: f32,
     pub babble_pan: f32,
+    pub babble_far: f32,
     pub rush: f32,
     pub rush_pan: f32,
-    /// A big river's deep roar, and where it is (-1 left .. 1 right).
+    pub rush_far: f32,
     pub river: f32,
     pub river_pan: f32,
+    pub river_far: f32,
+    pub stream_slow: f32,
     /// Surf booming on a cliffed coast, and where.
     pub surf: f32,
     pub surf_pan: f32,
@@ -194,8 +202,8 @@ pub struct Synth {
 // ---- the recorded layers ----------------------------------------------------------------------------------------
 
 /// The beds, by the file each loops (`data/sounds`).
-const BEDS: [&str; 35] = [
-    "wind_alpine", "snow_blizzard", "falls_near", "falls_far", "river_big", "surf_rocky", "rain_leaves", "rain_rock",
+const BEDS: [&str; 38] = [
+    "wind_alpine", "snow_blizzard", "falls_near", "falls_far", "river_roar", "surf_rocky", "rain_leaves", "rain_rock",
     "spring_hiss", "spring_bubbles", "mud_bubbles", "geyser_roar", "ice_fractures", "crickets", "jungle_night",
     "frogs_marsh", "desert_still", "jungle_day", "taiga_quiet", "steppe_quiet", "leaves_wind", "gusts_trees",
     "cave_air", "brook", "mountain_stream", "shore_lapping", "sand_hiss", "songbirds", "dawn_chorus", "savanna_grass",
@@ -204,11 +212,14 @@ const BEDS: [&str; 35] = [
     "wind_alpine", "snow_blizzard",
     // (the sea in a storm, under the shore)
     "surf_storm",
+    // (the streams by their width: a small one babbling, a mid river rushing; a big waterfall)
+    "river_babble", "river_rush", "falls_big",
 ];
 const WIND: usize = 0;
 const BLIZZARD: usize = 1;
 const FALLS_NEAR: usize = 2;
 const FALLS_FAR: usize = 3;
+/// A big river's roar.
 const RIVER: usize = 4;
 const SURF: usize = 5;
 const RAIN_LEAVES: usize = 6;
@@ -240,6 +251,9 @@ const SAVANNA_DUSK: usize = 31;
 const AIR_RUSH: usize = 32;
 const AIR_HISS: usize = 33;
 const STORM_SURF: usize = 34;
+const BABBLE: usize = 35;
+const RUSH: usize = 36;
+const FALLS_BIG: usize = 37;
 
 /// The one-shots, by the takes each picks from (`gull` is `gull_1` .. `gull_7`, `gull_big_*` and `gull_harbour_*`,
 /// `crow` the crow and `crow_call_*`, `drip` `drip_a_*` and `drip_b_*`, `cicada` `cicada_*` and `cicada_b_*`,
@@ -292,11 +306,15 @@ mod gain {
     pub const STRONG_FLOOR: f32 = 0.52;
     pub const CAVE: f32 = 0.32;
     pub const FALLS: f32 = 1.06;
+    /// A big waterfall up close: a little over the falls'.
+    pub const FALLS_BIG: f32 = 1.25;
     pub const BROOK: f32 = 0.7;
-    /// A mid river's rush (the mountain stream's bed, played from the map's streams).
-    pub const RUSH: f32 = 0.9;
+    /// The streams by their width (rivers.rs): a small one babbling as a brook does, a mid river's rush, a big
+    /// river's roar about a waterfall's (the rush 6 dB under it).
+    pub const BABBLE: f32 = 0.7;
+    pub const RUSH: f32 = 1.0;
+    pub const ROAR: f32 = 1.3;
     pub const SHORE: f32 = 2.1;
-    pub const RIVER: f32 = 1.5;
     pub const SURF: f32 = 1.06;
     /// The sea in a storm at its height, on the beach: a storm on the beach a little above a windy one, never harsh
     /// (the loudness test).
@@ -495,33 +513,26 @@ impl Sampled {
         plays[BLIZZARD] = Play { pitch: 0.96 + 0.08 * gust, ..around(now.blizzard * gain::BLIZZARD * (0.25 + 0.75 * open)) };
         // a cave's own air, the more of it the deeper in
         plays[CAVE] = Play { send: 0.3, ..around(now.enclosed * gain::CAVE) };
-        // water: a brook (a mountain stream on high open ground), falls near and far, a shore lapping
+        // water: the block scan's brook (a mountain stream on high open ground), the streams by their width, falls
+        // near, far and big, a shore lapping (`water_beds`)
         let water_open = 0.35 + 0.65 * open;
-        let brook = now.brook.powf(1.25) * gain::BROOK * water_open;
-        let high = smooth(0.3, 0.7, now.howl);
-        // (the map's streams too: a small one babbles in the brook's bed, a mid river rushes in the mountain
-        // stream's; each bed one source, the two together at their summed power, where the louder is)
-        let both = |a: (f32, f32), b: (f32, f32)| {
-            let level = (a.0 * a.0 + b.0 * b.0).sqrt();
-            let pan = if level > 0.0 { (a.1 * a.0 * a.0 + b.1 * b.0 * b.0) / (level * level) } else { 0.0 };
-            (level, pan)
+        let beds = water_beds(&now);
+        let wet = |w: Wet, send: f32| {
+            let (l, r) = ears([w.pan, 0.0], [1.0, 0.0]);
+            Play { l: w.gain * l * fade_in, r: w.gain * r * fade_in, wide: false, air: w.air, send, pitch: 1.0 }
         };
-        let babble = now.babble.powf(1.25) * gain::BROOK * water_open;
-        let rush = now.rush.powf(1.1) * gain::RUSH * water_open;
-        let (b, bp) = both((brook * (1.0 - high), now.water_pan), (babble, now.babble_pan));
-        let (r, rp) = both((brook * high, now.water_pan), (rush, now.rush_pan));
-        plays[BROOK] = Play { air: 0.0, send: echo + 0.2 * now.enclosed, ..from(b, bp, 1.0) };
-        // (a river's rush heard from off its bank is the duller the further)
-        let far = if brook * high >= rush { 1.0 } else { now.rush.max(0.3) };
-        plays[STREAM] = Play { send: echo + 0.2 * now.enclosed, ..from(r, rp, far) };
-        let falls = now.falls.powf(1.1) * gain::FALLS * water_open;
-        let near = smooth(0.25, 0.7, now.falls);
-        plays[FALLS_NEAR] = Play { air: 0.0, ..from(falls * near, now.water_pan, now.falls) };
-        plays[FALLS_FAR] = from(falls * (1.0 - near), now.water_pan, now.falls);
-        plays[SHORE] = from(now.shore * gain::SHORE * water_open, now.water_pan, now.shore.max(0.5));
+        let close = echo + 0.2 * now.enclosed;
+        plays[BROOK] = wet(beds.brook, close);
+        plays[STREAM] = wet(beds.stream, close);
+        plays[BABBLE] = wet(beds.babble, close);
+        plays[RUSH] = wet(beds.rush, echo);
+        plays[RIVER] = wet(beds.roar, echo);
+        plays[FALLS_NEAR] = wet(beds.falls_near, echo);
+        plays[FALLS_FAR] = wet(beds.falls_far, echo);
+        plays[FALLS_BIG] = wet(beds.falls_big, echo);
+        plays[SHORE] = wet(beds.shore, echo);
         // (the sea in a storm, swelling in under the shore's lapping as the storm builds; the shore's own bed as ever)
         plays[STORM_SURF] = from(now.storm_surf * gain::STORM_SURF * water_open, now.storm_pan, now.storm_surf.max(0.4));
-        plays[RIVER] = from(now.river * gain::RIVER * (0.4 + 0.6 * open), now.river_pan, now.river);
         plays[SURF] = from(now.surf * gain::SURF * (0.45 + 0.55 * open), now.surf_pan, now.surf);
         plays[RAIN_LEAVES] = around(now.patter_leaves * gain::RAIN_LEAVES * open);
         plays[RAIN_ROCK] = around(now.patter_rock * gain::RAIN_ROCK * open);
@@ -660,6 +671,65 @@ impl Sampled {
     }
 }
 
+/// What a water bed plays at: its gain, where it is (-1 left .. 1 right) and the air's cutoff (Hz; 0 for none).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Wet {
+    pub gain: f32,
+    pub pan: f32,
+    pub air: f32,
+}
+
+/// The water's beds as the scene has them (before the recordings' fade-in and flying).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct WaterBeds {
+    /// The block scan's brook, and its mountain stream on high open ground.
+    pub brook: Wet,
+    pub stream: Wet,
+    /// The streams by their width: a small one babbling, a mid river rushing, a big river's roar.
+    pub babble: Wet,
+    pub rush: Wet,
+    pub roar: Wet,
+    /// Falls near, far off, and big (by the fall's size, crossing at equal power from the other two).
+    pub falls_near: Wet,
+    pub falls_far: Wet,
+    pub falls_big: Wet,
+    pub shore: Wet,
+}
+
+/// How bright running water so slow sounds (0 fast to 1 still): its beds' low-pass, 18 kHz fast to 3 kHz still,
+/// a stream at a walking pace still fairly bright (11 kHz half way).
+fn running_air(slow: f32) -> f32 {
+    let slow = slow.clamp(0.0, 1.0);
+    18_000.0 * (3_000.0f32 / 18_000.0).powf(slow * slow)
+}
+
+/// The water's beds: the block scan's brook (a mountain stream on high ground), each stream bed by its level (the
+/// width's share is in it: rivers.rs) and dulled by how far off it is and how slow the water heard most runs, the
+/// falls near and far crossing to the big waterfall's bed by the fall's size, and the shore's lapping.
+pub fn water_beds(now: &Scene) -> WaterBeds {
+    let open = 1.0 - now.enclosed;
+    let water_open = 0.35 + 0.65 * open;
+    let brook = now.brook.powf(1.25) * gain::BROOK * water_open;
+    let high = smooth(0.3, 0.7, now.howl);
+    let bright = running_air(now.stream_slow);
+    let stream = |level: f32, g: f32, pan: f32, far: f32| Wet { gain: level * g, pan, air: air(1.0 - far).min(bright) };
+    let falls = now.falls.powf(1.1) * gain::FALLS * water_open;
+    let near = smooth(0.25, 0.7, now.falls);
+    let big = now.falls_big.clamp(0.0, 1.0);
+    let (other, big) = ((1.0 - big).sqrt(), big.sqrt());
+    WaterBeds {
+        brook: Wet { gain: brook * (1.0 - high), pan: now.water_pan, air: 0.0 },
+        stream: Wet { gain: brook * high, pan: now.water_pan, air: 0.0 },
+        babble: stream(now.babble, gain::BABBLE * water_open, now.babble_pan, now.babble_far),
+        rush: stream(now.rush, gain::RUSH * water_open, now.rush_pan, now.rush_far),
+        roar: stream(now.river, gain::ROAR * (0.4 + 0.6 * open), now.river_pan, now.river_far),
+        falls_near: Wet { gain: falls * near * other, pan: now.water_pan, air: 0.0 },
+        falls_far: Wet { gain: falls * (1.0 - near) * other, pan: now.water_pan, air: air(now.falls) },
+        falls_big: Wet { gain: falls * big * gain::FALLS_BIG / gain::FALLS, pan: now.water_pan, air: air(now.falls.max(near)) },
+        shore: Wet { gain: now.shore * gain::SHORE * water_open, pan: now.water_pan, air: air(now.shore.max(0.5)) },
+    }
+}
+
 /// Flying, how much of the place below is heard (1 on foot, fading with the height to none far above) and the
 /// treble it keeps (Hz; 0 on foot, none taken): dulled under the rush even low down.
 fn aloft(now: &Scene) -> (f32, f32) {
@@ -724,6 +794,7 @@ impl Synth {
             (&mut n.enclosed, scene.enclosed),
             (&mut n.brook, scene.brook),
             (&mut n.falls, scene.falls),
+            (&mut n.falls_big, scene.falls_big),
             (&mut n.shore, scene.shore),
             (&mut n.water_pan, scene.water_pan),
             (&mut n.birds, scene.birds),
@@ -737,10 +808,14 @@ impl Synth {
             (&mut n.dusk, scene.dusk),
             (&mut n.babble, scene.babble),
             (&mut n.babble_pan, scene.babble_pan),
+            (&mut n.babble_far, scene.babble_far),
             (&mut n.rush, scene.rush),
             (&mut n.rush_pan, scene.rush_pan),
+            (&mut n.rush_far, scene.rush_far),
             (&mut n.river, scene.river),
             (&mut n.river_pan, scene.river_pan),
+            (&mut n.river_far, scene.river_far),
+            (&mut n.stream_slow, scene.stream_slow),
             (&mut n.surf, scene.surf),
             (&mut n.surf_pan, scene.surf_pan),
             (&mut n.storm_surf, scene.storm_surf),
@@ -889,6 +964,9 @@ mod tests {
             ("frogs", Scene { frogs: 0.8, ..quiet }),
             ("cave", Scene { enclosed: 1.0, drips: 1.0, ..quiet }),
             ("river", Scene { river: 0.8, ..quiet }),
+            ("a stream babbling", Scene { babble: 0.8, ..quiet }),
+            ("a river rushing", Scene { rush: 0.8, ..quiet }),
+            ("a big waterfall", Scene { falls: 0.8, falls_big: 1.0, ..quiet }),
             ("surf", Scene { surf: 0.8, ..quiet }),
             ("the sea in a storm", Scene { storm_surf: 0.8, ..quiet }),
             ("springs", Scene { springs: 0.8, ..quiet }),
@@ -983,9 +1061,10 @@ mod tests {
         // (`was` 0: a pack layer or a new one, held to the waterfall)
         for (name, scene, was) in [
             ("falls far off (0.3)", Scene { falls: 0.3, ..quiet }, 0.0182),
-            ("river", Scene { river: 1.0, ..quiet }, 0.0),
-            ("a stream babbling (the map)", Scene { babble: 1.0, ..quiet }, 0.0),
-            ("a river rushing (the map)", Scene { rush: 1.0, ..quiet }, 0.0),
+            ("a big river roaring", Scene { river: 1.0, ..quiet }, 0.0),
+            ("a stream babbling", Scene { babble: 1.0, ..quiet }, 0.0),
+            ("a river rushing", Scene { rush: 1.0, ..quiet }, 0.0),
+            ("a big waterfall", Scene { falls: 1.0, falls_big: 1.0, ..quiet }, 0.0),
             ("surf", Scene { surf: 1.0, ..quiet }, 0.0),
             ("the sea in a storm", Scene { storm_surf: 1.0, ..quiet }, 0.0),
             ("springs", Scene { springs: 1.0, ..quiet }, 0.0),
@@ -1228,6 +1307,76 @@ mod tests {
         for name in POOLS {
             assert!(bank.takes(name).count() > 0, "the one-shot {name}");
         }
+    }
+
+    /// James's five places (soundscape::previews, feedback 36), through the map's streams, the env and the scene to
+    /// the water's beds: a stream 2 wide babbles and nothing else; a river 6 wide rushes; one 20 wide roars with the
+    /// rush under it; a still pond laps (the shore) and plays no stream; a big waterfall plays the big falls' bed. No
+    /// river's bed is the block scan's brook or the shore's lapping. `--nocapture` prints each bed's gain.
+    #[test]
+    fn each_river_plays_in_the_beds_of_its_size() {
+        let mut places = std::collections::HashMap::new();
+        for (name, biome, _, mut tune) in crate::soundscape::previews() {
+            if name.starts_with("river-") {
+                let mut e = crate::env::Env { habitat: crate::habitat::habitat(biome), ..crate::env::Env::default() };
+                tune(&mut e);
+                places.insert(name, (crate::soundscape::scene(&e, 1.0, 0.0), water_beds(&crate::soundscape::scene(&e, 1.0, 0.0))));
+            }
+        }
+        println!("water beds (gain)   babble  rush   roar   brook  shore  f.near f.far  f.big");
+        for name in ["river-stream-2", "river-6", "river-20", "river-pond", "river-falls-big"] {
+            let b = places[name].1;
+            let g = [b.babble, b.rush, b.roar, b.brook, b.shore, b.falls_near, b.falls_far, b.falls_big].map(|w| w.gain);
+            println!("{name:<18} {}", g.map(|x| format!("{x:6.3}")).join(" "));
+        }
+        let none = |w: Wet| w.gain < 1e-4;
+        let (scene, b) = places["river-stream-2"];
+        assert!(b.babble.gain > 0.2 && none(b.rush) && none(b.roar), "a stream 2 wide: {b:?}");
+        assert!(scene.babble_far < 0.35 && scene.stream_slow < 0.5, "heard from its bank, running: {scene:?}");
+        let (_, b) = places["river-6"];
+        assert!(b.rush.gain > 0.4 && none(b.babble) && none(b.roar), "a river 6 wide: {b:?}");
+        let (scene, b) = places["river-20"];
+        assert!(b.roar.gain > 0.5 && none(b.babble), "a river 20 wide: {b:?}");
+        // (the rush under the roar: 6 dB down at the source, a little more by its size and reach)
+        let under = 20.0 * (scene.rush / scene.river).log10();
+        assert!((-8.0..=-4.0).contains(&under), "the rush {under:+.1} dB under the roar");
+        let (scene, b) = places["river-pond"];
+        assert!(scene.babble + scene.rush + scene.river == 0.0, "a pond is no stream: {scene:?}");
+        assert!(b.shore.gain > 0.1, "a pond laps: {b:?}");
+        let (_, b) = places["river-falls-big"];
+        assert!(b.falls_big.gain > 0.3 && b.falls_near.gain < 1e-3 && b.falls_far.gain < 1e-3, "a big fall: {b:?}");
+        for name in ["river-stream-2", "river-6", "river-20", "river-falls-big"] {
+            let b = places[name].1;
+            assert!(none(b.brook) && none(b.shore), "{name}: the brook or the shore under a river: {b:?}");
+        }
+        // (slow water and far water duller: the low-pass shut down from 18 kHz)
+        let at = |far: f32, slow: f32| water_beds(&Scene { rush: 0.5, rush_far: far, stream_slow: slow, ..Scene::default() }).rush.air;
+        assert!(at(0.0, 0.0) > 17_000.0 && at(0.0, 1.0) < 3_100.0 && at(0.9, 0.0) < 4_000.0, "{} {} {}", at(0.0, 0.0), at(0.0, 1.0), at(0.9, 0.0));
+    }
+
+    /// Without Ranges, the blocks show the rivers (rivers.rs `block_streams`): the same beds by the same widths, a
+    /// river of standing source blocks as much as a running one; a pond nothing.
+    #[test]
+    fn the_blocks_alone_give_each_river_its_beds() {
+        use crate::rivers::{RUNNING, STILL, block_streams, stream_voices, tests::{EYE, land, river}};
+        let beds = |cols: &crate::rivers::Columns| {
+            let mut e = crate::env::Env { habitat: crate::habitat::habitat("minecraft:river"), ..crate::env::Env::default() };
+            e.hear_streams(&stream_voices(block_streams(cols, EYE)), 1.0);
+            water_beds(&crate::soundscape::scene(&e, 1.0, 0.0))
+        };
+        let on = |w: Wet| w.gain > 0.05;
+        for (name, cols, want) in [
+            ("a stream 2 wide, running", river(2, 4, RUNNING), [true, false, false]),
+            ("a river 6 wide, standing", river(6, 4, STILL), [false, true, false]),
+            ("a river 20 wide, standing", river(20, 4, STILL), [false, true, true]),
+        ] {
+            let b = beds(&cols);
+            println!("the blocks: {name:<26} babble {:.3} rush {:.3} roar {:.3}", b.babble.gain, b.rush.gain, b.roar.gain);
+            assert_eq!([on(b.babble), on(b.rush), on(b.roar)], want, "{name}: {b:?}");
+        }
+        let pond = land(80, |x, z| if (x - 6) * (x - 6) + z * z <= 12 { STILL } else { crate::rivers::DRY });
+        let b = beds(&pond);
+        assert!(!on(b.babble) && !on(b.rush) && !on(b.roar), "a pond: {b:?}");
     }
 
     #[test]

@@ -53,18 +53,28 @@ pub struct Env {
     pub cover: f32,
     /// A near thunderclap's start, fading over some seconds: the birds and the insects hush.
     pub startle: f32,
-    /// The map's streams within earshot by size (Ranges' widths and currents, `stream_voices`): a small stream
-    /// babbling, a mid river rushing, a big river's roar; each the loudest of its size, and where it is (x, z, a
-    /// unit vector).
+    /// The streams within earshot by size (`rivers::stream_voices`: Ranges' widths and currents in the pack, else
+    /// what the blocks show): a small stream babbling, a mid river rushing, a big river's roar (the rush under it);
+    /// each the loudest of its size, where it is (x, z, a unit vector) and how far (0 at its bank to 1 far off,
+    /// what its distance takes of its loudness: the further the duller).
     pub babble: f32,
     pub babble_dir: [f32; 2],
+    pub babble_far: f32,
     pub rush: f32,
     pub rush_dir: [f32; 2],
+    pub rush_far: f32,
     pub river: f32,
     pub river_dir: [f32; 2],
+    pub river_far: f32,
+    /// How slow the stream heard most runs (0 fast to 1 still: the slower the duller), and how much of the water
+    /// near is a river wider than a brook (0 to 1: the block scan's brook and the shore's lapping give way to it).
+    pub stream_slow: f32,
+    pub wide: f32,
     /// A waterfall of the map within earshot, by its drop and width, and where.
     pub far_falls: f32,
     pub falls_dir: [f32; 2],
+    /// How big the fall heard is (0 a cascade, 1 a big fall: `rivers::fall_size`): the big waterfall's bed.
+    pub falls_big: f32,
     /// Surf on a cliffed coast, and where the sea is.
     pub surf: f32,
     pub sea_dir: [f32; 2],
@@ -145,12 +155,18 @@ impl Default for Env {
             startle: 0.0,
             babble: 0.0,
             babble_dir: [0.0, 0.0],
+            babble_far: 0.0,
             rush: 0.0,
             rush_dir: [0.0, 0.0],
+            rush_far: 0.0,
             river: 0.0,
             river_dir: [0.0, 0.0],
+            river_far: 0.0,
+            stream_slow: 0.0,
+            wide: 0.0,
             far_falls: 0.0,
             falls_dir: [0.0, 0.0],
+            falls_big: 0.0,
             surf: 0.0,
             sea_dir: [0.0, 0.0],
             springs: 0.0,
@@ -179,46 +195,6 @@ impl Default for Env {
             airspeed: 0.0,
         }
     }
-}
-
-/// A stream of the map heard from where the listener stands: its width (blocks), its current (blocks a second),
-/// the way to it (a unit vector x z) and how far its water is (blocks: the nearest point of it the map was read at,
-/// so about its bank).
-#[derive(Clone, Copy, Debug)]
-pub struct Water {
-    pub width: f32,
-    pub speed: f32,
-    pub dir: [f32; 2],
-    pub distance: f32,
-}
-
-/// What the map's streams sound like: small streams (under 3 blocks or so) babble, mid rivers (5 to 9) rush, big
-/// rivers (from 12) roar, blending between. Each is the louder the wider and the faster it runs, and is heard from its
-/// bank: a brook a few blocks off, a big river far. The loudest of each size, and the way to it: babble, rush, roar.
-pub fn stream_voices(streams: impl IntoIterator<Item = Water>) -> [(f32, [f32; 2]); 3] {
-    let mut out = [(0.0f32, [0.0f32; 2]); 3];
-    for s in streams {
-        let w = s.width.max(1.0);
-        let big = smoothstep(9.0, 16.0, w);
-        let mid = smoothstep(2.5, 5.0, w) * (1.0 - big);
-        let small = 1.0 - smoothstep(2.5, 5.0, w);
-        // (still water is the block scan's; a fast stream louder than a slow one of its size)
-        let flow = 0.35 + 0.65 * smoothstep(0.1, 1.5, s.speed);
-        // (the map's point is on a lattice 8 blocks apart: up to 4 nearer than it says)
-        let bank = (s.distance - 4.0).max(0.0);
-        let voices = [
-            (small * (0.55 + 0.45 * smoothstep(1.0, 3.0, w)), 4.0 + 1.5 * w),
-            (mid * (0.6 + 0.4 * smoothstep(4.0, 9.0, w)), 8.0 + 2.0 * w),
-            (big * (0.75 + 0.25 * smoothstep(16.0, 24.0, w)), 12.0 + 2.5 * w),
-        ];
-        for (k, (size, reach)) in voices.into_iter().enumerate() {
-            let heard = size * flow / (1.0 + (bank / reach).powi(2));
-            if heard > out[k].0 {
-                out[k] = (heard, s.dir);
-            }
-        }
-    }
-    out
 }
 
 pub fn smoothstep(a: f32, b: f32, x: f32) -> f32 {
@@ -287,6 +263,34 @@ pub fn sky_wind(toward: [f32; 2], metres: f32, altitude: f32, exposure: f32) -> 
 }
 
 impl Env {
+    /// The streams heard (`rivers::stream_voices`) into the env, each part moving `k` of the way to them (1: at
+    /// once); a way turns only while its stream is heard.
+    pub fn hear_streams(&mut self, v: &crate::rivers::Voices, k: f32) {
+        let follow = |now: &mut f32, to: f32| *now += (to.min(1.0) - *now) * k;
+        let turn = |now: &mut [f32; 2], to: [f32; 2], level: f32| {
+            if level > 0.01 {
+                now[0] += (to[0] - now[0]) * k;
+                now[1] += (to[1] - now[1]) * k;
+            }
+        };
+        for (level, dir, far, voice) in [
+            (&mut self.babble, &mut self.babble_dir, &mut self.babble_far, v.babble),
+            (&mut self.rush, &mut self.rush_dir, &mut self.rush_far, v.rush),
+            (&mut self.river, &mut self.river_dir, &mut self.river_far, v.roar),
+        ] {
+            follow(level, voice.level);
+            turn(dir, voice.dir, voice.level);
+            // (how far: held while nothing is heard, so a stream fading out doesn't brighten)
+            if voice.level > 0.01 {
+                follow(far, 1.0 - voice.near);
+            }
+        }
+        if v.babble.level.max(v.rush.level).max(v.roar.level) > 0.01 {
+            follow(&mut self.stream_slow, 1.0 - v.flow);
+        }
+        follow(&mut self.wide, v.wide);
+    }
+
     /// How warm it is for things that need warmth: none in the cold, all from temperate up.
     fn warm(&self) -> f32 {
         smoothstep(0.2, 0.45, self.habitat.temp)
@@ -485,12 +489,13 @@ mod tests {
         assert!(sky_wind([1.0, 0.0], 1.0, 0.0, 0.0).1 < 0.1);
     }
 
-    /// Every stream of the map is heard at its bank, in the voice of its size, the louder the wider and the faster,
-    /// and less the further off.
+    /// Every stream is heard at its bank, in the voice of its size, the louder the wider and the faster, and less
+    /// the further off.
     #[test]
     fn every_stream_is_heard_by_its_size_and_flow() {
+        use crate::rivers::{Water, stream_voices};
         let at = |width: f32, speed: f32, distance: f32| {
-            stream_voices([Water { width, speed, dir: [1.0, 0.0], distance }]).map(|v| v.0)
+            stream_voices([Water { width, speed, dir: [1.0, 0.0], distance, spacing: 8.0 }]).levels()
         };
         let voice = |v: [f32; 3]| (0..3).max_by(|&a, &b| v[a].total_cmp(&v[b])).unwrap();
         // (a trickle, a stream, a mid river, a big one: each in its own voice, plainly heard from its bank)
@@ -508,9 +513,15 @@ mod tests {
         assert!(at(20.0, 0.8, 60.0)[2] > 0.3);
         // (the loudest of each size, and the way to it)
         let two = stream_voices([
-            Water { width: 2.0, speed: 0.8, dir: [1.0, 0.0], distance: 30.0 },
-            Water { width: 2.0, speed: 0.8, dir: [0.0, 1.0], distance: 6.0 },
+            Water { width: 2.0, speed: 0.8, dir: [1.0, 0.0], distance: 30.0, spacing: 8.0 },
+            Water { width: 2.0, speed: 0.8, dir: [0.0, 1.0], distance: 6.0, spacing: 8.0 },
         ]);
-        assert_eq!(two[0].1, [0.0, 1.0]);
+        assert_eq!(two.babble.dir, [0.0, 1.0]);
+        // (heard into the env: at once, and a way kept while nothing is heard)
+        let mut e = Env::default();
+        e.hear_streams(&two, 1.0);
+        assert_eq!((e.babble, e.babble_dir), (two.babble.level, [0.0, 1.0]));
+        e.hear_streams(&crate::rivers::Voices::default(), 1.0);
+        assert_eq!((e.babble, e.babble_dir), (0.0, [0.0, 1.0]));
     }
 }
