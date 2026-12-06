@@ -549,7 +549,7 @@ fn saved_places() {
         let mut sea = Sea { wind: [wind[0], wind[1], 0.25, 0.0], swell: 0.6, ..crate::render::CALM };
         let mut motes = Vec::new();
         if let Some((foot, drop, width)) = saved.fall_near(view.eye) {
-            let white = crate::env::smoothstep(3.0, 25.0, drop) * (0.5 + 0.5 * (width / 6.0).min(1.0));
+            let white = crate::env::fall_white(drop, width);
             sea.fall = [foot[0], foot[1], foot[2], f64::from(white)];
             sea.pool = width * 0.6 + 1.0;
             eprintln!("  {}: a fall at {foot:?}, {drop} high, {width:.1} wide", view.name);

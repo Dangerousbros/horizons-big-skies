@@ -719,10 +719,13 @@ impl Motes {
                 return false;
             }
             let seed = rng.next();
-            let spray = rng.unit() < 0.3;
+            // (spray and mist the more of it the harder the fall: rising from the plunge, higher and in bigger soft
+            // clouds off a tall one)
+            let spray = rng.unit() < 0.3 + 0.3 * env.white.min(1.0);
             let push = rng.range(0.8, 2.2) * (0.5 + env.white);
             let (vel, y, life, size) = if spray {
-                ([a.cos() * 0.3, 0.6, a.sin() * 0.3], surface + f64::from(rng.range(0.1, 0.8)), rng.range(2.0, 4.0), rng.range(1.0, 2.2))
+                let up = 0.8 + 1.6 * env.white.min(1.0);
+                ([a.cos() * 0.3, 0.6, a.sin() * 0.3], surface + f64::from(rng.range(0.1, up)), rng.range(2.5, 4.5), rng.range(1.0, 1.6 + 1.4 * env.white.min(1.0)))
             } else {
                 ([a.cos() * push, 0.0, a.sin() * push], surface, rng.range(1.5, 4.0), rng.range(0.35, 0.8))
             };

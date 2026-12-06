@@ -86,7 +86,8 @@ fn load_d(t: vec2<i32>) -> vec4<f32> {
 fn smooth_d(u: vec2<f32>) -> vec4<f32> {
     let p = u - 0.5;
     let i = vec2<i32>(floor(p));
-    let f = p - floor(p);
+    // (eased between the columns' middles, so the churn has no corners where they meet)
+    let f = smoothstep(vec2<f32>(0.0), vec2<f32>(1.0), p - floor(p));
     let a = mix(load_d(i), load_d(i + vec2<i32>(1, 0)), f.x);
     let b = mix(load_d(i + vec2<i32>(0, 1)), load_d(i + vec2<i32>(1, 1)), f.x);
     return mix(a, b, f.y);

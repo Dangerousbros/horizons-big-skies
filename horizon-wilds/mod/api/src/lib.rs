@@ -1604,7 +1604,7 @@ impl Hooks for Wilds {
             {
                 state.env.fall_at = [f64::from(f.foot[0]), f64::from(f.foot[1]), f64::from(f.foot[2])];
                 state.env.fall_width = f.width.max(1.0);
-                state.env.white = env::smoothstep(2.0, 20.0, f.drop) * (0.55 + 0.45 * (f.width / 6.0).min(1.0));
+                state.env.white = env::fall_white(f.drop, f.width);
             }
         }
         state.motes.step(dt, camera.position, look, &state.env, settings.motes, &land);

@@ -202,6 +202,12 @@ pub fn smoothstep(a: f32, b: f32, x: f32) -> f32 {
     t * t * (3.0 - 2.0 * t)
 }
 
+/// How much white water and spray a fall of the game's own water throws up where it lands (`Env::white`), falling
+/// `drop` blocks, `width` wide: a little even off a short step of a cascade, a great deal off a tall wide fall.
+pub fn fall_white(drop: f32, width: f32) -> f32 {
+    (0.2 + 0.8 * smoothstep(2.0, 18.0, drop)) * (0.6 + 0.4 * (width / 6.0).min(1.0)) * (drop >= 2.0) as u8 as f32
+}
+
 /// The way to the sun at `day_time` ticks: rising in the east (x), overhead at noon, setting in the west.
 pub fn sun_dir(day_time: i64) -> [f32; 3] {
     let t = day_time.rem_euclid(24_000) as f32;
