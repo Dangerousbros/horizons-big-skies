@@ -558,6 +558,13 @@ fn saved_places() {
             let env = Env { foam: 1.0, white, fall_at: foot, fall_width: width, sun: 1.0, waves: true, ..Env::default() };
             motes = simulate(&env, &land, view.eye, view.look, view.seconds.min(20.0));
         }
+        // (what the sea has left on its beaches, as the game draws them with the setting on; WILDS_SAVED_BEACH=off
+        // leaves them out)
+        if std::env::var("WILDS_SAVED_BEACH").map_or(true, |v| v != "off") {
+            let before = motes.len();
+            crate::beach::draw(&map.finds, view.eye, &mut motes);
+            eprintln!("  {}: {} finds on the map's beaches, {} drawn", view.name, map.finds.len(), motes.len() - before);
+        }
         let mut f = waves_frame(&map, map_version, view.seconds, sea, motes.clone());
         f.look = true;
         f.sun = scene.sun;

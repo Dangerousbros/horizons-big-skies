@@ -63,6 +63,8 @@ pub struct WaterMap {
     /// the map), if it has any.
     pub tint: [f32; 3],
     pub sea: Option<f32>,
+    /// What the sea has left on its beaches (beach.rs).
+    pub finds: Vec<crate::beach::Find>,
 }
 
 /// A fall on the water map (`WaterMap::falls`): the middle of where its water lands (x, the level it lands at, z),
@@ -637,7 +639,9 @@ impl WaterMap {
             }
         }
         let (d, falls) = falls_of(origin, &water, &flowing, &surface, &a);
-        Self { origin, a, b, c: tints, d, falls, wet, tint, sea: commonest }
+        let mut map = Self { origin, a, b, c: tints, d, falls, wet, tint, sea: commonest, finds: Vec::new() };
+        map.finds = crate::beach::finds(&map, terrain);
+        map
     }
 
     /// Column `x z`'s entries, if it is on the map.

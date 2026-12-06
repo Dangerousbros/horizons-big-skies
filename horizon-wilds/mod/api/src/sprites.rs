@@ -1,13 +1,14 @@
-//! The motes' sprite sheet, drawn here rather than shipped: twenty 16 by 16 cells in a row, white and grey so each
+//! The motes' sprite sheet, drawn here rather than shipped: twenty-eight 16 by 16 cells in a row, white and grey so each
 //! mote tints its own. The hard-edged cells are pixel art at the game's own grain (16 texels to a block); the soft
 //! ones (a firefly's halo, mist, foam, steam, a swirl) are smooth and sampled smooth. The last eight are falling
 //! leaves (wind.rs): this mod's own little leaves until the game's resources are read, then the game's own leaf
-//! sprites in their place (`leaf_art`), so a resource pack's leaves fall too.
+//! sprites in their place (`leaf_art`), so a resource pack's leaves fall too. After them, what the sea leaves on a
+//! beach (beach.rs): shells, a starfish, a pebble, a mussel, driftwood, wrack, seen from above, pixel art too.
 //!
 //! Nothing here touches the game.
 
 pub const CELL: usize = 16;
-pub const CELLS: usize = 20;
+pub const CELLS: usize = 28;
 /// The first of the soft cells past the glow (mist, foam, a streak, a plume, a swirl): motes.wgsl samples these smooth.
 /// (Written into motes.wgsl by hand; a test holds the two together.)
 #[cfg_attr(not(test), allow(dead_code))]
@@ -41,6 +42,157 @@ pub mod leaf {
     ];
 }
 pub const HEIGHT: usize = CELL;
+
+/// The beach's finds' cells (beach.rs), after the leaves.
+pub const BEACH_FROM: usize = 20;
+
+/// What the sea leaves on a beach (beach.rs), lying flat, seen from above: tinted each its own colour.
+const SCALLOP: [&str; 16] = [
+    "................",
+    "................",
+    "....wWwWwWwW....",
+    "...wWgWgWgWgW...",
+    "..wWgWgWgWgWgW..",
+    "..WgWgWgWgWgWg..",
+    "..wWgWgWgWgWgw..",
+    "...WgWgWgWgWg...",
+    "...wWgWgWgWgw...",
+    "....WgWgWgWg....",
+    ".....WgWgWg.....",
+    "......WgWg......",
+    ".....gWWWWg.....",
+    ".....gwggwg.....",
+    "................",
+    "................",
+];
+const CONCH: [&str; 16] = [
+    "................",
+    "................",
+    "..........gg....",
+    ".........gWwg...",
+    "........gWWWw...",
+    ".......wWWgWw...",
+    "......wWWgWWg...",
+    ".....wWWgWWw....",
+    "....wWWgWWWg....",
+    "...wWWWWWWw.....",
+    "..wWWWgWWwg.....",
+    "..wWWgWWwg......",
+    "...gwWWwg.......",
+    "....ggg.........",
+    "................",
+    "................",
+];
+const COCKLE: [&str; 16] = [
+    "................",
+    "................",
+    "................",
+    ".....wWwWwW.....",
+    "....wWgWgWgW....",
+    "...wWgWgWgWgw...",
+    "...WgWgWgWgWg...",
+    "...wWgWgWgWgw...",
+    "...WgWgWgWgWg...",
+    "....WgWgWgWg....",
+    ".....gWgWgg.....",
+    "......gWWg......",
+    "................",
+    "................",
+    "................",
+    "................",
+];
+const STARFISH: [&str; 16] = [
+    "................",
+    ".......ww.......",
+    ".......Ww.......",
+    "......wWWw......",
+    "......WgWW......",
+    "ww...wWWWWw...ww",
+    ".wWWWWWgWWWWWWw.",
+    "..wWWgWWWWgWWw..",
+    "....wWWWWWWw....",
+    "....wWWgWWWw....",
+    "...wWWw..wWWw...",
+    "...WWw....wWW...",
+    "..wWw......wWw..",
+    "..Ww........wW..",
+    ".ww..........ww.",
+    "................",
+];
+const PEBBLE: [&str; 16] = [
+    "................",
+    "................",
+    "................",
+    "................",
+    "......wwww......",
+    "....wWWWWWWw....",
+    "...wWWWWWWWWw...",
+    "...WWWWWWWWWg...",
+    "...wWWWWWWWgg...",
+    "....gWWWWWgg....",
+    ".....gggggg.....",
+    "................",
+    "................",
+    "................",
+    "................",
+    "................",
+];
+const MUSSEL: [&str; 16] = [
+    "................",
+    "................",
+    "...........gg...",
+    "..........gWWg..",
+    ".........gWWWw..",
+    "........gWWWWg..",
+    ".......gWWWWWg..",
+    "......gWWWWWg...",
+    ".....gWWWWWWg...",
+    "....gWWWWWWg....",
+    "...gWWWWWwg.....",
+    "...gWWWwgg......",
+    "....gggg........",
+    "................",
+    "................",
+    "................",
+];
+const DRIFTWOOD: [&str; 16] = [
+    "................",
+    "................",
+    "................",
+    "................",
+    "................",
+    "..gggwwwwggwww..",
+    ".gWWWWwWWWWWWWg.",
+    "gWWgWWWWWwWWgWWg",
+    "gWwWWWWgWWWWWWWg",
+    ".gWWWWWWWWgWWWg.",
+    "..ggwwwggwwwggg.",
+    "................",
+    "................",
+    "................",
+    "................",
+    "................",
+];
+const KELP: [&str; 16] = [
+    "................",
+    "...g............",
+    "...wg......g....",
+    "....wg....gw....",
+    ".....wg..gw.....",
+    "..g...wggw...g..",
+    "..wg..gWWg..gw..",
+    "...wgwWWWWwgw...",
+    "....gWWgWWWg....",
+    "...gwWWWWgWwg...",
+    "..gw.gWWWWg.wg..",
+    ".gw..wg..gw..wg.",
+    ".w..wg....gw..w.",
+    "....g......g....",
+    "................",
+    "................",
+];
+
+const BEACH_ART: [&[&str; 16]; 8] = [&SCALLOP, &CONCH, &COCKLE, &STARFISH, &PEBBLE, &MUSSEL, &DRIFTWOOD, &KELP];
 
 /// `.` clear, `W` white, `w` light grey, `g` grey, `k` near black (a body: it stays dark under any tint).
 const FLUFF: [&str; 16] = [
@@ -305,6 +457,10 @@ pub fn sheet() -> Vec<u8> {
         let from = (y * WIDTH + leaf::FROM * CELL) * 4;
         pixels[from..from + stride * 4].copy_from_slice(&leaves[y * stride * 4..(y + 1) * stride * 4]);
     }
+    // 20 to 27: the beach's finds
+    for (k, art) in BEACH_ART.iter().enumerate() {
+        stamp(&mut pixels, BEACH_FROM + k, art);
+    }
     pixels
 }
 
@@ -348,12 +504,15 @@ mod tests {
         assert!(px(1, 8, 8)[3] == 255 || px(1, 4, 4)[3] == 255);
         assert_eq!(leaf::TINTED as usize, leaf::FROM);
         assert_eq!(leaf::YELLOW_POPLAR as usize, leaf::FROM + leaf::COUNT - 1);
-        assert_eq!(leaf::FROM + leaf::COUNT, CELLS);
+        assert_eq!(leaf::FROM + leaf::COUNT, BEACH_FROM);
+        assert_eq!(BEACH_FROM + BEACH_ART.len(), CELLS);
+        assert_eq!(crate::beach::cell::SCALLOP as usize, BEACH_FROM);
+        assert_eq!(crate::beach::cell::KELP as usize, CELLS - 1);
     }
 
     #[test]
     fn the_art_is_sixteen_square() {
-        for art in [&FLUFF, &WINGS_OPEN, &WINGS_HALF, &WINGS_SHUT, &SPARKLE] {
+        for art in [&FLUFF, &WINGS_OPEN, &WINGS_HALF, &WINGS_SHUT, &SPARKLE].into_iter().chain(BEACH_ART.iter().copied()) {
             assert!(art.iter().all(|row| row.len() == CELL));
         }
     }
