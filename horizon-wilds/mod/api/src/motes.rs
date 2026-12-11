@@ -386,7 +386,7 @@ fn activity(kind: Kind, env: &Env) -> f32 {
     }
 }
 
-/// One of the columns of hot water a vent's steam rises off (`k`, one of a dozen, the same every time): a column of
+/// One of the columns of hot water a vent's steam rises off (`k`, one of a score, the same every time): a column of
 /// water round the vent (env.vent, its middle and the top of its pool), over its pool or the terraces stepping down
 /// from it, found by trying a few places in turn; the foot of the steam on the water there, and how strongly it
 /// steams: the most on the vent's own pool and near its middle, less on each step down and further off. None if
@@ -394,8 +394,10 @@ fn activity(kind: Kind, env: &Env) -> f32 {
 fn steam_column(env: &Env, terrain: &dyn Terrain, k: u32) -> Option<([f64; 3], f32)> {
     let (vx, vz) = (env.vent[0].floor() as i64, env.vent[2].floor() as i64);
     let pool = 0.5 * env.vent_size.min(24.0);
-    let reach = pool + 6.0;
-    for t in 0..10u64 {
+    // (a spring's site is a field of pools round its vent, out to thirty blocks or so: its great pool, its terraces,
+    // pools Ranges tells no vent of; all steaming a little, the vent's own the most)
+    let reach = (pool + 6.0).max(30.0);
+    for t in 0..16u64 {
         let salt = u64::from(k) * 16 + t;
         let (a, d) = (hashed(vx, vz, 0xA9 ^ salt) * std::f32::consts::TAU, reach * hashed(vx, vz, 0xD1 ^ salt).sqrt());
         let (x, z) = (env.vent[0] + f64::from(a.cos() * d), env.vent[2] + f64::from(a.sin() * d));
@@ -769,7 +771,7 @@ impl Motes {
             // vent's own pool and less off each step down; a vent with no water round it (a steam vent in the rock, a
             // fissure) at its own place
             let (vx, vz) = (env.vent[0].floor() as i64, env.vent[2].floor() as i64);
-            let (foot, strength) = match steam_column(env, terrain, rng.next() % 12) {
+            let (foot, strength) = match steam_column(env, terrain, rng.next() % 20) {
                 Some(found) => found,
                 None => ([env.vent[0], env.vent[1] + 0.1, env.vent[2]], 0.3 + 0.7 * hashed(vx, vz, 0x57EA)),
             };
@@ -1225,6 +1227,12 @@ mod tests {
                     Column { ground_top: 70, ground: class::WATER, water: true, flowing: false }
                 } else if (6..10).contains(&x) && (1..5).contains(&z) {
                     Column { ground_top: 68, ground: class::WATER, water: true, flowing: false }
+                } else if (18..28).contains(&x) && (-4..6).contains(&z) {
+                    // (the site's great pool, further off, at the vent's height)
+                    Column { ground_top: 70, ground: class::WATER, water: true, flowing: false }
+                } else if x >= 50 {
+                    // (a lake well away from it, at its height: no steam)
+                    Column { ground_top: 70, ground: class::WATER, water: true, flowing: false }
                 } else {
                     Column { ground_top: 70, ground: class::SOLID, water: false, flowing: false }
                 })
@@ -1236,9 +1244,11 @@ mod tests {
         assert!(steam.len() > 10, "{}", steam.len());
         let on = |m: &&Mote| Terraces.column(m.home[0].floor() as i32, m.home[2].floor() as i32).is_some_and(|c| c.water);
         assert!(steam.iter().all(on), "steam off the rock: {:?}", steam.iter().filter(|m| !on(m)).map(|m| m.home).collect::<Vec<_>>());
-        let top = steam.iter().filter(|m| m.home[1] > 70.5).count();
-        let terrace = steam.len() - top;
-        assert!(top > terrace && terrace > 0, "{top} off the vent's pool, {terrace} off the terrace");
+        let vent_pool = steam.iter().filter(|m| m.home[0] < 6.0).count();
+        let terrace = steam.iter().filter(|m| (6.0..10.0).contains(&m.home[0])).count();
+        let great = steam.iter().filter(|m| (18.0..28.0).contains(&m.home[0])).count();
+        assert!(vent_pool > great && great > 0 && terrace > 0, "{vent_pool} off the vent's pool, {terrace} off the terrace, {great} off the great pool");
+        assert!(steam.iter().all(|m| m.home[0] < 40.0), "steam off the lake");
     }
 
     /// Foam drifts down a stream at its current, more where it runs rough, and none without the map's flow; white
