@@ -802,6 +802,15 @@ impl Motes {
                 let (a, d) = (rng.unit() * std::f32::consts::TAU, reach * rng.unit().sqrt());
                 let (x, z) = (env.vent[0] + f64::from(a.cos() * d), env.vent[2] + f64::from(a.sin() * d));
                 let Some((surface, hot)) = hot_water(env, terrain, x, z) else { continue };
+                // (a block in from the pool's rim, so the sheet lies over its water and not over the stone round it)
+                let inside = [(1.0, 0.0), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0)]
+                    .iter()
+                    .all(|(dx, dz)| hot_water(env, terrain, x + dx, z + dz).is_some_and(|(y, _)| (y - surface).abs() < 0.5));
+                if !inside {
+                    continue;
+                }
+                // (and the further from the vent the lighter: its own pool the thickest)
+                let hot = hot * (0.45 + 0.55 / (1.0 + (d / (0.5 * env.vent_size.min(24.0) + 3.0)).powi(2) * 0.25));
                 if rng.unit() > 0.25 + 0.75 * hot {
                     return false;
                 }
@@ -811,7 +820,7 @@ impl Motes {
                     return false;
                 }
                 let life = rng.range(7.0, 12.0);
-                let (size, seed) = (rng.range(2.4, 3.6), rng.next());
+                let (size, seed) = (rng.range(1.8, 2.8), rng.next());
                 let spin = rng.range(-0.12, 0.12);
                 self.list.push(new(kind, pos, [0.0, 0.0, 0.0], [x, surface, z], life, size, seed, [spin, hot]));
                 return true;
@@ -1077,9 +1086,9 @@ impl Motes {
                     let hot = m.more[1];
                     let h = ((m.pos[1] - m.home[1]) as f32).max(0.0);
                     let thin = 1.0 - smooth(0.6, 2.4, h);
-                    let alpha = 0.36 * (0.5 + 0.5 * dense) * (0.3 + 0.7 * hot) * thin;
+                    let alpha = 0.3 * (0.5 + 0.5 * dense) * (0.3 + 0.7 * hot) * thin;
                     out.push(Drawn {
-                        size: m.size * (1.0 + 0.5 * t),
+                        size: m.size * (1.0 + 0.3 * t),
                         spin: s * 6.0 + m.more[0] * m.age,
                         glow: light::VAPOUR,
                         ..plain([1.0, 1.0, 1.0], alpha, sprite::MIST)
