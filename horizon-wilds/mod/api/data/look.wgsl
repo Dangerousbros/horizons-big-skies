@@ -237,19 +237,6 @@ fn on_fall(q: vec3<f32>) -> bool {
     return false;
 }
 
-// Whether a fall's column is at or beside the map's column `u` (the rock it pours against, the air in front of it).
-fn near_fall(u: vec2<f32>) -> bool {
-    let cell = vec2<i32>(floor(u));
-    for (var j = -1; j <= 1; j++) {
-        for (var i = -1; i <= 1; i++) {
-            if load_d(cell + vec2<i32>(i, j)).y > 0.9 {
-                return true;
-            }
-        }
-    }
-    return false;
-}
-
 // The way a fall's side faces at `p`, where `p` is on one: its column's side nearest the point, level (the faces
 // are the game's blocks', upright and square). At a fall's outline the slope read from the neighbouring pixels runs
 // off onto what is behind, and says nothing; this doesn't. w 0 off a fall's sides.
@@ -427,7 +414,7 @@ fn past_map(p: vec3<f32>, mapped: bool, low: bool) -> bool {
         var down = vec2<f32>(0.0);
         var back = 0.0;
         // (on a fall's side, its own way, whatever the neighbouring pixels say at its outline)
-        if look_on() && mapped {
+        if look_on() && mapped && facing.y < 0.9 {
             let snapped = fall_facing(p);
             if snapped.w > 0.5 {
                 facing = snapped.xyz;
@@ -546,29 +533,6 @@ fn past_map(p: vec3<f32>, mapped: bool, low: bool) -> bool {
         let on = select(0.3, 1.0, (drawn && !beside) || sky);
         color = mix(color, foam_light(seen) * 0.95, haze * on);
         drawn = true;
-    }
-    // (a fall's outline, a pixel wide, where the picture has the game's water but the depth the rock behind it: so no
-    // water was found there, and the game's blue was left in a hairline down the fall's side; the rock beside it in
-    // its place)
-    // (only where the depth is land: never the game's water under the moving surface, which that pass draws)
-    let on_land = !(abs(b.w - STILL) < 0.5 || abs(b.w - RUNNING) < 0.5 || abs(b.w - GUESSED) < 0.1);
-    if !drawn && !sky && under <= 0.0 && mapped && on_land && look_on() && game_water_seen(seen, smooth_c(u).rgb) && near_fall(u) {
-        for (var k = 1; k <= 4; k++) {
-            var found = false;
-            for (var s = -1; s <= 1; s += 2) {
-                let uv2 = uv + vec2<f32>(f32(s * k) / g.screen.x, 0.0);
-                let c2 = picture(uv2);
-                if !game_water_seen(c2, smooth_c(u).rgb) {
-                    color = c2;
-                    drawn = true;
-                    found = true;
-                    break;
-                }
-            }
-            if found {
-                break;
-            }
-        }
     }
     if !drawn {
         discard;
