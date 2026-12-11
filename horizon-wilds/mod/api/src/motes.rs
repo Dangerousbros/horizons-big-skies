@@ -358,7 +358,7 @@ fn budget(kind: Kind) -> (f32, f32) {
         Kind::Dust => (130.0, 9.0),
         Kind::Spindrift => (280.0, 18.0),
         Kind::Steam => (150.0, 24.0),
-        Kind::Haze => (260.0, 28.0),
+        Kind::Haze => (340.0, 28.0),
         Kind::Foam => (260.0, 24.0),
         Kind::WhiteWater => (220.0, 24.0),
         Kind::Surf => (380.0, 24.0),
@@ -811,7 +811,7 @@ impl Motes {
                     return false;
                 }
                 let life = rng.range(7.0, 12.0);
-                let (size, seed) = (rng.range(1.6, 2.6), rng.next());
+                let (size, seed) = (rng.range(2.4, 3.6), rng.next());
                 let spin = rng.range(-0.12, 0.12);
                 self.list.push(new(kind, pos, [0.0, 0.0, 0.0], [x, surface, z], life, size, seed, [spin, hot]));
                 return true;
@@ -1077,7 +1077,7 @@ impl Motes {
                     let hot = m.more[1];
                     let h = ((m.pos[1] - m.home[1]) as f32).max(0.0);
                     let thin = 1.0 - smooth(0.6, 2.4, h);
-                    let alpha = 0.16 * (0.4 + 0.6 * dense) * (0.3 + 0.7 * hot) * thin;
+                    let alpha = 0.36 * (0.5 + 0.5 * dense) * (0.3 + 0.7 * hot) * thin;
                     out.push(Drawn {
                         size: m.size * (1.0 + 0.5 * t),
                         spin: s * 6.0 + m.more[0] * m.age,
@@ -1320,7 +1320,7 @@ mod tests {
         let (vent_pool, terrace, great) = (count(0.0..6.0) / 36.0, count(6.0..10.0) / 16.0, count(18.0..28.0) / 100.0);
         assert!(vent_pool > terrace && terrace > 0.0 && great > 0.0, "{vent_pool} a column over the vent's pool, {terrace} over the terrace, {great} over the great pool");
         assert!(haze.iter().all(|m| m.home[0] < 40.0), "haze off the lake");
-        assert!(drawn.iter().filter(|d| d.sprite == sprite::MIST).all(|d| d.glow == light::VAPOUR && d.color[3] <= 0.2));
+        assert!(drawn.iter().filter(|d| d.sprite == sprite::MIST).all(|d| d.glow == light::VAPOUR && d.color[3] <= 0.4));
     }
 
     /// Foam drifts down a stream at its current, more where it runs rough, and none without the map's flow; white
