@@ -36,6 +36,8 @@ pub struct Isle {
     ring: Option<(f64, f64, f64, f64, [f64; 2])>,
     /// Its middle (map).
     centre: (f64, f64),
+    /// A mushroom island's (`mushroom_cell`).
+    pub mushroom: bool,
 }
 
 fn unit(seed: u64, i: i64, j: i64, salt: u64) -> f64 {
@@ -70,13 +72,13 @@ pub fn cell(seed: u64, i: i64, j: i64) -> Option<(Isle, &'static str)> {
         // inside, and its lobes
         let r = 90.0 + 30.0 * u(0);
         let hill = 16.0 + 14.0 * u(2);
-        (Isle { islets: lobed(vec![Islet { x: cx, z: cz, r, hill }]), ring: None, centre: (cx, cz) }, "high island")
+        (Isle { islets: lobed(vec![Islet { x: cx, z: cz, r, hill }]), ring: None, centre: (cx, cz), mushroom: false }, "high island")
     } else if kind < 0.42 {
         // a single island: 25 to 75 across the sand, a hill in it more often than not
         let r = 25.0 + 50.0 * u(0);
         // (higher ground inside, more for a bigger one: never a flat of sand)
         let hill = 2.5 + (3.0 + 11.0 * u(2)) * (r / 75.0) * if u(1) < 0.65 { 1.0 } else { 0.4 };
-        (Isle { islets: lobed(vec![Islet { x: cx, z: cz, r, hill }]), ring: None, centre: (cx, cz) }, "island")
+        (Isle { islets: lobed(vec![Islet { x: cx, z: cz, r, hill }]), ring: None, centre: (cx, cz), mushroom: false }, "island")
     } else if kind < 0.76 {
         // an archipelago: three to six islets within 140 of its centre
         let n = 3 + (u(0) * 4.0) as usize;
@@ -89,7 +91,7 @@ pub fn cell(seed: u64, i: i64, j: i64) -> Option<(Isle, &'static str)> {
                 Islet { x: cx + d * a.cos(), z: cz + d * a.sin(), r, hill }
             })
             .collect();
-        (Isle { islets: lobed(islets), ring: None, centre: (cx, cz) }, "archipelago")
+        (Isle { islets: lobed(islets), ring: None, centre: (cx, cz), mushroom: false }, "archipelago")
     } else {
         // an atoll: a ring 55 to 105 in radius, 5 to 9 half-wide, its motus a little higher here and there
         let radius = 55.0 + 50.0 * u(0);
@@ -104,8 +106,49 @@ pub fn cell(seed: u64, i: i64, j: i64) -> Option<(Isle, &'static str)> {
         // (its passes: one, or two apart)
         let g0 = std::f64::consts::TAU * u(9);
         let g1 = if u(8) < 0.5 { g0 + 2.0 + 2.0 * u(7) } else { g0 };
-        (Isle { islets, ring: Some((cx, cz, radius, half, [g0, g1])), centre: (cx, cz) }, "atoll")
+        (Isle { islets, ring: Some((cx, cz, radius, half, [g0, g1])), centre: (cx, cz), mushroom: false }, "atoll")
     })
+}
+
+/// Mushroom islands (after playtest 40: Ranges' islands and coasts had left vanilla's none): cells this size (map
+/// blocks), the share of them with one, how far in from the cell's edge its middle lies; it stands only far out on
+/// the deep open sea (`deep_sea`), temperate to warm.
+const MUSHROOM: (f64, f64, f64) = (2000.0, 0.8, 600.0);
+
+/// The mushroom island in mushroom cell i j, if any: an island 55 to 100 from its middle to its rim, lobed, a low
+/// rolling hill on it (vanilla's are 20 000 to 90 000 m2).
+pub fn mushroom_cell(seed: u64, i: i64, j: i64) -> Option<Isle> {
+    let u = |k: u64| unit(seed ^ 0x3D5A, i, j, k);
+    if u(0) > MUSHROOM.1 {
+        return None;
+    }
+    let (x0, z0) = (i as f64 * MUSHROOM.0, j as f64 * MUSHROOM.0);
+    let cx = x0 + MUSHROOM.2 + (MUSHROOM.0 - 2.0 * MUSHROOM.2) * u(1);
+    let cz = z0 + MUSHROOM.2 + (MUSHROOM.0 - 2.0 * MUSHROOM.2) * u(2);
+    let r = 55.0 + 45.0 * u(3);
+    let mut islets = vec![Islet { x: cx, z: cz, r, hill: 5.0 + 9.0 * u(4) }];
+    for l in 0..2 + (u(5) * 2.0) as u64 {
+        let a = std::f64::consts::TAU * u(6 + 2 * l);
+        let d = r * (0.55 + 0.35 * u(7 + 2 * l));
+        islets.push(Islet { x: cx + d * a.cos(), z: cz + d * a.sin(), r: r * (0.45 + 0.3 * u(20 + l)), hill: 3.0 + 4.0 * u(30 + l) });
+    }
+    Some(Isle { islets, ring: None, centre: (cx, cz), mushroom: true })
+}
+
+/// The mushroom islands within `r` blocks (map) of px pz whose middle `deep_sea` takes: their centres.
+pub fn mushrooms_near(seed: u64, px: f64, pz: f64, r: f64, deep_sea: &dyn Fn(f64, f64) -> bool) -> Vec<(f64, f64)> {
+    let m = MUSHROOM.0;
+    let mut out = Vec::new();
+    for j in ((pz - r) / m).floor() as i64..=((pz + r) / m).floor() as i64 {
+        for i in ((px - r) / m).floor() as i64..=((px + r) / m).floor() as i64 {
+            if let Some(isle) = mushroom_cell(seed, i, j)
+                && deep_sea(isle.centre.0, isle.centre.1)
+            {
+                out.push(isle.centre);
+            }
+        }
+    }
+    out
 }
 
 /// The ground (y) of a land profile `din` blocks in from its waterline (or `out` blocks out past it, din 0): a sand
@@ -129,7 +172,23 @@ fn profile(din: f64, out: f64, top: f64, hill: f64) -> f64 {
 /// edge; read from its own cell alone, one had ended in a straight cut there.)
 /// `suits`: whether an island may stand with its middle at a map point (the warm open sea: it stands whole or not at
 /// all, since blended in part at the warm sea's edges its ground had stood between its own and the sea floor's).
-pub fn ground(seed: u64, px: f64, pz: f64, suits: &dyn Fn(f64, f64) -> bool) -> Option<(f64, f64)> {
+/// `deep_sea`: whether a mushroom island may stand with its middle there. The third value: a mushroom island's land.
+pub fn ground(
+    seed: u64,
+    px: f64,
+    pz: f64,
+    suits: &dyn Fn(f64, f64) -> bool,
+    deep_sea: &dyn Fn(f64, f64) -> bool,
+) -> Option<(f64, f64, bool)> {
+    // a mushroom island first (alone out on the deep sea: no warm island reaches it)
+    let (mi, mj) = ((px / MUSHROOM.0).floor() as i64, (pz / MUSHROOM.0).floor() as i64);
+    if let Some(isle) = mushroom_cell(seed, mi, mj)
+        && (px - isle.centre.0).hypot(pz - isle.centre.1) < 340.0
+        && deep_sea(isle.centre.0, isle.centre.1)
+        && let Some((g, inland)) = isle_ground(seed, &isle, px, pz)
+    {
+        return Some((g, inland, true));
+    }
     let (i, j) = ((px / CELL).floor() as i64, (pz / CELL).floor() as i64);
     let (fx, fz) = (px / CELL - i as f64, pz / CELL - j as f64);
     // (a neighbour only where the point lies within its reach of the shared edge: 460 blocks)
@@ -150,7 +209,7 @@ pub fn ground(seed: u64, px: f64, pz: f64, suits: &dyn Fn(f64, f64) -> bool) -> 
             }
         }
     }
-    out
+    out.map(|(g, k)| (g, k, false))
 }
 
 fn isle_ground(seed: u64, isle: &Isle, px: f64, pz: f64) -> Option<(f64, f64)> {

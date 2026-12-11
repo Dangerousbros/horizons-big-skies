@@ -256,6 +256,10 @@ fn surface_inner(world: &Arc<World>, x: i32, z: i32, c: &Column) -> Option<usize
     if c.ground < SEA - 1.0 && c.to_sea <= 0.0 {
         return None;
     }
+    // a mushroom island's land (isles.rs): mushroom fields all over, to its rim
+    if c.mushroom && c.ground >= SEA {
+        return Some(B::MushroomFields as usize);
+    }
     let above = c.ground - SEA;
     let class = class(c);
     let s = world.seed;
@@ -527,6 +531,29 @@ pub fn placement(name: &str) -> Option<Rule> {
     None
 }
 
+/// Whether x z is a shore's low bare ground by the sea: a beach's sand, red sand or shingle, a rock shelf, cobbles
+/// (after playtest 40: spruce and oak had stood on the sand and the rock pools' shelves; only palms stand there,
+/// shores.rs, and a cliff's top keeps its trees).
+/// (And beside it: a tree on the bank's grass within 3 blocks of the shelf's edge had hung its crown out over it.)
+pub fn shore_ground(world: &Arc<World>, x: i32, z: i32) -> bool {
+    let c = world.cached_column(x, z);
+    if c.to_sea > 40.0 || c.ground >= 72.0 || c.water > DRY {
+        return false;
+    }
+    let bare = |x: i32, z: i32| {
+        let q = world.cached_column(x, z);
+        q.water <= DRY
+            && q.ground < 72.0
+            && ([3.0, 4.0, 7.0, 15.0, super::surface::COBBLESTONE, super::surface::MOSSY_COBBLESTONE]
+                .contains(&super::surface::land_cover(world, x, z))
+                // (or a shore's biome whatever its cover: a spruce had stood on a stony shore's outcrop)
+                || [B::Beach as usize, B::SnowyBeach as usize, B::StonyShore as usize]
+                    .iter()
+                    .any(|&b| surface(world, x, z, &q) == Some(b)))
+    };
+    bare(x, z) || [(3, 0), (-3, 0), (0, 3), (0, -3), (2, 2), (-2, 2), (2, -2), (-2, -2)].iter().any(|&(dx, dz)| bare(x + dx, z + dz))
+}
+
 /// Whether the rule holds at block x z.
 pub fn allows(rule: Rule, world: &Arc<World>, x: i32, z: i32) -> bool {
     let k = match rule {
@@ -545,6 +572,9 @@ fn allows_inner(rule: Rule, world: &Arc<World>, x: i32, z: i32) -> bool {
             c.water <= DRY && c.to_water > 0.0 && c.to_water <= STREAMSIDE && near_stream(world, x, z, c.to_water)
         }
         Rule::Steep => ground_slope(world, x, z) >= STEEP,
+        // (a palm may stand there)
+        Rule::Tree(i) if trees::FORMS[i as usize].1 != Kind::Palm && shore_ground(world, x, z) => false,
+        Rule::Stock if shore_ground(world, x, z) => false,
         Rule::Tree(i) if trees::FORMS[i as usize].1 == Kind::Landmark => landmark_allows(world, i as usize, x, z),
         Rule::Tree(i) => {
             let s = stand(world, x, z);

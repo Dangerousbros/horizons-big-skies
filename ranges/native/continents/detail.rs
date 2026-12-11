@@ -122,7 +122,14 @@ pub fn plan(world: &Arc<World>, x0: i32, z0: i32, look: &mut dyn FnMut([i32; 3])
         super::boulders::build(world, x0, z0, &mut ground, &mut open, &mut out);
     }
     if on("shores") {
-        super::shores::build(world, x0, z0, &mut ground, &mut block, &mut out);
+        // (wood apart from rock: a pool mustn't take a trunk for the shelf, and the shelf's own wood is cleared)
+        let mut shore_block = |p: [i32; 3]| match (*look.borrow_mut())(p) {
+            Cell::Air | Cell::Plant => 0u8,
+            Cell::Water => 1,
+            Cell::Leaves | Cell::Log => 3,
+            _ => 2,
+        };
+        super::shores::build(world, x0, z0, &mut ground, &mut shore_block, &mut out);
     }
     // none of it in a geothermal area or within GEO_CLEAR blocks of one (its kit is built there; geothermal.rs)
     if geo_near(world, x0, z0) && !super::geothermal::sites_near(world, x0 + 8, z0 + 8).is_empty() {

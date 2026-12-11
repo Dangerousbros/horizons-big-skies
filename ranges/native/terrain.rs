@@ -446,6 +446,11 @@ pub fn species_plan(
         if origins.iter().any(|o| (o[0] - x).pow(2) + (o[2] - z).pow(2) < sp * sp) {
             continue;
         }
+        // (none on a shore's low bare ground, after playtest 40: a Monterey cypress had leaned out over the rock pools'
+        // shelf from its gravel; a cliff's top keeps them)
+        if continents::ecology::shore_ground(&world, x, z) {
+            continue;
+        }
         let mut see = |p: [i32; 3]| planned.get(&p).map_or_else(|| look(p), |b| continents::species::cell(b));
         let g = world.cached_column(x, z).ground as i32;
         let mut y = g + 24;
@@ -508,7 +513,13 @@ pub fn species_cell(name: &str) -> continents::species::Cell {
 /// the water of a Continents world's stream or pond, at block x z (a tree not even a block from it, a fallen log not
 /// within 6). Only
 /// the overworld's surface features are named, so a vanilla world, and the other dimensions, are never asked.
+///
+/// Vanilla's icebergs too, in a Continents world (after playtest 40): its cut-outs had carved Ranges' own bergs
+/// (continents::shores) into floating blocks, thin legs and arches; the frozen seas' bergs are Ranges' alone.
 pub fn vanilla_feature_in_water(name: &str, seed: i64, [x, _, z]: [i32; 3]) -> bool {
+    if name.starts_with("minecraft:iceberg") {
+        return continents_world(seed).is_some();
+    }
     const WOODY: &[&str] = &["fallen_", "trees_", "tree", "bamboo"];
     const PLANTS: &[&str] = &[
         "flower", "patch_grass", "patch_tall_grass", "patch_large_fern", "patch_bush", "patch_berry", "patch_pumpkin",
@@ -520,6 +531,11 @@ pub fn vanilla_feature_in_water(name: &str, seed: i64, [x, _, z]: [i32; 3]) -> b
         return false;
     }
     let Some(world) = continents_world(seed) else { return false };
+    // no vanilla tree on a shore's low bare ground (after playtest 40: a spruce had stood on the rock pools' shelf;
+    // only Ranges' palms stand there)
+    if woody && continents::ecology::shore_ground(&world, x, z) {
+        return true;
+    }
     // (a fallen log lies several blocks along the ground from where it's placed)
     let reach = if name.contains("fallen_") { 6 } else if woody { 1 } else { 0 };
     (-reach..=reach).any(|dz| {
