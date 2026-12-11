@@ -140,3 +140,50 @@ Known: in an atoll's lagoon a few per cent of the floor (about 1 200 columns of 
 is bare stone, at the lagoon's level: no surface rule reaches those blocks (with the ground cover off, vanilla's
 does not either). Likely vanilla's preliminary surface level, which the island's lowered floor does not move; not
 found in the time given.
+
+## Round 3 (after playtest 37: "working but a bit restrained")
+
+- **No grass or dirt by the sea** (surface.rs `SEA_STRIP`, `touches_sea`, `sea_strip`): a dry column with the sea's
+  water within 3 blocks, sideways or diagonally, takes the shore's own cover: the shore kind's sand, shingle, rock or
+  cobbles; red sand, or terracotta on a bank, on an arid coast; shingle in the cold and on a spruce shore; mud on a
+  mangrove's; sand on an island's rim; bare rock and scree on a steepish bank (the foot and face of a bluff). A cliff's
+  face stays the rock rule's and its top may be grass; rivers' and lakes' banks keep their grass. `coast-mix`'s
+  "grass within 3" (any grass or dirt top within 3 blocks of the sea's water about each waterline point, cliffs
+  aside): 16.3% before, 0.0% after; grass at the waterline 2.1% to 0.0%. The mix after: cliff 5.5, sand 60.0,
+  gravel 17.5, stone 14.1, snow 2.5, mud 0.3 (before: 5.7, 55.0, 17.6, 16.8, 2.7, grass 2.1, mud 0.2). Test: `tests/coasts.rs`
+  `no_soil_by_the_sea`.
+- **Rock pools** (shores.rs `rock_pools`, `POOL`): hollows 2 to 6 across and 1 or 2 deep cut in a rocky shore's level
+  bare rock or cobbles (ground 62 to 64; a cell a block higher is cut down), 4 to 9 blocks in from the sea's water so
+  the sea doesn't break the rim, in clusters (a 60-block noise), each whole in its chunk and only where its rim holds
+  all round; water over gravel (cold) or sand, seagrass, a little kelp in the deep ones, and in the warm seas sea
+  pickles and coral. A rocky shore's (and an exposed stony shore's) wave-cut shelf is bare rock SHELF (9) blocks in
+  (surface.rs), where they lie. 94 candidate sites within 4000 blocks of the centre (`ranges-preview pools`), in
+  clusters of up to 6 in a 200-block stretch; of those the rim test builds about one in five or six (the stretch at
+  -3157 -2892: one pool, 3 across, seagrass in it).
+- **Islands** (isles.rs): 800-block cells, three in four with an island (900 and a half before), and a new kind, the
+  high island: 90 to 120 from its middle to its sand, lobed, a wooded hill 16 to 30 high (the warm country's jungle).
+  An island raises only the sea's floor, and no landform's site stands on one (a pond's had). `isle-count 20261112
+  7000` (pieces of island land on an 8-block grid): 69 islands in 44 km² of warm sea (15.6 per
+  10 km², none of 20 000 m² or more, the largest 16 400) before; 128 (29.3 per 10 km², 8 of 20 000 m² or more, the
+  largest 49 800) after.
+- **Palms** (shores.rs `PALM`): a palm in 0.8 of the cells where the grove noise is full, the groves wider
+  (`smooth(-0.4, 0.05)`). Warm and hot sand waterline points with a palm within 16 blocks: 26.8% before, 53.5% after.
+- **Sea rocks** (shores.rs `rock_at`, `sea_rocks`, `ROCKS`): in 36-block cells, clustered, in the shallows (1.5 to 12
+  deep) within 30 blocks of the mainland: off a temperate headland or rocky shore a **stack** 7 to 21 over the water,
+  sheer, with beds of andesite and tuff across it and grass on a broad top, some wide high ones an **arch** (a
+  tunnel 5 high through it at the water, where the stack stands 8 or more over it); in the cold seas low wide **skerries** of bare rock; in the frozen seas
+  **icebergs** of packed ice about a blue ice core, 4 to 14 high, anywhere up to 30 deep; in the warm seas low **rocky
+  islets**. Within 7000 of the centre: about 64 stacks, 17 arches, 133 skerries, 162 icebergs, 145 islets
+  (`ranges-preview rocks`).
+- **Reefs and kelp** (shores.rs `reefs`): on a warm sea's floor a block to 6 deep, patches of the five coral blocks
+  with corals, fans and sea pickles on them, broadly about the islands and atolls and in fewer patches along the
+  mainland; beds of tall kelp in the cold and temperate shallows 4 to 16 deep.
+- **Mangroves** (ecology.rs `shore`): a warm wet shore is mangrove swamp at `sp > -0.1` and slope under 0.1 (from 0.1
+  and 0.08): warm waterline mud 0.2% to 0.6%.
+- **The shore for Horizon Wilds** (senses.rs `Shore`, `shore_at`; the API's `Senses::shore`, `shore_class`): the
+  nearest coast's shore at its waterline straight toward the sea (sand, red sand, shingle, rock, mud, snow, cliff)
+  and its climate class, for the beach's own detail (shells and starfish on a warm sand beach). Test:
+  `senses_know_the_shore`.
+
+Not done this round: coves between rocky points, taller grassy dunes, gravel spits and fjord-mouth islands (the
+skerries stand in the cold fjords' mouths where the water is shallow).

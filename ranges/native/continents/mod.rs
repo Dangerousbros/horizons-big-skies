@@ -836,6 +836,9 @@ impl World {
                 // (and the lagoon and near shallows level even where the sea's own floor stands higher: it had
                 // shown through as patches of stone and dirt)
                 && (y > natural || (59.0..62.0).contains(&y))
+                // (only over the sea's floor: never raised out of dry land, where a basin under the sea's level inland,
+                // its pond, had stood under a high island's reach)
+                && natural < 62.0
                 // (whole or not at all: blended in part at the warm sea's edges, an island's ground had stood
                 // between its own and the sea floor's, in pits and ledges)
                 && warm >= 0.5

@@ -144,6 +144,29 @@ The patch is one placed feature (`ranges:ground/geothermal`, a no_op the hook re
 chunk) at TOP_LAYER in every overworld biome; `RANGES_GEOTHERMAL=off` turns it off (and the tree margin with it). The
 kinds side by side, and close-ups of a geyser and a hot spring: [geothermal/kinds.png](geothermal/kinds.png).
 
+### After playtest 37 (the white slope in a canyon)
+
+The white staircase down a canyon's wall, cut by a river into pillars, was an Iceland site's geyser cone: its sinter
+spilled down the slope a block for every two out with no limit (24 blocks over the ground 36 out at -1408 -973), on a
+site whose check had held only water to the middle's height. Now (geothermal.rs):
+
+- a geyser's cone reaches CONE_REACH (6) blocks out and stands at most CONE_OVER (3) over the ground; its top is
+  sinter streaked yellow and orange where the water runs, not specked;
+- a site is checked at 24 angles by six radii, every point: off the sea, no stream's water and none within 4 blocks,
+  slope under 0.6, and its ground within 0.12 of the distance (plus 6) of the middle's: none on a canyon's wall or
+  across a river;
+- a Yellowstone or Iceland patch is 24 to 40 blocks in radius (SMALL; 120 to 200 before): a few pools in a modest
+  patch; the Dead Sea kind keeps its size (its own basin may hold water);
+- every Yellowstone patch is built with its spring's travertine terraces where the ground falls 0.6 or more over 16
+  blocks (1.2 before), its prismatic spring 4 to 7 across; a small patch may hold its spring and terraces alone, no
+  geyser;
+- the terraces' rims are banded by how far below the pool they stand: yellow at the lip, then orange, white
+  terracotta and calcite down the steps.
+
+Over the 419 km² the test scans: 26 sites (one per 16 km²): 17 Yellowstone (10 with terraces), 8 Iceland, 1 Dead
+Sea; no cone over 3 blocks (`tests/geothermal.rs`, `ranges-preview geysers`). The canyon's floors and the benches under its walls read as the
+country's woods and stony uplands, not plains (ecology.rs `gorge`, `WALL`).
+
 ## Measures (seed 20261112)
 
 `fluid_probe` (tools/probe), off = `RANGES_FLUIDS=off RANGES_GEOTHERMAL=off` (vanilla's springs and lava as they

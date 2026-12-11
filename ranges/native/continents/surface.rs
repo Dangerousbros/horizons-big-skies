@@ -283,9 +283,18 @@ fn strata(c: &Current, x: i32, y: f64, z: i32) -> f64 {
     let (fx, fz) = (x as f64, z as f64);
     // the beds bend gently across a range, and dip a little one way
     let warp = 9.0 * ops::fbm(s ^ 0x57A7, fx, fz, 700.0, 2) + 3.0 * ops::fbm(s ^ 0x57A8, fx, fz, 160.0, 1);
+    // and are ragged at a face: a wall's beds step and sag over tens of blocks and a few (after playtest 37, a canyon
+    // wall's bands had run dead level, its faces in plain vertical stripes)
+    let warp = warp
+        + 6.0 * ops::perlin(s ^ 0x57AB, fx / 45.0, fz / 45.0)
+        + 2.2 * ops::perlin(s ^ 0x57AC, fx / 9.0, fz / 9.0)
+        + 0.9 * ops::perlin(s ^ 0x57AE, fx / 3.0, fz / 3.0);
     let block_y = y;
     let y = (y + warp).floor() as i32 - BED_LOW;
-    let kind = c.beds[y.clamp(0, BED_SPAN as i32 - 1) as usize] as usize;
+    let at = |y: i32| c.beds[y.clamp(0, BED_SPAN as i32 - 1) as usize] as usize;
+    // lenses: a bed pinches out here and there, the one over it taking its place
+    let lens = ops::perlin(s ^ 0x57AD, fx / 30.0 + block_y / 9.0, fz / 30.0 - block_y / 11.0);
+    let kind = if lens > 0.3 { at(y + 3) } else if lens < -0.45 { at(y - 2) } else { at(y) };
     let col = c.world.cached_column(x, z);
     // the climate's edges interlock rather than run straight; high ground is colder (its rock grey and dark
     // whatever the lowland's climate below it)
@@ -377,6 +386,65 @@ pub fn stony(code: f64) -> bool {
         || code == FORM_BASALT
 }
 
+/// How far from the sea's water (blocks, sideways or diagonally) the shore's strip reaches: no soil in it.
+pub const SEA_STRIP: i32 = 3;
+/// How far in (blocks) a rocky shore's bare rock shelf reaches from the sea's water.
+pub const SHELF: i32 = 9;
+
+/// Whether the sea's water lies within SEA_STRIP blocks of the column: a column under the sea's level on the sea's
+/// side of the map (not a stream's or a lake's water).
+pub fn touches_sea(world: &Arc<World>, x: i32, z: i32) -> bool {
+    sea_within(world, x, z, SEA_STRIP)
+}
+
+/// Whether the sea's water lies within `r` blocks of the column, sideways or diagonally.
+pub fn sea_within(world: &Arc<World>, x: i32, z: i32, r: i32) -> bool {
+    let sea = |dx: i32, dz: i32| {
+        let c = world.cached_column(x + dx, z + dz);
+        c.ground < 62.0 && c.water <= DRY && c.to_sea <= 0.0
+    };
+    // (nearest ring first: most shore columns find the sea a block or two off)
+    (1..=r).any(|k| {
+        (-k..=k).any(|d| sea(d, -k) || sea(d, k) || (d != -k && d != k && (sea(-k, d) || sea(k, d))))
+    })
+}
+
+/// The shore strip's cover at a column by the sea: the shore kind's (sand, shingle, rock, boulders), red sand on an
+/// arid coast, shingle in the cold, mud on a mangrove's.
+fn sea_strip(world: &Arc<World>, x: i32, z: i32, c: &super::Column, s: f64) -> f64 {
+    use super::ecology;
+    let (px, pz) = world.map_point(x, z);
+    let class = ecology::class(c);
+    let k = ops::perlin(world.seed ^ 0xC0A1, f64::from(x) / 14.0, f64::from(z) / 14.0);
+    if ecology::surface(world, x, z, c) == Some(ecology::B::MangroveSwamp as usize) {
+        return f64::from(super::MUD);
+    }
+    if c.isle {
+        return f64::from(super::SAND);
+    }
+    // (a steepish bank: bare rock and its scree, the face and foot of a bluff)
+    if s > 0.7 {
+        return if k > 0.2 { ROCK } else { f64::from(super::GRAVEL) };
+    }
+    if ecology::arid(c) {
+        return if s > 0.35 { TERRACOTTA } else { RED_SAND };
+    }
+    if class == 0 || ecology::spruce_shore(world, x, z, c) {
+        return f64::from(super::GRAVEL);
+    }
+    // (an exposed stony shore: bare rock, its shingle between)
+    if ecology::surface(world, x, z, c) == Some(ecology::B::StonyShore as usize) {
+        return if k > -0.4 { ROCK } else { f64::from(super::GRAVEL) };
+    }
+    match super::shore_kind(world.seed, px, pz, c.temperature) {
+        super::Shore::Boulders => if k > 0.25 { COBBLESTONE } else { f64::from(super::GRAVEL) },
+        super::Shore::Shingle => f64::from(super::GRAVEL),
+        // (a rocky shore's shelf mostly bare rock, a little shingle: its rock pools stand in it, shores.rs)
+        super::Shore::Rocky => if k > -0.6 { ROCK } else { f64::from(super::GRAVEL) },
+        super::Shore::Sand | super::Shore::Cove => if class <= 1 && k > 0.4 { f64::from(super::GRAVEL) } else { f64::from(super::SAND) },
+    }
+}
+
 /// What covers dry land at a column (a cover code), or -1 for the biome's own ground. Steep ground is left to the
 /// rock rule, and frozen and arid country mostly to its biomes (snow; sand and terracotta).
 pub fn land_cover(world: &Arc<World>, x: i32, z: i32) -> f64 {
@@ -394,7 +462,7 @@ fn land_cover_inner(world: &Arc<World>, x: i32, z: i32) -> f64 {
     // gravel), the biome's own ground inside; none of the mainland coast's shore kinds (a rocky shore's bare rock, in
     // the hot country terracotta, had lain in red strips along its sand)
     if c.isle {
-        return if c.to_sea < 9.0 { f64::from(super::SAND) } else { -1.0 };
+        return if c.to_sea < 9.0 || touches_sea(world, x, z) { f64::from(super::SAND) } else { -1.0 };
     }
     if c.ground < ecology::SEA - 1.0 {
         // a warm sea's shallows, a few blocks deep: sand (the turquoise water over it; stone and dirt had shown
@@ -419,6 +487,23 @@ fn land_cover_inner(world: &Arc<World>, x: i32, z: i32) -> f64 {
     }
     if let Some(code) = form {
         return code;
+    }
+    // the sea's shore strip: no soil within SEA_STRIP blocks of the sea's water, sideways or diagonally (after playtest
+    // 37: "stop dirt and grass generating directly next to the ocean water blocks"); a mangrove's mud stays, and a
+    // cliff's face is the rock rule's (steep, above)
+    if c.to_sea < 40.0 && c.ground < 90.0 && touches_sea(world, x, z) {
+        return sea_strip(world, x, z, &c, s);
+    }
+    // a rocky shore's wave-cut shelf: bare rock (a little shingle) a few blocks further in, low and level, where its
+    // rock pools lie (shores.rs)
+    if c.to_sea < 14.0 && c.ground < 65.0 && s < 0.6 && ecology::class(&c) >= 1 && !ecology::arid(&c) {
+        let (px, pz) = world.map_point(x, z);
+        let rocky = super::shore_kind(world.seed, px, pz, c.temperature) == super::Shore::Rocky
+            || ecology::surface(world, x, z, &c) == Some(ecology::B::StonyShore as usize);
+        if rocky && sea_within(world, x, z, SHELF) {
+            let k = ops::perlin(world.seed ^ 0xC0A1, f64::from(x) / 14.0, f64::from(z) / 14.0);
+            return if k > -0.4 { ROCK } else { f64::from(super::GRAVEL) };
+        }
     }
     let seed = world.seed;
     let (fx, fz) = (x as f64, z as f64);

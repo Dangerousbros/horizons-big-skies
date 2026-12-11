@@ -9,9 +9,10 @@
 use super::{ops, smooth};
 
 /// The islands' cells (map blocks), the share of cells with one, and how far in from a cell's edge its centre lies.
-const CELL: f64 = 900.0;
-const SHARE: f64 = 0.5;
-const MARGIN: f64 = 300.0;
+/// (After playtest 37, "a bit restrained": from 900 and a half, about twice the islands now.)
+const CELL: f64 = 800.0;
+const SHARE: f64 = 0.75;
+const MARGIN: f64 = 320.0;
 /// The warm seas: the sea-level temperature over which islands begin, and over which they all stand.
 pub const WARM: (f64, f64) = (0.15, 0.3);
 /// The open sea: the map's height (under the sea) under which they begin, and under which they stand in full.
@@ -62,13 +63,19 @@ pub fn cell(seed: u64, i: i64, j: i64) -> Option<(Isle, &'static str)> {
         }
         out
     };
-    Some(if kind < 0.4 {
+    Some(if kind < 0.14 {
+        // a high island: 90 to 120 across its sand from the middle, a tall wooded hill (the warm country's jungle)
+        // inside, and its lobes
+        let r = 90.0 + 30.0 * u(0);
+        let hill = 16.0 + 14.0 * u(2);
+        (Isle { islets: lobed(vec![Islet { x: cx, z: cz, r, hill }]), ring: None }, "high island")
+    } else if kind < 0.42 {
         // a single island: 25 to 75 across the sand, a hill in it more often than not
         let r = 25.0 + 50.0 * u(0);
         // (higher ground inside, more for a bigger one: never a flat of sand)
         let hill = 2.5 + (3.0 + 11.0 * u(2)) * (r / 75.0) * if u(1) < 0.65 { 1.0 } else { 0.4 };
         (Isle { islets: lobed(vec![Islet { x: cx, z: cz, r, hill }]), ring: None }, "island")
-    } else if kind < 0.75 {
+    } else if kind < 0.76 {
         // an archipelago: three to six islets within 140 of its centre
         let n = 3 + (u(0) * 4.0) as usize;
         let islets = (0..n)

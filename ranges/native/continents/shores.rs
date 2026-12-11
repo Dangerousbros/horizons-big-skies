@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 /// Palms: the cell (blocks) each may stand in, the share of cells with one where the grove noise is full, the grove
 /// noise's period (blocks), and the reach of a palm (blocks from its foot: lean and fronds) a chunk looks out for.
-const PALM: (i32, f64, f64, i32) = (10, 0.45, 70.0, 10);
+const PALM: (i32, f64, f64, i32) = (10, 0.8, 70.0, 10);
 /// Shore ice: how deep the shallows it covers (blocks of water at most, and the noise's swing), and how far across
 /// (blocks) an inlet freezes over.
 const ICE: (f32, f32, i32) = (2.5, 2.0, 14);
@@ -34,6 +34,12 @@ fn palm_ground(world: &Arc<World>, x: i32, z: i32) -> bool {
     beach && !stream && matches!(surface::land_cover(world, x, z), -1.0 | 4.0)
 }
 
+/// The foot of the palm cell holding x z (where a palm would stand in it, if one does).
+pub fn palm_foot(world: &Arc<World>, x: i32, z: i32) -> Option<(i32, i32)> {
+    let (i, j) = (x.div_euclid(PALM.0), z.div_euclid(PALM.0));
+    Some((i * PALM.0 + (unit(world.seed, i, j, 1) * PALM.0 as f64) as i32, j * PALM.0 + (unit(world.seed, i, j, 2) * PALM.0 as f64) as i32))
+}
+
 /// A palm at the column x z, if one stands there: its blocks (positions and names), whole.
 pub fn palm(world: &Arc<World>, x: i32, z: i32) -> Option<Vec<([i32; 3], &'static str)>> {
     let seed = world.seed;
@@ -44,7 +50,8 @@ pub fn palm(world: &Arc<World>, x: i32, z: i32) -> Option<Vec<([i32; 3], &'stati
     if (fx, fz) != (x, z) {
         return None;
     }
-    let grove = smooth(-0.15, 0.3, ops::fbm(seed ^ 0x9A1C, f64::from(x), f64::from(z), PALM.2, 2));
+    // (groves on most warm beaches, gaps between: after playtest 37, from smooth(-0.15, 0.3) and 0.45)
+    let grove = smooth(-0.4, 0.05, ops::fbm(seed ^ 0x9A1C, f64::from(x), f64::from(z), PALM.2, 2));
     if unit(seed, i, j, 3) > PALM.1 * grove || !palm_ground(world, x, z) {
         return None;
     }
@@ -119,13 +126,355 @@ fn iced(world: &Arc<World>, x: i32, z: i32) -> bool {
     (land(1, 0) && land(-1, 0)) || (land(0, 1) && land(0, -1)) || (land(1, 1) && land(-1, -1)) || (land(1, -1) && land(-1, 1))
 }
 
-/// The shores' blocks in the chunk at x0 z0. `block`: 0 air, 1 water, 2 anything else.
-pub fn build(world: &Arc<World>, x0: i32, z0: i32, block: &mut dyn FnMut([i32; 3]) -> u8, out: &mut Vec<([i32; 3], &'static str)>) {
+/// Rock pools: the cell (blocks) each may lie in, the share of cells with one where the shore suits, and the most
+/// a pool reaches from its middle (blocks).
+pub const POOL: (i32, f64, f64) = (7, 0.9, 3.2);
+
+/// Whether a column is a rocky shore's rock platform at the waterline: dry rock (or cobbles, shingle) a block or so over
+/// the water, near level, by the sea.
+fn platform(world: &Arc<World>, x: i32, z: i32) -> bool {
+    let c = world.cached_column(x, z);
+    if c.water > super::DRY || !(62.0..65.0).contains(&c.ground) || c.isle || c.to_sea > 12.0 {
+        return false;
+    }
+    let code = surface::land_cover(world, x, z);
+    // (bare rock or cobbles only: a stony shore's sand and shingle hold no pool)
+    let rocky = code == 7.0 || code == surface::COBBLESTONE || code == surface::MOSSY_COBBLESTONE;
+    // (a little back from the water's edge, so the sea doesn't break its rim: 4 to 9 blocks in)
+    rocky && surface::slope(world, x, z) < 0.45 && surface::sea_within(world, x, z, 9) && !surface::sea_within(world, x, z, 4)
+}
+
+/// The centre of the rock pool in pool cell i j, if one is there (its rim and depth are judged on the blocks).
+pub fn pool_at(world: &Arc<World>, i: i32, j: i32) -> Option<(i32, i32)> {
+    let u = |k: u64| unit(world.seed, i, j, 300 + k);
+    let cx = i * POOL.0 + (u(0) * f64::from(POOL.0)) as i32;
+    let cz = j * POOL.0 + (u(1) * f64::from(POOL.0)) as i32;
+    // (in clusters: where a 60-block noise is high)
+    let cluster = ops::fbm(world.seed ^ 0x9A1D, f64::from(cx), f64::from(cz), 60.0, 2);
+    (u(2) <= POOL.1 * smooth(-0.45, -0.05, cluster) && platform(world, cx, cz)).then_some((cx, cz))
+}
+
+/// The rock pools in the chunk at x0 z0: hollows 2 to 6 across and 1 or 2 deep in a rock platform at the waterline,
+/// in clusters along the rocky shores, filled with water over a floor of gravel (cold) or sand, seagrass and kelp in
+/// them, and in the warm seas sea pickles and a little coral. Each only where its rim holds all round.
+fn rock_pools(
+    world: &Arc<World>,
+    x0: i32,
+    z0: i32,
+    ground: &mut dyn FnMut(i32, i32) -> Option<i32>,
+    block: &mut dyn FnMut([i32; 3]) -> u8,
+    out: &mut Vec<([i32; 3], &'static str)>,
+) {
+    let seed = world.seed;
+    let (i0, j0) = (x0.div_euclid(POOL.0), z0.div_euclid(POOL.0));
+    let (i1, j1) = ((x0 + 15).div_euclid(POOL.0), (z0 + 15).div_euclid(POOL.0));
+    for j in j0..=j1 {
+        for i in i0..=i1 {
+            let u = |k: u64| unit(seed, i, j, 300 + k);
+            let Some((cx, cz)) = pool_at(world, i, j) else { continue };
+            let (a, b) = (1.0 + 2.2 * u(3), 1.0 + 2.2 * u(4));
+            // (whole pools only: one reaching past this chunk is left to none, so no pool is cut at a chunk's edge;
+            // its rim a block further)
+            let reach = a.max(b).ceil() as i32 + 1;
+            if cx - reach < x0 || cx + reach > x0 + 15 || cz - reach < z0 || cz + reach > z0 + 15 {
+                continue;
+            }
+            let Some(top) = ground(cx, cz) else { continue };
+            if !(62..=64).contains(&top) {
+                continue;
+            }
+            let ang = std::f64::consts::PI * u(5);
+            let (ca, sa) = (ang.cos(), ang.sin());
+            let deep = if u(6) < 0.5 { 2 } else { 1 };
+            let inside = |x: i32, z: i32| {
+                let (dx, dz) = (f64::from(x - cx), f64::from(z - cz));
+                let (p, q) = ((dx * ca + dz * sa) / a, (dz * ca - dx * sa) / b);
+                p * p + q * q
+            };
+            let cells: Vec<(i32, i32)> =
+                (cz - reach..=cz + reach).flat_map(|z| (cx - reach..=cx + reach).map(move |x| (x, z))).filter(|&(x, z)| inside(x, z) <= 1.0).collect();
+            // the rim: every column about the pool solid at the pool's surface, its top there or higher; the pool open
+            // above
+            // (a cell a block over the middle's top is cut down to it)
+            let ok = cells.iter().all(|&(x, z)| {
+                ground(x, z).is_some_and(|g| g == top || g == top + 1) && block([x, top + 2, z]) == 0
+            })
+                && cells.iter().all(|&(x, z)| {
+                    [(1, 0), (-1, 0), (0, 1), (0, -1)].iter().all(|&(dx, dz)| {
+                        let (nx, nz) = (x + dx, z + dz);
+                        cells.contains(&(nx, nz)) || (ground(nx, nz).is_some_and(|g| g >= top) && block([nx, top, nz]) == 2)
+                    })
+                });
+            if !ok {
+                continue;
+            }
+            let c = world.cached_column(cx, cz);
+            let class = ecology::class(&c);
+            for &(x, z) in &cells {
+                let e = inside(x, z);
+                let d = if e < 0.45 { deep } else { 1 };
+                let v = unit(seed, x, z, 320);
+                if ground(x, z) == Some(top + 1) {
+                    out.push(([x, top + 1, z], "minecraft:air"));
+                }
+                for k in 0..d {
+                    out.push(([x, top - k, z], "minecraft:water"));
+                }
+                let floor = top - d;
+                out.push(([x, floor, z], if class <= 1 { "minecraft:gravel" } else if v < 0.3 { "minecraft:gravel" } else { "minecraft:sand" }));
+                // what grows in it: on its floor, in the water
+                let at = [x, floor + 1, z];
+                let w = unit(seed, x, z, 321);
+                let grow = if class >= 3 && w < 0.12 {
+                    Some("minecraft:sea_pickle[pickles=2,waterlogged=true]")
+                } else if class >= 3 && w < 0.2 {
+                    Some(["minecraft:brain_coral_fan[waterlogged=true]", "minecraft:tube_coral_fan[waterlogged=true]", "minecraft:horn_coral[waterlogged=true]"][(w * 100.0) as usize % 3])
+                } else if d == 2 && w < 0.32 {
+                    // (kelp a block tall, its top under the water's surface)
+                    Some("minecraft:kelp[age=25]")
+                } else if w < 0.45 {
+                    Some("minecraft:seagrass")
+                } else {
+                    None
+                };
+                if let Some(g) = grow {
+                    out.push((at, g));
+                }
+            }
+        }
+    }
+}
+
+/// Sea rocks: the cell (blocks) each may lie in, the share of cells with one where the coast suits, how far off the
+/// land (blocks) one may stand, and the most it reaches from its middle (blocks).
+pub const ROCKS: (i32, f64, i32, f64) = (36, 0.55, 30, 9.0);
+
+/// A sea rock's kind: a stack (temperate: a tall pillar of rock off a headland, now and then an arch through it), a
+/// skerry (cold: a low wide hump of bare rock), an iceberg (frozen: packed ice about a blue ice core) or a rocky islet
+/// (warm: a low knoll of rock).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Rock {
+    Stack,
+    Arch,
+    Skerry,
+    Iceberg,
+    Islet,
+}
+
+/// The sea rock in rock cell i j, if one is there: its middle, kind, radii, turn and height over the water.
+pub fn rock_at(world: &Arc<World>, i: i32, j: i32) -> Option<(i32, i32, Rock, f64, f64, f64, i32)> {
+    let u = |k: u64| unit(world.seed, i, j, 400 + k);
+    let cx = i * ROCKS.0 + (u(0) * f64::from(ROCKS.0)) as i32;
+    let cz = j * ROCKS.0 + (u(1) * f64::from(ROCKS.0)) as i32;
+    let cluster = ops::fbm(world.seed ^ 0x9A1E, f64::from(cx), f64::from(cz), 220.0, 2);
+    if u(2) > ROCKS.1 * smooth(-0.25, 0.15, cluster) {
+        return None;
+    }
+    let c = world.cached_column(cx, cz);
+    let depth = 62.0 - c.ground;
+    let class = ecology::class(&c);
+    // (an iceberg drifts: anywhere on a frozen sea up to 30 deep; the rest stand in the shallows)
+    if c.water > super::DRY || c.to_sea > 0.0 || c.isle || !(1.5..if class == 0 { 30.0 } else { 12.0 }).contains(&depth) {
+        return None;
+    }
+    // the land near: within ROCKS.2 blocks on some ray, the mainland's (not an island's); and how high it stands
+    let mut near: Option<f32> = None;
+    for k in 0..8 {
+        let a = std::f64::consts::TAU * f64::from(k) / 8.0;
+        for d in (4..=ROCKS.2).step_by(4) {
+            let q = world.cached_column(cx + (f64::from(d) * a.cos()) as i32, cz + (f64::from(d) * a.sin()) as i32);
+            if q.ground >= 62.0 && !q.isle {
+                let back = world.cached_column(cx + (f64::from(d + 12) * a.cos()) as i32, cz + (f64::from(d + 12) * a.sin()) as i32);
+                near = Some(near.unwrap_or(0.0).max(back.ground.max(q.ground)));
+                break;
+            }
+        }
+    }
+    let land = if class == 0 { near.unwrap_or(0.0) } else { near? };
+    let turn = std::f64::consts::PI * u(3);
+    match class {
+        0 => Some((cx, cz, Rock::Iceberg, 3.0 + 5.0 * u(4), 2.5 + 3.5 * u(5), turn, 4 + (u(6) * 11.0) as i32)),
+        1 => Some((cx, cz, Rock::Skerry, 3.0 + 5.0 * u(4), 2.5 + 4.0 * u(5), turn, 1 + (u(6) * 3.0) as i32)),
+        2 => {
+            // (off a headland or a rocky shore: high ground behind, or the rocky kinds of shore)
+            let (px, pz) = world.map_point(cx, cz);
+            let rocky = matches!(super::shore_kind(world.seed, px, pz, c.temperature), super::Shore::Rocky | super::Shore::Boulders);
+            if land < 70.0 && !rocky {
+                return None;
+            }
+            let (a, b) = (2.0 + 2.8 * u(4), 2.0 + 2.0 * u(5));
+            let arch = a.max(b) > 3.6 && u(7) < 0.45 && u(6) > 0.2;
+            Some((cx, cz, if arch { Rock::Arch } else { Rock::Stack }, a, b, turn, 7 + (u(6) * 15.0) as i32))
+        }
+        _ => (u(7) < 0.5).then(|| (cx, cz, Rock::Islet, 3.0 + 4.0 * u(4), 2.5 + 3.0 * u(5), turn, 2 + (u(6) * 4.0) as i32)),
+    }
+}
+
+/// The sea rocks' blocks in the chunk at x0 z0 (whole rocks across chunks: each chunk builds its own columns of them).
+fn sea_rocks(world: &Arc<World>, x0: i32, z0: i32, block: &mut dyn FnMut([i32; 3]) -> u8, out: &mut Vec<([i32; 3], &'static str)>) {
+    let seed = world.seed;
+    let reach = ROCKS.3.ceil() as i32;
+    for j in (z0 - reach).div_euclid(ROCKS.0)..=(z0 + 15 + reach).div_euclid(ROCKS.0) {
+        for i in (x0 - reach).div_euclid(ROCKS.0)..=(x0 + 15 + reach).div_euclid(ROCKS.0) {
+            let Some((cx, cz, kind, a, b, turn, high)) = rock_at(world, i, j) else { continue };
+            if cx + reach < x0 || cx - reach > x0 + 15 || cz + reach < z0 || cz - reach > z0 + 15 {
+                continue;
+            }
+            let (ca, sa) = (turn.cos(), turn.sin());
+            for z in (cz - reach).max(z0)..=(cz + reach).min(z0 + 15) {
+                for x in (cx - reach).max(x0)..=(cx + reach).min(x0 + 15) {
+                    let (dx, dz) = (f64::from(x - cx), f64::from(z - cz));
+                    let (p, q) = ((dx * ca + dz * sa) / a, (dz * ca - dx * sa) / b);
+                    // (ragged: its outline wobbles a block or so)
+                    let wob = 0.18 * ops::fbm(seed ^ 0x57AC, f64::from(x), f64::from(z), 5.0, 2);
+                    let e = (p * p + q * q).sqrt() + wob;
+                    if e > 1.0 || block([x, 62, z]) != 1 {
+                        continue;
+                    }
+                    let h = f64::from(high);
+                    let top = 62 + match kind {
+                        // (sheer sides, a ragged top)
+                        Rock::Stack | Rock::Arch => (h * (1.0 - 0.5 * ((e - 0.6) / 0.4).clamp(0.0, 1.0).powi(2)) - 1.5 * unit(seed, x, z, 401)).round() as i32,
+                        Rock::Iceberg => (h * (1.0 - e).powf(0.9) + 1.0).round() as i32,
+                        Rock::Skerry | Rock::Islet => (h * (1.0 - e * e) + 0.6 * unit(seed, x, z, 401)).round().max(1.0) as i32,
+                    };
+                    // its foot: the sea's floor under the column
+                    let mut floor = 61;
+                    while floor > 30 && block([x, floor, z]) != 2 {
+                        floor -= 1;
+                    }
+                    for y in floor + 1..=top {
+                        // an arch: a tunnel through its middle along the short way, a few blocks over the water
+                        if kind == Rock::Arch && top >= 70 && p.abs() < 0.42 && (62..=66).contains(&y) {
+                            if y > 62 {
+                                out.push(([x, y, z], "minecraft:air"));
+                            }
+                            continue;
+                        }
+                        let v = unit(seed, x, y.div_euclid(2) + 7 * z, 402);
+                        let name = match kind {
+                            Rock::Iceberg => if e < 0.45 && y < top - 1 { "minecraft:blue_ice" } else { "minecraft:packed_ice" },
+                            Rock::Skerry => if y == top && v < 0.3 { "minecraft:cobblestone" } else if v < 0.15 { "minecraft:andesite" } else { "minecraft:stone" },
+                            Rock::Islet => if y == top && v < 0.4 { "minecraft:gravel" } else { "minecraft:stone" },
+                            Rock::Stack | Rock::Arch => {
+                                // beds across it (the coast's own), a tuft of grass on a broad stack's top
+                                if y == top && e < 0.5 && a.min(b) > 2.6 && top >= 72 {
+                                    "minecraft:grass_block"
+                                } else if (y + (2.0 * wob) as i32).rem_euclid(5) == 0 {
+                                    "minecraft:andesite"
+                                } else if v < 0.12 {
+                                    "minecraft:tuff"
+                                } else {
+                                    "minecraft:stone"
+                                }
+                            }
+                        };
+                        out.push(([x, y, z], name));
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// The warm seas' reef flats and the cooler seas' kelp: on a shallow warm sea's floor (a block to five deep) about
+/// the islands and along the coasts, patches of coral (blocks, fans, corals) and sea pickles; in the cold and
+/// temperate seas' shallows, beds of tall kelp.
+fn reefs(world: &Arc<World>, x0: i32, z0: i32, block: &mut dyn FnMut([i32; 3]) -> u8, out: &mut Vec<([i32; 3], &'static str)>) {
+    const CORAL: [&str; 5] = ["tube", "brain", "bubble", "fire", "horn"];
+    let seed = world.seed;
+    for z in z0..z0 + 16 {
+        for x in x0..x0 + 16 {
+            let c = world.cached_column(x, z);
+            let depth = 62.0 - c.ground;
+            if c.water > super::DRY || c.to_sea > 0.0 || !(1.0..16.0).contains(&depth) || block([x, 62, z]) != 1 {
+                continue;
+            }
+            let class = ecology::class(&c);
+            let (fx, fz) = (f64::from(x), f64::from(z));
+            let mut floor = 61;
+            while floor > 44 && block([x, floor, z]) != 2 {
+                floor -= 1;
+            }
+            if block([x, floor, z]) != 2 || floor > 60 {
+                continue;
+            }
+            let v = unit(seed, x, z, 500);
+            if class >= 3 && depth <= 6.0 {
+                // (about the islands and atolls broadly; along the mainland's warm coasts in fewer patches)
+                let patch = ops::fbm(seed ^ 0x2EEF, fx, fz, 18.0, 2);
+                if patch < if c.isle { -0.1 } else { 0.3 } {
+                    continue;
+                }
+                let kind = CORAL[((ops::fbm(seed ^ 0x2EF0, fx, fz, 9.0, 1) + 1.0) * 2.5).clamp(0.0, 4.99) as usize];
+                out.push(([x, floor, z], match kind {
+                    "tube" => "minecraft:tube_coral_block",
+                    "brain" => "minecraft:brain_coral_block",
+                    "bubble" => "minecraft:bubble_coral_block",
+                    "fire" => "minecraft:fire_coral_block",
+                    _ => "minecraft:horn_coral_block",
+                }));
+                // (a coral block a block higher now and then: the reef's knobs)
+                let mut top = floor;
+                if v < 0.18 && floor + 1 < 61 {
+                    top += 1;
+                    out.push(([x, top, z], "minecraft:brain_coral_block"));
+                }
+                if top + 1 < 62 {
+                    let w = unit(seed, x, z, 501);
+                    let grow = if w < 0.12 {
+                        Some("minecraft:sea_pickle[pickles=3,waterlogged=true]")
+                    } else if w < 0.4 {
+                        Some(match kind {
+                            "tube" => "minecraft:tube_coral[waterlogged=true]",
+                            "brain" => "minecraft:brain_coral_fan[waterlogged=true]",
+                            "bubble" => "minecraft:bubble_coral[waterlogged=true]",
+                            "fire" => "minecraft:fire_coral_fan[waterlogged=true]",
+                            _ => "minecraft:horn_coral[waterlogged=true]",
+                        })
+                    } else {
+                        None
+                    };
+                    if let Some(g) = grow {
+                        out.push(([x, top + 1, z], g));
+                    }
+                }
+            } else if (1..=2).contains(&class) && depth >= 4.0 {
+                // kelp: beds over tens of blocks, each plant up to a block or two under the water's surface
+                if ops::fbm(seed ^ 0x2EF1, fx, fz, 26.0, 2) < 0.1 || v > 0.55 {
+                    continue;
+                }
+                let top = 60 - (unit(seed, x, z, 502) * 4.0) as i32;
+                if top <= floor + 1 {
+                    continue;
+                }
+                for y in floor + 1..top {
+                    out.push(([x, y, z], "minecraft:kelp_plant"));
+                }
+                out.push(([x, top, z], "minecraft:kelp[age=25]"));
+            }
+        }
+    }
+}
+
+/// The shores' blocks in the chunk at x0 z0. `ground`: a column's top solid block; `block`: 0 air, 1 water, 2
+/// anything else.
+pub fn build(
+    world: &Arc<World>,
+    x0: i32,
+    z0: i32,
+    ground: &mut dyn FnMut(i32, i32) -> Option<i32>,
+    block: &mut dyn FnMut([i32; 3]) -> u8,
+    out: &mut Vec<([i32; 3], &'static str)>,
+) {
     let mid = world.cached_column(x0 + 8, z0 + 8);
     // (nothing far from the sea: a chunk's columns all lie within 12 of its middle's distance)
     if mid.to_sea > 40.0 {
         return;
     }
+    rock_pools(world, x0, z0, ground, block, out);
+    sea_rocks(world, x0, z0, block, out);
+    reefs(world, x0, z0, block, out);
     let inside = |p: [i32; 3]| (x0..x0 + 16).contains(&p[0]) && (z0..z0 + 16).contains(&p[2]);
     let class = ecology::class(&mid);
     if class >= 2 {

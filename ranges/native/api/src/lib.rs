@@ -15,7 +15,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-pub use glue::map::senses::{Cell, Eruption, FLOW_N, FLOW_STEP, Fall, Flow, Hot, Senses, Stream, Vent};
+pub use glue::map::senses::{Cell, Eruption, FLOW_N, FLOW_STEP, Fall, Flow, Hot, Senses, Shore, Stream, Vent};
 use glue::map::senses::Geysers;
 use horizon_client::mod_api::Host;
 

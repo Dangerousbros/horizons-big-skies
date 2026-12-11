@@ -276,6 +276,10 @@ fn common_at(world: &World, x: f64, z: f64, s: u64) -> Option<Site> {
     let seed = world.seed();
     let mut r = ops::Rng::new(s);
     let c = world.base_at_map(x, z);
+    // (none on a tropical island, which takes no landform: a pond's site had stood on one, dry)
+    if c.isle {
+        return None;
+    }
     let g = f64::from(c.ground);
     let (t, h) = (f64::from(c.temperature), f64::from(c.humidity));
     let mk = |kind, rad: f64, hh: f64, base: f64, level: f64, dir: [f64; 2], reach: f64| Site {
@@ -524,6 +528,9 @@ fn landmark_at(world: &World, x: f64, z: f64, s: u64, late: bool) -> Option<Site
     let seed = world.seed();
     let mut r = ops::Rng::new(s);
     let c = world.base_at_map(x, z);
+    if c.isle {
+        return None;
+    }
     let g = f64::from(c.ground);
     let (t, h) = (f64::from(c.temperature), f64::from(c.humidity));
     // off a cliffed headland: a great stack and its fellows
