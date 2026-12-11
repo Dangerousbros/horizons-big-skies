@@ -409,9 +409,9 @@ fn steam_column(env: &Env, terrain: &dyn Terrain, k: u32) -> Option<([f64; 3], f
         if !(-1.5..12.0).contains(&down) {
             continue;
         }
-        let near = 1.0 / (1.0 + (d / (pool + 1.5)).powi(2) * 0.6);
+        let near = 1.0 / (1.0 + (d / (pool + 1.5)).powi(2) * 0.15);
         let step = 1.0 / (1.0 + down.max(0.0) / 2.5);
-        let strength = (0.3 + 0.7 * hashed(vx, vz, 0x57EA ^ salt)) * (0.35 + 0.65 * near * step);
+        let strength = (0.4 + 0.6 * hashed(vx, vz, 0x57EA ^ salt)) * (0.5 + 0.5 * near * step);
         return Some(([x, surface + 0.05, z], strength));
     }
     None
