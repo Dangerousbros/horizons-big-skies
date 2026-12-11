@@ -876,8 +876,11 @@ impl State {
             if heard > springs.0 {
                 springs = (heard, dir);
             }
-            if v.site != 2 && d < 80.0 && vent.is_none_or(|(n, _, _)| d < n) {
-                vent = Some((d, [f64::from(v.x), f64::from(v.y), f64::from(v.z)], v.size));
+            // (the steam's vent: the nearest hot pool, a spring's or a geyser's, before a steam vent or a fissure in the
+            // rock beside it, which would have the spring's steam rise off the rock)
+            let rank = d + if matches!(v.vent, ranges::Vent::Steam | ranges::Vent::Fissure) { 24.0 } else { 0.0 };
+            if v.site != 2 && d < 80.0 && vent.is_none_or(|(n, _, _)| rank < n) {
+                vent = Some((rank, [f64::from(v.x), f64::from(v.y), f64::from(v.z)], v.size));
             }
         }
         let surf = s.cliffs / (1.0 + (s.to_sea / 35.0).powi(2)) * (0.55 + 0.45 * e.wind_speed);

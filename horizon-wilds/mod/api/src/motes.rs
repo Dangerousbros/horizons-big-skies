@@ -40,8 +40,10 @@ pub enum Kind {
     Swell = 16,
     /// A whitecap on the open sea in a wind: a patch of foam that breaks and fades.
     Whitecap = 17,
+    /// The low haze lying over a hot spring's pools: hugging the water, drifting slowly, thinning as it rises.
+    Haze = 18,
 }
-const KINDS: usize = 18;
+const KINDS: usize = 19;
 const ALL: [Kind; KINDS] = [
     Kind::Pollen,
     Kind::Fluff,
@@ -61,6 +63,7 @@ const ALL: [Kind; KINDS] = [
     Kind::Rapids,
     Kind::Swell,
     Kind::Whitecap,
+    Kind::Haze,
 ];
 
 /// The cells of the sprite sheet (sprites.rs).
@@ -330,6 +333,10 @@ fn hashed(x: i64, z: i64, salt: u64) -> f32 {
     (h & 0xFF_FFFF) as f32 / 16_777_216.0
 }
 
+fn smooth(a: f32, b: f32, x: f32) -> f32 {
+    crate::env::smoothstep(a, b, x)
+}
+
 /// How far from the camera motes live, and where they start to fade.
 pub const RADIUS: f32 = 28.0;
 const FADE_FROM: f32 = 21.0;
@@ -351,6 +358,7 @@ fn budget(kind: Kind) -> (f32, f32) {
         Kind::Dust => (130.0, 9.0),
         Kind::Spindrift => (280.0, 18.0),
         Kind::Steam => (150.0, 24.0),
+        Kind::Haze => (340.0, 28.0),
         Kind::Foam => (260.0, 24.0),
         Kind::WhiteWater => (220.0, 24.0),
         Kind::Surf => (380.0, 24.0),
@@ -377,13 +385,52 @@ fn activity(kind: Kind, env: &Env) -> f32 {
         Kind::Sand => env.sand(),
         Kind::Dust => env.dust(),
         Kind::Spindrift => env.spindrift(),
-        Kind::Steam => env.steam() * env.steam_density() * (env.vent_size > 0.0) as u8 as f32,
+        Kind::Steam | Kind::Haze => env.steam() * env.steam_density() * (env.vent_size > 0.0) as u8 as f32,
         Kind::Foam | Kind::Eddy | Kind::Rapids => env.foam,
         Kind::WhiteWater => env.white * (env.fall_width > 0.0) as u8 as f32,
         Kind::Surf => env.breakers,
         Kind::Swell => env.sea * (0.45 + 0.55 * env.wind_speed.min(1.0)),
         Kind::Whitecap => env.sea * crate::env::smoothstep(0.3, 0.85, env.wind_speed),
     }
+}
+
+/// One of the columns of hot water the vent's rising steam comes off (`k`, one of a score, the same every time): a
+/// column of the vent's own pool (env.vent: its middle and the top of its pool, Ranges' point, which may lie off the
+/// water), found by trying a few places round it in turn; the foot of the steam on the water there, and how strongly
+/// it steams (the most near the middle). None if there is no water there (a steam vent in the rock, a fissure).
+fn steam_column(env: &Env, terrain: &dyn Terrain, k: u32) -> Option<([f64; 3], f32)> {
+    let (vx, vz) = (env.vent[0].floor() as i64, env.vent[2].floor() as i64);
+    let pool = 0.5 * env.vent_size.min(24.0);
+    let reach = pool + 3.0;
+    for t in 0..16u64 {
+        let salt = u64::from(k) * 16 + t;
+        let (a, d) = (hashed(vx, vz, 0xA9 ^ salt) * std::f32::consts::TAU, reach * hashed(vx, vz, 0xD1 ^ salt).sqrt());
+        let (x, z) = (env.vent[0] + f64::from(a.cos() * d), env.vent[2] + f64::from(a.sin() * d));
+        // (the vent's own pool, at its height: not a terrace below it)
+        let Some((surface, _)) = hot_water(env, terrain, x, z).filter(|&(_, hot)| hot >= 1.0) else { continue };
+        let near = 1.0 / (1.0 + (d / (pool + 1.5)).powi(2) * 0.6);
+        let strength = (0.55 + 0.45 * hashed(vx, vz, 0x57EA ^ salt)) * (0.6 + 0.4 * near);
+        return Some(([x, surface + 0.05, z], strength));
+    }
+    None
+}
+
+/// A hot spring's water at (x, z), if any: the surface there, and how hot its pool reads, 1 at the vent's own pool's
+/// height and less down each terrace step. Its pools are a field round the vent out to thirty blocks or so (its great
+/// pool, its terraces, pools Ranges tells no vent of), at the vent's height or stepping down from it a dozen blocks;
+/// never a river or the sea far under it, nor anything further off.
+fn hot_water(env: &Env, terrain: &dyn Terrain, x: f64, z: f64) -> Option<(f64, f32)> {
+    let reach = f64::from((0.5 * env.vent_size.min(24.0) + 6.0).max(30.0));
+    if (x - env.vent[0]).hypot(z - env.vent[2]) > reach {
+        return None;
+    }
+    let col = terrain.column(x.floor() as i32, z.floor() as i32).filter(|c| c.water)?;
+    let surface = f64::from(col.ground_top) + 1.0 + ON_WATER;
+    let down = (env.vent[1] - surface) as f32;
+    if !(-1.5..12.0).contains(&down) {
+        return None;
+    }
+    Some((surface, if down < 1.0 { 1.0 } else { 1.0 / (1.0 + (down - 0.5) / 2.0) }))
 }
 
 /// Whether the kind lies on the water and fades out when it drifts off it.
@@ -574,6 +621,19 @@ impl Motes {
                         m.vel[i] += (target[i] - m.vel[i]) * (dt * 1.6).min(1.0);
                     }
                 }
+                Kind::Haze => {
+                    // drifting slowly over the water on the air, lifting a little as it goes and thinning
+                    let h = ((m.pos[1] - m.home[1]) as f32).max(0.0);
+                    let rise = 0.12 * (1.0 - smooth(1.2, 2.2, h)) + 0.04;
+                    let target = [
+                        wind[0] * 0.3 * gust + 0.1 * (time * 0.23 + s * 9.0).sin(),
+                        rise,
+                        wind[1] * 0.3 * gust + 0.1 * (time * 0.19 + s * 7.0).cos(),
+                    ];
+                    for i in 0..3 {
+                        m.vel[i] += (target[i] - m.vel[i]) * (dt * 0.8).min(1.0);
+                    }
+                }
                 Kind::Sand => {
                     let target = [wind[0] * 9.0 * gust, 0.25 * (time * 3.0 + s).sin(), wind[1] * 9.0 * gust];
                     for i in 0..3 {
@@ -669,7 +729,7 @@ impl Motes {
             // (sand, glints and the water's foam come and go fast; the rest take their time)
             let rate = match kind {
                 Kind::Sand | Kind::Glint => want * 1.5,
-                Kind::Foam | Kind::Rapids | Kind::Surf | Kind::Whitecap | Kind::Steam => want * 0.6,
+                Kind::Foam | Kind::Rapids | Kind::Surf | Kind::Whitecap | Kind::Steam | Kind::Haze => want * 0.6,
                 _ => (want * 0.25).max(4.0),
             };
             self.owed[k] = (self.owed[k] + rate * dt).min(want - have);
@@ -734,19 +794,52 @@ impl Motes {
             self.list.push(new(kind, [x, y, z], vel, home, life, size, seed, [0.0; 2]));
             return true;
         }
+        if kind == Kind::Haze {
+            // a sheet of haze low over any of the spring's pools, wherever on their water (it covers them): a few
+            // places tried round the vent; thickest on the vent's own pool, lighter on each terrace down
+            for _ in 0..6 {
+                let reach = (0.5 * env.vent_size.min(24.0) + 6.0).max(30.0);
+                let (a, d) = (rng.unit() * std::f32::consts::TAU, reach * rng.unit().sqrt());
+                let (x, z) = (env.vent[0] + f64::from(a.cos() * d), env.vent[2] + f64::from(a.sin() * d));
+                let Some((surface, hot)) = hot_water(env, terrain, x, z) else { continue };
+                // (a block in from the pool's rim, so the sheet lies over its water and not over the stone round it)
+                let inside = [(1.0, 0.0), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0)]
+                    .iter()
+                    .all(|(dx, dz)| hot_water(env, terrain, x + dx, z + dz).is_some_and(|(y, _)| (y - surface).abs() < 0.5));
+                if !inside {
+                    continue;
+                }
+                // (and the further from the vent the lighter: its own pool the thickest)
+                let hot = hot * (0.45 + 0.55 / (1.0 + (d / (0.5 * env.vent_size.min(24.0) + 3.0)).powi(2) * 0.25));
+                if rng.unit() > 0.25 + 0.75 * hot {
+                    return false;
+                }
+                let pos = [x, surface + f64::from(rng.range(0.3, 0.9)), z];
+                let off = [(pos[0] - eye[0]) as f32, (pos[1] - eye[1]) as f32, (pos[2] - eye[2]) as f32];
+                if off[0] * off[0] + off[1] * off[1] + off[2] * off[2] > RADIUS * RADIUS {
+                    return false;
+                }
+                let life = rng.range(7.0, 12.0);
+                let (size, seed) = (rng.range(1.8, 2.8), rng.next());
+                let spin = rng.range(-0.12, 0.12);
+                self.list.push(new(kind, pos, [0.0, 0.0, 0.0], [x, surface, z], life, size, seed, [spin, hot]));
+                return true;
+            }
+            return false;
+        }
         if kind == Kind::Steam {
-            // from one of the vent's columns (the same few every time, each as strong as it is), on its water
-            let spread = 0.5 * env.vent_size.min(24.0);
-            let columns = (3.0 + env.vent_size / 3.0).min(8.0) as u32;
+            // rising from one of the vent's own pool's columns of water (the same few every time, each as strong as
+            // it is: its column of steam), found on the water round Ranges' point; the other pools lie under the
+            // haze; a vent with no water round it (a steam vent in the rock, a fissure) at its own place
             let (vx, vz) = (env.vent[0].floor() as i64, env.vent[2].floor() as i64);
-            let k = u64::from(rng.next() % columns);
-            let strength = 0.3 + 0.7 * hashed(vx, vz, 0x57EA ^ k);
+            let (foot, strength) = match steam_column(env, terrain, rng.next() % 20) {
+                Some(found) => found,
+                None => ([env.vent[0], env.vent[1] + 0.1, env.vent[2]], 0.3 + 0.7 * hashed(vx, vz, 0x57EA)),
+            };
             if rng.unit() > strength {
                 return false;
             }
-            let (a, d) = (hashed(vx, vz, 0xA9 ^ k) * std::f32::consts::TAU, spread * hashed(vx, vz, 0xD1 ^ k).sqrt());
             let (j, jd) = (rng.unit() * std::f32::consts::TAU, rng.range(0.0, 0.45 + 0.25 * strength));
-            let foot = [env.vent[0] + f64::from(a.cos() * d), env.vent[1] + 0.1, env.vent[2] + f64::from(a.sin() * d)];
             let pos = [foot[0] + f64::from(j.cos() * jd), foot[1] + f64::from(rng.range(0.0, 0.3)), foot[2] + f64::from(j.sin() * jd)];
             let off = [(pos[0] - eye[0]) as f32, (pos[1] - eye[1]) as f32, (pos[2] - eye[2]) as f32];
             if off[0] * off[0] + off[1] * off[1] + off[2] * off[2] > RADIUS * RADIUS {
@@ -987,6 +1080,20 @@ impl Motes {
                         ..plain([1.0, 1.0, 1.0], alpha.min(0.5), sprite::PLUME)
                     });
                 }
+                Kind::Haze => {
+                    // a broad soft sheet hugging the water, spreading and thinning as it lifts; the thicker the colder
+                    // and stiller the air, and on the hotter pools
+                    let hot = m.more[1];
+                    let h = ((m.pos[1] - m.home[1]) as f32).max(0.0);
+                    let thin = 1.0 - smooth(0.6, 2.4, h);
+                    let alpha = 0.3 * (0.5 + 0.5 * dense) * (0.3 + 0.7 * hot) * thin;
+                    out.push(Drawn {
+                        size: m.size * (1.0 + 0.3 * t),
+                        spin: s * 6.0 + m.more[0] * m.age,
+                        glow: light::VAPOUR,
+                        ..plain([1.0, 1.0, 1.0], alpha, sprite::MIST)
+                    });
+                }
                 Kind::Glint => {
                     let flash = (t * std::f32::consts::PI).sin();
                     out.push(Drawn { pos: m.pos, size: m.size, sprite: sprite::SPARKLE, color: [1.0, 1.0, 1.0, flash * far], glow: light::OWN, spin: s * 1.5, flat: 0.0 });
@@ -1181,6 +1288,48 @@ mod tests {
         // no vent known, no steam
         let (motes, _) = run(&Env { vent_size: 0.0, ..spring }, &Lawn(class::GROUND, false), 4.0);
         assert_eq!(count(&motes, Kind::Steam), 0);
+    }
+
+    /// A spring's steam rises off its hot water, not beside it: its wisps off the vent's own pool though the vent's
+    /// point (Ranges' pool middle) lies off the pool's middle; a low haze over all the site's pools, thickest over the
+    /// vent's, lighter over the terrace stepping down; none off the rock round them, nor a lake further off.
+    #[test]
+    fn steam_rises_off_the_springs_water() {
+        struct Terraces;
+        impl Terrain for Terraces {
+            fn column(&self, x: i32, z: i32) -> Option<Column> {
+                Some(if (0..6).contains(&x) && (0..6).contains(&z) {
+                    Column { ground_top: 70, ground: class::WATER, water: true, flowing: false }
+                } else if (6..10).contains(&x) && (1..5).contains(&z) {
+                    Column { ground_top: 68, ground: class::WATER, water: true, flowing: false }
+                } else if (18..28).contains(&x) && (-4..6).contains(&z) {
+                    // (the site's great pool, further off, at the vent's height)
+                    Column { ground_top: 70, ground: class::WATER, water: true, flowing: false }
+                } else if x >= 50 {
+                    // (a lake well away from it, at its height: no steam)
+                    Column { ground_top: 70, ground: class::WATER, water: true, flowing: false }
+                } else {
+                    Column { ground_top: 70, ground: class::SOLID, water: false, flowing: false }
+                })
+            }
+        }
+        let spring = Env { springs: 1.0, vent: [1.5, 71.0, 1.5], vent_size: 6.0, ..Env::default() };
+        let (motes, drawn) = run(&spring, &Terraces, 12.0);
+        let on = |m: &&Mote| Terraces.column(m.home[0].floor() as i32, m.home[2].floor() as i32).is_some_and(|c| c.water);
+        // (the rising wisps: all off the vent's own pool)
+        let steam: Vec<&Mote> = motes.list.iter().filter(|m| m.kind == Kind::Steam).collect();
+        assert!(steam.len() > 10, "{}", steam.len());
+        assert!(steam.iter().all(|m| on(m) && m.home[0] < 6.0 && m.home[1] > 70.5), "wisps off the vent's pool: {:?}", steam.iter().filter(|m| !(on(m) && m.home[0] < 6.0)).map(|m| m.home).collect::<Vec<_>>());
+        // (the haze: over every pool's water, low, the thickest on the vent's pool for its size, none on the lake)
+        let haze: Vec<&Mote> = motes.list.iter().filter(|m| m.kind == Kind::Haze).collect();
+        assert!(haze.len() > 40, "{}", haze.len());
+        assert!(haze.iter().all(on), "haze off the rock: {:?}", haze.iter().filter(|m| !on(m)).map(|m| m.home).collect::<Vec<_>>());
+        assert!(haze.iter().all(|m| m.pos[1] - m.home[1] < 3.0), "haze high off the water");
+        let count = |x: std::ops::Range<f64>| haze.iter().filter(|m| x.contains(&m.home[0])).count() as f32;
+        let (vent_pool, terrace, great) = (count(0.0..6.0) / 36.0, count(6.0..10.0) / 16.0, count(18.0..28.0) / 100.0);
+        assert!(vent_pool > terrace && terrace > 0.0 && great > 0.0, "{vent_pool} a column over the vent's pool, {terrace} over the terrace, {great} over the great pool");
+        assert!(haze.iter().all(|m| m.home[0] < 40.0), "haze off the lake");
+        assert!(drawn.iter().filter(|d| d.sprite == sprite::MIST).all(|d| d.glow == light::VAPOUR && d.color[3] <= 0.4));
     }
 
     /// Foam drifts down a stream at its current, more where it runs rough, and none without the map's flow; white
