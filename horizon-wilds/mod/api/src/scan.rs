@@ -258,9 +258,11 @@ pub struct ChunkInfo {
     pub flowing_count: u32,
     pub falling_count: u32,
     /// The game's own falling water, as the waves see it (`classes`, not `heard`): running water under running water
-    /// in a column's top water, and the middle of it (the falls without Ranges: rivers.rs).
+    /// in a column's top water, and the middle of it; and the tallest run of it in one column, blocks (the falls
+    /// heard close by: rivers.rs `block_fall`).
     pub drop_count: u32,
     pub drop_center: [f32; 3],
+    pub drop_tallest: u32,
     /// The mean position of the open water's surface, for where its sound comes from.
     pub water_center: [f32; 3],
 }
@@ -342,6 +344,7 @@ pub fn scan_chunk<W: World>(
         falling_count: 0,
         drop_count: 0,
         drop_center: [0.0; 3],
+        drop_tallest: 0,
         water_center: [0.0; 3],
     };
     let (x0, z0) = (chunk[0] * 16, chunk[1] * 16);
@@ -359,8 +362,9 @@ pub fn scan_chunk<W: World>(
             let mut over = 0u8;
             let (mut above1, mut above2) = (AIR, AIR);
             let mut surfaces = 0u32;
-            // (in the column's top water, from its surface down)
+            // (in the column's top water, from its surface down; and how far its water has fallen so far)
             let mut top_water = false;
+            let mut falling = 0u32;
             for y in (bottom..top).rev() {
                 let c = class_at([x, y, z]);
                 if c == AIR {
@@ -431,9 +435,14 @@ pub fn scan_chunk<W: World>(
                         drop_sum[0] += f64::from(x) + 0.5;
                         drop_sum[1] += f64::from(y) + 0.5;
                         drop_sum[2] += f64::from(z) + 0.5;
+                        falling += 1;
+                        info.drop_tallest = info.drop_tallest.max(falling);
+                    } else {
+                        falling = 0;
                     }
                 } else {
                     top_water = false;
+                    falling = 0;
                 }
                 if is_ground(c) && info.ground_top[column] == NO_Y {
                     info.ground_top[column] = y as i16;
@@ -711,6 +720,7 @@ mod tests {
         world.blocks.insert([2, 65, 2], 6);
         let info = scan_chunk(&world, &with_running, &classes(), [0, 0], &mut plains, 7);
         assert_eq!(info.drop_count, 2 * 11, "the fall's columns, each its height but the top");
+        assert_eq!(info.drop_tallest, 11);
         assert!((info.drop_center[1] - 69.5).abs() < 0.6 && (info.drop_center[0] - 6.5).abs() < 1e-3);
         assert_eq!(info.flags[info.column(11, 10)] & COLUMN_FLOWING, COLUMN_FLOWING);
         assert_eq!((info.water_count, info.falling_count), (0, 0), "the soundscape's own: it hears none of it");

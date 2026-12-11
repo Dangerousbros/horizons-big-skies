@@ -15,8 +15,9 @@
 //! (`block_streams`: a vanilla world, or Ranges' map not read yet): water long and narrow is a river, heard by how
 //! wide it is across (`vanilla_heard`: a vanilla river is 6 to 12 blocks, and rushes, the roar coming in), running
 //! water that isn't is a trickle, and standing water that isn't (a pond, a lake, the sea) is no river at all. A fall
-//! is heard by its drop and width; a big one (tall, or tall enough and wide) in the big waterfall's bed (`fall_heard`,
-//! `block_fall_size`).
+//! is heard by its drop and width, loud within 30 blocks for the seed's tallest, a splash up close for a cascade; a
+//! big one (from 9 blocks, or wide) in the big waterfall's bed (`fall_heard`, `BIG_FALL`). The map tells its falls of
+//! 10 blocks or more; the game's own falling water, every fall of 3 or more close by (`block_fall`).
 //!
 //! Nothing here touches the game.
 use crate::env::smoothstep;
@@ -134,25 +135,53 @@ pub fn stream_voices(streams: impl IntoIterator<Item = Water>) -> Voices {
     out
 }
 
-/// A fall heard: how loud (by its drop, its width and how far) and how big (0 a cascade, 1 a big fall: tall, or
-/// tall enough and wide), for the falls' beds.
-// (the map's falls: in the pack, and the preview's places)
-#[allow(dead_code)]
-pub fn fall_heard(drop: f32, width: f32, distance: f32) -> (f32, f32) {
-    let power = smoothstep(8.0, 50.0, drop) * (0.4 + 0.6 * (width / 6.0).min(1.0));
-    let heard = power / (1.0 + (distance / (20.0 + 1.5 * drop)).powi(2));
-    (heard, fall_size(drop, width))
+/// Where a fall plays the big waterfall's bed by its drop (blocks): coming in from 5.5, in full from 9. The seed's
+/// falls (James's 20261112, `ranges-preview river-sound`: 2,760 of 4 blocks or more) are mostly steps: half 5 or
+/// under, 17% 6 or more, under 1% 8 or more, 9 of 10 or more (the tallest 16). A 6-block step keeps the falls' own splash
+/// with a little of the big bed; every fall the senses tell (10 or more) is big in full.
+pub const BIG_FALL: (f32, f32) = (5.5, 9.0);
+
+/// A fall heard: how loud (by its drop and width and how far), how big (`fall_size`: 0 a cascade's splash, 1 the
+/// big waterfall's bed), how close (0 to 1: its splash heard up close, the falls' near bed, by how far against its
+/// size) and the way to it (a unit vector x z).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Fall {
+    pub level: f32,
+    pub size: f32,
+    pub close: f32,
+    pub dir: [f32; 2],
 }
 
-/// How big a fall is, 0 to 1: from 10 blocks' drop to 28, or from 4 blocks wide to 10 where it drops 3 or more.
+/// A fall `drop` blocks high and `width` wide heard `distance` blocks off (from the middle of its plunge) the way
+/// `dir`: a 16-block fall loud and plain within 30 blocks (about 0.65 there) and heard to 60; a 5-block cascade a
+/// splash of its own close by (about 0.45 at 3 blocks), gone within 30. Nothing hides it: no line of sight is read.
+pub fn fall_heard(drop: f32, width: f32, distance: f32, dir: [f32; 2]) -> Fall {
+    let power = (0.5 + 0.5 * smoothstep(3.0, 9.0, drop)) * (0.7 + 0.3 * smoothstep(1.0, 5.0, width));
+    let level = power / (1.0 + (distance / (12.0 + 2.5 * drop)).powi(2));
+    let close = 1.0 / (1.0 + (distance / (4.0 + 0.5 * drop)).powi(2));
+    Fall { level, size: fall_size(drop, width), close, dir }
+}
+
+/// How big a fall is, 0 to 1: by its drop (`BIG_FALL`), or from 4 blocks wide to 10 where it drops 3 to 6 or more.
 pub fn fall_size(drop: f32, width: f32) -> f32 {
-    smoothstep(10.0, 28.0, drop).max(smoothstep(4.0, 10.0, width) * smoothstep(3.0, 8.0, drop))
+    smoothstep(BIG_FALL.0, BIG_FALL.1, drop).max(smoothstep(4.0, 10.0, width) * smoothstep(3.0, 6.0, drop))
 }
 
-/// How big the falls the blocks show are (a vanilla world), by the most running water falling under running water
-/// in one chunk round the listener (`ChunkInfo::drop_count`): a fall 20 blocks high and 6 wide is big.
-pub fn block_fall_size(most_in_a_chunk: u32) -> f32 {
-    smoothstep(30.0, 120.0, most_in_a_chunk as f32)
+/// The least run of the game's running water falling under running water in one column that is a fall to the ear
+/// (2: a drop of 3 blocks; a step of a block or two is a river's riffle).
+pub const BLOCK_FALL_LEAST: u32 = 2;
+
+/// The fall a chunk's blocks show (`ChunkInfo::drop_count`, `drop_tallest`): as high as its tallest column of
+/// falling water and a block (the lip), as wide as its falling water over that, heard `distance` off (from the middle
+/// of the falling water) the way `dir`; none under `BLOCK_FALL_LEAST`.
+// (the game's blocks: the mod, not the preview)
+#[allow(dead_code)]
+pub fn block_fall(count: u32, tallest: u32, distance: f32, dir: [f32; 2]) -> Option<Fall> {
+    if tallest < BLOCK_FALL_LEAST {
+        return None;
+    }
+    let width = (count as f32 / tallest as f32).clamp(1.0, 16.0);
+    Some(fall_heard(tallest as f32 + 1.0, width, distance, dir))
 }
 
 // ---- the water the blocks show ----------------------------------------------------------------------------------
@@ -411,13 +440,39 @@ pub(crate) mod tests {
 
     #[test]
     fn falls_are_big_by_their_drop_or_their_width() {
-        assert!(fall_size(30.0, 2.0) > 0.99 && fall_size(5.0, 2.0) < 0.01);
-        assert!(fall_size(6.0, 12.0) > 0.4, "a wide, low fall: {}", fall_size(6.0, 12.0));
-        assert!(fall_size(1.0, 20.0) < 0.01, "a weir is no waterfall");
-        let (near, _) = fall_heard(30.0, 6.0, 10.0);
-        let (far, _) = fall_heard(30.0, 6.0, 160.0);
-        assert!(near > 0.5 && far < 0.2 * near, "{near} {far}");
-        assert!(block_fall_size(120) > 0.99 && block_fall_size(10) == 0.0);
+        // (big by the seed's falls: its tallest 16, every one the map tells from 10, in full; a 6-block step, its
+        // tallest sixth, a little; a cascade's 5 none; a wide low one big)
+        assert!(fall_size(16.0, 3.1) == 1.0 && fall_size(9.0, 2.0) == 1.0 && fall_size(5.0, 2.0) == 0.0);
+        assert!(fall_size(6.0, 2.0) < 0.15, "{}", fall_size(6.0, 2.0));
+        assert!(fall_size(5.0, 12.0) > 0.7, "a wide, low fall: {}", fall_size(5.0, 12.0));
+        assert!(fall_size(1.0, 20.0) == 0.0, "a weir is no waterfall");
+        // (the seed's tallest, at James's rs-bigfall: 16 high, 3.1 wide, the camera 15 blocks from it; loud and plain
+        // to 30 blocks, heard to 60, its splash close by)
+        let big = |d: f32| fall_heard(16.0, 3.1, d, [1.0, 0.0]);
+        assert!(big(5.0).level > 0.8 && big(15.0).level > 0.75 && big(30.0).level > 0.6, "{:?} {:?}", big(15.0), big(30.0));
+        assert!((0.3..0.45).contains(&big(60.0).level) && big(120.0).level < 0.2 * big(5.0).level);
+        assert!(big(5.0).close > 0.8 && big(30.0).close < 0.2);
+        // (a 5-block cascade: a splash at hand, gone within 30)
+        let small = |d: f32| fall_heard(5.0, 2.0, d, [1.0, 0.0]);
+        assert!(small(3.0).level > 0.4 && small(3.0).close > 0.8 && small(3.0).size == 0.0, "{:?}", small(3.0));
+        assert!(small(30.0).level < 0.2 && small(30.0).close < 0.05);
+    }
+
+    /// The game's falling water: a fall as tall as its tallest column and a block, as wide as its water over that;
+    /// a riffle (a block or two) none.
+    #[test]
+    fn the_blocks_show_falls_by_their_height() {
+        let east = [1.0, 0.0];
+        // (rs-bigfall's, 15 falling in a column, 2 wide: as the map's, a little narrower)
+        let f = block_fall(30, 15, 15.0, east).unwrap();
+        assert_eq!(f.size, 1.0);
+        assert!(f.level > 0.65 && f.dir == east, "{f:?}");
+        let map = fall_heard(16.0, 2.0, 15.0, east);
+        assert!((f.level - map.level).abs() < 1e-6);
+        // (a cascade's step, 4 high, and a riffle)
+        let step = block_fall(9, 3, 3.0, east).unwrap();
+        assert!(step.level > 0.35 && step.close > 0.75 && step.size == 0.0, "{step:?}");
+        assert!(block_fall(16, 1, 3.0, east).is_none() && block_fall(0, 0, 3.0, east).is_none());
     }
 
     /// The blocks alone (no map): a river is as wide as it is across, standing or running; a trickle babbles; a

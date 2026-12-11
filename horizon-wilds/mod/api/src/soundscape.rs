@@ -36,6 +36,7 @@ pub fn scene(env: &Env, volume: f32, yaw: f32) -> Scene {
     let mapped = env.sea * env.sea;
     let storm_surf = env.storm.max(env.thunder).clamp(0.0, 1.0) * mapped.max(coast);
     let storm_pan = if mapped >= coast { pan(env.sea_way, right) } else { pan(env.water_dir, right) };
+    let water_pan = if env.far_falls > env.falls { pan(env.falls_dir, right) } else { env.water_dir[0] * right[0] + env.water_dir[1] * right[1] };
     Scene {
         master: volume,
         wind: env.wind_speed,
@@ -45,11 +46,14 @@ pub fn scene(env: &Env, volume: f32, yaw: f32) -> Scene {
         enclosed: env.enclosed,
         underwater: if env.submerged { 1.0 } else { 0.0 },
         brook: (env.water * env.flowing * 1.4).min(1.0) * narrow,
-        // (the falls the blocks show, or the map's out of sight: the louder, so never both)
+        // (the falls the blocks show, or the map's out of sight: the louder, so never both; from where the fall
+        // heard most is, else where the water is)
         falls: env.falls.max(env.far_falls),
         falls_big: env.falls_big,
+        falls_close: env.falls_close,
+        falls_pan: if env.falls_dir == [0.0, 0.0] { water_pan } else { pan(env.falls_dir, right) },
         shore: still * big_water * narrow,
-        water_pan: if env.far_falls > env.falls { pan(env.falls_dir, right) } else { env.water_dir[0] * right[0] + env.water_dir[1] * right[1] },
+        water_pan,
         birds: env.birds(),
         crickets: env.crickets(),
         cicadas: env.cicadas(),
@@ -223,12 +227,27 @@ pub fn previews() -> Vec<Preview> {
             e.water = 0.7;
             e.water_dir = [1.0, 0.0];
         }),
-        place("river-falls-big", "minecraft:river", 6000, |e| {
+        place("river-falls-big", "minecraft:river", 6000, |e| fall(e, crate::rivers::fall_heard(30.0, 8.0, 20.0, [1.0, 0.0]))),
+        // the seed's tallest fall as James stood by it (go.cmd rs-bigfall: 15 blocks from its foot, 16 high and 3.1
+        // wide, as the map tells it, with the stream at its foot 9 blocks off, 3.1 wide and fast); and a step of a
+        // cascade 5 blocks high and 2 wide, 3 blocks off, as the game's own falling water shows it
+        place("river-bigfall-spot", "minecraft:river", 6000, |e| {
+            stream(e, 3.1, 2.87, 9.0);
+            fall(e, crate::rivers::fall_heard(16.0, 3.1, 15.0, [0.6, -0.8]));
+        }),
+        place("river-cascade-small", "minecraft:river", 6000, |e| {
             e.wind_speed = 0.12;
-            let (level, size) = crate::rivers::fall_heard(30.0, 8.0, 20.0);
-            (e.far_falls, e.falls_dir, e.falls_big) = (level, [1.0, 0.0], size);
+            let at = crate::rivers::fall_heard(5.0, 2.0, 3.0, [1.0, 0.0]);
+            (e.falls, e.falls_dir, e.falls_big, e.falls_close) = (at.level, at.dir, at.size, at.close);
         }),
     ]
+}
+
+/// A fall of the map heard into `e` at once (as the pack's `read_land` and `hear_water` do); a light wind.
+#[allow(dead_code)]
+fn fall(e: &mut Env, at: crate::rivers::Fall) {
+    e.wind_speed = 0.12;
+    (e.far_falls, e.falls_dir, e.falls_big, e.falls_close) = (at.level, at.dir, at.size, at.close);
 }
 
 /// A stream heard `width` blocks wide (Ranges' scale, rivers.rs `tiers`) running at `speed` (blocks a second), its

@@ -1,7 +1,7 @@
 //! What Horizon Wilds hears of the streams (its river sound goes by width and current: horizon-wilds rivers.rs):
 //! the widths Ranges' senses report for them (senses.rs `width_for`, by the area a channel drains), the water's own
-//! width, and the channels' currents, by length along the river network of tile 0 0; and the streams the senses
-//! report round a place.
+//! width, and the channels' currents, by length along the river network of tile 0 0; its falls' drops; and the
+//! streams and falls the senses report round a place (a camera: how far off each is).
 use crate::continents::{World, senses, tile::Tile};
 use std::sync::Arc;
 
@@ -52,7 +52,7 @@ fn line(name: &str, v: Vec<(f32, f64)>) {
     );
 }
 
-pub fn run(world: &Arc<World>, at: &[(i32, i32)]) {
+pub fn run(world: &Arc<World>, at: &[(f64, Option<f64>, f64)]) {
     world.home();
     let cell = world.tile(0, 0);
     let t: &Tile = cell.get().unwrap();
@@ -111,12 +111,60 @@ pub fn run(world: &Arc<World>, at: &[(i32, i32)]) {
     if let Some(p) = mid.first() {
         println!("  fastest reported 6-8.5 wide: current {:.2}, width {:.1}, area {:.3} km2", p.3, p.1, p.4);
     }
-    for &(x, z) in at {
-        let s = senses::senses(world, x, z);
-        println!("senses at {x} {z}: {} streams", s.streams.len());
+    // the falls (tile.falls: drops of 4 blocks or more; the senses tell those of 10 or more), by count
+    let drops: Vec<(f32, f64)> = t.falls.iter().map(|f| (f[3], 1.0)).collect();
+    println!("falls of tile 0 0: {} (drop 4 or more), {} of 10 or more", drops.len(), drops.iter().filter(|d| d.0 >= 10.0).count());
+    line("drop (blocks), every fall", drops.clone());
+    line("drop (blocks), 10 or more", drops.iter().copied().filter(|d| d.0 >= 10.0).collect());
+    let n = drops.len().max(1) as f64;
+    println!(
+        "  falls at least this tall: {}",
+        [4.0f32, 5.0, 6.0, 8.0, 10.0, 12.0, 14.0, 16.0, 18.0, 20.0, 24.0, 28.0, 32.0, 40.0]
+            .map(|h| format!("{h}: {:.1}%", 100.0 * drops.iter().filter(|d| d.0 >= h).count() as f64 / n))
+            .join(", ")
+    );
+    for &(x, y, z) in at {
+        let (xi, zi) = (x.floor() as i32, z.floor() as i32);
+        let s = senses::senses(world, xi, zi);
+        let here = world.cached_column(xi, zi);
+        println!(
+            "senses at {x} {} {z}: {} streams, {} falls; the ground here {:.1}, water {:.1}",
+            y.map_or("-".into(), |y| y.to_string()),
+            s.streams.len(),
+            s.falls.len(),
+            here.ground,
+            here.water
+        );
         for st in &s.streams {
             let d = (st.x - x as f32).hypot(st.z - z as f32);
-            println!("  {d:5.0} blocks off at {:.0} {:.0}: width {:.1}, current {:.2}, area {:.3} km2", st.x, st.z, st.width, st.speed, st.area);
+            let dy = y.map_or(0.0, |y| st.y - y as f32);
+            println!("  stream {d:5.0} blocks off (3d {:5.0}) at {:.0} {:.0} {:.0}: width {:.1}, current {:.2}, area {:.3} km2", d.hypot(dy), st.x, st.y, st.z, st.width, st.speed, st.area);
+        }
+        for f in s.falls.iter().take(6) {
+            let d = (f.x - x as f32).hypot(f.z - z as f32);
+            let dy = y.map_or(0.0, |y| f.y - y as f32);
+            // (from the camera to the middle of the plunge: how far the ground stands over that line at most)
+            let blocked = y.map(|y| {
+                let mid = f.y + 0.5 * f.drop;
+                (1..64)
+                    .map(|i| {
+                        let u = i as f64 / 64.0;
+                        let (px, pz) = (x + (f64::from(f.x) - x) * u, z + (f64::from(f.z) - z) * u);
+                        let line = y + (f64::from(mid) - y) * u;
+                        f64::from(world.cached_column(px.floor() as i32, pz.floor() as i32).ground) - line
+                    })
+                    .fold(f64::MIN, f64::max)
+            });
+            println!(
+                "  fall {d:6.0} blocks off (3d {:6.0}) at {:.0} {:.0} {:.0} (foot): drop {:.0}, width {:.1}{}",
+                d.hypot(dy),
+                f.x,
+                f.y,
+                f.z,
+                f.drop,
+                f.width,
+                blocked.map_or(String::new(), |b| format!("; the ground at most {b:+.1} over the line to it"))
+            );
         }
     }
 }

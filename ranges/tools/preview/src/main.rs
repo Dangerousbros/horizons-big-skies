@@ -22,7 +22,7 @@ use std::{error::Error, path::Path, str::FromStr};
 
 const USAGE: &str = "ranges-preview view SEED X Z SIZE STEP OUT.png [--mode shade|climate|slope|relief|streams]
 ranges-preview measure SEED [SEED ...]
-ranges-preview river-sound SEED [X,Z ...]
+ranges-preview river-sound SEED [X,Z | X,Y,Z ...]
 ranges-preview relief SEED [SEED ...]
 ranges-preview glacial|deserts|coast|arcs|boulders|glaciers SEED [SEED ...]
 ranges-preview landforms SEED [SEED ...]
@@ -323,11 +323,16 @@ fn run(args: &[String]) -> Result<(), Box<dyn Error>> {
             }
         }
         ["river-sound", seed, places @ ..] => {
-            // (places as X,Z: the streams the senses report round each)
+            // (places as X,Z or X,Y,Z, a camera: the streams and falls the senses report round each)
             let mut at = Vec::new();
             for p in places {
-                let (x, z) = p.split_once(',').ok_or("a place is X,Z")?;
-                at.push((number(x, "x")?, number(z, "z")?));
+                let parts: Vec<&str> = p.split(',').collect();
+                let num = |s: &str| s.trim().parse::<f64>().map_err(|_| format!("not a number: {s}"));
+                match parts.as_slice() {
+                    [x, z] => at.push((num(x)?, None, num(z)?)),
+                    [x, y, z] => at.push((num(x)?, Some(num(y)?), num(z)?)),
+                    _ => return Err("a place is X,Z or X,Y,Z".into()),
+                }
             }
             riversound::run(&continents::world(number(seed, "seed")?), &at);
         }

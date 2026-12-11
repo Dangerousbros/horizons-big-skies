@@ -70,11 +70,14 @@ pub struct Env {
     /// near is a river wider than a brook (0 to 1: the block scan's brook and the shore's lapping give way to it).
     pub stream_slow: f32,
     pub wide: f32,
-    /// A waterfall of the map within earshot, by its drop and width, and where.
+    /// A waterfall of the map within earshot, by its drop and width; and where the fall heard most is (the map's or
+    /// the blocks').
     pub far_falls: f32,
     pub falls_dir: [f32; 2],
-    /// How big the fall heard is (0 a cascade, 1 a big fall: `rivers::fall_size`): the big waterfall's bed.
+    /// How big the fall heard is (0 a cascade, 1 a big fall: `rivers::fall_size`): the big waterfall's bed; and how
+    /// close (0 to 1: its splash, the falls' near bed: `rivers::Fall::close`).
     pub falls_big: f32,
+    pub falls_close: f32,
     /// Surf on a cliffed coast, and where the sea is.
     pub surf: f32,
     pub sea_dir: [f32; 2],
@@ -167,6 +170,7 @@ impl Default for Env {
             far_falls: 0.0,
             falls_dir: [0.0, 0.0],
             falls_big: 0.0,
+            falls_close: 0.0,
             surf: 0.0,
             sea_dir: [0.0, 0.0],
             springs: 0.0,
