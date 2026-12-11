@@ -167,6 +167,11 @@ Over the 419 km² the test scans: 26 sites (one per 16 km²): 17 Yellowstone (10
 Sea; no cone over 3 blocks (`tests/geothermal.rs`, `ranges-preview geysers`). The canyon's floors and the benches under its walls read as the
 country's woods and stony uplands, not plains (ecology.rs `gorge`, `WALL`).
 
+Round 3b: a Yellowstone patch's terraces now cascade: the shelves stand lip to lip (0.8 blocks between terraces, 3.2
+between other pools), lobes 1.6 to 2.4 across, each shelf a block under the one above, from 3 blocks below the spring;
+banded along the flow, calcite by the vent, then white, yellow and orange terracotta further down (the order had run
+the other way). At -4611 1418: water at 88, 87, 86, 85, 84, 83.
+
 ## Measures (seed 20261112)
 
 `fluid_probe` (tools/probe), off = `RANGES_FLUIDS=off RANGES_GEOTHERMAL=off` (vanilla's springs and lava as they

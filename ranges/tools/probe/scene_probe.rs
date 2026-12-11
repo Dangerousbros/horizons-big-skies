@@ -64,6 +64,8 @@ fn main() -> Result<(), Error> {
     let mut index: HashMap<String, usize> = HashMap::new();
     let mut body = String::new();
     let mut chunks = 0;
+    // (SCENE_DEEP: every block down to y 56, so what lies under an overhang shows: an arch's tunnel)
+    let deep = std::env::var("SCENE_DEEP").is_ok();
     for kz in (z0 >> 4)..=((z0 + size - 1) >> 4) {
         for kx in (x0 >> 4)..=((x0 + size - 1) >> 4) {
             let mut region: Vec<ProtoChunk> = Vec::new();
@@ -103,7 +105,7 @@ fn main() -> Result<(), Error> {
                             solid = 0;
                         } else {
                             solid += 1;
-                            if solid >= 4 {
+                            if solid >= 4 && !(deep && y > 56) {
                                 break;
                             }
                         }

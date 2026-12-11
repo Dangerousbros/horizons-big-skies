@@ -142,11 +142,18 @@ fn dist(a: [f64; 2], b: [f64; 2]) -> f64 {
     (a[0] - b[0]).hypot(a[1] - b[1])
 }
 
-/// Whether pool p keeps clear of the others: 3.2 blocks between their edges (room for both rims), 6 by the lake,
-/// unless they are a group's at one level.
+/// Whether pool p keeps clear of the others: 3.2 blocks between their edges (room for both rims), 0.8 between a
+/// cascade's terraces, 6 by the lake, unless they are a group's at one level.
 fn clear(pools: &[Pool], p: &Pool) -> bool {
     pools.iter().all(|q| {
-        let gap = if q.form == Form::Lake || p.form == Form::Lake { 6.0 } else { 3.2 };
+        // (a cascade's shelves stand lip to lip: 0.8 between terraces)
+        let gap = if q.form == Form::Lake || p.form == Form::Lake {
+            6.0
+        } else if q.form == Form::Terrace && p.form == Form::Terrace {
+            0.8
+        } else {
+            3.2
+        };
         let (dx, dz) = (p.x - q.x, p.z - q.z);
         (q.group == p.group && q.level == p.level) || dx.hypot(dz) > reach_toward(q, dx, dz) + reach_toward(p, -dx, -dz) + gap
     })
@@ -553,14 +560,16 @@ fn build(world: &Arc<World>, s: &mut Site, a: i64, b: i64) {
                         // travertine terraces down the slope below the spring, where the ground falls 0.6 or more
                         // over 16 blocks: shelves of 2 to 4 lobes run together, each a block or more under the last
                         let dir = [s.fan[0], s.fan[1]];
-                        let (mut tx, mut tz) = (sp.x + dir[0] * (sp.r * 1.1 + 7.0), sp.z + dir[1] * (sp.r * 1.1 + 7.0));
+                        // (after playtest 37: the shelves close, lobe against lobe, so a small patch holds a cascade of
+                        // five to nine; they had stood 8 or more apart, two at most in it)
+                        let (mut tx, mut tz) = (sp.x + dir[0] * (sp.r * 1.1 + 3.0), sp.z + dir[1] * (sp.r * 1.1 + 3.0));
                         let (mut tdir, tlen) = grad(tx, tz);
                         let mut lobes = 0;
                         if tlen >= 0.6 {
                             let mut level = sp.level;
                             let mut prev_lr = 0.0;
                             for k in 0..5 + (u(21) * 5.0) as u64 {
-                                let lr = 2.0 + 0.8 * u(1000 + k);
+                                let lr = 1.6 + 0.8 * u(1000 + k);
                                 if k > 0 {
                                     let (gd, gl) = grad(tx, tz);
                                     if gl > 0.3 {
@@ -568,7 +577,7 @@ fn build(world: &Arc<World>, s: &mut Site, a: i64, b: i64) {
                                         let l = mx.hypot(mz).max(1e-6);
                                         tdir = [mx / l, mz / l];
                                     }
-                                    let step = prev_lr + lr * 1.1 + 3.2;
+                                    let step = prev_lr + lr * 1.1 + 1.2;
                                     (tx, tz) = (tx + tdir[0] * step, tz + tdir[1] * step);
                                 }
                                 level = (level - 1).min(level_at(tx, tz) + 1);
@@ -1109,19 +1118,19 @@ fn column_on(seed: u64, s: &Site, x: i32, z: i32, g: i32, sulfur: bool, to_water
                 if sulfur && n > 0.2 { "minecraft:sulfur" } else { "minecraft:yellow_terracotta" }
             }
             // travertine: banded down the water's path (after playtest 37, where orange had lain in random flecks):
-            // yellow and orange on the shelves nearest the spring, where the water is hottest, then cream, then white;
-            // each lip's inner edge a shade warmer than its outer
+            // white on the shelves nearest the vent, then cream, yellow and orange further down as the water cools
+            // and the mats grow; each lip's outer edge a shade further on than its inner
             (Kind::Yellowstone, Form::Terrace) => {
                 let top = s.pools.iter().filter(|q| q.form == Form::Terrace).map(|q| q.level).max().unwrap_or(p.level);
-                let band = (top - p.level) as f64 + if k < 0.45 { 0.0 } else { 0.8 } + 0.6 * n;
-                if band < 1.0 {
-                    "minecraft:yellow_terracotta"
-                } else if band < 2.4 {
-                    "minecraft:orange_terracotta"
-                } else if band < 4.0 {
-                    "minecraft:white_terracotta"
-                } else {
+                let band = (top - p.level) as f64 + if k < 0.45 { 0.0 } else { 0.7 } + 0.5 * n;
+                if band < 0.9 {
                     "minecraft:calcite"
+                } else if band < 2.0 {
+                    "minecraft:white_terracotta"
+                } else if band < 3.2 {
+                    "minecraft:yellow_terracotta"
+                } else {
+                    "minecraft:orange_terracotta"
                 }
             }
             // a geyser's basin: sinter, its lip warm where the water spills over

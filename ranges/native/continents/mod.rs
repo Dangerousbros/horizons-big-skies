@@ -118,7 +118,8 @@ const KNOLL_HOLLOW: f64 = 0.35;
 /// boulders, with the noise's bounds between them by the sea's warmth (the coasts pass: SHORE_KIND.1 in the cold,
 /// SHORE_KIND.2 in the warm, between over SHORE_WARM's temperatures): mostly sand in warm and temperate country, mostly
 /// shingle, rock and boulders in the cold; and sand in the coves of a cliffed coast.
-const SHORE_KIND: (f64, [f64; 3], [f64; 3]) = (700.0, [-0.3, -0.12, 0.25], [-0.6, 0.4, 0.55]);
+/// (After playtest 37: over 380 blocks, from 700: coves of sand between rocky points along a temperate coast.)
+const SHORE_KIND: (f64, [f64; 3], [f64; 3]) = (380.0, [-0.3, -0.12, 0.25], [-0.6, 0.4, 0.55]);
 const SHORE_WARM: (f64, f64) = (-0.35, 0.2);
 /// A boulder shore's bumps: how high (blocks) and how big.
 const BOULDERS: (f64, f64) = (2.5, 5.0);
@@ -209,7 +210,8 @@ const BEACH: (f64, f64, f64, f64) = (6.0, 0.3, 2.5, 3.0);
 const BEACH_IN: (f64, f64) = (10.0, 26.0);
 /// Dunes behind a sand beach: their height at most (blocks), their size (blocks), and the band (the map's distance
 /// from the sea) they stand in, rising from the first and gone past the last.
-const DUNES: (f64, f64, [f64; 4]) = (3.0, 11.0, [5.0, 12.0, 22.0, 34.0]);
+/// (After playtest 37: from 3 high, too low to see.)
+const DUNES: (f64, f64, [f64; 4]) = (5.5, 12.0, [5.0, 12.0, 24.0, 38.0]);
 /// Ground over the first eases toward the second (y), never reaching it.
 /// Mouths: the coast's raggedness and sea cliffs fade in only past this far (blocks) from a channel at sea level, so
 /// every stream reaching the sea stays open to it.
@@ -622,6 +624,22 @@ impl World {
     }
 
     /// The column at a map point, without the landforms (`landform`): what they are sited and shaped from.
+    /// How far map point px pz lies in the warm open sea that holds islands (0 to 1: isles.rs WARM and OPEN), from the
+    /// map's temperature and height alone.
+    fn warm_sea_at(&self, px: f64, pz: f64) -> f64 {
+        let (tx, tz, lx, lz) = Self::locate(px, pz);
+        if SIZE / 2.0 - lx.abs().max(lz.abs()) < EDGE {
+            return 0.0;
+        }
+        let cell = self.tile(tx, tz);
+        let Some(tile) = cell.get() else { return 0.0 };
+        let half = (N / 2) as f64;
+        let (mi, mj) = (lz / tile::CELL + half, lx / tile::CELL + half);
+        let [temperature, ..] = climate::mosaic(self.seed, tile, px, pz, mi, mj);
+        let hs = ops::bicubic(&tile.height, N, mi, mj);
+        smooth(isles::WARM.0, isles::WARM.1, temperature) * smooth(isles::OPEN.0, isles::OPEN.1, hs)
+    }
+
     pub fn base_at_map(&self, px: f64, pz: f64) -> Column {
         self.column_map(px, pz, px, pz, false)
     }
@@ -830,18 +848,19 @@ impl World {
         // stands for the distance to the sea (a sand rim, grass and wood inside)
         let mut isle = false;
         let mut isle_in = None;
-        if hs < isles::OPEN.0 && temperature > isles::WARM.0 {
-            let warm = smooth(isles::WARM.0, isles::WARM.1, temperature) * smooth(isles::OPEN.0, isles::OPEN.1, hs);
-            if let Some((y, inland)) = isles::ground(s, px, pz)
+        // (after playtest 37: whether the warm open sea holds an island is judged at its middle, so it stands whole;
+        // judged column by column, one had ended in a straight cut along the warm sea's edge)
+        if hs < -0.5 && temperature > isles::WARM.0 - 0.15 {
+            // (in the mainland's near-shore water an island's land eases down to its shallows, so it never joins the
+            // mainland or closes a river's mouth: one had)
+            let cap = 61.9 + 40.0 * smooth(isles::OPEN.0, isles::OPEN.0 - 2.0, hs);
+            if let Some((y, inland)) = isles::ground(s, px, pz, &|cx, cz| self.warm_sea_at(cx, cz) >= 0.35).map(|(y, k)| (y.min(cap), k))
                 // (and the lagoon and near shallows level even where the sea's own floor stands higher: it had
                 // shown through as patches of stone and dirt)
                 && (y > natural || (59.0..62.0).contains(&y))
                 // (only over the sea's floor: never raised out of dry land, where a basin under the sea's level inland,
                 // its pond, had stood under a high island's reach)
                 && natural < 62.0
-                // (whole or not at all: blended in part at the warm sea's edges, an island's ground had stood
-                // between its own and the sea floor's, in pits and ledges)
-                && warm >= 0.5
             {
                 natural = y;
                 isle = true;

@@ -309,7 +309,7 @@ pub fn pools(seed: i64, r: i32) {
             if c.to_sea > 40.0 || c.ground > 80.0 {
                 continue;
             }
-            if let Some((x, z)) = continents::shores::pool_at(&world, i, j) {
+            if let Some((x, z, ..)) = continents::shores::pool_at(&world, i, j) {
                 n += 1;
                 if std::env::var("POOL_LIST").is_ok() {
                     let c = world.cached_column(x, z);
@@ -432,6 +432,10 @@ pub fn isle_count(seed: i64, r: i32) {
             }
         }
         sizes.push(k * (g * g) as usize);
+        if std::env::var("ISLE_LIST").is_ok() && k * (g * g) as usize >= 20_000 {
+            let (x, z) = at(s % n, s / n);
+            println!("island of {} m2 from {x} {z}", k * (g * g) as usize);
+        }
     }
     sizes.sort();
     let km2 = warm_sea as f64 * (g * g) as f64 / 1e6;
