@@ -66,7 +66,7 @@ the water's edge and on the rock round a rock pool. A warm sea's beaches have mo
 more starfish; a cold sea's mostly pebbles, mussels and wrack; gravel mostly pebbles and cockles. None by a lake or a
 river, none on grass. They are drawn, not placed: nothing in the world changes. Each lies where a hash of its block
 puts it, so they stay put as you walk; they are lit by the ground under them, fade in from about 44 blocks off, and
-need the water map (waves or water look on).
+work with the waves and the water look off too.
 
 **Motes.** Pollen in the daylight, seed fluff on a breezy meadow, fireflies on warm nights, butterflies near
 flowers, gnats dancing over water at dusk, mist lying on a pond at daybreak, glints on sunlit snow, sand lifted by a

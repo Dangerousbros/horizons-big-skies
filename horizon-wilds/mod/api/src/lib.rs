@@ -1601,7 +1601,7 @@ impl Hooks for Wilds {
         }
         // (a fall the water map shows near, the game's own falling water, where Ranges' map has none nearer: its spray,
         // its mist and its pool's boil as Ranges' falls have them)
-        if let Some(map) = state.water.as_ref() {
+        if let Some(map) = state.water.as_ref().filter(|_| settings.waves || settings.look) {
             let eye = camera.position;
             let from = |at: [f64; 3]| (at[0] - eye[0]).hypot(at[2] - eye[2]);
             let near = map
@@ -1652,8 +1652,9 @@ impl Hooks for Wilds {
                 Err(std::sync::mpsc::TryRecvError::Empty) => {}
             }
         }
-        // (the map for the waves, and for the water's look: its depth, its tint, how it runs)
-        if settings.waves || settings.look {
+        // (the map for the waves, and for the water's look: its depth, its tint, how it runs; and for the beach's
+        // finds, which it makes, with the waves and the look both off too)
+        if settings.waves || settings.look || settings.beach {
             let here = [player.x.floor() as i32, player.z.floor() as i32];
             let wind = state.env.wind;
             let moved = (here[0] - state.water_at[0]).abs().max((here[1] - state.water_at[1]).abs()) >= 12;
