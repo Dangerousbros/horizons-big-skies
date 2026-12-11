@@ -388,6 +388,58 @@ pub fn gorges(seed: i64, r: i32) {
     }
 }
 
+/// `ranges-preview perched SEED X0 Z0 X1 Z1`: a stream's or pond's water standing over the land beside it (after
+/// playtest 40, a river walled over lower ground): water columns, every 2 blocks, with dry ground 4 or more under
+/// the water's level within 6 blocks on some side.
+pub fn perched(seed: i64, x0: i32, z0: i32, x1: i32, z1: i32) {
+    let world = continents::world(seed);
+    let mut hits = Vec::new();
+    for z in (z0..z1).step_by(2) {
+        for x in (x0..x1).step_by(2) {
+            let c = world.cached_column(x, z);
+            if c.water <= DRY || c.water < 63.0 {
+                continue;
+            }
+            for (dx, dz) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+                if let Some(k) = (2..=6).find(|&k| {
+                    let q = world.cached_column(x + dx * k, z + dz * k);
+                    q.water <= DRY && q.ground <= c.water - 4.0 && q.ground >= 62.0
+                }) {
+                    hits.push((x, z, c.water, k));
+                    break;
+                }
+            }
+        }
+    }
+    println!("seed {seed} {x0} {z0} .. {x1} {z1}: {} water columns over land 4+ lower within 6", hits.len());
+    for (x, z, w, k) in hits.iter().step_by((hits.len() / 25).max(1)) {
+        println!("  {x} {z} water {w:.1} drop within {k}");
+    }
+}
+
+/// `ranges-preview mushrooms SEED R`: the mushroom islands within R of 0 0 (isles.rs `mushroom_cell`): how many, where,
+/// and their land (mushroom fields columns on an 8-block grid about each).
+pub fn mushrooms(seed: i64, r: i32) {
+    let world = continents::world(seed);
+    let found: Vec<_> = world.mushroom_isles(0.0, 0.0, f64::from(r)).into_iter().filter(|&(x, z)| x.abs() < f64::from(r) && z.abs() < f64::from(r)).collect();
+    let km2 = (2.0 * f64::from(r)).powi(2) / 1e6;
+    println!("seed {seed} R {r}: {} mushroom islands in {km2:.0} km2 ({:.2} per 100 km2)", found.len(), 100.0 * found.len() as f64 / km2);
+    for (x, z) in found {
+        let (mut land, mut fields) = (0, 0);
+        for dz in (-160..=160).step_by(8) {
+            for dx in (-160..=160).step_by(8) {
+                let (bx, bz) = (x as i32 + dx, z as i32 + dz);
+                let c = world.cached_column(bx, bz);
+                if c.ground >= 62.0 && c.isle {
+                    land += 1;
+                    fields += i32::from(ecology::surface(&world, bx, bz, &c) == Some(ecology::B::MushroomFields as usize));
+                }
+            }
+        }
+        println!("  at {x:.0} {z:.0}: {} m2 of land, {fields} of {land} points mushroom fields", land * 64);
+    }
+}
+
 /// `ranges-preview isle-count SEED R`: the islands within R of 0 0, counted as pieces of dry land off the mainland
 /// (on an 8-block grid, joined side to side): how many, per 10 km² of warm sea, and their sizes.
 pub fn isle_count(seed: i64, r: i32) {

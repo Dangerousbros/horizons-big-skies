@@ -110,11 +110,12 @@ pub fn palm(world: &Arc<World>, x: i32, z: i32) -> Option<Vec<([i32; 3], &'stati
     Some(v)
 }
 
-/// Whether a sea column is iced over at its top: a cold sea's (not the frozen, which vanilla freezes), its shallows
-/// along the shore, raggedly, or an inlet narrow enough to freeze across.
+/// Whether a sea column is iced over at its top: a frozen sea's shallows along the shore, raggedly, or an inlet narrow
+/// enough to freeze across. (After playtest 40: only where the land has its snow, the frozen class; a cold sea's had
+/// frozen beside green taiga.)
 fn iced(world: &Arc<World>, x: i32, z: i32) -> bool {
     let c = world.cached_column(x, z);
-    if c.ground >= 62.0 || c.water > super::DRY || c.to_sea > 0.0 || ecology::class(&c) > 1 {
+    if c.ground >= 62.0 || c.water > super::DRY || c.to_sea > 0.0 || ecology::class(&c) > 0 {
         return false;
     }
     let n = ops::fbm(world.seed ^ 0x1CE5, f64::from(x), f64::from(z), 16.0, 2) as f32;
@@ -278,7 +279,9 @@ pub fn rock_at(world: &Arc<World>, i: i32, j: i32) -> Option<(i32, i32, Rock, f6
     let cz = j * ROCKS.0 + (u(1) * f64::from(ROCKS.0)) as i32;
     let cluster = ops::fbm(world.seed ^ 0x9A1E, f64::from(cx), f64::from(cz), 220.0, 2);
     // (the cold seas' skerries the commonest: after playtest 37 they had been too few to see)
-    let share = if world.cached_column(cx, cz).temperature < -0.1 { 0.85 } else { ROCKS.1 };
+    // (and the frozen seas' icebergs fewer, larger: after playtest 40 many small ragged ones had looked broken)
+    let c0 = world.cached_column(cx, cz);
+    let share = if ecology::class(&c0) == 0 { 0.6 } else if c0.temperature < -0.1 { 0.85 } else { ROCKS.1 };
     if u(2) > share * smooth(-0.35, 0.1, cluster) {
         return None;
     }
@@ -305,7 +308,8 @@ pub fn rock_at(world: &Arc<World>, i: i32, j: i32) -> Option<(i32, i32, Rock, f6
     let land = if class == 0 { near.unwrap_or(0.0) } else { near? };
     let turn = std::f64::consts::PI * u(3);
     match class {
-        0 => Some((cx, cz, Rock::Iceberg, 3.0 + 5.0 * u(4), 2.5 + 3.5 * u(5), turn, 4 + (u(6) * 11.0) as i32)),
+        // (5 to 12 by 4 to 9 from its middle at the water, 6 to 18 high)
+        0 => Some((cx, cz, Rock::Iceberg, 5.0 + 7.0 * u(4), 4.0 + 5.0 * u(5), turn, 6 + (u(6) * 12.0) as i32)),
         // (4 to 15 across, 1 to 4 over the water)
         1 => Some((cx, cz, Rock::Skerry, 2.5 + 5.0 * u(4), 2.0 + 4.0 * u(5), turn, 1 + (u(6) * 4.0) as i32)),
         2 => {
@@ -327,7 +331,8 @@ pub fn rock_at(world: &Arc<World>, i: i32, j: i32) -> Option<(i32, i32, Rock, f6
 /// The sea rocks' blocks in the chunk at x0 z0 (whole rocks across chunks: each chunk builds its own columns of them).
 fn sea_rocks(world: &Arc<World>, x0: i32, z0: i32, block: &mut dyn FnMut([i32; 3]) -> u8, out: &mut Vec<([i32; 3], &'static str)>) {
     let seed = world.seed;
-    let reach = ROCKS.3.ceil() as i32;
+    // (an iceberg's skirt under the water reaches 1.35 of its size: 12 * 1.35)
+    let reach = 17;
     for j in (z0 - reach).div_euclid(ROCKS.0)..=(z0 + 15 + reach).div_euclid(ROCKS.0) {
         for i in (x0 - reach).div_euclid(ROCKS.0)..=(x0 + 15 + reach).div_euclid(ROCKS.0) {
             let Some((cx, cz, kind, a, b, turn, high)) = rock_at(world, i, j) else { continue };
@@ -342,14 +347,26 @@ fn sea_rocks(world: &Arc<World>, x0: i32, z0: i32, block: &mut dyn FnMut([i32; 3
                     // (ragged: its outline wobbles a block or so)
                     let wob = 0.18 * ops::fbm(seed ^ 0x57AC, f64::from(x), f64::from(z), 5.0, 2);
                     let e = (p * p + q * q).sqrt() + wob;
-                    if e > 1.0 || block([x, 62, z]) != 1 {
+                    if kind == Rock::Iceberg {
+                        // one solid mass from the sea's floor: over the sea's ice as well as its water (it had stood
+                        // only where the water was open, in thin legs and stalks), a skirt under the water about it
+                        let col = world.cached_column(x, z);
+                        if e > 1.35 || col.ground >= 62.0 || col.to_sea > 0.0 || !matches!(block([x, 62, z]), 1 | 2) {
+                            continue;
+                        }
+                    } else if e > 1.0 || block([x, 62, z]) != 1 {
                         continue;
                     }
                     let h = f64::from(high);
                     let top = 62 + match kind {
                         // (sheer sides, a ragged top)
                         Rock::Stack | Rock::Arch => (h * (1.0 - 0.5 * ((e - 0.6) / 0.4).clamp(0.0, 1.0).powi(2)) - 1.5 * unit(seed, x, z, 401)).round() as i32,
-                        Rock::Iceberg => (h * (1.0 - e).powf(0.9) + 1.0).round() as i32,
+                        // (a broad base tapering to two or three peaks; under the water past its edge)
+                        Rock::Iceberg if e > 1.0 => -2 - (4.0 * (e - 1.0) / 0.35) as i32,
+                        Rock::Iceberg => {
+                            let peaks = 0.7 + 0.6 * (0.5 + ops::fbm(seed ^ 0x1CEB, f64::from(x), f64::from(z), a.max(b) * 0.7, 2)).clamp(0.0, 1.0);
+                            (h * (1.0 - e).powf(1.4) * peaks + 1.0).round() as i32
+                        }
                         Rock::Skerry | Rock::Islet => (h * (1.0 - e * e) + 0.6 * unit(seed, x, z, 401)).round().max(1.0) as i32,
                     };
                     // its foot: the sea's floor under the column
@@ -509,6 +526,54 @@ fn dune_grass(
     }
 }
 
+/// Clears the trees off a rocky shore's low ground (a shelf's rock, shingle or cobbles, or a stony shore's, under
+/// y 66; after playtest 40): a vanilla tree feature, which ecology's rule doesn't see, had stood on the rock pools'
+/// shelf. Every log and leaf up to 16 over the ground goes, so a crown overhanging the shelf from the bank is
+/// trimmed back to its edge (ecology's rule keeps trees 3 from it). Sand is left to that rule, for its palms. A block
+/// is `3` here for wood.
+fn clear_shelf_wood(world: &Arc<World>, x0: i32, z0: i32, block: &mut dyn FnMut([i32; 3]) -> u8, out: &mut Vec<([i32; 3], &'static str)>) {
+    for z in z0..z0 + 16 {
+        for x in x0..x0 + 16 {
+            let c = world.cached_column(x, z);
+            if c.ground >= 66.0 || c.ground < 61.0 || c.water > super::DRY || c.to_sea > 40.0 {
+                continue;
+            }
+            let cover = super::surface::land_cover(world, x, z);
+            let shelf = [3.0, 7.0, super::surface::COBBLESTONE, super::surface::MOSSY_COBBLESTONE].contains(&cover)
+                || (cover != 4.0 && cover != 15.0 && ecology::surface(world, x, z, &c) == Some(ecology::B::StonyShore as usize));
+            if !shelf {
+                continue;
+            }
+            let g = c.ground.round() as i32;
+            for y in g - 1..=g + 16 {
+                if block([x, y, z]) == 3 {
+                    out.push(([x, y, z], "minecraft:air"));
+                }
+            }
+        }
+    }
+}
+
+/// Clears the frozen seas of the game's own ice spires (its frozen-ocean surface pass, from vanilla's iceberg noise):
+/// over Ranges' shallower sea they had stood as floating blocks, thin stalks and arches over the water (after
+/// playtest 40). Every block over the water in a frozen sea's column goes (no land, island or rock of Ranges' stands
+/// there: its own bergs are built after, `sea_rocks`); the ice the pass laid under the water stays.
+fn clear_spires(world: &Arc<World>, x0: i32, z0: i32, block: &mut dyn FnMut([i32; 3]) -> u8, out: &mut Vec<([i32; 3], &'static str)>) {
+    for z in z0..z0 + 16 {
+        for x in x0..x0 + 16 {
+            let c = world.cached_column(x, z);
+            if c.ground >= 62.0 || c.to_sea > 0.0 || c.isle || c.water > super::DRY || ecology::class(&c) > 0 {
+                continue;
+            }
+            for y in 63..=130 {
+                if block([x, y, z]) != 0 {
+                    out.push(([x, y, z], "minecraft:air"));
+                }
+            }
+        }
+    }
+}
+
 /// The shores' blocks in the chunk at x0 z0. `ground`: a column's top solid block; `block`: 0 air, 1 water, 2
 /// anything else.
 pub fn build(
@@ -524,8 +589,10 @@ pub fn build(
     if mid.to_sea > 40.0 {
         return;
     }
+    clear_shelf_wood(world, x0, z0, block, out);
     rock_pools(world, x0, z0, block, out);
     dune_grass(world, x0, z0, ground, block, out);
+    clear_spires(world, x0, z0, block, out);
     sea_rocks(world, x0, z0, block, out);
     reefs(world, x0, z0, block, out);
     let inside = |p: [i32; 3]| (x0..x0 + 16).contains(&p[0]) && (z0..z0 + 16).contains(&p[2]);

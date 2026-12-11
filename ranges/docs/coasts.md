@@ -203,3 +203,42 @@ found in the time given.
 
 Not done this round: fjord-mouth islands of their own (the skerries stand in the cold fjords' mouths where the water
 is shallow); the canyon walls' bands vary but still run mostly level.
+
+## Round 3c (after playtest 40)
+
+- **Only palms on the beaches and rock shelves** (ecology.rs `shore_ground`): no tree form and none of vanilla's
+  stock on a shore's low bare ground by the sea (sand, red sand, shingle, bare rock, cobbles; within 40 of the sea,
+  under y 72). The beach biome's palette had put oak and spruce on the sand and the rock pools' shelves; the palms
+  are shores.rs's own, and a cliff's top (higher, its own grass) keeps its trees. Nor within 3 blocks of such ground
+  (a spruce on the bank's grass at the rock pools' place had hung its crown out over the shelf), nor on a shore
+  biome's ground (beach, snowy beach, stony shore) whatever its cover: the spruce James saw stood on a stony
+  shore's outcrop, and a rock pool, taking its trunk for rock, had cut it away under the crown. A palm form is
+  let through. The tree in James's frame was a Monterey cypress, a species tree, which picks its own spot in the
+  chunk after the rule has looked at the feature's origin: `species_plan` (terrain.rs) now skips such ground too.
+  Vanilla's own tree features are kept off it as well (terrain.rs's veto), and shores.rs `clear_shelf_wood` clears every log and leaf off a rocky shelf's low ground (rock, shingle, cobbles, a
+  stony shore's; sand is left to the rule, for its palms), and a rock pool no longer takes wood for rock.
+- **Sea ice only by snowy land** (shores.rs `iced`): the shallows and inlets freeze only in the frozen class, where
+  the land has its snow. A cold sea's (cold_ocean, beside green taiga) had frozen: at the skerries' place 2290 sea
+  ice blocks in a 128 square before, 0 after.
+- **Icebergs whole** (shores.rs `rock_at`, `sea_rocks`; terrain.rs `vanilla_feature_in_water`): fewer (a share of
+  0.6 of the cells, 0.85 before), larger (5 to 12 by 4 to 9 from the middle, 6 to 18 high), each one mass from the sea's floor
+  built over the sea's ice as well as its water (it had stood only where the water was open, in thin stalks), a
+  broad base tapering to two or three peaks, a skirt under the water about it. The broken shapes James saw were
+  mostly the game's own: its frozen-ocean surface pass raises ice spires from vanilla's iceberg noise, and over
+  Ranges' shallower sea they stood clear of the water as floating blocks, stalks and arches; shores.rs
+  `clear_spires` clears every block over the water in a frozen sea's columns before the bergs are built, and
+  vanilla's iceberg features are left out of a Continents world (terrain.rs; a vanilla world keeps both).
+- **Mushroom islands** (isles.rs `mushroom_cell`, mod.rs `DEEP_SEA`): in 2000-block cells, four in five with one
+  where its middle stands far out on the deep open sea (the map's height under -14 there and 500 blocks about it),
+  temperate to warm: an island 55 to 100 from its middle to its rim, lobed, a low hill, mushroom fields all over it
+  (mycelium, the huge red and brown mushrooms, no other tree, no palm). `ranges-preview mushrooms 20261112 7000`:
+  6 islands within 7000 (3.06 per 100 km2), 8 300 to 22 100 m2 of land each. Vanilla's, by the game's own generator
+  (`tools/probe/biome_census.rs`, the biome at y 64 every 32 blocks within 7000 of 0 0, seed 20261112): 6 patches of
+  mushroom fields (3.06 per 100 km2), 4 100 to 87 000 m2, 182 000 m2 in all; Continents before: 5 patches, 3 of
+  them 1 000 m2 specks (the temperate islet rule), 35 000 m2 in all.
+
+- **The walled river (not found)**: James's shot of a river standing on a sheer stone wall over lower desert. On
+  this code no such place turned up: block scans (`scene_probe`) of 4000..4600 x 2830..3350 by the red beach and of
+  -1410..-1140 x -1010..-740 on his route from the canyon, and a map scan (`ranges-preview perched`: a stream's water
+  with dry ground 4+ under it within 6 blocks) of x 3584..5632 z 2048..4096 and x -2560..0 z -2048..0, the two dry
+  stretches he crossed: one hit, in spruce taiga. To find with F3 coordinates next time.

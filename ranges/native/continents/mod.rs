@@ -208,6 +208,9 @@ const BEACH: (f64, f64, f64, f64) = (6.0, 0.3, 2.5, 3.0);
 /// a low plain behind the shore keeps its own ground (the easing had flattened 50 blocks of it to the sea's level,
 /// with ponds in its hollows).
 const BEACH_IN: (f64, f64) = (10.0, 26.0);
+/// The deep open sea a mushroom island stands in: the map's height under this at its middle and this far (blocks)
+/// about it, and the sea-level temperatures it takes (temperate to warm).
+const DEEP_SEA: (f64, f64, f64, f64) = (-14.0, 500.0, -0.2, 0.75);
 /// Dunes behind a sand beach: their height at most (blocks), their size (blocks), and the band (the map's distance
 /// from the sea) they stand in, rising from the first and gone past the last.
 /// (After playtest 37: from 3 high, too low to see.)
@@ -267,6 +270,8 @@ pub struct Column {
     pub ground: f32,
     /// Whether it is a tropical island's land (isles.rs): never arid; `to_sea` is its distance in from its waterline.
     pub isle: bool,
+    /// Whether that island is a mushroom island (mushroom fields).
+    pub mushroom: bool,
     pub temperature: f32,
     pub humidity: f32,
     pub continentalness: f32,
@@ -315,6 +320,7 @@ impl Default for Column {
         Column {
             ground: 0.0,
             isle: false,
+            mushroom: false,
             temperature: 0.0,
             humidity: 0.0,
             continentalness: 0.0,
@@ -627,17 +633,37 @@ impl World {
     /// How far map point px pz lies in the warm open sea that holds islands (0 to 1: isles.rs WARM and OPEN), from the
     /// map's temperature and height alone.
     fn warm_sea_at(&self, px: f64, pz: f64) -> f64 {
+        let Some((temperature, hs)) = self.sea_climate(px, pz) else { return 0.0 };
+        smooth(isles::WARM.0, isles::WARM.1, temperature) * smooth(isles::OPEN.0, isles::OPEN.1, hs)
+    }
+
+    /// Whether map point px pz lies far out on the deep open sea, temperate to warm, where a mushroom island may
+    /// stand (isles.rs `mushroom_cell`): the map's height under DEEP_SEA.0 there and DEEP_SEA.1 blocks about it.
+    fn deep_sea_at(&self, px: f64, pz: f64) -> bool {
+        let deep = |x: f64, z: f64| self.sea_climate(x, z).is_some_and(|(t, hs)| hs < DEEP_SEA.0 && (DEEP_SEA.2..DEEP_SEA.3).contains(&t));
+        deep(px, pz) && (0..8).all(|k| {
+            let a = std::f64::consts::TAU * f64::from(k) / 8.0;
+            deep(px + DEEP_SEA.1 * a.cos(), pz + DEEP_SEA.1 * a.sin())
+        })
+    }
+
+    /// The map's sea-level temperature and height at map point px pz (None at the map's edge).
+    fn sea_climate(&self, px: f64, pz: f64) -> Option<(f64, f64)> {
         let (tx, tz, lx, lz) = Self::locate(px, pz);
         if SIZE / 2.0 - lx.abs().max(lz.abs()) < EDGE {
-            return 0.0;
+            return None;
         }
         let cell = self.tile(tx, tz);
-        let Some(tile) = cell.get() else { return 0.0 };
+        let tile = cell.get()?;
         let half = (N / 2) as f64;
         let (mi, mj) = (lz / tile::CELL + half, lx / tile::CELL + half);
         let [temperature, ..] = climate::mosaic(self.seed, tile, px, pz, mi, mj);
-        let hs = ops::bicubic(&tile.height, N, mi, mj);
-        smooth(isles::WARM.0, isles::WARM.1, temperature) * smooth(isles::OPEN.0, isles::OPEN.1, hs)
+        Some((temperature, ops::bicubic(&tile.height, N, mi, mj)))
+    }
+
+    /// The mushroom islands within r blocks (map) of px pz (for the preview's count).
+    pub fn mushroom_isles(&self, px: f64, pz: f64, r: f64) -> Vec<(f64, f64)> {
+        isles::mushrooms_near(self.seed, px, pz, r, &|x, z| self.deep_sea_at(x, z))
     }
 
     pub fn base_at_map(&self, px: f64, pz: f64) -> Column {
@@ -850,11 +876,13 @@ impl World {
         let mut isle_in = None;
         // (after playtest 37: whether the warm open sea holds an island is judged at its middle, so it stands whole;
         // judged column by column, one had ended in a straight cut along the warm sea's edge)
-        if hs < -0.5 && temperature > isles::WARM.0 - 0.15 {
+        let mut mushroom = false;
+        if hs < -0.5 && temperature > DEEP_SEA.2 - 0.1 {
             // (in the mainland's near-shore water an island's land eases down to its shallows, so it never joins the
             // mainland or closes a river's mouth: one had)
             let cap = 61.9 + 40.0 * smooth(isles::OPEN.0, isles::OPEN.0 - 2.0, hs);
-            if let Some((y, inland)) = isles::ground(s, px, pz, &|cx, cz| self.warm_sea_at(cx, cz) >= 0.35).map(|(y, k)| (y.min(cap), k))
+            if let Some((y, inland, m)) = isles::ground(s, px, pz, &|cx, cz| self.warm_sea_at(cx, cz) >= 0.35, &|cx, cz| self.deep_sea_at(cx, cz))
+                .map(|(y, k, m)| (y.min(cap), k, m))
                 // (and the lagoon and near shallows level even where the sea's own floor stands higher: it had
                 // shown through as patches of stone and dirt)
                 && (y > natural || (59.0..62.0).contains(&y))
@@ -864,6 +892,7 @@ impl World {
             {
                 natural = y;
                 isle = true;
+                mushroom = m;
                 if natural >= 62.0 {
                     isle_in = Some(inland);
                 } else {
@@ -1085,6 +1114,7 @@ impl World {
         c.to_sea = sea as f32;
         if let Some(d) = isle_in {
             c.isle = true;
+            c.mushroom = mushroom;
             c.to_sea = d as f32;
             if c.water == DRY && d > 0.0 {
                 c.to_water = d as f32;
