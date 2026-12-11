@@ -132,11 +132,19 @@ fn patches_are_rare_large_and_sound() {
     }
     let (mut lava, mut geysers) = (0, 0);
     for s in &sites {
-        assert!((120.0..=200.0).contains(&s.r), "a patch of radius {}", s.r);
-        assert!((3..=7).contains(&s.kit.len()), "a patch of {:?}", s.kit);
+        // (after playtest 37: Yellowstone's and Iceland's patches modest, 24 to 40 in radius; the Dead Sea's wide)
+        let size = if s.kind == geothermal::Kind::DeadSea { 120.0..=200.0 } else { 24.0..=40.0 };
+        assert!(size.contains(&s.r), "a {} patch of radius {}", s.kind.name(), s.r);
+        assert!((1..=7).contains(&s.kit.len()), "a patch of {:?}", s.kit);
         assert!(world.column(s.x as i32, s.z as i32).water <= DRY, "a patch in the water at {} {}", s.x, s.z);
-        if s.kind != geothermal::Kind::DeadSea {
-            assert!(s.pools.iter().any(|p| p.form == geothermal::Form::Geyser), "no geyser in {} {} {}", s.kind.name(), s.x, s.z);
+        // (a small Yellowstone patch may be its spring and terraces alone, no room left for a geyser)
+        let wanted: &[geothermal::Form] = match s.kind {
+            geothermal::Kind::DeadSea => &[],
+            geothermal::Kind::Yellowstone => &[geothermal::Form::Geyser, geothermal::Form::Prismatic],
+            _ => &[geothermal::Form::Geyser],
+        };
+        if !wanted.is_empty() {
+            assert!(s.pools.iter().any(|p| wanted.contains(&p.form)), "no geyser or spring in {} {} {}", s.kind.name(), s.x, s.z);
         }
         let (l, g) = sound(&world, s, 0);
         lava += l;

@@ -76,6 +76,58 @@ pub struct Hot {
     pub steady: bool,
 }
 
+/// What a shore is at its waterline (the coasts pass: surface.rs's shore strip).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Shore {
+    #[default]
+    None,
+    /// A sand beach.
+    Sand,
+    /// The arid coast's red sand.
+    RedSand,
+    /// Shingle: gravel.
+    Shingle,
+    /// A rocky shore: bare rock, boulders.
+    Rock,
+    /// A mangrove's or a marsh's mud.
+    Mud,
+    /// A snowy shore.
+    Snow,
+    /// A cliff standing 8 or more over the water.
+    Cliff,
+}
+
+/// The shore at a column at the waterline (dry land beside the sea).
+pub fn shore_at(world: &Arc<World>, x: i32, z: i32) -> Shore {
+    let c = world.cached_column(x, z);
+    if c.ground >= SEA + 8.0 {
+        return Shore::Cliff;
+    }
+    let snowy = ecology::surface(world, x, z, &c).is_some_and(|b| {
+        [ecology::B::SnowyBeach, ecology::B::SnowyTaiga, ecology::B::SnowyPlains].iter().any(|&v| v as usize == b)
+    });
+    if snowy {
+        return Shore::Snow;
+    }
+    if surface::slope(world, x, z) >= surface::STEEP {
+        return Shore::Rock;
+    }
+    match surface::land_cover(world, x, z) as i32 {
+        4 | 16 => Shore::Sand,
+        15 => Shore::RedSand,
+        3 => Shore::Shingle,
+        5 | 6 => Shore::Mud,
+        // (the biome's own ground: a beach's or a desert's sand, the badlands' red sand, a mangrove's mud)
+        -1 => match ecology::surface(world, x, z, &c) {
+            Some(b) if b == ecology::B::Beach as usize || b == ecology::B::Desert as usize => Shore::Sand,
+            Some(b) if b == ecology::B::Badlands as usize => Shore::RedSand,
+            Some(b) if b == ecology::B::MangroveSwamp as usize => Shore::Mud,
+            _ => Shore::Rock,
+        },
+        _ => Shore::Rock,
+    }
+}
+
 /// The place round one column.
 #[derive(Clone, Debug, Default)]
 pub struct Senses {
@@ -104,6 +156,11 @@ pub struct Senses {
     pub to_sea: f32,
     pub sea_dir: [f32; 2],
     pub cliffs: f32,
+    /// The nearest coast's shore at its waterline straight toward the sea (none past 160 blocks), and its climate
+    /// (0 frozen, 1 cold, 2 temperate, 3 warm, 4 hot): for the beach's own detail in Horizon Wilds (shells and
+    /// starfish on a warm sand beach, none on rock or shingle).
+    pub shore: Shore,
+    pub shore_class: u8,
     /// Still water (a lake, a pond, a tarn) within about 32 blocks: 0 to 1.
     pub still: f32,
     pub streams: Vec<Stream>,
@@ -307,6 +364,27 @@ pub fn senses(world: &Arc<World>, x: i32, z: i32) -> Senses {
                 if sea(&q) {
                     if last_land >= SEA + 8.0 {
                         cliff += 1.0;
+                    }
+                    // (the shore straight ahead: the last dry column before the sea's water, a block at a time from a
+                    // little back, for the map's `to_sea` is 0 on the beach's seaward edge too)
+                    if turn == 0.0 {
+                        let wet = |q: &super::Column| q.ground < SEA && q.water <= DRY && q.to_sea <= 0.0;
+                        let at = |b: f32| (x + (dir[0] * b) as i32, z + (dir[1] * b) as i32);
+                        let mut b = (t - 3.0).max(0.0);
+                        let end = t + 24.0;
+                        while b < end {
+                            let (wx, wz) = at(b + 1.0);
+                            if wet(&world.cached_column(wx, wz)) {
+                                break;
+                            }
+                            b += 1.0;
+                        }
+                        let (lx, lz) = at(b);
+                        let l = world.cached_column(lx, lz);
+                        if b < end && !wet(&l) && l.water <= DRY {
+                            s.shore = shore_at(world, lx, lz);
+                            s.shore_class = ecology::class(&l) as u8;
+                        }
                     }
                     break;
                 }

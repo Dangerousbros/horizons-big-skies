@@ -292,6 +292,11 @@ fn run(args: &[String]) -> Result<(), Box<dyn Error>> {
             scan::glacier_map(seed.parse().unwrap(), x.parse().unwrap(), z.parse().unwrap(), size.parse().unwrap(), out);
         }
         ["isles", seed, x, z, r] => coasts::isles(number(seed, "seed")?, number(x, "x")?, number(z, "z")?, number(r, "r")?),
+        ["geysers", seed, r] => coasts::geysers(number(seed, "seed")?, number(r, "r")?),
+        ["pools", seed, r] => coasts::pools(number(seed, "seed")?, number(r, "r")?),
+        ["gorges", seed, r] => coasts::gorges(number(seed, "seed")?, number(r, "r")?),
+        ["isle-count", seed, r] => coasts::isle_count(number(seed, "seed")?, number(r, "r")?),
+        ["rocks", seed, r] => coasts::rocks(number(seed, "seed")?, number(r, "r")?),
         ["palms", seed, x0, z0, x1, z1] => {
             coasts::palms(number(seed, "seed")?, number(x0, "x0")?, number(z0, "z0")?, number(x1, "x1")?, number(z1, "z1")?)
         }

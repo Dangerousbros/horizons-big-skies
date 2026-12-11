@@ -142,11 +142,18 @@ fn dist(a: [f64; 2], b: [f64; 2]) -> f64 {
     (a[0] - b[0]).hypot(a[1] - b[1])
 }
 
-/// Whether pool p keeps clear of the others: 3.2 blocks between their edges (room for both rims), 6 by the lake,
-/// unless they are a group's at one level.
+/// Whether pool p keeps clear of the others: 3.2 blocks between their edges (room for both rims), 0.8 between a
+/// cascade's terraces, 6 by the lake, unless they are a group's at one level.
 fn clear(pools: &[Pool], p: &Pool) -> bool {
     pools.iter().all(|q| {
-        let gap = if q.form == Form::Lake || p.form == Form::Lake { 6.0 } else { 3.2 };
+        // (a cascade's shelves stand lip to lip: 0.8 between terraces)
+        let gap = if q.form == Form::Lake || p.form == Form::Lake {
+            6.0
+        } else if q.form == Form::Terrace && p.form == Form::Terrace {
+            0.8
+        } else {
+            3.2
+        };
         let (dx, dz) = (p.x - q.x, p.z - q.z);
         (q.group == p.group && q.level == p.level) || dx.hypot(dz) > reach_toward(q, dx, dz) + reach_toward(p, -dx, -dz) + gap
     })
@@ -166,20 +173,33 @@ fn reach_toward(p: &Pool, dx: f64, dz: f64) -> f64 {
 
 /// How many spots a cell tries for its site.
 const TRIES: u64 = 20;
+/// A geyser's sinter cone: how far out from its basin it reaches (blocks), and how high over the ground at most.
+const CONE_REACH: f64 = 6.0;
+const CONE_OVER: i32 = 3;
+/// A Yellowstone or Iceland patch's radius (blocks), least and most.
+const SMALL: (f64, f64) = (24.0, 40.0);
 
 /// Whether a patch of radius r suits the land about x z: dry land off the sea, the middle off the streams and fairly
 /// level, and no ground about it far over or under the middle's.
-fn suits(world: &Arc<World>, x: f64, z: f64, r: f64) -> bool {
+fn suits(world: &Arc<World>, x: f64, z: f64, r: f64, wet: bool) -> bool {
     let c = world.column(x as i32, z as i32);
     let g = f64::from(c.ground);
     if c.water > DRY || !(66.0..200.0).contains(&g) || c.slope > 0.25 || f64::from(c.to_water) < 16.0 || f64::from(c.to_sea) < r + 30.0 {
         return false;
     }
-    (0..16).all(|k| {
-        let ang = f64::from(k) * std::f64::consts::TAU / 16.0;
-        [0.4, 0.7, 0.95].iter().all(|f| {
+    // (every point's ground counts, a stream's too, and no steep ground: the check had read `dry || (off the sea and
+    // level)`, so only the water was held to the middle's height, and after playtest 37 a site had stood on a
+    // mountain's flank over a canyon, its sinter laid down the canyon's walls)
+    (0..24).all(|k| {
+        let ang = f64::from(k) * std::f64::consts::TAU / 24.0;
+        [0.2, 0.4, 0.55, 0.7, 0.85, 0.95].iter().all(|f| {
             let q = world.column((x + r * f * ang.cos()) as i32, (z + r * f * ang.sin()) as i32);
-            q.water <= DRY || f64::from(q.to_sea) > 8.0 && (f64::from(q.ground) - g).abs() < 0.12 * r * f + 6.0
+            // (and no stream through it: a river had cut a site's sinter into sheer white pillars)
+            f64::from(q.to_sea) > 8.0
+                // (a Dead Sea's own basin holds its lake: water allowed there)
+                && (wet || (q.water <= DRY && f64::from(q.to_water) > 4.0))
+                && q.slope < 0.6
+                && (f64::from(q.ground) - g).abs() < 0.12 * r * f + 6.0
         })
     })
 }
@@ -304,14 +324,18 @@ fn site_inner(world: &Arc<World>, cx: i32, cz: i32) -> Option<Site> {
         return None;
     }
     let span = f64::from(CELL - 2 * MARGIN);
-    let r = 120.0 + 80.0 * unit(seed, a, b, 4);
+    // (after playtest 37: Yellowstone's and Iceland's patches modest, 24 to 40 blocks in radius, a few pools
+    // and terraces in them; they had been 120 to 200, sinter over whole mountainsides. The Dead Sea's salt flat stays
+    // wide.)
+    let u4 = unit(seed, a, b, 4);
     // (up to TRIES spots in the cell, the first that suits; a Dead Sea's only where its lake fits, in a basin)
     for t in 0..TRIES {
         let x = f64::from(cx * CELL + MARGIN) + span * unit(seed, a, b, 2 + 16 * t);
         let z = f64::from(cz * CELL + MARGIN) + span * unit(seed, a, b, 3 + 16 * t);
-        if suits(world, x, z, r) {
-            let c = world.column(x as i32, z as i32);
-            let kind = kind_of(&c);
+        let c = world.column(x as i32, z as i32);
+        let kind = kind_of(&c);
+        let r = if kind == Kind::DeadSea { 120.0 + 80.0 * u4 } else { SMALL.0 + (SMALL.1 - SMALL.0) * u4 };
+        if suits(world, x, z, r, kind == Kind::DeadSea) {
             // (a basin for a Dead Sea's lake, first sampled cheaply: the lake, if it fits, covers the ring at 0.3 of
             // the radius, and needs the ground under it within 24 blocks)
             if kind == Kind::DeadSea {
@@ -414,7 +438,8 @@ fn build(world: &Arc<World>, s: &mut Site, a: i64, b: i64) {
         [x + d * ang.cos(), z + d * ang.sin()]
     };
     let (must, options): (&[&'static str], &[&'static str]) = match s.kind {
-        Kind::Yellowstone => (&["geysers"], &["prismatic spring", "terraces", "hot springs", "mud pots", "fumaroles", "hot pools"]),
+        // (after playtest 37: every Yellowstone patch its spring's terraces, banded down the slope)
+        Kind::Yellowstone => (&["terraces", "geysers"], &["prismatic spring", "hot springs", "mud pots", "fumaroles", "hot pools"]),
         Kind::Iceland => (&["lava field", "geysers"], &["moss blankets", "black sand", "hot springs", "steam field", "fissures", "hot pools"]),
         Kind::DeadSea => (&["salt flat", "salt lake", "polygon crust", "salt pillars", "mud shore"], &["brine pools"]),
     };
@@ -515,7 +540,8 @@ fn build(world: &Arc<World>, s: &mut Site, a: i64, b: i64) {
             }
             "prismatic spring" | "terraces" => {
                 if !pools.iter().any(|p| p.form == Form::Prismatic) {
-                    let sr = 6.0 + 3.0 * u(20);
+                    // (4 to 7: a small patch's spring)
+                    let sr = 4.0 + 3.0 * u(20);
                     if let Some(p) = spot(sr * 3.0, &mut spots) {
                         let (dir, len) = grad(p[0], p[1]);
                         s.fan = [dir[0], dir[1], (len / 3.0).clamp(0.3, 1.0)];
@@ -531,17 +557,19 @@ fn build(world: &Arc<World>, s: &mut Site, a: i64, b: i64) {
                     (_, None) => false,
                     ("prismatic spring", Some(_)) => true,
                     (_, Some(sp)) => {
-                        // travertine terraces down the slope below the spring, where the ground falls 1.2 or more
+                        // travertine terraces down the slope below the spring, where the ground falls 0.6 or more
                         // over 16 blocks: shelves of 2 to 4 lobes run together, each a block or more under the last
                         let dir = [s.fan[0], s.fan[1]];
-                        let (mut tx, mut tz) = (sp.x + dir[0] * (sp.r * 1.1 + 7.0), sp.z + dir[1] * (sp.r * 1.1 + 7.0));
+                        // (after playtest 37: the shelves close, lobe against lobe, so a small patch holds a cascade of
+                        // five to nine; they had stood 8 or more apart, two at most in it)
+                        let (mut tx, mut tz) = (sp.x + dir[0] * (sp.r * 1.1 + 3.0), sp.z + dir[1] * (sp.r * 1.1 + 3.0));
                         let (mut tdir, tlen) = grad(tx, tz);
                         let mut lobes = 0;
-                        if tlen >= 1.2 {
+                        if tlen >= 0.6 {
                             let mut level = sp.level;
                             let mut prev_lr = 0.0;
                             for k in 0..5 + (u(21) * 5.0) as u64 {
-                                let lr = 2.0 + 0.8 * u(1000 + k);
+                                let lr = 1.6 + 0.8 * u(1000 + k);
                                 if k > 0 {
                                     let (gd, gl) = grad(tx, tz);
                                     if gl > 0.3 {
@@ -549,7 +577,7 @@ fn build(world: &Arc<World>, s: &mut Site, a: i64, b: i64) {
                                         let l = mx.hypot(mz).max(1e-6);
                                         tdir = [mx / l, mz / l];
                                     }
-                                    let step = prev_lr + lr * 1.1 + 3.2;
+                                    let step = prev_lr + lr * 1.1 + 1.2;
                                     (tx, tz) = (tx + tdir[0] * step, tz + tdir[1] * step);
                                 }
                                 level = (level - 1).min(level_at(tx, tz) + 1);
@@ -1089,18 +1117,28 @@ fn column_on(seed: u64, s: &Site, x: i32, z: i32, g: i32, sulfur: bool, to_water
             (Kind::Yellowstone, Form::Prismatic) => {
                 if sulfur && n > 0.2 { "minecraft:sulfur" } else { "minecraft:yellow_terracotta" }
             }
-            // travertine and sinter: the lip cream against the white ground, flecked orange
-            (Kind::Yellowstone, Form::Terrace | Form::Geyser) => {
-                if speck < 0.1 {
-                    "minecraft:orange_terracotta"
-                } else if k > 0.45 {
-                    "minecraft:white_terracotta"
-                } else {
+            // travertine: banded down the water's path (after playtest 37, where orange had lain in random flecks):
+            // white on the shelves nearest the vent, then cream, yellow and orange further down as the water cools
+            // and the mats grow; each lip's outer edge a shade further on than its inner
+            (Kind::Yellowstone, Form::Terrace) => {
+                let top = s.pools.iter().filter(|q| q.form == Form::Terrace).map(|q| q.level).max().unwrap_or(p.level);
+                let band = (top - p.level) as f64 + if k < 0.45 { 0.0 } else { 0.7 } + 0.5 * n;
+                if band < 0.9 {
                     "minecraft:calcite"
+                } else if band < 2.0 {
+                    "minecraft:white_terracotta"
+                } else if band < 3.2 {
+                    "minecraft:yellow_terracotta"
+                } else {
+                    "minecraft:orange_terracotta"
                 }
             }
+            // a geyser's basin: sinter, its lip warm where the water spills over
+            (Kind::Yellowstone, Form::Geyser) => {
+                if k < 0.35 && n > 0.1 { "minecraft:yellow_terracotta" } else if k > 0.45 { "minecraft:white_terracotta" } else { "minecraft:calcite" }
+            }
             (Kind::Iceland, Form::Geyser) => {
-                if speck < 0.15 { "minecraft:yellow_terracotta" } else { "minecraft:diorite" }
+                if k < 0.35 && n > 0.2 { "minecraft:yellow_terracotta" } else { "minecraft:diorite" }
             }
             (Kind::Yellowstone, _) => {
                 if sulfur && n > 0.2 {
@@ -1170,19 +1208,24 @@ fn column_on(seed: u64, s: &Site, x: i32, z: i32, g: i32, sulfur: bool, to_water
             return out;
         }
     }
-    // a geyser's sinter cone: up to a block over its water at the rim, falling away a block every two
+    // a geyser's sinter cone: up to a block over its water at the rim, falling away a block every two, a few blocks
+    // round at most and never more than CONE_OVER over the ground (after playtest 37: on a slope over a canyon the
+    // cone had fallen away for 40 blocks over the drop, a 90-block staircase of sinter flecked with orange)
     let mut cone = i32::MIN;
     for p in s.pools.iter().filter(|p| p.form == Form::Geyser) {
         let out_of = (p.x - fx).hypot(p.z - fz) - (p.r + 1.6);
-        if out_of >= 0.0 {
+        if (0.0..CONE_REACH).contains(&out_of) {
             cone = cone.max(p.level + 1 - (out_of * 0.55).ceil() as i32);
         }
     }
+    let cone = cone.min(g + CONE_OVER);
     if cone > g {
         for y in g - 1..cone {
             out.push((y, sinter));
         }
-        out.push((cone, if speck < 0.12 { "minecraft:orange_terracotta" } else { sinter }));
+        // (its top streaked with the runoff's colours in patches, not flecked)
+        let streak = ops::fbm(seed ^ 0x6E1A, fx, fz, 5.0, 2);
+        out.push((cone, if streak > 0.35 { "minecraft:orange_terracotta" } else if streak > 0.2 { "minecraft:yellow_terracotta" } else { sinter }));
         return out;
     }
     // the ground

@@ -293,6 +293,10 @@ fn surface_inner(world: &Arc<World>, x: i32, z: i32, c: &Column) -> Option<usize
         }
     } else if aridity(c) >= -fringe_reach(world.seed, x, z) {
         dry_fringe(&site, c, arid_hill(world.seed, x, z), steep_wobble(world.seed, x, z))
+    } else if c.tier < UPLAND[[0, 0, 1, 2, 2][site.class]] && gorge(world, x, z, c) {
+        // a gorge: its floor and walls take the country's woods and stony uplands, not the open lowland's (after
+        // playtest 37, a deep mountain canyon's floor had read as plains)
+        if c.slope > GORGE.2 { upland(&site) } else { woodland(&site) }
     } else if stream && c.to_water <= FLOOR.0 && c.slope < FLOOR.1 && c.tier < FLOOR.2 {
         valley(&site)
     } else {
@@ -332,7 +336,8 @@ fn shore(s: &Site, world: &Arc<World>, x: i32, z: i32, c: &Column) -> B {
         (0, _) => B::SnowyBeach,
         (1, _) if s.v > COLD_SHORE.0 && c.slope < COLD_SHORE.2 => if s.sp < -0.3 { B::SnowyTaiga } else { B::Taiga },
         (1, _) if s.sp > COLD_SHORE.1 => B::SnowyBeach,
-        (3 | 4, true) if s.sp > 0.1 && c.slope < 0.08 => B::MangroveSwamp,
+        // (after playtest 37: from sp > 0.1 and slope < 0.08, mangroves a rarity)
+        (3 | 4, true) if s.sp > -0.1 && c.slope < 0.1 => B::MangroveSwamp,
         // (a temperate islet's mushroom fields: the warm seas' islands are beaches and jungle, the coasts pass)
         (2, true) if islet(world, x, z, c, s) => B::MushroomFields,
         _ => B::Beach,
@@ -422,6 +427,21 @@ fn summit(s: &Site) -> B {
         4 if !s.wet => B::ErodedBadlands,
         _ => B::StonyPeaks,
     }
+}
+
+/// A gorge: the ground GORGE.0 blocks off stands GORGE.1 or more over this column's on three sides or four; and the
+/// slope over which its walls count as walls.
+const GORGE: (i32, f32, f32) = (48, 30.0, 0.6);
+/// Under a wall: on some side the ground GORGE.0 blocks off stands GORGE.1 over this column's and twice as far off
+/// WALL over it (a bench or a valley side at a canyon wall's foot; playtest 37's "plains" stood on one).
+const WALL: f32 = 80.0;
+
+fn gorge(world: &Arc<World>, x: i32, z: i32, c: &Column) -> bool {
+    let d = GORGE.0;
+    let over = |dx: i32, dz: i32, by: f32| world.cached_column(x + dx, z + dz).ground > c.ground + by;
+    let sides = [(1, 0), (-1, 0), (0, 1), (0, -1)];
+    sides.iter().filter(|&&(dx, dz)| over(dx * d, dz * d, GORGE.1)).count() >= 3
+        || sides.iter().any(|&(dx, dz)| over(dx * d, dz * d, GORGE.1) && over(dx * 2 * d, dz * 2 * d, WALL))
 }
 
 /// Water across: the columns 4 blocks off on all four sides are water too (a river, not a small stream, whose

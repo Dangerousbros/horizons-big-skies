@@ -104,7 +104,7 @@ impl Kind {
             Kind::Stack => "sea stacks",
             Kind::Skerry => "skerry",
             Kind::Marsh => "salt marsh",
-            Kind::Spit => "sand spit",
+            Kind::Spit => "spit",
             Kind::Fan => "river fan",
             Kind::Oxbow => "ox-bow",
             Kind::Pond => "pond",
@@ -276,6 +276,10 @@ fn common_at(world: &World, x: f64, z: f64, s: u64) -> Option<Site> {
     let seed = world.seed();
     let mut r = ops::Rng::new(s);
     let c = world.base_at_map(x, z);
+    // (none on a tropical island, which takes no landform: a pond's site had stood on one, dry)
+    if c.isle {
+        return None;
+    }
     let g = f64::from(c.ground);
     let (t, h) = (f64::from(c.temperature), f64::from(c.humidity));
     let mk = |kind, rad: f64, hh: f64, base: f64, level: f64, dir: [f64; 2], reach: f64| Site {
@@ -339,7 +343,8 @@ fn common_at(world: &World, x: f64, z: f64, s: u64) -> Option<Site> {
                 // (after playtest 5: off an open shore too, now and then, a shorter spit hooked round at its end)
                 // (its own draws, from the site's place: the site's stream of draws, and every other site, as before)
                 let own = |k: u64| (ops::mix(&[seed, x.to_bits(), z.to_bits(), 0x5917, k]) % 10_000) as f64 / 10_000.0;
-                let free = far.is_none() && own(0) < 0.4;
+                // (after playtest 37: 0.4 before, a spit a rarity)
+                let free = far.is_none() && own(0) < 0.7;
                 let hooked = (0.3 + 0.25 * own(1)) * if own(2) < 0.5 { -1.0 } else { 1.0 };
                 let far = far.or(free.then(|| 30.0 + 20.0 * own(3)));
                 if let Some(e) = far {
@@ -524,6 +529,9 @@ fn landmark_at(world: &World, x: f64, z: f64, s: u64, late: bool) -> Option<Site
     let seed = world.seed();
     let mut r = ops::Rng::new(s);
     let c = world.base_at_map(x, z);
+    if c.isle {
+        return None;
+    }
     let g = f64::from(c.ground);
     let (t, h) = (f64::from(c.temperature), f64::from(c.humidity));
     // off a cliffed headland: a great stack and its fellows
@@ -1031,7 +1039,8 @@ pub fn cover(world: &World, px: f64, pz: f64, ground: f64) -> Option<f64> {
                 let (sx, sz) = (site.x + site.dir[0] * site.reach, site.z + site.dir[1] * site.reach);
                 let along = -((px - sx) * site.dir[0] + (pz - sz) * site.dir[1]);
                 if (-4.0..=site.level + 2.0).contains(&along) && ground >= 62.5 && ground < 65.0 {
-                    return Some(4.0);
+                    // (a cold coast's spit is shingle: gravel)
+                    return Some(if world.base_at_map(site.x, site.z).temperature < -0.15 { 3.0 } else { 4.0 });
                 }
             }
             Kind::Marsh if d < 1.0 => {

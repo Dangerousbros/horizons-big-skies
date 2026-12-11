@@ -9,9 +9,10 @@
 use super::{ops, smooth};
 
 /// The islands' cells (map blocks), the share of cells with one, and how far in from a cell's edge its centre lies.
-const CELL: f64 = 900.0;
-const SHARE: f64 = 0.5;
-const MARGIN: f64 = 300.0;
+/// (After playtest 37, "a bit restrained": from 900 and a half, about twice the islands now.)
+const CELL: f64 = 800.0;
+const SHARE: f64 = 0.75;
+const MARGIN: f64 = 320.0;
 /// The warm seas: the sea-level temperature over which islands begin, and over which they all stand.
 pub const WARM: (f64, f64) = (0.15, 0.3);
 /// The open sea: the map's height (under the sea) under which they begin, and under which they stand in full.
@@ -33,6 +34,8 @@ pub struct Isle {
     islets: Vec<Islet>,
     /// An atoll's ring: its radius and half-width about the cell's centre.
     ring: Option<(f64, f64, f64, f64, [f64; 2])>,
+    /// Its middle (map).
+    centre: (f64, f64),
 }
 
 fn unit(seed: u64, i: i64, j: i64, salt: u64) -> f64 {
@@ -62,13 +65,19 @@ pub fn cell(seed: u64, i: i64, j: i64) -> Option<(Isle, &'static str)> {
         }
         out
     };
-    Some(if kind < 0.4 {
+    Some(if kind < 0.14 {
+        // a high island: 90 to 120 across its sand from the middle, a tall wooded hill (the warm country's jungle)
+        // inside, and its lobes
+        let r = 90.0 + 30.0 * u(0);
+        let hill = 16.0 + 14.0 * u(2);
+        (Isle { islets: lobed(vec![Islet { x: cx, z: cz, r, hill }]), ring: None, centre: (cx, cz) }, "high island")
+    } else if kind < 0.42 {
         // a single island: 25 to 75 across the sand, a hill in it more often than not
         let r = 25.0 + 50.0 * u(0);
         // (higher ground inside, more for a bigger one: never a flat of sand)
         let hill = 2.5 + (3.0 + 11.0 * u(2)) * (r / 75.0) * if u(1) < 0.65 { 1.0 } else { 0.4 };
-        (Isle { islets: lobed(vec![Islet { x: cx, z: cz, r, hill }]), ring: None }, "island")
-    } else if kind < 0.75 {
+        (Isle { islets: lobed(vec![Islet { x: cx, z: cz, r, hill }]), ring: None, centre: (cx, cz) }, "island")
+    } else if kind < 0.76 {
         // an archipelago: three to six islets within 140 of its centre
         let n = 3 + (u(0) * 4.0) as usize;
         let islets = (0..n)
@@ -80,7 +89,7 @@ pub fn cell(seed: u64, i: i64, j: i64) -> Option<(Isle, &'static str)> {
                 Islet { x: cx + d * a.cos(), z: cz + d * a.sin(), r, hill }
             })
             .collect();
-        (Isle { islets: lobed(islets), ring: None }, "archipelago")
+        (Isle { islets: lobed(islets), ring: None, centre: (cx, cz) }, "archipelago")
     } else {
         // an atoll: a ring 55 to 105 in radius, 5 to 9 half-wide, its motus a little higher here and there
         let radius = 55.0 + 50.0 * u(0);
@@ -95,7 +104,7 @@ pub fn cell(seed: u64, i: i64, j: i64) -> Option<(Isle, &'static str)> {
         // (its passes: one, or two apart)
         let g0 = std::f64::consts::TAU * u(9);
         let g1 = if u(8) < 0.5 { g0 + 2.0 + 2.0 * u(7) } else { g0 };
-        (Isle { islets, ring: Some((cx, cz, radius, half, [g0, g1])) }, "atoll")
+        (Isle { islets, ring: Some((cx, cz, radius, half, [g0, g1])), centre: (cx, cz) }, "atoll")
     })
 }
 
@@ -116,9 +125,35 @@ fn profile(din: f64, out: f64, top: f64, hill: f64) -> f64 {
 
 /// The islands' ground at map point px pz (y), where it stands over the sea's floor (None far from any), and how far in
 /// from its waterline it lies (blocks; 0 off the land).
-pub fn ground(seed: u64, px: f64, pz: f64) -> Option<(f64, f64)> {
+/// (After playtest 37: the cell and its neighbours, since a high island's lobes and shallows reach past its cell's
+/// edge; read from its own cell alone, one had ended in a straight cut there.)
+/// `suits`: whether an island may stand with its middle at a map point (the warm open sea: it stands whole or not at
+/// all, since blended in part at the warm sea's edges its ground had stood between its own and the sea floor's).
+pub fn ground(seed: u64, px: f64, pz: f64, suits: &dyn Fn(f64, f64) -> bool) -> Option<(f64, f64)> {
     let (i, j) = ((px / CELL).floor() as i64, (pz / CELL).floor() as i64);
-    let (isle, _) = cell(seed, i, j)?;
+    let (fx, fz) = (px / CELL - i as f64, pz / CELL - j as f64);
+    // (a neighbour only where the point lies within its reach of the shared edge: 460 blocks)
+    let near = 460.0 / CELL;
+    let mut out: Option<(f64, f64)> = None;
+    for dj in -1..=1i64 {
+        for di in -1..=1i64 {
+            let close = |f: f64, d: i64| d == 0 || (d < 0 && f < near) || (d > 0 && 1.0 - f < near);
+            if !close(fx, di) || !close(fz, dj) {
+                continue;
+            }
+            let Some((isle, _)) = cell(seed, i + di, j + dj) else { continue };
+            if !suits(isle.centre.0, isle.centre.1) {
+                continue;
+            }
+            if let Some((g, inland)) = isle_ground(seed, &isle, px, pz) {
+                out = Some(out.map_or((g, inland), |(b, k)| (b.max(g), k.max(inland))));
+            }
+        }
+    }
+    out
+}
+
+fn isle_ground(seed: u64, isle: &Isle, px: f64, pz: f64) -> Option<(f64, f64)> {
     // (the shoreline wobbles: points and bays a few blocks out and in)
     let wobble = |r: f64| 1.0 + 0.3 * ops::fbm(seed ^ 0x15E6, px, pz, 28.0 + r, 3);
     let mut best = f64::NEG_INFINITY;
