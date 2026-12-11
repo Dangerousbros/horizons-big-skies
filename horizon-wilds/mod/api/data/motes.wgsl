@@ -10,7 +10,7 @@
 @group(0) @binding(5) var sheet_sharp: sampler;
 
 // the sheet's cells (sprites.rs), and the first soft one past the glow
-const CELLS: f32 = 20.0;
+const CELLS: f32 = 28.0;
 const SOFT_FROM: f32 = 7.0;
 // the leaves' cells (sharp pixel art, the game's own leaf sprites once read)
 const LEAF_FROM: f32 = 12.0;

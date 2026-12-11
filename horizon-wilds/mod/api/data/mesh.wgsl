@@ -182,8 +182,20 @@ struct Stage {
         // (lit as the water under it faces the sun)
         let shade = 0.8 + 0.3 * (max(dot(n, normalize(g.sun.xyz)), 0.0) - max(g.sun.y, 0.0)) + 0.2;
         let white = foam_light(base) * clamp(shade, 0.6, 1.1);
+        // (on the sand the swash leaves only a thin lace of it, broken and see-through, where its water still runs:
+        // never solid white texels lying on the beach)
+        var lay = 1.0;
+        if land {
+            let lace = smoothstep(0.35, 0.8, noise((in.u + water.sea.xy) * 3.1 + vec2<f32>(7.0, 2.0)));
+            lay = (0.2 + 0.4 * lace) * smoothstep(0.03, 0.4, s.sheet);
+        }
         // (the texels fading out as the cover fades in, never darkened)
-        color = mix(select(color, mix(color, white * foam, fine * texel_foam.y), foam > 0.0), white * 0.94, cover);
+        color = mix(select(color, mix(color, white * foam, fine * texel_foam.y * lay), foam > 0.0), white * 0.94, cover * lay);
+    }
+    // (white water where a fall lands, churned: with the look)
+    if look_on() && !land {
+        let ch = churned(in.u + water.sea.xy, in.u, smooth_d(in.u).x, footprint);
+        color = mix(color, foam_light(base) * ch.y, ch.x);
     }
     return vec4<f32>(color, 1.0);
 }

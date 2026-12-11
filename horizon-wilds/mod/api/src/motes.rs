@@ -719,10 +719,13 @@ impl Motes {
                 return false;
             }
             let seed = rng.next();
-            let spray = rng.unit() < 0.3;
+            // (spray and mist the more of it the harder the fall: rising from the plunge, higher and in bigger soft
+            // clouds off a tall one)
+            let spray = rng.unit() < 0.4 + 0.3 * env.white.min(1.0);
             let push = rng.range(0.8, 2.2) * (0.5 + env.white);
             let (vel, y, life, size) = if spray {
-                ([a.cos() * 0.3, 0.6, a.sin() * 0.3], surface + f64::from(rng.range(0.1, 0.8)), rng.range(2.0, 4.0), rng.range(1.0, 2.2))
+                let up = 0.8 + 2.4 * env.white.min(1.0);
+                ([a.cos() * 0.3, 0.6, a.sin() * 0.3], surface + f64::from(rng.range(0.1, up)), rng.range(2.5, 5.0), rng.range(1.2, 2.0 + 1.8 * env.white.min(1.0)))
             } else {
                 ([a.cos() * push, 0.0, a.sin() * push], surface, rng.range(1.5, 4.0), rng.range(0.35, 0.8))
             };
@@ -981,7 +984,7 @@ impl Motes {
                         size: m.size * (1.0 + 2.8 * t.sqrt()),
                         spin: s * 6.0 + m.more[0] * m.age,
                         glow: light::VAPOUR,
-                        ..plain([1.0, 1.0, 1.0], alpha.min(1.0), sprite::PLUME)
+                        ..plain([1.0, 1.0, 1.0], alpha.min(0.5), sprite::PLUME)
                     });
                 }
                 Kind::Glint => {
@@ -1035,11 +1038,13 @@ impl Motes {
                     }
                 }
                 Kind::WhiteWater if m.home[1] > m.pos[1] => {
-                    out.push(Drawn { size: m.size * (1.0 + t), spin: s * 6.0, glow: light::VAPOUR, ..plain([1.0, 1.0, 1.0], 0.22 * (1.0 - 0.6 * t), sprite::PLUME) });
+                    // (spray and mist: soft, see-through, swelling as it rises and thins)
+                    out.push(Drawn { size: m.size * (1.0 + 1.3 * t), spin: s * 6.0, glow: light::VAPOUR, ..plain([1.0, 1.0, 1.0], 0.3 * (1.0 - 0.7 * t), sprite::PLUME) });
                 }
                 Kind::WhiteWater => {
+                    // (white water driven out from the plunge: broken streaks along the way it goes, not round flecks)
                     let spin = m.vel[2].atan2(m.vel[0]);
-                    out.push(foam(0.95, sprite::FOAM, spin + s * 4.0, 1.2));
+                    out.push(Drawn { size: m.size * 0.55, ..foam(0.7, sprite::STREAK, spin, 3.2) });
                 }
                 Kind::Surf => {
                     // a line along the shore: bright as the wave breaks on it, spreading and thinning to lace as it

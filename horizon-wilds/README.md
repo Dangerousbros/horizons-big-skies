@@ -59,6 +59,15 @@ colour, sway in the wind, lean away from your feet, and rise out of the ground a
 in. They are lit by the ground they stand on, whatever lights it: the sun, a torch, a shader pack's shadows. That
 light is read once a frame for each plant and kept from frame to frame, so a plant keeps its colour while it sways.
 
+**Beach finds** (on by default; "Beach finds: On/Off", `/wilds beach on|off`). Shells (scallops, conches,
+cockles), starfish, pebbles, mussels, bits of driftwood and kelp wrack lie on the sand and gravel of a sea beach:
+sparse, most along the high-tide line a block or three back from the water and thinning inland, a few starfish at
+the water's edge and on the rock round a rock pool. A warm sea's beaches have more shells, pinker and whiter, and
+more starfish; a cold sea's mostly pebbles, mussels and wrack; gravel mostly pebbles and cockles. None by a lake or a
+river, none on grass. They are drawn, not placed: nothing in the world changes. Each lies where a hash of its block
+puts it, so they stay put as you walk; they are lit by the ground under them, fade in from about 44 blocks off, and
+work with the waves and the water look off too.
+
 **Motes.** Pollen in the daylight, seed fluff on a breezy meadow, fireflies on warm nights, butterflies near
 flowers, gnats dancing over water at dusk, mist lying on a pond at daybreak, glints on sunlit snow, sand lifted by a
 desert wind, dust hanging in a cave. In a gust the trees let go a few more leaves, and after rain they drip.
@@ -117,9 +126,11 @@ never most of the water. A river looks the same wherever you are on it: Ranges' 
 it was heard at, so it doesn't shift as the map is made again round you; a river first heard ahead of you starts
 running gradually over ten blocks, and the water's patterns and clock are only ever reset with the game paused or no
 water near. A calm sea leaves a narrow broken line of foam against rock or a wreck, more as the swell gets up; a pond
-or a pool leaves none. Falling water stays
-see-through, white streaks running down it, more of them the harder it falls; a cascade's stepped, sloping water is lit
-as rapids; and a low, faint mist lies at a fall's foot, its pool's water lit right up to the fall. Water under a lily pad or a
+or a pool leaves none. A waterfall pours over its lip dark and glassy and turns white within a block, a churning
+sheet of broken wavy streaks and droplets rushing down it, faster the lower they are, its sides lit as its front so
+a narrow fall reads as a ribbon of water, not a box; the water churns white where it lands, fading out across its
+pool; spray and soft mist rise from its foot, more and higher the taller and wider it is. A cascade's steps are
+white water, not blue. These come from the game's own falling water, with or without Ranges. Water under a lily pad or a
 ledge is the same water as round it, however far in among a ledge's pillars and through hollows in the rock above it
 (where it reaches open water at its level, in the near map and the far map alike; a pool in a cave under the land is
 left as the game draws it), with foam only where water meets a block at its surface; waterlogged blocks (a wreck's
@@ -184,6 +195,7 @@ Options > Mods > Horizon Wilds has the switches. In chat:
 | `/wilds waves on`, `/wilds waves off` | The moving water (on by default). |
 | `/wilds look on`, `/wilds look off` | The water's look (on by default). With the waves and the look both off the game's water is left exactly as it is. |
 | `/wilds wind on`, `/wilds wind off` | The wind in plants (on by default). Off, the undergrowth and the motes move as before. |
+| `/wilds beach on`, `/wilds beach off` | Shells, starfish and the like on sea beaches (on by default). Off, none are drawn. |
 | `/wilds waves status` | Each step from the land to the picture, to tell why no waves show: the setting; the column under the player (the first block down that isn't air, with its fluid, y, and the class the mod gives it and why; the ground the map reads there, and the bed under water; and what the map made of it); the map of the water (where it is centred and where the player is; how many of its columns and chunks were read from the client's loaded chunks; columns of still and running water, shore, land, unread columns taken for open sea, and those far from water or unread; when it was made and how long that took; how many chunks the undergrowth's scan holds); whether a map is being made; whether the camera is under water; whether the pipelines were made; whether the waves were drawn last frame and why not; and the last count the shaders kept (pixels of sea drawn, how many of them over the game's own water in the world's depth, how many hidden behind something nearer, pixels of river). Shown in the action bar and written to the log in full. The log also has a line when the pipelines are made, one when the first map in a world is made, and a warning (at most once a minute) when the sea has been drawn for 10 s without finding the game's water in the depth. |
 
 ## How it works
@@ -207,6 +219,8 @@ world_drawn ── the plants' light ──► undergrowth ──► motes      
   `synth.rs` mixes them. `tools/sounds.py` cuts them from the sources (docs/wilds-sample-playback-plan.md).
 - `motes.rs`, `sprites.rs`: the motes and their sprite sheet (drawn in code, not shipped; its leaf cells are
   replaced by the game's own leaf sprites once the resources are read).
+- `beach.rs`: the beach finds, chosen when the water map is made (from its shore distances, its sea and its tint)
+  and drawn by the motes' pass lying flat.
 - `wind.rs`: the wind in plants. It holds the field of gusts (the same field is in `common.wgsl`, for the
   undergrowth's shader) and the air the leaves and motes ride. It also holds the leaves: where they let go (the scan
   keeps a sample of the open air under every kind of falling leaves), how they fall, drift, land and fade.

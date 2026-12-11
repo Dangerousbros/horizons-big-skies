@@ -210,7 +210,8 @@ fn surface_of(u: vec2<f32>, here: Here, footprint: f32, wind_on: bool) -> Surfac
         let r = water.more.x;
         let near = 1.0 - smoothstep(r * 0.5, r + 2.5, length(to));
         out.h += near * fall.w * 0.08 * (noise(x * 1.7 + vec2<f32>(t * 1.3, -t * 0.9)) - 0.5);
-        out.foam = max(out.foam, near * fall.w * 0.85);
+        // (its white water churned, drawn as such: look.wgsl's `churned`; here only flecks spreading off it)
+        out.foam = max(out.foam, near * fall.w * 0.3);
     }
     return out;
 }

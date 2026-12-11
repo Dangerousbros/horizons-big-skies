@@ -30,6 +30,8 @@ struct Water {
 // the water out to the render distance, coarsely (water.rs `FarMap`): surface y, depth, tint packed, drop * 256 +
 // kind * 16 + bed
 @group(0) @binding(9) var water_far: texture_2d<f32>;
+// the falls (water.rs `d`): how churned the water is where one lands, whether a column is a fall's lip, the drop
+@group(0) @binding(10) var water_d: texture_2d<f32>;
 // (`tally`, what the passes saw, comes from seen.wgsl, or does nothing where a pixel shader may not write)
 
 const TAU: f32 = 6.2831853;
@@ -77,6 +79,52 @@ fn smooth_c(u: vec2<f32>) -> vec4<f32> {
     let b = mix(load_c(i + vec2<i32>(0, 1)), load_c(i + vec2<i32>(1, 1)), f.x);
     return mix(a, b, f.y);
 }
+fn load_d(t: vec2<i32>) -> vec4<f32> {
+    let side = i32(water.map.w);
+    return textureLoad(water_d, clamp(t, vec2<i32>(0), vec2<i32>(side - 1)), 0);
+}
+fn smooth_d(u: vec2<f32>) -> vec4<f32> {
+    let p = u - 0.5;
+    let i = vec2<i32>(floor(p));
+    // (eased between the columns' middles, so the churn has no corners where they meet)
+    let f = smoothstep(vec2<f32>(0.0), vec2<f32>(1.0), p - floor(p));
+    let a = mix(load_d(i), load_d(i + vec2<i32>(1, 0)), f.x);
+    let b = mix(load_d(i + vec2<i32>(0, 1)), load_d(i + vec2<i32>(1, 1)), f.x);
+    return mix(a, b, f.y);
+}
+
+// White water where a fall lands (`churn` 0 to 1, water.rs `d`), at world columns `x` (the map's `u`): the water
+// boiling, and white foam in broken streaks driven out from the plunge (down the churn's slope), thinning as it goes,
+// a ring of disturbed, flecked water round its edge, and a fizz of bubbles texel by texel near; how white (0 to 1) and
+// how bright its white is (about 1).
+fn churned(x: vec2<f32>, u: vec2<f32>, churn: f32, footprint: f32) -> vec2<f32> {
+    if churn <= 0.01 {
+        return vec2<f32>(0.0, 1.0);
+    }
+    let t = water.sea.w;
+    let boil = noise(x * 1.1 + vec2<f32>(t * 0.8, -t * 0.55)) * 0.6 + noise(x * 2.6 - vec2<f32>(t * 1.3, t * 0.45)) * 0.4;
+    // (out from the plunge: down the churn's slope)
+    let e = 0.6;
+    let slope = vec2<f32>(smooth_d(u + vec2<f32>(e, 0.0)).x - smooth_d(u - vec2<f32>(e, 0.0)).x, smooth_d(u + vec2<f32>(0.0, e)).x - smooth_d(u - vec2<f32>(0.0, e)).x);
+    let out = select(vec2<f32>(0.7071, 0.7071), -normalize(slope), length(slope) > 0.004);
+    // (streaks: the foam's pattern carried out along that way and drawn out along it, smeared over a block of its
+    // way; in the world's own directions, so no whorls where the way turns)
+    var streaks = 0.0;
+    for (var k = 0; k < 2; k++) {
+        let phase = fract(t / 1.3 + 0.5 * f32(k));
+        let w = 1.0 - abs(2.0 * phase - 1.0);
+        let xx = (x - out * (phase * 1.3 * 1.5)) * 1.7 + vec2<f32>(17.3, 5.1) * f32(k);
+        streaks += w * (noise(xx) + noise(xx + out * 0.6) + noise(xx - out * 0.6) + noise(xx + out * 1.2)) * 0.25;
+    }
+    let broken = smoothstep(0.32, 0.72, 0.7 * streaks + 0.4 * boil);
+    let fizz = shown(0.12, footprint) * (hash(floor(x * 16.0) + vec2<f32>(floor(t * 6.0), 0.0)) - 0.5) * smoothstep(0.3, 0.7, churn);
+    // (the ring past the white: the water still disturbed, flecked)
+    let ring = smoothstep(0.03, 0.14, churn) * (1.0 - smoothstep(0.2, 0.45, churn));
+    let flecks = smoothstep(0.66, 0.85, noise(x * 2.4 + out * t * 1.2)) * ring * 0.3;
+    let white = clamp(churn * 1.3 * (0.35 + 0.72 * broken) + 0.12 * fizz + flecks - 0.05, 0.0, 0.94);
+    return vec2<f32>(white, 0.86 + 0.16 * boil);
+}
+
 fn inside_map(u: vec2<f32>) -> bool {
     return all(u >= vec2<f32>(0.0)) && all(u < vec2<f32>(water.map.w));
 }

@@ -546,10 +546,14 @@ fn saved_places() {
         scene.verts.clone_from(&world.verts);
         scene.tint = saved.tint(here);
         scene.seconds = view.seconds;
+        // (WILDS_SAVED_NIGHT: the same place by night, under the moon, as the lake by night)
+        if std::env::var_os("WILDS_SAVED_NIGHT").is_some() {
+            (scene.sun, scene.light, scene.sky) = ([-0.15, -0.3, -0.94, 0.0], [0.13, 0.15, 0.24], [0.03, 0.04, 0.09]);
+        }
         let mut sea = Sea { wind: [wind[0], wind[1], 0.25, 0.0], swell: 0.6, ..crate::render::CALM };
         let mut motes = Vec::new();
         if let Some((foot, drop, width)) = saved.fall_near(view.eye) {
-            let white = crate::env::smoothstep(3.0, 25.0, drop) * (0.5 + 0.5 * (width / 6.0).min(1.0));
+            let white = crate::env::fall_white(drop, width);
             sea.fall = [foot[0], foot[1], foot[2], f64::from(white)];
             sea.pool = width * 0.6 + 1.0;
             eprintln!("  {}: a fall at {foot:?}, {drop} high, {width:.1} wide", view.name);
@@ -557,6 +561,13 @@ fn saved_places() {
             let land = Land { read: &read, saved: &saved };
             let env = Env { foam: 1.0, white, fall_at: foot, fall_width: width, sun: 1.0, waves: true, ..Env::default() };
             motes = simulate(&env, &land, view.eye, view.look, view.seconds.min(20.0));
+        }
+        // (what the sea has left on its beaches, as the game draws them with the setting on; WILDS_SAVED_BEACH=off
+        // leaves them out)
+        if std::env::var("WILDS_SAVED_BEACH").map_or(true, |v| v != "off") {
+            let before = motes.len();
+            crate::beach::draw(&map.finds, view.eye, &mut motes);
+            eprintln!("  {}: {} finds on the map's beaches, {} drawn", view.name, map.finds.len(), motes.len() - before);
         }
         let mut f = waves_frame(&map, map_version, view.seconds, sea, motes.clone());
         f.look = true;

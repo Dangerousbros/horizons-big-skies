@@ -9,6 +9,7 @@
 //!   the client's chunks) into an [`env::Env`], gives the soundscape its scene, and lets leaves and drops fall;
 //! - `frame` moves the motes and hands the renderer the frame;
 //! - the renderer's `world_drawn` draws the undergrowth and the motes (render.rs; its heat shimmer is off for now).
+mod beach;
 mod audio;
 #[cfg(test)]
 mod engine_check;
@@ -94,6 +95,9 @@ struct Settings {
     /// The wind in plants (wind.rs): the undergrowth leaning and swaying in the gusts, leaves torn off the trees and
     /// carried downwind, the motes riding the gusts. Off, all as before.
     wind: bool,
+    /// What the sea leaves on its beaches (beach.rs): shells, starfish, pebbles, driftwood and wrack lying on the sand
+    /// and gravel by the sea. Off, nothing drawn.
+    beach: bool,
 }
 
 /// The setting's steps: a tenth each, from silence to full.
@@ -101,7 +105,7 @@ const SOUND_STEP: f32 = 0.1;
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { on: true, volume: soundscape::DEFAULT_SOUND, motes: 1.0, flora: 1.0, reach: 48.0, waves: true, look: true, wind: true }
+        Self { on: true, volume: soundscape::DEFAULT_SOUND, motes: 1.0, flora: 1.0, reach: 48.0, waves: true, look: true, wind: true, beach: true }
     }
 }
 
@@ -121,6 +125,7 @@ impl Settings {
             waves: flag("waves", d.waves),
             look: flag("look", d.look),
             wind: flag("wind", d.wind),
+            beach: flag("beach", d.beach),
         }
     }
     fn save(&self, host: &dyn Host) {
@@ -133,6 +138,7 @@ impl Settings {
         host.set_setting(ID, "waves", flag(self.waves));
         host.set_setting(ID, "look", flag(self.look));
         host.set_setting(ID, "wind", flag(self.wind));
+        host.set_setting(ID, "beach", flag(self.beach));
     }
 }
 
@@ -1310,6 +1316,7 @@ impl Hooks for Wilds {
             format!("Waves: {}", if s.waves { "On" } else { "Off" }),
             format!("Water look: {}", if s.look { "On" } else { "Off" }),
             format!("Wind in plants: {}", if s.wind { "On" } else { "Off" }),
+            format!("Beach finds: {}", if s.beach { "On" } else { "Off" }),
         ]);
     }
 
@@ -1328,6 +1335,7 @@ impl Hooks for Wilds {
             5 => s.waves = !s.waves,
             6 => s.look = !s.look,
             7 => s.wind = !s.wind,
+            8 => s.beach = !s.beach,
             _ => return,
         }
         s.save(host);
@@ -1340,7 +1348,7 @@ impl Hooks for Wilds {
     }
 
     /// `/wilds`, `/wilds on|off`, `/wilds sound <0-100>`, `/wilds motes|undergrowth <0-200>`, `/wilds reach <16-96>`,
-    /// `/wilds waves on|off|status`, `/wilds look on|off`, `/wilds wind on|off`.
+    /// `/wilds waves on|off|status`, `/wilds look on|off`, `/wilds wind on|off`, `/wilds beach on|off`.
     fn command(&self, host: &mut dyn Host, event: &mut CommandEvent<'_>) -> Flow {
         let mut words = event.command.trim_start_matches('/').split_whitespace();
         if words.next() != Some(COMMAND) || !host.window() {
@@ -1390,11 +1398,15 @@ impl Hooks for Wilds {
                 s.wind = on;
                 format!("Wilds wind in plants {}", if on { "on" } else { "off" })
             }
+            (Some("beach"), _, Some(on)) => {
+                s.beach = on;
+                format!("Wilds beach finds {}", if on { "on" } else { "off" })
+            }
             (Some("reach"), Some(p), _) => {
                 s.reach = p.clamp(16.0, 96.0);
                 format!("Wilds undergrowth reach {:.0} blocks", s.reach)
             }
-            _ => "/wilds [on|off|status] | sound <0-100> | motes|undergrowth <0-200> | reach <16-96> | waves on|off|status | look on|off | wind on|off".to_owned(),
+            _ => "/wilds [on|off|status] | sound <0-100> | motes|undergrowth <0-200> | reach <16-96> | waves on|off|status | look on|off | wind on|off | beach on|off".to_owned(),
         };
         if Some(s) != state.settings {
             s.save(host);
@@ -1587,6 +1599,26 @@ impl Hooks for Wilds {
         } else if state.breeze.leaves.len() > 0 {
             state.breeze.clear();
         }
+        // (a fall the water map shows near, the game's own falling water, where Ranges' map has none nearer: its spray,
+        // its mist and its pool's boil as Ranges' falls have them)
+        if let Some(map) = state.water.as_ref().filter(|_| settings.waves || settings.look) {
+            let eye = camera.position;
+            let from = |at: [f64; 3]| (at[0] - eye[0]).hypot(at[2] - eye[2]);
+            let near = map
+                .falls
+                .iter()
+                .filter(|f| f.drop >= 2.0)
+                .map(|f| (f, from([f64::from(f.foot[0]), f64::from(f.foot[1]), f64::from(f.foot[2])])))
+                .filter(|(_, d)| *d < 40.0)
+                .min_by(|a, b| a.1.total_cmp(&b.1));
+            if let Some((f, d)) = near
+                && (state.env.fall_width <= 0.0 || d + 4.0 < from(state.env.fall_at))
+            {
+                state.env.fall_at = [f64::from(f.foot[0]), f64::from(f.foot[1]), f64::from(f.foot[2])];
+                state.env.fall_width = f.width.max(1.0);
+                state.env.white = env::fall_white(f.drop, f.width);
+            }
+        }
         state.motes.step(dt, camera.position, look, &state.env, settings.motes, &land);
         // the water round the player, for the waves: made again, on a thread of its own, when the land has changed,
         // the player has gone a way or the wind has turned (not more than once a second, so a stream of new chunks
@@ -1620,8 +1652,9 @@ impl Hooks for Wilds {
                 Err(std::sync::mpsc::TryRecvError::Empty) => {}
             }
         }
-        // (the map for the waves, and for the water's look: its depth, its tint, how it runs)
-        if settings.waves || settings.look {
+        // (the map for the waves, and for the water's look: its depth, its tint, how it runs; and for the beach's
+        // finds, which it makes, with the waves and the look both off too)
+        if settings.waves || settings.look || settings.beach {
             let here = [player.x.floor() as i32, player.z.floor() as i32];
             let wind = state.env.wind;
             let moved = (here[0] - state.water_at[0]).abs().max((here[1] - state.water_at[1]).abs()) >= 12;
@@ -1745,6 +1778,11 @@ impl Hooks for Wilds {
         state.motes.draw(camera.position, &state.env, &mut state.drawn);
         if settings.wind {
             state.breeze.leaves.draw(camera.position, &mut state.drawn);
+        }
+        if settings.beach
+            && let Some(map) = &state.water
+        {
+            beach::draw(&map.finds, camera.position, &mut state.drawn);
         }
         // (in fog the far motes fade into it)
         let fog = state.env.fog;
