@@ -27,8 +27,6 @@ What keeps a build quick (docs/build-speed.md):
   horizon-world's build script reran on every new Cargo.lock time, and everything after horizon-world with it);
 - the probes are the generated package `crates/native-probes` (normal dependencies only), built in the game's own
   cargo call, so horizon-world is built once, with the game's features;
-- horizon-client is built with 256 codegen units (`--config profile.fast.package.horizon-client.codegen-units=256` on
-  every cargo call here: a manual cargo call in the stage without it rebuilds horizon-client);
 - the lock is released once everything is built: the probes, the server-tick runs, the frames and the install run
   from copies in the scratch folder. (--test still runs under the lock: cargo test builds and runs in one.)
 
@@ -71,9 +69,6 @@ RECORD_VERSION = 2
 GENERATED = ("native-api/", "crates/native-game/", "crates/native-probes/")
 # (the root manifest and lock are horizon-mixins' with the generated members added: written here, not synced)
 ROOT_FILES = ("Cargo.toml", "Cargo.lock")
-# On every cargo call, so they all agree (a different profile rebuilds the crate): an edit inside horizon-client
-# (Ranges' glue, commands and hooks, Big Skies' modules) recompiles a 256th of its 600k lines, not a 16th.
-CARGO_CONFIG = ["--config", "profile.fast.package.horizon-client.codegen-units=256"]
 
 # In the launcher's order: a mod after those it depends on.
 MODS = [
@@ -125,7 +120,7 @@ def run(cmd, **kw):
 def cargo(command, *cargs, env=None):
     e = dict(os.environ, CARGO_TARGET_DIR=str(TARGET), **(env or {}))
     timings = ["--timings"] if args.cargo_timings and command == "build" else []
-    run(["cmd", "/c", str(CARGO), *CARGO_CONFIG, command, *timings, *cargs], env=e, cwd=STAGE)
+    run(["cmd", "/c", str(CARGO), command, *timings, *cargs], env=e, cwd=STAGE)
 
 
 # ---- the lock ----
