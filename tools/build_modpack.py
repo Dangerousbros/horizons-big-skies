@@ -25,8 +25,9 @@ What keeps a build quick (docs/build-speed.md):
 - a file in the stage is written only when its bytes change, the generated packages included, and the stage's
   Cargo.lock is kept while it is horizon-mixins' own plus the packages cargo added (cargo goes by files' times:
   horizon-world's build script reran on every new Cargo.lock time, and everything after horizon-world with it);
-- the probes are the generated package `crates/native-probes` (normal dependencies only), built in the game's own
-  cargo call, so horizon-world is built once, with the game's features;
+- the probes are the generated package `crates/native-probes` (normal dependencies only). The game is built first in
+  its own cargo call, exactly as the script always built it, then the probes in a second call with the game's packages, so cargo
+  unifies the same features and builds horizon-world once (the probes never decide a feature of the game);
 - the lock is released once everything is built: the probes, the server-tick runs, the frames and the install run
   from copies in the scratch folder. (--test still runs under the lock: cargo test builds and runs in one.)
 
@@ -519,16 +520,26 @@ def main():
             stage_generated(files)
             stage_root(base, members)
             write_record(key, base, hashes)
-            bins = [a for n in probes for a in ("--bin", n)]
-            packages = ["-p", "horizon-native-probes"] if probes else []
-            if order:
-                cargo("build", "--offline", "--profile", "fast", "-p", "horizon-native-game", "-p", "horizon-client-lib",
-                      *packages, "--bin", "horizon-client", "--bin", "horizon-ctl", *bins)
-            else:
-                cargo("build", "--offline", "--locked", "--profile", "fast", "-p", "horizon-client", "-p", "horizon-client-lib",
-                      *packages, "--bin", "horizon-client", "--bin", "horizon-ctl", *bins)
+            game = (["-p", "horizon-native-game"] if order else ["--locked", "-p", "horizon-client"]) + ["-p", "horizon-client-lib"]
+            # The game alone, in the same cargo call as ever: features are unified over the packages a call builds, so
+            # nothing the probes ask for can reach the game.
+            cargo("build", "--offline", "--profile", "fast", *game, "--bin", "horizon-client", "--bin", "horizon-ctl")
             exe = TARGET / "fast" / "horizon-client.exe"
-            say(f"built {exe} ({exe.stat().st_size / 1e6:.1f} MB) with {', '.join(m for m, _ in mods)}")
+            say(f"built {exe} ({exe.stat().st_size:,} bytes) with {', '.join(m for m, _ in mods)}")
+            runs = scratch / "run"
+            runs.mkdir()
+            if args.install:
+                for n in ("horizon-client", "horizon-ctl"):
+                    exes[n] = runs / f"{n}.exe"
+                    shutil.copy2(TARGET / "fast" / f"{n}.exe", exes[n])
+            if probes:
+                # The probes, with the game's packages in the same call: the probes' package asks for nothing the game
+                # doesn't (horizon-core, horizon-world, serde_json as horizon-world has it), so cargo unifies the same
+                # features, finds the game's crates built and only compiles the probes. Were a probe ever to ask for
+                # more, this call would build those crates again in a configuration of their own: slower, the game
+                # unchanged (it is built and copied above).
+                cargo("build", "--offline", "--profile", "fast", *game, "-p", "horizon-native-probes",
+                      *[a for n in probes for a in ("--bin", n)])
             if args.test and order:
                 names = [a for f in sorted((HERE / "tools" / "modpack" / "tests").glob("*.rs")) for a in ("--test", f.stem)]
                 # (with the build's own packages, so cargo unifies the same features and reuses what it built)
@@ -540,10 +551,7 @@ def main():
                       "--example", "skies_frames")
             write_record(key, base, hashes)  # (cargo may have added the members to Cargo.lock)
             # what runs after the lock, copied out of the shared cache
-            runs = scratch / "run"
-            runs.mkdir()
-            wanted = list(probes) + (["horizon-client", "horizon-ctl"] if args.install else [])
-            for n in wanted:
+            for n in probes:
                 exes[n] = runs / f"{n}.exe"
                 shutil.copy2(TARGET / "fast" / f"{n}.exe", exes[n])
             if frames:
