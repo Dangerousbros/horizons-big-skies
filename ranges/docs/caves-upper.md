@@ -288,6 +288,10 @@ band.
 - **Structures:**
   - Mineshafts, strongholds and buried and trail structures place as structure pieces after `fill_proto`. They cut
     through our caves the way they cut through vanilla's, and are never suppressed.
+  - On top of that, neither tier carves inside a structure's box. `fill_proto` can already see the chunk's
+    structure starts: `ProtoChunk::structures()` (engine `generator.rs` ~866) lists every start whose pieces reach
+    the chunk, with its box. Each block is checked against that list, which is exact within the chunk. This was
+    found by Fantasy caves.
   - Trial chambers (y −40..−20) and the ancient city (y −27) are deep-tier ground.
   - Geodes (y up to 30, 1 in 24 chunks) are features and place after us.
   - `cave_probe` also lists the structure starts on the probe grid, Ranges against Ranges-off, which must be
