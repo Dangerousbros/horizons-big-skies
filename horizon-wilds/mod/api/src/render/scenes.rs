@@ -972,6 +972,7 @@ fn spring_env(day: bool) -> Env {
         springs: 1.0,
         vent: [0.5, 62.9, 12.0],
         vent_size: 7.0,
+        vent_column: true,
         sun: if day { 1.0 } else { 0.0 },
         wind: [0.8, 0.6],
         wind_speed: 0.25,
