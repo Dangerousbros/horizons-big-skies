@@ -562,12 +562,13 @@ fn saved_places() {
             let env = Env { foam: 1.0, white, fall_at: foot, fall_width: width, sun: 1.0, waves: true, ..Env::default() };
             motes = simulate(&env, &land, view.eye, view.look, view.seconds.min(20.0));
         }
-        // (WILDS_SAVED_VENT="x,y,z,size": a hot spring's vent there, as Ranges' senses give it (its pool's middle, the
+        // (WILDS_SAVED_VENT="x,y,z,size[,column]": a hot spring's vent there (column 1 for a geyser's, 0 none; by
+        // default a big spring's, as the game has it), as Ranges' senses give it (its pool's middle, the
         // top of its pool, how wide it is): its steam, as the game's motes have it, cold still air)
-        if let Some(v) = std::env::var("WILDS_SAVED_VENT").ok().map(|v| v.split(',').filter_map(|n| n.trim().parse::<f64>().ok()).collect::<Vec<_>>()).filter(|v| v.len() == 4) {
+        if let Some(v) = std::env::var("WILDS_SAVED_VENT").ok().map(|v| v.split(',').filter_map(|n| n.trim().parse::<f64>().ok()).collect::<Vec<_>>()).filter(|v| v.len() == 4 || v.len() == 5) {
             let read = Read::new(&saved, &saved.classes, here);
             let land = Land { read: &read, saved: &saved };
-            let env = Env { springs: 1.0, vent: [v[0], v[1], v[2]], vent_size: v[3] as f32, sun: 1.0, wind: [0.8, 0.6], wind_speed: 0.2, ..Env::default() };
+            let env = Env { springs: 1.0, vent: [v[0], v[1], v[2]], vent_size: v[3] as f32, vent_column: v.get(4).map_or(v[3] as f32 >= crate::env::COLUMN_POOL, |&c| c > 0.5), sun: 1.0, wind: [0.8, 0.6], wind_speed: 0.2, ..Env::default() };
             let steam = simulate(&env, &land, view.eye, view.look, 25.0);
             eprintln!("  {}: a vent at {:?}, {} wide: {} motes of steam", view.name, &v[..3], v[3], steam.len());
             motes.extend(steam);

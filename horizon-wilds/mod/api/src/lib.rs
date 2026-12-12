@@ -853,7 +853,7 @@ impl State {
         }
         self.map_fall = fall;
         let (mut springs, mut geyser, mut salt) = ((0.0f32, [0.0f32; 2]), (0.0f32, [0.0f32; 2]), 0.0f32);
-        let mut vent: Option<(f32, [f64; 3], f32)> = None;
+        let mut vent: Option<(f32, [f64; 3], f32, bool)> = None;
         for v in &s.vents {
             let (dir, d) = from(v.x, v.y, v.z);
             if v.site == 2 {
@@ -879,8 +879,14 @@ impl State {
             // (the steam's vent: the nearest hot pool, a spring's or a geyser's, before a steam vent or a fissure in the
             // rock beside it, which would have the spring's steam rise off the rock)
             let rank = d + if matches!(v.vent, ranges::Vent::Steam | ranges::Vent::Fissure) { 24.0 } else { 0.0 };
-            if v.site != 2 && d < 80.0 && vent.is_none_or(|(n, _, _)| rank < n) {
-                vent = Some((rank, [f64::from(v.x), f64::from(v.y), f64::from(v.z)], v.size));
+            if v.site != 2 && d < 80.0 && vent.is_none_or(|(n, _, _, _)| rank < n) {
+                // (a tall column only off a geyser's pool or a big spring's; the rest have their haze alone)
+                let column = match v.vent {
+                    ranges::Vent::Geyser => true,
+                    ranges::Vent::Spring => v.size >= env::COLUMN_POOL,
+                    ranges::Vent::Steam | ranges::Vent::Fissure => false,
+                };
+                vent = Some((rank, [f64::from(v.x), f64::from(v.y), f64::from(v.z)], v.size, column));
             }
         }
         let surf = s.cliffs / (1.0 + (s.to_sea / 35.0).powi(2)) * (0.55 + 0.45 * e.wind_speed);
@@ -899,10 +905,10 @@ impl State {
         // (a geyser's roar comes up in a second, not over several)
         e.geyser += (geyser.0.min(1.0) - e.geyser) * 0.35;
         turn(&mut e.geyser_dir, geyser.1, geyser.0);
-        if let Some((_, at, size)) = vent {
-            (e.vent, e.vent_size) = (at, size);
+        if let Some((_, at, size, column)) = vent {
+            (e.vent, e.vent_size, e.vent_column) = (at, size, column);
         } else {
-            e.vent_size = 0.0;
+            (e.vent_size, e.vent_column) = (0.0, false);
         }
         follow(&mut e.ice, if s.on_ice { 1.0 } else { s.ice });
         follow(&mut e.exposure, s.exposure);

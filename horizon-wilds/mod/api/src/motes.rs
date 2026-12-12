@@ -385,7 +385,8 @@ fn activity(kind: Kind, env: &Env) -> f32 {
         Kind::Sand => env.sand(),
         Kind::Dust => env.dust(),
         Kind::Spindrift => env.spindrift(),
-        Kind::Steam | Kind::Haze => env.steam() * env.steam_density() * (env.vent_size > 0.0) as u8 as f32,
+        Kind::Steam => env.steam() * env.steam_density() * (env.vent_size > 0.0 && env.vent_column) as u8 as f32,
+        Kind::Haze => env.steam() * env.steam_density() * (env.vent_size > 0.0) as u8 as f32,
         Kind::Foam | Kind::Eddy | Kind::Rapids => env.foam,
         Kind::WhiteWater => env.white * (env.fall_width > 0.0) as u8 as f32,
         Kind::Surf => env.breakers,
@@ -395,19 +396,26 @@ fn activity(kind: Kind, env: &Env) -> f32 {
 }
 
 /// One of the columns of hot water the vent's rising steam comes off (`k`, one of a score, the same every time): a
-/// column of the vent's own pool (env.vent: its middle and the top of its pool, Ranges' point, which may lie off the
-/// water), found by trying a few places round it in turn; the foot of the steam on the water there, and how strongly
-/// it steams (the most near the middle). None if there is no water there (a steam vent in the rock, a fissure).
+/// column of the vent's own pool (env.vent: its middle and the top of its pool), found by trying a few places in the
+/// pool's middle round it in turn, each a block in from its rim; the foot of the steam on the water there, and how
+/// strongly it steams (the most near the middle). None if there is no such water (a steam vent in the rock, a
+/// fissure, a point off its pool).
 fn steam_column(env: &Env, terrain: &dyn Terrain, k: u32) -> Option<([f64; 3], f32)> {
     let (vx, vz) = (env.vent[0].floor() as i64, env.vent[2].floor() as i64);
     let pool = 0.5 * env.vent_size.min(24.0);
-    let reach = pool + 3.0;
+    let reach = 0.6 * pool + 1.0;
     for t in 0..16u64 {
         let salt = u64::from(k) * 16 + t;
         let (a, d) = (hashed(vx, vz, 0xA9 ^ salt) * std::f32::consts::TAU, reach * hashed(vx, vz, 0xD1 ^ salt).sqrt());
         let (x, z) = (env.vent[0] + f64::from(a.cos() * d), env.vent[2] + f64::from(a.sin() * d));
-        // (the vent's own pool, at its height: not a terrace below it)
+        // (the vent's own pool, at its height: not a terrace below it; and a block in from its rim)
         let Some((surface, _)) = hot_water(env, terrain, x, z).filter(|&(_, hot)| hot >= 1.0) else { continue };
+        let inside = [(1.0, 0.0), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0)]
+            .iter()
+            .all(|(dx, dz)| hot_water(env, terrain, x + dx, z + dz).is_some_and(|(y, _)| (y - surface).abs() < 0.5));
+        if !inside {
+            continue;
+        }
         let near = 1.0 / (1.0 + (d / (pool + 1.5)).powi(2) * 0.6);
         let strength = (0.55 + 0.45 * hashed(vx, vz, 0x57EA ^ salt)) * (0.6 + 0.4 * near);
         return Some(([x, surface + 0.05, z], strength));
@@ -829,12 +837,10 @@ impl Motes {
         }
         if kind == Kind::Steam {
             // rising from one of the vent's own pool's columns of water (the same few every time, each as strong as
-            // it is: its column of steam), found on the water round Ranges' point; the other pools lie under the
-            // haze; a vent with no water round it (a steam vent in the rock, a fissure) at its own place
-            let (vx, vz) = (env.vent[0].floor() as i64, env.vent[2].floor() as i64);
-            let (foot, strength) = match steam_column(env, terrain, rng.next() % 20) {
-                Some(found) => found,
-                None => ([env.vent[0], env.vent[1] + 0.1, env.vent[2]], 0.3 + 0.7 * hashed(vx, vz, 0x57EA)),
+            // it is: its column of steam), found on the water in the pool's middle round Ranges' point; never off
+            // the rock, so none where no such water is found (the other pools lie under the haze alone)
+            let Some((foot, strength)) = steam_column(env, terrain, rng.next() % 20) else {
+                return false;
             };
             if rng.unit() > strength {
                 return false;
@@ -1280,13 +1286,18 @@ mod tests {
         let windy = Env { habitat: habitat("minecraft:snowy_slopes"), ice: 1.0, wind_speed: 0.8, gust: 0.7, exposure: 0.8, ..Env::default() };
         let (motes, _) = run(&windy, &Lawn(class::SOLID, false), 5.0);
         assert!(count(&motes, Kind::Spindrift) > 60, "{}", count(&motes, Kind::Spindrift));
-        let spring = Env { springs: 1.0, vent: [6.0, 63.0, 4.0], vent_size: 8.0, ..Env::default() };
-        let (motes, drawn) = run(&spring, &Lawn(class::GROUND, false), 8.0);
+        let spring = Env { springs: 1.0, vent: [6.0, 63.0, 4.0], vent_size: 8.0, vent_column: true, ..Env::default() };
+        let (motes, drawn) = run(&spring, &Lawn(class::WATER, true), 8.0);
         assert!(count(&motes, Kind::Steam) > 10, "{}", count(&motes, Kind::Steam));
         assert!(motes.list.iter().filter(|m| m.kind == Kind::Steam).all(|m| (m.pos[0] - 6.0).abs() < 30.0 && m.pos[1] > 63.0));
         assert!(drawn.iter().all(|d| d.color.iter().all(|c| (0.0..=1.0).contains(c))));
         // no vent known, no steam
-        let (motes, _) = run(&Env { vent_size: 0.0, ..spring }, &Lawn(class::GROUND, false), 4.0);
+        let (motes, _) = run(&Env { vent_size: 0.0, ..spring }, &Lawn(class::WATER, true), 4.0);
+        assert_eq!(count(&motes, Kind::Steam) + count(&motes, Kind::Haze), 0);
+        // a small spring: its haze, no column; and no column off the rock where no water lies
+        let (motes, _) = run(&Env { vent_column: false, ..spring }, &Lawn(class::WATER, true), 6.0);
+        assert!(count(&motes, Kind::Steam) == 0 && count(&motes, Kind::Haze) > 10);
+        let (motes, _) = run(&spring, &Lawn(class::GROUND, false), 4.0);
         assert_eq!(count(&motes, Kind::Steam), 0);
     }
 
@@ -1313,7 +1324,7 @@ mod tests {
                 })
             }
         }
-        let spring = Env { springs: 1.0, vent: [1.5, 71.0, 1.5], vent_size: 6.0, ..Env::default() };
+        let spring = Env { springs: 1.0, vent: [2.5, 71.0, 2.5], vent_size: 6.0, vent_column: true, ..Env::default() };
         let (motes, drawn) = run(&spring, &Terraces, 12.0);
         let on = |m: &&Mote| Terraces.column(m.home[0].floor() as i32, m.home[2].floor() as i32).is_some_and(|c| c.water);
         // (the rising wisps: all off the vent's own pool)
@@ -1455,12 +1466,12 @@ mod tests {
         let cold = Env { habitat: habitat("minecraft:snowy_plains"), sun: 0.0, wind_speed: 0.05, ..Env::default() };
         let hot = Env { habitat: habitat("minecraft:desert"), sun: 1.0, wind_speed: 0.3, ..Env::default() };
         assert!(cold.steam_density() > 0.9 && hot.steam_density() < 0.25, "{} {}", cold.steam_density(), hot.steam_density());
-        let spring = |e: Env| Env { springs: 1.0, vent: [6.0, 63.0, 4.0], vent_size: 8.0, ..e };
-        let (thick, _) = run(&spring(cold), &Lawn(class::GROUND, false), 10.0);
-        let (thin, _) = run(&spring(hot), &Lawn(class::GROUND, false), 10.0);
+        let spring = |e: Env| Env { springs: 1.0, vent: [6.0, 63.0, 4.0], vent_size: 8.0, vent_column: true, ..e };
+        let (thick, _) = run(&spring(cold), &Lawn(class::WATER, true), 10.0);
+        let (thin, _) = run(&spring(hot), &Lawn(class::WATER, true), 10.0);
         assert!(count(&thick, Kind::Steam) > 3 * count(&thin, Kind::Steam), "{} {}", count(&thick, Kind::Steam), count(&thin, Kind::Steam));
         let windy = spring(Env { wind: [1.0, 0.0], wind_speed: 0.7, ..cold });
-        let (motes, drawn) = run(&windy, &Lawn(class::GROUND, false), 10.0);
+        let (motes, drawn) = run(&windy, &Lawn(class::WATER, true), 10.0);
         let high: Vec<&Mote> = motes.list.iter().filter(|m| m.kind == Kind::Steam && m.pos[1] > 65.0).collect();
         assert!(!high.is_empty());
         assert!(high.iter().map(|m| m.pos[0] - m.home[0]).sum::<f64>() / high.len() as f64 > 0.5);

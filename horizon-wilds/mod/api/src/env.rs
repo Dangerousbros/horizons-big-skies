@@ -90,6 +90,9 @@ pub struct Env {
     /// The nearest hot vent (its middle, and how big it is across): steam drifts off it.
     pub vent: [f64; 3],
     pub vent_size: f32,
+    /// Whether it has a tall column of steam rising off its pool (a geyser's, a big spring's: `COLUMN_POOL`); every
+    /// hot pool has its low haze.
+    pub vent_column: bool,
     /// Foam on the water (Ranges' flow round the player): how much a stream's foam there is (0 to 1, the more and
     /// the rougher the water within reach), white water at a fall's foot (0 to 1, by its drop) and where that is
     /// (its pool's middle, and the fall's width: 0 for none), and surf breaking on a shore (0 to 1, the more on a
@@ -179,6 +182,7 @@ impl Default for Env {
             geyser_dir: [0.0, 0.0],
             vent: [0.0; 3],
             vent_size: 0.0,
+            vent_column: false,
             foam: 0.0,
             white: 0.0,
             fall_at: [0.0; 3],
@@ -205,6 +209,12 @@ pub fn smoothstep(a: f32, b: f32, x: f32) -> f32 {
     let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
 }
+
+/// How wide a hot spring's pool is (blocks across, as Ranges tells it) before a tall column of steam rises off it as
+/// well as its low haze: a small spring has the haze alone, as does a site with no hot pool at all (Ranges' faint
+/// steam at its middle) and a steam vent or fissure in the rock. Geysers always have the column. (The vent pool at
+/// `go hotspring`, its site's one hot pool, is 3.3 across and keeps its column.)
+pub const COLUMN_POOL: f32 = 3.0;
 
 /// How much white water and spray a fall of the game's own water throws up where it lands (`Env::white`), falling
 /// `drop` blocks, `width` wide: a little even off a short step of a cascade, a great deal off a tall wide fall.
