@@ -122,7 +122,8 @@ Today 2.1 hides this, because everything is rebuilt anyway. Once 2.1 is fixed, t
 `cargo build -p horizon-world --example features_probe` resolves features for `horizon-world` with its dev-dependencies,
 so the unit differs from the game's:
 
-- The game's unit is `-C metadata=64bba39f…` and the probe's is `0bc1d068…`.
+- The game's unit is `-C metadata=0bc1d068…` and the probe's is `64bba39f…`. (The first version of this doc had
+  the two the wrong way round.)
 - After a terrain edit it recompiles in 24–26 s, on top of the game's own 30 s for the same crate.
 - `--server-tick` and `--water-probe` build in the same probe configuration.
 
@@ -136,7 +137,8 @@ Dirty horizon-client: the dependency `horizon-assets` was rebuilt ...
 
 The fix that keeps one configuration is a generated `native-probes` package. It would have normal dependencies only,
 on crates the game already builds: `horizon-core`, `horizon-world` and `serde_json` (these are the probes' imports). It
-would carry the probes as `[[bin]]`s and be built in the game's own cargo call.
+would carry the probes as `[[bin]]`s and share the game's cache configuration. (Phase 2 first built it in the game's
+  own cargo call; 5.6 moved it to a second call so it can't change the game's features.)
 
 ### 2.5 Probes and server-tick runs hold the lock
 
@@ -363,7 +365,9 @@ untouched.
 
 - `crates/native-probes` holds `features_probe`, `server_tick` and `water_probe` as `[[bin]]`s, from the same sources.
 - Its dependencies are normal ones only: `horizon-core`, `horizon-world`, and `serde_json` as horizon-world declares it.
-- It is built in the game's own cargo call, so `horizon-world` is built once, with the game's features.
+- It is built in a second cargo call, right after the game's own call. That call names the game's packages too, so
+  cargo resolves the same features and reuses the game's `horizon-world`. The game is built alone first, so nothing
+  the probes ask for can reach it (5.6).
 - It is always staged, so the workspace and `Cargo.lock` don't change when `--probe` is toggled. A build without
   `--probe` took 10 s.
 
@@ -446,7 +450,7 @@ old script and 17 with the new one.
 
 - **Size:** 138.7 MB before and after with the final script. It was 139.0 MB with 4b in place.
 - **Same code:** the workspace, features and profile are the same. The only addition is the separate probes package,
-  which the game exe doesn't link.
+  which the game exe doesn't link. 5.6 has the byte-level check the merge asked for.
 
 ### 5.3 The 65 ms ticks at 56,82 before: machine load, not the terrain
 
@@ -530,6 +534,73 @@ By crate:
 
 The full list, folder by folder with sizes, is in appendix A.
 
+### 5.6 The game exe after the merge: same features, one cache key differs
+
+The merge (e6ba224) produced exe `9ea53afe`, 138,728,960 bytes. `bin` has `cf629612`, 138,721,792 bytes. The merge
+session asked whether building the probes in the game's cargo call had changed the game's features (for example
+`serde_json`'s `raw_value`).
+
+**The fix anyway.** The probes no longer share the game's cargo call:
+
+- The game is built alone first, with the same arguments the old script used.
+- Then a second call builds `horizon-native-probes`. It names the game's packages too, so the features are the same and
+  only the probes compile (about 2 s).
+- If a probe ever asked for a feature the game doesn't have, the probes would get a configuration of their own. The game
+  would not change.
+
+**No feature differs.** All of the following were built from e6ba224:
+
+- **`cargo tree -e features`** for the game's packages (`-p horizon-native-game -p horizon-client-lib`):
+  - The old script's stage and the new one each list 289 packages, with identical features on every package,
+    horizon-* and `mod-*` included.
+  - Adding `-p horizon-native-probes` adds that one package and changes no other package's features.
+  - `serde_json` is `default, raw_value, std` in the game in both. `raw_value` comes from horizon-world's own manifest,
+    not from the probes.
+- **`-C metadata` of every unit the game's cargo call compiled:** the old script (run 50) and the new one (run 53) give
+  the same 15 units with the same hashes. This hash covers features, profile and dependencies.
+
+**Where the 7 KB came from.** The old script, run on e6ba224, also gives 138,728,960 bytes. Its `.text` is 7.8 KB larger
+than `bin`'s. So `bin` (built at 17:15) was built from older code than e6ba224, not from different features.
+
+**Byte for byte, old script against new, both on e6ba224:**
+
+- **Old against old (runs 50 and 51):** they differ in 24 bytes. link.exe stamps each build: the COFF time stamp, three
+  debug-directory stamps and the PDB GUID. No two builds are byte-identical, with either script.
+- **Old against new (runs 51 and 53):**
+  - The size and every section are the same.
+  - They differ in those 24 bytes plus one 32-character run: horizon-world's snapshot cache key `HORIZON_WORLD_SOURCES`
+    (`ecccab6b…` old, `5405c247…` new).
+  - `horizon-world/build.rs` hashes the sources, the manifests and the workspace `Cargo.lock`. The new lock lists
+    `horizon-native-probes`, so the hash changes.
+  - The effect in game: the first launch rebuilds the resolved-behaviour snapshot once, as it does after any engine
+    change.
+
+**For byte-identical exes,** take `native-probes` out of the workspace and give it a workspace and lock of its own. It
+would then build its own `horizon-world`, which is the old 5–26 s per terrain build (2.4). I didn't do this: the cache
+key is the only difference and nothing in the game's behaviour depends on it.
+
+**Rerun with the fix** (e6ba224 plus this commit; quiet machine, no cargo or rustc running during the server tick):
+
+| Run | Whole build | Lock held | `features_probe` |
+|---|---:|---:|---|
+| first new build after an old-script build | 173 s | 69 s* | 24/24 |
+| no change | 41 s | 12 s | 24/24 |
+| Wilds edit | 48 s | 18 s | 24/24 |
+| Wilds edit reverted | 48 s | 17 s | 24/24 |
+| full, `--probe --server-tick --tick-at 56,82` | 303 s | 12 s | 24/24 |
+
+\* This is the switch cost from section 6. horizon-mixins runs again before the lock, then under it come the full sync
+and the `Cargo.lock` cascade.
+
+The full run's server tick, 60 s a mode, had no ticks over 50 ms:
+
+- off: max 0.07 ms;
+- new at spawn: max 3.92 ms;
+- new at 56,82: max 6.94 ms, worldgen 3.12 s.
+
+The machine was at 7–16% CPU with no cargo or rustc running (`load-5682-fix.txt`). The probe call took 2 s in every
+run. With the fix, every `features_probe` run gave 24/24, which makes 35 of 35 across Phase 2.
+
 ## 6. For `AGENTS.md` (Codex) and the other sessions: what changed in the build
 
 - **The same command.** `python tools/build_modpack.py --probe --server-tick --session NAME --wait 60` is unchanged.
@@ -542,6 +613,9 @@ The full list, folder by folder with sizes, is in appendix A.
 - **The probes moved.**
   - They are binaries of the generated workspace member `crates/native-probes`, no longer `horizon-world` examples.
   - Their exes are `stage-features-target/fast/features_probe.exe`, `server_tick.exe` and `water_probe.exe`.
+  - The script builds the game alone first, in the same cargo call as before (`-p horizon-native-game` or
+    `-p horizon-client`, with `-p horizon-client-lib`). Then it builds the probes in a second call that also names the
+    game's packages, so both calls share one feature set and one cache. The second call takes about 2 s.
   - `cargo build --example features_probe -p horizon-world` is no longer how the pack builds them. Don't use it: it
     builds a second `horizon-world` with dev-dependency features.
 - **There is a new file, `stage-features/.modpack-stage.json`:** the stage's record.
