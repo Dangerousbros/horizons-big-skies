@@ -1092,7 +1092,9 @@ impl Motes {
             // (and gone before it reaches the camera: a speck at your eye would fill the view; a puff of smoke, wide
             // as it is, sooner)
             let near = if m.kind == Kind::Smoke { crate::env::smoothstep(2.0, 9.0, dist) } else { crate::env::smoothstep(0.35, 1.4, dist) };
-            let envelope = (t / 0.1).min(1.0) * ((1.0 - t) / 0.25).min(1.0) * far * near;
+            // (a volcano's smoke, long-lived as it is, shows within a second, so its plume rises out of the crater)
+            let fade_in = if m.kind == Kind::Smoke { (m.age / 0.8).min(1.0) } else { (t / 0.1).min(1.0) };
+            let envelope = fade_in * ((1.0 - t) / 0.25).min(1.0) * far * near;
             if envelope <= 0.003 {
                 continue;
             }
@@ -1169,10 +1171,9 @@ impl Motes {
                 Kind::Smoke => {
                     // a dark grey puff, spreading as it rises and thinning out: thin enough that the plume is a plume,
                     // not a wall, however many lie behind each other
-                    let born = (m.age / 2.0).min(1.0);
                     let grey = 0.42 + 0.14 * m.more[1];
                     // (as strong for most of its life, so the plume reads all the way up, not only at its foot)
-                    let alpha = 0.13 * (1.0 - smooth(0.55, 1.0, t)) * born;
+                    let alpha = 0.13 * (1.0 - smooth(0.55, 1.0, t));
                     out.push(Drawn {
                         size: m.size * (1.0 + 4.0 * t.sqrt()),
                         spin: s * 6.0 + m.more[0] * m.age,
