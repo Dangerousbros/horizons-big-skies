@@ -22,6 +22,8 @@ const STREAMS: usize = 8;
 /// Falls and geothermal vents: how far they are told.
 pub const FALL_REACH: f64 = 1500.0;
 pub const VENT_REACH: f64 = 3000.0;
+/// Volcanoes: how far they are told (their smoke stands high, seen from far).
+pub const VOLCANO_REACH: f64 = 3000.0;
 const FALLS: usize = 12;
 const VENTS: usize = 48;
 /// The least drop that is a waterfall here (Big Skies' own, falls.rs MIN_DROP).
@@ -168,6 +170,22 @@ pub struct Senses {
     pub flow: Flow,
     pub falls: Vec<Fall>,
     pub vents: Vec<Hot>,
+    /// The volcanoes within VOLCANO_REACH, nearest first (continents::peaks), for Horizon Wilds' smoke and embers.
+    pub volcanoes: Vec<Volcano>,
+}
+
+/// A volcano: its crater's middle (world x z), its crater's radius (blocks) and rim (y), the lava's level in the
+/// crater (y: its top block is a block under it) if it is active (None: dormant), whether it stands in the sea (a
+/// volcanic island), and how far it is (blocks).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Volcano {
+    pub x: f32,
+    pub z: f32,
+    pub crater: f32,
+    pub rim: f32,
+    pub lava: Option<f32>,
+    pub island: bool,
+    pub distance: f32,
 }
 
 /// The streams' water round a place on a lattice FLOW_STEP blocks apart, FLOW_N a side (its north-west point at
@@ -453,7 +471,31 @@ pub fn senses(world: &Arc<World>, x: i32, z: i32) -> Senses {
 
     s.falls = falls_near(world, x, z, FALL_REACH);
     s.vents = vents_near(world, x, z, VENT_REACH);
+    s.volcanoes = volcanoes_near(world, x, z, VOLCANO_REACH);
     s
+}
+
+/// The volcanoes within `reach` of column x z, nearest first.
+pub fn volcanoes_near(world: &Arc<World>, x: i32, z: i32, reach: f64) -> Vec<Volcano> {
+    let (px, pz) = world.map_point(x, z);
+    let mut out: Vec<Volcano> = super::peaks::volcanoes_near(world, px, pz, reach * 1.1)
+        .into_iter()
+        .filter_map(|p| {
+            let (wx, wz) = world.unwarp(p.x, p.z);
+            let distance = (wx - f64::from(x)).hypot(wz - f64::from(z));
+            (distance <= reach).then(|| Volcano {
+                x: wx as f32,
+                z: wz as f32,
+                crater: p.crater as f32,
+                rim: super::peaks::rim_of(&p) as f32,
+                lava: p.lava.map(|l| l as f32),
+                island: p.kind == super::peaks::Kind::Island,
+                distance: distance as f32,
+            })
+        })
+        .collect();
+    out.sort_by(|a, b| a.distance.total_cmp(&b.distance));
+    out
 }
 
 /// The map's waterfalls (tile.falls) with their foot within `reach` of column x z, nearest first.

@@ -565,7 +565,20 @@ pub fn allows(rule: Rule, world: &Arc<World>, x: i32, z: i32) -> bool {
     ops::prof::time(k, || allows_inner(rule, world, x, z))
 }
 
+/// Whether x z lies on a volcano's bare cone (peaks.rs): no tree, plant or boulder there.
+pub fn on_cone(world: &Arc<World>, x: i32, z: i32) -> bool {
+    let c = world.cached_column(x, z);
+    c.peak == 2 && c.volcano.t < 0.8
+}
+
 fn allows_inner(rule: Rule, world: &Arc<World>, x: i32, z: i32) -> bool {
+    if matches!(rule, Rule::Tree(_) | Rule::Stock | Rule::Plant(_) | Rule::Rock(_)) && on_cone(world, x, z) {
+        return false;
+    }
+    // (and no tree on a horn's or pyramid's raised summit)
+    if matches!(rule, Rule::Tree(_) | Rule::Stock) && world.cached_column(x, z).peak == 1 {
+        return false;
+    }
     match rule {
         Rule::Streamside => {
             let c = world.cached_column(x, z);

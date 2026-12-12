@@ -297,6 +297,7 @@ fn run(args: &[String]) -> Result<(), Box<dyn Error>> {
         ["gorges", seed, r] => coasts::gorges(number(seed, "seed")?, number(r, "r")?),
         ["isle-count", seed, r] => coasts::isle_count(number(seed, "seed")?, number(r, "r")?),
         ["perched", seed, x0, z0, x1, z1] => coasts::perched(number(seed, "seed")?, number(x0, "x0")?, number(z0, "z0")?, number(x1, "x1")?, number(z1, "z1")?),
+        ["peaks", seed, r] => coasts::peaks(number(seed, "seed")?, number(r, "r")?),
         ["mushrooms", seed, r] => coasts::mushrooms(number(seed, "seed")?, number(r, "r")?),
         ["rocks", seed, r] => coasts::rocks(number(seed, "seed")?, number(r, "r")?),
         ["palms", seed, x0, z0, x1, z1] => {
