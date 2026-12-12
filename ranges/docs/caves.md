@@ -7,6 +7,39 @@ underwater rivers which actually flow, giant crystal caves of amethyst and tinte
 caves and deep dark with variation and new features. The same rules apply, no new blocks, passive visual effects and
 audio only for ambience and care in what we change about vanilla ore generation."
 
+**Tiers (agreed with the upper-caves session, `claude/ranges-caves-upper`):** James wants the caves tiered: "surface
+entrances aren't too unusual its only deeper than things get wacky".
+
+- **The natural tier** belongs to the upper-caves session. It runs from the surface down to y 8: karst, lava tubes, ice
+  caves, sea caves, the water table, and the sulfur caves under the geothermal sites.
+- **The transition** runs from y 8 to y −8. The natural tier fades out and the fantasy tier fades in, by a smoothstep,
+  through the shared `caves::tier_weight(y)`. Only passages and sparse hints go in this band: a little lichen, a copper
+  stain. No set pieces.
+- **The fantasy tier** is this branch. It lies below y −8, down to bedrock: the deepslate world. It never reaches the
+  surface or the natural tier.
+
+The band lines up with vanilla's deepslate change (y 0 to 8). Because the line is fixed in y, under mountains the
+natural tier is simply taller.
+
+**Handed to the upper tier:**
+- the lush sinkholes and anything else that opens to the sky;
+- the river mouths into sea caves;
+- links to surface springs and hot springs.
+
+**Shared code:**
+- **`continents/caves/mod.rs`** is owned by the upper-caves session. It holds `tier_weight`, a per-chunk fill and
+  per-block lookup, one decoration-time feature, each tier's `sites_near`, and one combined `Senses.cave` for Wilds.
+  Each tier keeps out of the other's chambers in the band through `sites_near`.
+- **`continents/caves/deep*.rs`** is this branch's.
+- **`continents/caves/upper*.rs`** is theirs.
+- **`terrain.rs`** gets one call in `fill_proto`.
+
+**Preview tool:**
+- They build `section` and `slice at y`.
+- This branch adds the in-cave view and the engine `volume` dump on top of theirs.
+
+Where the text below says otherwise, the tiers win.
+
 **In short:**
 - The caves are built during terrain generation, in the place where Ranges already cuts volcano craters block by block.
 - Each cave type is a set of planned *sites*, worked out from the map the same way in every chunk.
@@ -86,11 +119,11 @@ does this beside the sea (its step 7). Structures place after `fill_proto`, so t
 
 | type | share | depth (y) | under what surface |
 |---|---|---|---|
-| Copper caves | 25% | −10 to 45 | hills and mountains (ground 40+ over the sea), strata country first |
-| Mushroom caves | 20% | 0 to 50 | wet lowland: humidity bands 3–4, forest, swamp and riverwood ground within 300 blocks of a stream |
-| Crystal caves | 15% | −50 to 10 | high rock and the volcanic and geothermal country (`peaks`, `geothermal`) |
-| Underground rivers | 25% | 10 to 55, falling downstream | from upland to a stream head or a sea cliff (2.3) |
-| Lush and deep dark variants | 15% | inside their vanilla biome only | wherever vanilla puts those biomes |
+| Copper caves | 25% | −56 to −8 | hills and mountains (ground 40+ over the sea), strata country first |
+| Mushroom caves | 20% | −48 to −8 | wet lowland: humidity bands 3–4, forest, swamp and riverwood ground within 300 blocks of a stream |
+| Crystal caves | 15% | −60 to −16 | high rock and the volcanic and geothermal country (`peaks`, `geothermal`) |
+| Underground rivers | 25% | −56 to −8, falling downstream | self-contained: a spring out of the rock, then a run, then a sump (2.3) |
+| Lush and deep dark variants | 15% | inside their vanilla biome, below y −8 only | wherever vanilla puts those biomes |
 
 ### 2.1 Copper caves: the old works
 
@@ -172,7 +205,8 @@ shroomlights. About half the floor stays at light 0.
 - **Head.** A rising spring out of a crack in the wall, or a fall out of a shaft from a higher chamber.
 - **Run.** 200–900 blocks under the land, falling 10–40 blocks. Its level steps down in whole blocks, like the surface
   streams.
-- **Mouth.** One of two:
+- **Mouth.** *(Tiers: in the fantasy tier the mouth is a sump below y −8. The two mouths below now belong to the
+  upper tier. A deep river may later rise to meet a water-table point that the upper tier publishes in the band.)* One of two:
   - a **resurgence**: a flooded sump rising to the head of a surface stream (`landform::spring_near`). The stream on
     the map then visibly starts where the underground river comes up;
   - a **sea cave**: the channel comes out at sea level in a cliffed coast.
@@ -244,6 +278,7 @@ runs as well.
   - These are the one feature that **opens the surface**: at most 7 wide, only in a gentle hollow, never within 24
     blocks of water.
   - They touch the terrain session's ground, so they are **off until James and the terrain session agree**.
+  - *(Tiers: sinkholes now belong to the upper-caves session.)*
 
 **Deep dark:**
 - **Crevasses.** Rifts 3–6 wide and 20–40 deep in the deep dark floor, lined with sculk and veins, with a few sculk
