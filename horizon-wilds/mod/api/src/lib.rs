@@ -415,6 +415,9 @@ struct State {
     far_age: f32,
     /// How long since the land was last looked over for a volcano's crater (volcano.rs).
     volcano_age: f32,
+    /// The nearest volcano Ranges tells of (its crater's middle on its lava, or under its rim if dormant; how wide;
+    /// whether active), None if none is near; unset without Ranges' senses, when the land is looked over instead.
+    sensed_volcano: Option<Option<([f64; 3], f32, bool)>>,
     far_version: u64,
     far_snapshot: Option<NativeClientChunks>,
     /// Chunks the scan has read that have changed since, not yet read again (so a change is never lost to the scan's
@@ -565,6 +568,7 @@ impl Default for State {
             far_origin: None,
             far_age: 0.0,
             volcano_age: f32::MAX,
+            sensed_volcano: None,
             far_version: 0,
             far_snapshot: None,
             water_snapshot: None,
@@ -832,6 +836,7 @@ impl State {
             self.map_fall = rivers::Fall::default();
             self.near_sea = 0.0;
             self.senses = None;
+            self.sensed_volcano = None;
             return;
         };
         let from = |x: f32, y: f32, z: f32| {
@@ -914,6 +919,11 @@ impl State {
         } else {
             (e.vent_size, e.vent_column) = (0.0, false);
         }
+        // (the nearest volcano Ranges tells of, as far as its smoke is seen: its crater, and its lava if it is active)
+        self.sensed_volcano = Some(s.volcanoes.iter().filter(|v| v.distance < motes::SMOKE_RADIUS).min_by(|a, b| a.distance.total_cmp(&b.distance)).map(|v| {
+            let y = v.lava.map_or(v.rim - 1.5, |l| l - 0.1);
+            ([f64::from(v.x), f64::from(y), f64::from(v.z)], 2.0 * v.crater, v.lava.is_some())
+        }));
         follow(&mut e.ice, if s.on_ice { 1.0 } else { s.ice });
         follow(&mut e.exposure, s.exposure);
         follow(&mut e.arid, if s.aridity > 0.0 { (s.aridity / 0.3).clamp(0.0, 1.0) } else { 0.0 });
@@ -1642,12 +1652,15 @@ impl Hooks for Wilds {
                 state.env.white = env::fall_white(f.drop, f.width);
             }
         }
-        // (a volcano's crater round the player, from the land: looked for every few seconds, its smoke and embers the
-        // motes')
+        // (a volcano's crater round the player, its smoke and embers the motes': the one Ranges tells of, or without
+        // Ranges' senses, one found in the land, looked for every few seconds)
         state.volcano_age += event.elapsed.as_secs_f32().min(1.0);
-        if state.volcano_age > 3.0 {
+        if let Some(sensed) = state.sensed_volcano {
+            (state.env.volcano, state.env.volcano_size, state.env.volcano_active) = sensed.unwrap_or(([0.0; 3], 0.0, false));
+        } else if state.volcano_age > 3.0 {
             state.volcano_age = 0.0;
-            (state.env.volcano, state.env.volcano_size) = volcano::find(&land, camera.position).unwrap_or(([0.0; 3], 0.0));
+            (state.env.volcano, state.env.volcano_size, state.env.volcano_active) =
+                volcano::find(&land, camera.position).map_or(([0.0; 3], 0.0, false), |(at, size)| (at, size, true));
         }
         state.motes.step(dt, camera.position, look, &state.env, settings.motes, &land);
         // the water round the player, for the waves: made again, on a thread of its own, when the land has changed,

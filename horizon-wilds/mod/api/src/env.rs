@@ -97,6 +97,8 @@ pub struct Env {
     /// volcano.rs): smoke drifts off it and embers rise from its lava.
     pub volcano: [f64; 3],
     pub volcano_size: f32,
+    /// Whether it is active (lava in its crater): a dormant one has no embers and at most a faint wisp of smoke.
+    pub volcano_active: bool,
     /// Foam on the water (Ranges' flow round the player): how much a stream's foam there is (0 to 1, the more and
     /// the rougher the water within reach), white water at a fall's foot (0 to 1, by its drop) and where that is
     /// (its pool's middle, and the fall's width: 0 for none), and surf breaking on a shore (0 to 1, the more on a
@@ -189,6 +191,7 @@ impl Default for Env {
             vent_column: false,
             volcano: [0.0; 3],
             volcano_size: 0.0,
+            volcano_active: false,
             foam: 0.0,
             white: 0.0,
             fall_at: [0.0; 3],

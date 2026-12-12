@@ -583,7 +583,7 @@ fn saved_places() {
             let crater = if given.len() == 4 { Some(([given[0], given[1], given[2]], given[3] as f32)) } else { crate::volcano::find(&land, view.eye) };
             match crater {
                 Some((at, size)) => {
-                    let env = Env { volcano: at, volcano_size: size, sun: 1.0, wind: [0.8, 0.6], wind_speed: 0.35, ..Env::default() };
+                    let env = Env { volcano: at, volcano_size: size, volcano_active: true, sun: 1.0, wind: [0.8, 0.6], wind_speed: 0.35, ..Env::default() };
                     let smoke = simulate(&env, &land, view.eye, view.look, 60.0);
                     let embers = smoke.iter().filter(|d| d.glow == crate::motes::light::OWN).count() / 2;
                     eprintln!("  {}: a crater at {at:?}, {size:.1} wide: {} motes of smoke and embers, {embers} embers", view.name, smoke.len());

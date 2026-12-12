@@ -400,7 +400,9 @@ fn activity(kind: Kind, env: &Env) -> f32 {
         Kind::Spindrift => env.spindrift(),
         Kind::Steam => env.steam() * env.steam_density() * (env.vent_size > 0.0 && env.vent_column) as u8 as f32,
         Kind::Haze => env.steam() * env.steam_density() * (env.vent_size > 0.0) as u8 as f32,
-        Kind::Smoke | Kind::Ember => (env.volcano_size > 0.0) as u8 as f32,
+        // (a dormant volcano: a faint wisp, no embers)
+        Kind::Smoke => (env.volcano_size > 0.0) as u8 as f32 * if env.volcano_active { 1.0 } else { 0.12 },
+        Kind::Ember => (env.volcano_size > 0.0 && env.volcano_active) as u8 as f32,
         Kind::Foam | Kind::Eddy | Kind::Rapids => env.foam,
         Kind::WhiteWater => env.white * (env.fall_width > 0.0) as u8 as f32,
         Kind::Surf => env.breakers,
@@ -1174,7 +1176,7 @@ impl Motes {
                     // not a wall, however many lie behind each other
                     let grey = 0.42 + 0.14 * m.more[1];
                     // (as strong for most of its life, so the plume reads all the way up, not only at its foot)
-                    let alpha = 0.13 * (1.0 - smooth(0.55, 1.0, t));
+                    let alpha = 0.13 * (1.0 - smooth(0.55, 1.0, t)) * if env.volcano_active { 1.0 } else { 0.6 };
                     out.push(Drawn {
                         size: m.size * (1.0 + 4.0 * t.sqrt()),
                         spin: s * 6.0 + m.more[0] * m.age,
@@ -1471,6 +1473,7 @@ mod tests {
         let windy = |at: [f64; 2], y: i32| Env {
             volcano: [at[0], f64::from(y) + 0.9, at[1]],
             volcano_size: 9.0,
+            volcano_active: true,
             wind: [1.0, 0.0],
             wind_speed: 0.4,
             ..Env::default()
@@ -1500,6 +1503,10 @@ mod tests {
         // no crater, none
         let (motes, _) = run(&Env { volcano_size: 0.0, ..windy(near, y) }, &Crater { at: near, y }, 6.0);
         assert_eq!(count(&motes, Kind::Smoke) + count(&motes, Kind::Ember), 0);
+        // a dormant one: no embers, a faint wisp of a few puffs
+        let (motes, _) = run(&Env { volcano_active: false, ..windy(near, y) }, &Crater { at: near, y }, 60.0);
+        let wisp = count(&motes, Kind::Smoke);
+        assert!(count(&motes, Kind::Ember) == 0 && (1..=25).contains(&wisp), "{wisp}");
     }
 
     /// Foam drifts down a stream at its current, more where it runs rough, and none without the map's flow; white
