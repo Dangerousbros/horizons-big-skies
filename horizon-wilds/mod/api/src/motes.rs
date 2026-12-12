@@ -648,12 +648,12 @@ impl Motes {
                     // the plume leans downwind and spreads; a slow roll in it
                     let t = m.age / m.life;
                     let h = ((m.pos[1] - m.home[1]) as f32).max(0.0);
-                    let rise = 1.3 * (1.0 - 0.7 * t) + 0.2;
-                    let carried = (0.3 + 0.1 * h.min(30.0)) * gust;
+                    let rise = 2.2 * (1.0 - 0.6 * t) + 0.3;
+                    let carried = (0.6 + 0.22 * h.min(45.0)) * gust;
                     let roll = [0.25 * (h * 0.3 + time * 0.2 + s * 9.0).sin(), 0.25 * (h * 0.27 - time * 0.17 + s * 7.0).cos()];
                     let target = [wind[0] * carried + roll[0], rise, wind[1] * carried + roll[1]];
                     for i in 0..3 {
-                        m.vel[i] += (target[i] - m.vel[i]) * (dt * 0.6).min(1.0);
+                        m.vel[i] += (target[i] - m.vel[i]) * (dt * 0.8).min(1.0);
                     }
                 }
                 Kind::Ember => {
@@ -851,7 +851,7 @@ impl Motes {
             if off[0] * off[0] + off[1] * off[1] + off[2] * off[2] > SMOKE_RADIUS * SMOKE_RADIUS {
                 return false;
             }
-            let (life, size, seed) = (rng.range(22.0, 34.0), rng.range(3.0, 5.0), rng.next());
+            let (life, size, seed) = (rng.range(30.0, 46.0), rng.range(2.5, 4.0), rng.next());
             let (spin, shade) = (rng.range(-0.08, 0.08), rng.unit());
             self.list.push(new(kind, pos, [0.0, 1.0, 0.0], foot, life, size, seed, [spin, shade]));
             return true;
@@ -1170,10 +1170,10 @@ impl Motes {
                     // a dark grey puff, spreading as it rises and thinning out: thin enough that the plume is a plume,
                     // not a wall, however many lie behind each other
                     let born = (m.age / 2.0).min(1.0);
-                    let grey = 0.26 + 0.12 * m.more[1];
-                    let alpha = 0.3 * (1.0 - t).powf(1.4) * born;
+                    let grey = 0.42 + 0.14 * m.more[1];
+                    let alpha = 0.16 * (1.0 - t).powf(1.2) * born;
                     out.push(Drawn {
-                        size: m.size * (1.0 + 3.2 * t.sqrt()),
+                        size: m.size * (1.0 + 4.0 * t.sqrt()),
                         spin: s * 6.0 + m.more[0] * m.age,
                         glow: light::VAPOUR,
                         ..plain([grey, grey * 0.97, grey * 0.94], alpha, sprite::PLUME)
@@ -1479,11 +1479,11 @@ mod tests {
         assert!(smoke.len() > 60, "{}", smoke.len());
         assert_eq!(count(&motes, Kind::Ember), 0);
         let high: Vec<&&Mote> = smoke.iter().filter(|m| m.pos[1] > f64::from(y) + 12.0).collect();
-        assert!(!high.is_empty() && smoke.iter().any(|m| m.pos[1] > f64::from(y) + 20.0));
+        assert!(!high.is_empty() && smoke.iter().any(|m| m.pos[1] > f64::from(y) + 35.0));
         let lean = high.iter().map(|m| m.pos[0] - m.home[0]).sum::<f64>() / high.len() as f64;
-        assert!(lean > 3.0, "the plume leans downwind {lean}");
+        assert!(lean > 8.0, "the plume leans downwind {lean}");
         let puffs: Vec<&Drawn> = drawn.iter().filter(|d| d.sprite == sprite::PLUME).collect();
-        assert!(puffs.len() > 40 && puffs.iter().all(|d| d.color[3] <= 0.3 && d.color[0] < 0.45 && d.glow == light::VAPOUR));
+        assert!(puffs.len() > 40 && puffs.iter().all(|d| d.color[3] <= 0.16 && d.color[0] < 0.6 && d.glow == light::VAPOUR));
         // close by: embers off the lava, gone within a few blocks
         let (near, y) = ([6.0, 8.0], 64);
         let (motes, drawn) = run(&windy(near, y), &Crater { at: near, y }, 6.0);

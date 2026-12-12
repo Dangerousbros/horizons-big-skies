@@ -574,11 +574,14 @@ fn saved_places() {
             motes.extend(steam);
         }
         // (WILDS_SAVED_VOLCANO=on: a volcano's crater found in the land as the game finds it (volcano.rs), its smoke
-        // and embers as the game's motes have them, in a breeze)
-        if std::env::var("WILDS_SAVED_VOLCANO").is_ok_and(|v| v == "on") {
+        // and embers as the game's motes have them, in a breeze; or "x,y,z,size", a crater there (as a sense would
+        // tell it, or one further off than the read round the eye reaches))
+        if let Ok(v) = std::env::var("WILDS_SAVED_VOLCANO") {
             let read = Read::new(&saved, &saved.classes, here);
             let land = Land { read: &read, saved: &saved };
-            match crate::volcano::find(&land, view.eye) {
+            let given: Vec<f64> = v.split(',').filter_map(|n| n.trim().parse().ok()).collect();
+            let crater = if given.len() == 4 { Some(([given[0], given[1], given[2]], given[3] as f32)) } else { crate::volcano::find(&land, view.eye) };
+            match crater {
                 Some((at, size)) => {
                     let env = Env { volcano: at, volcano_size: size, sun: 1.0, wind: [0.8, 0.6], wind_speed: 0.35, ..Env::default() };
                     let smoke = simulate(&env, &land, view.eye, view.look, 40.0);
