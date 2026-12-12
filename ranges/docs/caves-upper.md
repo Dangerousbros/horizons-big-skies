@@ -50,7 +50,21 @@ of them, and makes chambers taller under high relief. It does not replace vanill
 
 ## 2. The shared hook and the tier boundary
 
-**Proposed to Fantasy caves; their answer is not in yet.**
+**Agreed with Fantasy caves (`claude/ranges-caves`).** On top of what follows, they agreed or asked for:
+
+- **The band:** the deep tier puts no set pieces in the y 8 to −8 band, only passages and sparse hints.
+- **What the upper tier owns:** everything that opens to the sky (lush sinkholes too), sea-cave mouths, and the
+  links to surface springs and hot springs. Deep rivers stay self-contained below y −8.
+- **What `mod.rs` will hold (this session owns it, and the `fill_proto` call):**
+  - a per-chunk entry, `fill_chunk(world, x0, z0, min_y, max_y, set)`, with `block(x, y, z)` kept for the preview;
+  - a second registration point at decoration time: one placed feature, `ranges:ground/caves`, in
+    `underground_decoration` beside `DETAIL`, which dispatches to both tiers;
+  - `upper::sites_near` and `deep::sites_near`, so each tier keeps out of the other's chambers;
+  - one combined `Senses.cave` field for Wilds.
+- **The preview:** this session builds `section --caves` and `slice`. Fantasy caves adds an in-cave ray-cast view
+  and an engine volume dump on top of them.
+
+The original proposal follows.
 
 - **Tier boundary, in absolute y:**
   - the natural tier at full weight from the surface down to y 8;
