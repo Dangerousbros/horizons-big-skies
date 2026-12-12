@@ -172,6 +172,8 @@ pub struct Senses {
     pub vents: Vec<Hot>,
     /// The volcanoes within VOLCANO_REACH, nearest first (continents::peaks), for Horizon Wilds' smoke and embers.
     pub volcanoes: Vec<Volcano>,
+    /// The caves under and about the place (caves/mod.rs: both tiers' lakes, falls and openings, at every depth).
+    pub cave: super::caves::Sense,
 }
 
 /// A volcano: its crater's middle (world x z), its crater's radius (blocks) and rim (y), the lava's level in the
@@ -472,6 +474,7 @@ pub fn senses(world: &Arc<World>, x: i32, z: i32) -> Senses {
     s.falls = falls_near(world, x, z, FALL_REACH);
     s.vents = vents_near(world, x, z, VENT_REACH);
     s.volcanoes = volcanoes_near(world, x, z, VOLCANO_REACH);
+    s.cave = super::caves::sense(world, x, z);
     s
 }
 

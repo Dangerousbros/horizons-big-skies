@@ -35,16 +35,18 @@ def read(p: Path) -> str:
     return p.read_text(encoding="utf-8")
 
 
-def continents() -> str:
-    """continents/mod.rs with each of its `pub mod NAME;` (continents/NAME.rs) written inline."""
-    text = read(NATIVE / "continents" / "mod.rs")
+def continents(folder: Path = NATIVE / "continents") -> str:
+    """continents/mod.rs with each of its `pub mod NAME;` (continents/NAME.rs, or a folder continents/NAME/ with its
+    own mod.rs, joined the same way) written inline."""
+    text = read(folder / "mod.rs")
     names = re.findall(r"(?m)^pub mod (\w+);", text)
-    on_disk = sorted(p.stem for p in (NATIVE / "continents").glob("*.rs") if p.stem != "mod")
+    on_disk = sorted([p.stem for p in folder.glob("*.rs") if p.stem != "mod"]
+                     + [p.name for p in folder.iterdir() if p.is_dir() and (p / "mod.rs").is_file()])
     if sorted(names) != on_disk:
-        sys.exit(f"continents/mod.rs declares {sorted(names)} but continents/ holds {on_disk}")
+        sys.exit(f"{folder.name}/mod.rs declares {sorted(names)} but {folder.name}/ holds {on_disk}")
     for name in names:
         decl = f"pub mod {name};"
-        body = read(NATIVE / "continents" / f"{name}.rs")
+        body = continents(folder / name) if (folder / name).is_dir() else read(folder / f"{name}.rs")
         inner = "".join(f"    {line}" if line.strip() else "\n" for line in body.splitlines(keepends=True))
         text = text.replace(decl, f"pub mod {name} {{\n{inner}}}")
     return text
