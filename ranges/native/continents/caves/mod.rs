@@ -1,7 +1,7 @@
 //! The caves Ranges adds under its land, in two tiers (docs/caves-upper.md, and the deep tier's own doc):
-//! - the **upper** tier (`upper*.rs`): natural caves shaped by the land over them (karst, lava tubes, ice caves, sea
+//! - the **upper** tier (`upper/`): natural caves shaped by the land over them (karst, lava tubes, ice caves, sea
 //!   caves, halls, a water table), from the surface down to `UPPER_FULL`;
-//! - the **deep** tier (`deep*.rs`): the fantasy caves, at full strength under `DEEP_FULL`.
+//! - the **deep** tier (`deep.rs`, or a `deep/` folder with its own mod.rs): the fantasy caves, at full strength under `DEEP_FULL`.
 //!
 //! Between the two a smoothstep hands over (`tier_weight`). This file is the one registration point both tiers share:
 //! the chunk fill (`fill_chunk`, from terrain.rs `fill_proto`, after vanilla's noise, aquifers, surface and carvers and
@@ -57,9 +57,13 @@ pub enum Cell {
     Air,
     Water,
     Lava,
-    /// Stone, deepslate and the other ground blocks a cave may cut.
+    /// Stone, deepslate and the other ground blocks a cave may cut, or line.
     Solid,
-    /// Anything else (a structure's block, ice, a plant): left as it is.
+    /// An ore (or a vein's raw block): a cave may cut it, but never lines it over.
+    Ore,
+    /// Ice, packed ice, blue ice, snow blocks (a glacier's).
+    Ice,
+    /// Anything else (a structure's block, a plant): left as it is.
     Other,
 }
 
@@ -69,14 +73,15 @@ pub fn cell(name: &str) -> Cell {
         "air" | "cave_air" | "void_air" | "" => Cell::Air,
         "water" | "bubble_column" => Cell::Water,
         "lava" => Cell::Lava,
-        n if n.ends_with("_ore")
-            || matches!(
-                n,
-                "stone" | "deepslate" | "granite" | "diorite" | "andesite" | "tuff" | "calcite" | "dirt" | "gravel"
-                    | "sand" | "sandstone" | "clay" | "coarse_dirt" | "grass_block" | "podzol" | "mud" | "basalt"
-                    | "smooth_basalt" | "blackstone" | "terracotta" | "red_sand" | "red_sandstone" | "dripstone_block"
-                    | "copper_ore" | "raw_copper_block" | "raw_iron_block"
-            ) || n.ends_with("_terracotta") =>
+        "ice" | "packed_ice" | "blue_ice" | "snow_block" => Cell::Ice,
+        n if n.ends_with("_ore") || n.starts_with("raw_") && n.ends_with("_block") => Cell::Ore,
+        n if matches!(
+            n,
+            "stone" | "deepslate" | "granite" | "diorite" | "andesite" | "tuff" | "calcite" | "dirt" | "gravel" | "sand"
+                | "sandstone" | "clay" | "coarse_dirt" | "grass_block" | "podzol" | "mud" | "basalt" | "smooth_basalt"
+                | "blackstone" | "terracotta" | "red_sand" | "red_sandstone" | "dripstone_block" | "moss_block"
+                | "rooted_dirt" | "smooth_sandstone" | "cobbled_deepslate"
+        ) || n.ends_with("_terracotta") =>
         {
             Cell::Solid
         }
