@@ -585,7 +585,8 @@ fn saved_places() {
                 Some((at, size)) => {
                     let env = Env { volcano: at, volcano_size: size, sun: 1.0, wind: [0.8, 0.6], wind_speed: 0.35, ..Env::default() };
                     let smoke = simulate(&env, &land, view.eye, view.look, 40.0);
-                    eprintln!("  {}: a crater at {at:?}, {size:.1} wide: {} motes of smoke and embers", view.name, smoke.len());
+                    let embers = smoke.iter().filter(|d| d.glow == crate::motes::light::OWN).count() / 2;
+                    eprintln!("  {}: a crater at {at:?}, {size:.1} wide: {} motes of smoke and embers, {embers} embers", view.name, smoke.len());
                     motes.extend(smoke);
                 }
                 None => eprintln!("  {}: no crater found", view.name),

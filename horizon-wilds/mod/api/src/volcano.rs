@@ -8,8 +8,8 @@ use crate::scan::class;
 
 /// The sea's level: a crater lies well above it.
 const SEA: i32 = 63;
-/// How far round the player craters are looked for (blocks): as far as the smoke is seen.
-pub const REACH: i32 = 176;
+/// How far round the player craters are looked for (blocks): most of the way the smoke is seen.
+pub const REACH: i32 = 256;
 
 /// The nearest crater round `eye`: its middle on the lava's surface, and how wide its lava is across (blocks).
 pub fn find(terrain: &dyn Terrain, eye: [f64; 3]) -> Option<([f64; 3], f32)> {
@@ -123,7 +123,7 @@ mod tests {
         assert!((at[0] - 60.5).abs() < 1.0 && (at[2] + 39.5).abs() < 1.0 && (at[1] - 146.9).abs() < 0.2, "{at:?}");
         assert!((7.0..11.0).contains(&size), "{size}");
         // too far, or none
-        assert!(find(&cone, [400.0, 80.0, 0.0]).is_none());
+        assert!(find(&cone, [500.0, 80.0, 0.0]).is_none());
     }
 
     #[test]

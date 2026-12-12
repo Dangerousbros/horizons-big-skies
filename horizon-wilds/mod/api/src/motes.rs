@@ -345,8 +345,8 @@ fn smooth(a: f32, b: f32, x: f32) -> f32 {
 }
 
 /// How far off a volcano's smoke is seen (it is drawn so far, fading out from `SMOKE_FADE`).
-pub const SMOKE_RADIUS: f32 = 200.0;
-const SMOKE_FADE: f32 = 150.0;
+pub const SMOKE_RADIUS: f32 = 320.0;
+const SMOKE_FADE: f32 = 220.0;
 
 /// How far from the camera motes live, and where they start to fade.
 pub const RADIUS: f32 = 28.0;
