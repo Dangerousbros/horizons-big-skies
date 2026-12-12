@@ -66,7 +66,7 @@ RESOURCES = Path(os.environ["APPDATA"]) / "horizon-launcher" / "versions" / "nig
 
 # What the stage was last built from, and how it was left (see `stage_unchanged`).
 RECORD = STAGE / ".modpack-stage.json"
-RECORD_VERSION = 1
+RECORD_VERSION = 2
 # The stage's folders this script generates (not horizon-mixins): a sync from horizon-mixins' output leaves them be.
 GENERATED = ("native-api/", "crates/native-game/", "crates/native-probes/")
 # (the root manifest and lock are horizon-mixins' with the generated members added: written here, not synced)
@@ -236,11 +236,12 @@ def read_record():
         return None
 
 
-def write_record(key, base):
+def write_record(key, base, hashes):
     if key is None:
         return
     tmp = RECORD.with_suffix(".tmp")
-    tmp.write_text(json.dumps({"version": RECORD_VERSION, "key": key, "base": base, "files": listing()}), encoding="utf-8")
+    tmp.write_text(json.dumps({"version": RECORD_VERSION, "key": key, "base": base, "hashes": hashes, "files": listing()}),
+                   encoding="utf-8")
     os.replace(tmp, RECORD)
 
 
@@ -248,12 +249,22 @@ def drop_record():
     RECORD.unlink(missing_ok=True)
 
 
-def stage_unchanged(key):
-    """The stage is horizon-mixins' output for `key` (built by this script) and nobody has touched it since."""
+def untouched_record():
+    """The stage's record, if nobody has touched the stage since this script wrote it (else None)."""
     rec = read_record()
-    if key is None or rec is None or rec.get("key") != key:
-        return None
-    return rec if rec.get("files") == listing() else None
+    return rec if rec is not None and rec.get("files") == listing() else None
+
+
+def hashes_of(fresh):
+    """horizon-mixins' output files (but the ones this script writes itself), each with a hash of its bytes."""
+    out = {}
+    for root, _, files in os.walk(fresh):
+        for f in files:
+            p = Path(root) / f
+            rel = p.relative_to(fresh).as_posix()
+            if not ours(rel):
+                out[rel] = hashlib.sha1(p.read_bytes()).hexdigest()
+    return out
 
 
 def apply_mixins(mixins, fresh):
@@ -276,10 +287,12 @@ def ours(rel):
     return rel.startswith(GENERATED) or rel in ROOT_FILES
 
 
-def sync(src, dest):
+def sync(src, dest, hashes, known):
     """`dest` made the same as `src`, touching only the files that differ (their times are what cargo goes by). The
-    generated packages, the root manifest and lock and the record are left to the rest of this script."""
+    generated packages, the root manifest and lock and the record are left to the rest of this script. `known`: the
+    stage's untouched record, whose hashes say which files are already right without reading them."""
     import filecmp
+    same = (known or {}).get("hashes", {})
     changed = removed = 0
     seen = set()
     for root, dirs, files in os.walk(src):
@@ -290,6 +303,9 @@ def sync(src, dest):
             if ours((rel / f).as_posix()):
                 continue
             seen.add(b)
+            r = (rel / f).as_posix()
+            if r in same and same[r] == hashes.get(r):
+                continue
             if not b.is_file() or a.stat().st_size != b.stat().st_size or not filecmp.cmp(a, b, shallow=False):
                 shutil.copy2(a, b)
                 changed += 1
@@ -301,7 +317,7 @@ def sync(src, dest):
                 removed += 1
         if not any(Path(root).iterdir()) and Path(root) != dest:
             Path(root).rmdir()
-    say(f"stage: {changed} files changed, {removed} removed")
+    say(f"stage: {changed} files changed, {removed} removed" + (" (the rest known from the record)" if same else ""))
 
 
 # ---- the generated packages ----
@@ -479,31 +495,35 @@ def main():
         fresh = scratch / "stage"
         applied = False
         rec = read_record()
+        hashes = None
         if key is None or rec is None or rec.get("key") != key:
             # (before the lock: it only reads the pinned source and writes the scratch folder)
             apply_mixins(mixins, fresh)
             applied = True
+            hashes = hashes_of(fresh)
         probes = [n for n, wanted in (("features_probe", args.probe), ("server_tick", args.server_tick),
                                       ("water_probe", args.water_probe)) if wanted]
         exes = {}
         take_lock()
         try:
-            rec = stage_unchanged(key)
-            if rec:
-                base = rec["base"]
+            known = untouched_record()
+            reuse = key is not None and known is not None and known.get("key") == key
+            if reuse:
+                base, hashes = known["base"], known["hashes"]
                 say("stage: as this script's last build of these inputs left it; horizon-mixins and the sync skipped")
             else:
                 if not applied:
                     say("stage: changed since its record; applying horizon-mixins after all")
                     apply_mixins(mixins, fresh)
+                    hashes = hashes_of(fresh)
                 base = {n: (fresh / n).read_text(encoding="utf-8") for n in ROOT_FILES}
             drop_record()  # (from here until the next record, a stopped build leaves no record to trust)
-            if not rec:
-                sync(fresh, STAGE)
+            if not reuse:
+                sync(fresh, STAGE, hashes, known)
             order, files, members = generated_files(bundles, [m for m, _ in mods])
             stage_generated(files)
             stage_root(base, members)
-            write_record(key, base)
+            write_record(key, base, hashes)
             bins = [a for n in probes for a in ("--bin", n)]
             packages = ["-p", "horizon-native-probes"] if probes else []
             if order:
@@ -523,7 +543,7 @@ def main():
             if frames:
                 cargo("build", "--offline", "--profile", "fast", "-p", "horizon-native-game", "-p", "horizon-client-lib",
                       "--example", "skies_frames")
-            write_record(key, base)  # (cargo may have added the members to Cargo.lock)
+            write_record(key, base, hashes)  # (cargo may have added the members to Cargo.lock)
             # what runs after the lock, copied out of the shared cache
             runs = scratch / "run"
             runs.mkdir()
