@@ -1,4 +1,7 @@
-# Build speed: where a modpack build's time goes, and what to change (phase 1)
+# Build speed: where a modpack build's time goes, and what changed
+
+Sections 1–4 are phase 1: measurements and proposals. Section 5 is phase 2: what was built on `claude/build-speed`
+after James approved 1–4, 4b and the cache prune, with before-and-after timings. Section 6 is for `AGENTS.md`.
 
 Base: `claude/modpack-synergy` f6797bc, measured 2026-12-12 on this machine (16 logical CPUs, 16 GB RAM, NTFS `C:` with
 63 GB free, rustc/cargo 1.99.1 stable, Defender real-time scanning on). No shared file was changed. Every measurement build
@@ -206,6 +209,10 @@ Why:
 - Units that inlined the changed code are redone too.
 - The same goes for Big Skies' two modules in `game.rs`, and for every Ranges named hook that lands in `horizon-client`.
 
+**Phase 2 correction:** the codegen-unit explanation was wrong. With 256 units the same edit still took 216 s.
+Sampling rustc's core use showed about 25 s of parallel codegen, then about 120 s of serial work at about 1.5
+cores, which codegen units don't touch. 4b was measured and reverted (section 5.4). The original reasoning follows.
+
 A cargo option can raise it for this one crate without touching the pinned source:
 `--config 'profile.fast.package.horizon-client.codegen-units=256'`. I expect this edit to drop from about 3.5 min to
 well under a minute. The cost:
@@ -290,7 +297,7 @@ With 1–4 and 4b, the 2–3-minute aim is met for every one-mod change measured
 compile because `horizon-world` and `horizon-client` must re-check against the new map. Only change 8's inverted form
 takes that out.
 
-## 4. Phase 2 plan (after James's OK)
+## 4. Phase 2 plan (as proposed; section 5 has what was done)
 
 Changes 1–4 and 4b go on `claude/build-speed`, each its own commit, with before and after timings for:
 
@@ -301,3 +308,351 @@ Changes 1–4 and 4b go on `claude/build-speed`, each its own commit, with befor
 
 Proof: `features_probe` 24/24, server-tick numbers as before, and the same behaviour from the exe. Change 5 is measured
 first. Changes 7 and 8 wait for separate approval.
+
+## 5. Phase 2: what changed, and the numbers
+
+### 5.0 What and why
+
+Branch `claude/build-speed`, started from `claude/modpack-synergy` f6797bc. Only `tools/build_modpack.py` changed.
+
+Commits:
+
+- a9144de: changes 1–4 and 4b;
+- 4bf8e01: the sync from hashes;
+- 69f9fed: 4b reverted;
+- this doc.
+
+James approved 1–4, 4b and the prune. The Ranges crate split (8) was rejected and is not done: Ranges' injection is
+untouched.
+
+**1. Nothing is rewritten unless its bytes change:**
+
+- The generated packages (`native-api/*`, `crates/native-game`, `crates/native-probes`) are built in memory and written
+  only when they differ. Stale files are removed; nothing is deleted and recreated.
+- The root `Cargo.toml` is horizon-mixins' with the members added, written only if it differs.
+- `Cargo.lock` is kept while it is horizon-mixins' lock plus the entries cargo added for the generated members.
+- With this, a no-change build no longer reruns `horizon-world`'s build script and the 13 crates after it.
+
+**2. horizon-mixins runs before the lock, or not at all:**
+
+- The key is a SHA-256 of the horizon-mixins exe (size and time), the pinned source's revision (`git rev-parse HEAD`
+  and `git status`) and the bundles it reads.
+- `stage-features/.modpack-stage.json` records:
+  - the key the stage was built from;
+  - horizon-mixins' `Cargo.toml` and `Cargo.lock`;
+  - a SHA-1 of each file horizon-mixins wrote;
+  - the size and time of every stage file, as left after cargo.
+- Under the lock, the stage is listed again:
+  - If the listing and the key match, horizon-mixins and the sync are skipped. This happens for no change, Wilds,
+    Big Skies `[api]` and Lost Realms builds.
+  - If only the key differs (a Ranges or Big Skies injection change), horizon-mixins has already run in scratch
+    before the lock and was hashed there. Under the lock only the files whose hash changed are copied.
+  - If anything else touched the stage (an older script, a manual staging), it falls back to the old byte-compare sync.
+- The record is dropped before the stage is changed and written again after, so a stopped build never leaves one to
+  trust.
+
+**3. The lock is released once everything is built:**
+
+- The probe, server-tick and water-probe exes, the frames example and the game exes (for `--install`) are copied to the
+  scratch folder.
+- Then the lock is released, and they run and install from there.
+- The script says `released stage.lock (held N s)`.
+- `--test` still runs under the lock, because `cargo test` builds and runs in one call.
+
+**4. The probes are a generated package:**
+
+- `crates/native-probes` holds `features_probe`, `server_tick` and `water_probe` as `[[bin]]`s, from the same sources.
+- Its dependencies are normal ones only: `horizon-core`, `horizon-world`, and `serde_json` as horizon-world declares it.
+- It is built in the game's own cargo call, so `horizon-world` is built once, with the game's features.
+- It is always staged, so the workspace and `Cargo.lock` don't change when `--probe` is toggled. A build without
+  `--probe` took 10 s.
+
+**4b. 256 codegen units for horizon-client: tried, measured, reverted.** See 5.4.
+
+**Also:** `--cargo-timings` (optional) passes `--timings` to cargo's builds, and every line of output carries the
+seconds since start.
+
+### 5.1 Timings, before and after
+
+Each row is one `build_modpack.py --probe` run unless the row says otherwise. Times are wall seconds; "held" is how
+long `stage.lock` was held. The edits are the same one-constant edits as in section 1:
+
+- **terrain:** `JAGGED` in `ranges/native/terrain.rs`;
+- **glue:** `BELOW` in `ranges/native/glue.rs`;
+- **Wilds:** `step_sound` in `horizon-wilds/mod/api/src/lib.rs`.
+
+Each edit was timed going in and going back out. The "after" rows are the final script (69f9fed), except the Wilds and
+no-`--probe` rows, which were measured with 4b in place; 4b only changes `horizon-client`, which those builds don't
+compile.
+
+| Case | Before: total | Before: held | Before: cargo | **After: total** | **After: held** | After: cargo |
+|---|---:|---:|---:|---:|---:|---:|
+| No change | 112–148 | 111–144 | 29–33 (+6 probe) | **36–40** | **9–11** | 1.3–2.2 |
+| No change, without `--probe` | not run (by its parts about 100–125) | the same | 29–33 | **10** | **8** | 1.4 |
+| Wilds only | 128–142 | 127–141 | 31–33 (+5–6 probe) | **44–48** | **18–21** | 10–11 |
+| Ranges `terrain.rs` | 173–243 | 172–239 | 47–62 (+29–32 probe) | **160–170** | **60–62** | 49–52 |
+| Ranges `glue.rs` (horizon-client) | 359–379 | 356–378 | 214–239 (+6–7 probe) | **256–272** | **175–179** | 166–170 |
+| Full `--probe --server-tick --tick-at 56,82`, no change | 440 | 437 | 34 + 6 + 1 | **291–304** | **9–10** | 2.6–3.0 |
+
+What made the "after" totals:
+
+- The remaining wall time on a terrain or glue edit is horizon-mixins: 45–72 s, now **outside** the lock.
+- On the full run it is the 4 minutes of server-tick runs, also outside the lock.
+- Every other session now waits only for the "held" column.
+
+**A full cold build (empty target) was not run.** It needs a new target folder, which this task's rules ask about
+first. The closest measurement is the cold `horizon-client` rebuild that 4b forced:
+
+- 390 s of cargo, with `horizon-client` alone taking 336 s;
+- 595 s for the whole build;
+- consistent with Codex's 9–11 minutes for a cold chain.
+
+The cache keeps both configurations side by side (different `-C metadata`). So switching back to 16 units took 66 s,
+not another cold build.
+
+**Switching branches:**
+
+- After a build by Codex's branch with the old script, my next build fell back to the full sync, as designed: 335 s,
+  with the lock held 236 s.
+- That build also carried 4b's own `horizon-client` rebuild. Mixed old- and new-script builds work in the same stage;
+  they only cost the full sync and one `Cargo.lock` cascade (about 30 s) each time they alternate.
+
+### 5.2 Proof
+
+**`features_probe`:** 24 of 24 chunks identical to vanilla in every run that ran it: **30 of 30**. That is 13 with the
+old script and 17 with the new one.
+
+**Server-tick:** `--probe --server-tick --tick-at 56,82`, 60 s a mode, ticks over 50 ms:
+
+| Run | off: max | new at spawn: max (over 50 ms) | new at 56,82: max (over 50 ms) | worldgen at 56,82 |
+|---|---:|---:|---:|---:|
+| before (old script) | 0.10 ms | 2.78 ms (0) | **65.36 ms (2)** | 9.01 s |
+| after, with 4b | 0.02 ms | 10.44 ms (0) | 4.81 ms (0) | 3.26 s |
+| after, final (4b reverted) | 0.05 ms | 2.93 ms (0) | 3.02 ms (0) | 3.36 s |
+
+- `old` stalls as it always has (its END line). The current path never goes over 50 ms in either after-run.
+- The "with 4b" spawn max of 10.4 ms is one tick, still a fifth of the budget. It did not repeat in the final build, so
+  4b caused no slowdown that shows here; it was reverted for its cost (5.4), not for this.
+
+**The lock is released before the probes and the install.** Every new-script log shows
+`released stage.lock (held N s)` before the first `run\features_probe.exe` line. The probes run from
+`%TEMP%\horizons-modpack-*\run\`, not from the shared cache.
+
+- Within minutes of the first release, another session (Codex, `gpt-land-tower`) took the lock during my probe runs.
+  That is the point of the change.
+- My measurement series then waited for it, which is why one terrain run in the "with 4b" series is a branch switch.
+
+**The produced exe:**
+
+- **Size:** 138.7 MB before and after with the final script. It was 139.0 MB with 4b in place.
+- **Same code:** the workspace, features and profile are the same. The only addition is the separate probes package,
+  which the game exe doesn't link.
+
+### 5.3 The 65 ms ticks at 56,82 before: machine load, not the terrain
+
+**Machine load during the before-run** (`gpt-seal-peaks` had just released the lock):
+
+- It wasn't sampled: the question came after the run.
+- Its 56,82 run generated its 2,401 chunks in **9.01 s**, against **3.26 s and 3.36 s** in the two after-runs.
+- Its first tile took 4.09 s, against 3.33 and 2.84 s.
+
+**Both after-runs were sampled every 3 s** through the whole 56,82 run:
+
+- No cargo or rustc ran.
+- The probe used about 10–15 cores during worldgen (its own threads, as designed: all cores but two), then the machine
+  was 3–16% busy.
+- Other desktop apps used 1–3 cores in the final run. Neither run went over 50 ms; the maxima were 4.8 ms and 3.0 ms.
+
+**When they happened:**
+
+- `server_tick` only reports totals per mode (max, p99, count over 50 ms), not when each slow tick happened. It has no
+  server log.
+- Big Skies' climate reads start at tick 100 (5 s).
+- So in the before-run they overlapped about 4 s of worldgen that was running three times slower than on a quiet
+  machine.
+- The two slow ticks are most likely in that window: **first worldgen, under outside CPU load**. This is inferred, not
+  timed.
+
+**For the terrain session:** nothing to fix that these runs show. To pin it down, the probe would need a timestamp per
+slow tick.
+
+### 5.4 4b, 256 codegen units for horizon-client: measured, no gain, reverted
+
+| | horizon-client, glue edit | the build's cargo |
+|---|---:|---:|
+| 16 units (before) | 187–218 s | 214–239 s |
+| 256 units | 182–216 s | 221 s and 182 s |
+| 16 units, final script | (not split out) | **166–170 s** |
+
+Sampling rustc during the 256-unit build showed where the time goes:
+
+- about 25 s at full width (codegen);
+- about 120 s at about 1.5 cores.
+
+That serial tail is untouched by codegen units. The candidates are:
+
+- writing the crate's metadata and its incremental cache (1.7 GB a configuration);
+- the serial part of ThinLTO across the crate's own codegen units.
+
+The cost of 4b was a cold `horizon-client` build for every configuration, 336 s. **Reverted in 69f9fed.**
+
+The real gain for edits in `horizon-client` would come from the code being outside it: Ranges' glue in its `[api]`
+package, for instance. That is a change to Ranges' injection, which James has ruled out for now. Without it, a glue
+edit costs 256–272 s, down from 359–379 s.
+
+### 5.5 Cache prune (done under `stage.lock`, 2026-12-12 18:33)
+
+Deleted: every folder in `stage-features-target/fast/incremental` last used more than 7 days earlier. That is
+**86 folders, 11.46 GB**, last used between 2026-11-15 10:25 and 2026-11-29 21:57.
+
+Nothing else was deleted:
+
+- No `deps/` files, and no other profile.
+- No folder used in the last 7 days, which keeps every configuration built this week, Codex's `gpt/lost-realms`
+  builds included.
+- Codex's `quick-test.cmd` reads only `fast/deps/libhorizon_client-*.rlib` and `fast/build/*/output` (its
+  `quick-test.ps1`, read on `gpt/lost-realms`). Both are untouched.
+
+By crate:
+
+| crate | folders | MB |
+|---|---:|---:|
+| horizon_client | 16 | 8,211 |
+| horizon_client_lib | 3 | 1,068 |
+| horizon_client_render | 2 | 475 |
+| horizon_world | 2 | 452 |
+| naga | 2 | 252 |
+| wgpu_hal | 2 | 147 |
+| horizon_protocol | 2 | 94 |
+| mod_wilds | 2 | 93 |
+| 47 others (build scripts, small crates) | 55 | 668 |
+| **total** | **86** | **11,460** |
+
+The full list, folder by folder with sizes, is in appendix A.
+
+## 6. For `AGENTS.md` (Codex) and the other sessions: what changed in the build
+
+- **The same command.** `python tools/build_modpack.py --probe --server-tick --session NAME --wait 60` is unchanged.
+  - There are no new required flags, and no change to the `fast` profile or codegen settings.
+  - `--cargo-timings` is new and optional.
+- **The lock is shorter.** `stage.lock` is held only while staging and compiling. The probes, server-tick runs,
+  `--water-probe`, `--frames` and `--install` run after it is released, from copies in the build's scratch folder.
+  - The log line `released stage.lock (held N s)` says when.
+  - `--test` still runs under the lock.
+- **The probes moved.**
+  - They are binaries of the generated workspace member `crates/native-probes`, no longer `horizon-world` examples.
+  - Their exes are `stage-features-target/fast/features_probe.exe`, `server_tick.exe` and `water_probe.exe`.
+  - `cargo build --example features_probe -p horizon-world` is no longer how the pack builds them. Don't use it: it
+    builds a second `horizon-world` with dev-dependency features.
+- **There is a new file, `stage-features/.modpack-stage.json`:** the stage's record.
+  - Don't edit it.
+  - Any change to the stage by anything else (an older `build_modpack.py`, a manual `horizon-mixins --out`) is noticed
+    by its file times, and the next build does a full sync.
+  - An older script deletes the record; that is safe.
+- **Old and new scripts in one stage.**
+  - Branches still on the old script (for example `gpt/lost-realms`, until it is rebased on this) build as before.
+  - Alternating old- and new-script builds costs the full sync and one `Cargo.lock` cascade (about 30 s) on each switch.
+  - It is cheapest to rebase onto the new script.
+- **Hard-link warnings.** If Codex's builds print "hard linking files in the incremental compilation cache failed",
+  check that Codex's shell can make hard links (`fsutil hardlink create` in its worktree). They never appeared in 30
+  builds from Claude's shell (2.7).
+- **Big costs that remain:**
+  - horizon-mixins: 45–72 s, single-threaded, outside the lock;
+  - any edit that lands in `horizon-client` (Ranges' glue, commands and hooks; Big Skies' `game.rs` modules): about
+    170 s of compile;
+  - a branch switch or a new feature combination (`--test`, `--frames`): a cold `horizon-client`, 5–6 min.
+  - Batch full builds by branch where you can.
+
+## Appendix A: the pruned folders
+
+Every folder deleted from `stage-features-target/fast/incremental`, with its size and when it was last used:
+
+```
+build_script_build-0hj24bazwiyt2	1 MB	last used 2026-11-15 10:25
+ground_probe-3vcehsgyhc53s	16 MB	last used 2026-11-28 12:38
+horizon_anticheat-1sicmcmysf990	2 MB	last used 2026-11-15 10:25
+horizon_anticheat-353tenx8m7xql	7 MB	last used 2026-11-15 10:25
+horizon_assets-0wr2toubzko0a	8 MB	last used 2026-11-15 10:25
+horizon_assets-2eq5el9g71a7m	29 MB	last used 2026-11-15 10:25
+horizon_bench-2kbsnhy01iifn	9 MB	last used 2026-11-15 10:25
+horizon_bench-3dvc7fv26oeqo	3 MB	last used 2026-11-15 10:25
+horizon_chat_filter-18cuzkenr6ohy	8 MB	last used 2026-11-15 10:25
+horizon_chat_filter-1vlli1fdi2r5l	2 MB	last used 2026-11-15 10:25
+horizon_client-078k8wf5qeq0d	882 MB	last used 2026-11-15 10:26
+horizon_client-0f27hirvdr1f9	1 MB	last used 2026-11-29 17:26
+horizon_client-0wuybmiyy4blk	1872 MB	last used 2026-11-28 13:03
+horizon_client-1dhpo3lh7g738	181 MB	last used 2026-11-15 10:25
+horizon_client-1t1wdwwnxq04b	1813 MB	last used 2026-11-15 10:26
+horizon_client-1u8lfglj3lorz	3 MB	last used 2026-11-28 18:16
+horizon_client-1ximwdmhir2et	1 MB	last used 2026-11-15 10:25
+horizon_client-1ztty38e9l0dn	2 MB	last used 2026-11-15 10:26
+horizon_client-24f2xla97medo	1825 MB	last used 2026-11-15 10:26
+horizon_client-2g4yg2w0b8ub5	739 MB	last used 2026-11-15 10:25
+horizon_client-2uy7n6bg8ppfz	2 MB	last used 2026-11-15 10:26
+horizon_client-32ljw7jy3qgqf	2 MB	last used 2026-11-28 13:03
+horizon_client-35089tpek7hfp	1 MB	last used 2026-11-15 10:25
+horizon_client-3bgdsn0dwoa6h	883 MB	last used 2026-11-29 17:26
+horizon_client-3f9rl0pg55vhh	3 MB	last used 2026-11-28 18:17
+horizon_client-3gjq0o9yjew85	1 MB	last used 2026-11-15 10:26
+horizon_client_core-2t9umhhyhbz1c	31 MB	last used 2026-11-15 10:26
+horizon_client_core-3w4y7t9itib2a	8 MB	last used 2026-11-15 10:25
+horizon_client_input-1zlbx2pj8ka8g	5 MB	last used 2026-11-15 10:25
+horizon_client_input-3lur0p72jvfh2	13 MB	last used 2026-11-15 10:25
+horizon_client_lib-02jbgv6wm6w3f	457 MB	last used 2026-11-15 10:25
+horizon_client_lib-1xxljnon3m5mv	154 MB	last used 2026-11-15 10:25
+horizon_client_lib-2e2choclol85r	457 MB	last used 2026-11-15 10:25
+horizon_client_render-00ttyd48dz82m	358 MB	last used 2026-11-15 10:25
+horizon_client_render-0mb4ifay4obgt	117 MB	last used 2026-11-15 10:25
+horizon_command-09sl2tevx7vs4	25 MB	last used 2026-11-15 10:26
+horizon_command-1z261lgwx74jz	8 MB	last used 2026-11-15 10:25
+horizon_core-3n9zahiud85um	16 MB	last used 2026-11-15 10:25
+horizon_cosmetics-23q7r9ihd1bky	5 MB	last used 2026-11-15 10:25
+horizon_cosmetics-2ss6rqdfdq80q	16 MB	last used 2026-11-15 10:25
+horizon_ctl-2l2clo7ivvn7b	12 MB	last used 2026-11-15 10:25
+horizon_dualsense-19hdff7rbqtan	6 MB	last used 2026-11-15 10:25
+horizon_dualsense-1ajkpa9cfre4v	2 MB	last used 2026-11-15 10:25
+horizon_friends-0nqe80jzfqkgv	20 MB	last used 2026-11-15 10:25
+horizon_friends-324v5xibjy3pm	6 MB	last used 2026-11-15 10:25
+horizon_hdr-0zofo80yfhtr4	8 MB	last used 2026-11-15 10:25
+horizon_hdr-10mfw1hvvyard	1 MB	last used 2026-11-15 10:26
+horizon_items-28o9bpc83ttic	8 MB	last used 2026-11-15 10:25
+horizon_items-3qm5x3utwt1xy	34 MB	last used 2026-11-15 10:25
+horizon_mcp-0jywg1w6l6sfm	0 MB	last used 2026-11-15 10:25
+horizon_mods-0iwj3lbbuji8o	10 MB	last used 2026-11-15 10:25
+horizon_mods-1mppisi9zbdaj	39 MB	last used 2026-11-15 10:25
+horizon_narrator-1hcba0chykdnu	1 MB	last used 2026-11-15 10:25
+horizon_narrator-2iwfk2c08vjo1	4 MB	last used 2026-11-15 10:26
+horizon_optifine-13c2ob3levlzm	9 MB	last used 2026-11-15 10:25
+horizon_protocol-2nzucp94yqh22	65 MB	last used 2026-11-15 10:25
+horizon_protocol-2u4ni2r9jmu8o	29 MB	last used 2026-11-15 10:25
+horizon_rivers-2ismjohifnk72	18 MB	last used 2026-11-29 17:19
+horizon_server_files-1smvo7k2vy0uv	9 MB	last used 2026-11-15 10:25
+horizon_server_files-1vewqryrl6fi0	3 MB	last used 2026-11-15 10:25
+horizon_shader_api-1u0h2p1q2o562	8 MB	last used 2026-11-15 10:25
+horizon_shader_api-2z8d9frx7z0od	34 MB	last used 2026-11-15 10:25
+horizon_shaders-064xml2v5n6rk	11 MB	last used 2026-11-15 10:25
+horizon_shaders-11zm72lmyyfir	48 MB	last used 2026-11-15 10:26
+horizon_skies-1nu4508saptpl	29 MB	last used 2026-11-15 10:25
+horizon_skies-2svv74k5zgcy2	14 MB	last used 2026-11-15 10:26
+horizon_skies-3bxyq8k23xtl0	4 MB	last used 2026-11-15 10:25
+horizon_telemetry-0nd6gx1dw6ufy	7 MB	last used 2026-11-15 10:25
+horizon_telemetry-1gi0gvxcjx86l	21 MB	last used 2026-11-15 10:25
+horizon_theme-24j7s8ai53avw	9 MB	last used 2026-11-15 10:25
+horizon_threads-0k9ceiex3st00	3 MB	last used 2026-11-15 10:25
+horizon_threads-31ebdjfbijjak	6 MB	last used 2026-11-15 10:25
+horizon_world-124jqo7t7cmyr	336 MB	last used 2026-11-15 10:26
+horizon_world-1u2a3qf7ftmes	116 MB	last used 2026-11-15 10:25
+libmimalloc_sys-2cpkovk9qc43x	0 MB	last used 2026-11-15 10:25
+mod_wilds-02rigm11ie43x	46 MB	last used 2026-11-28 18:17
+mod_wilds-3pkcgn4civ2fl	47 MB	last used 2026-11-28 18:16
+naga-15ugtdj4jqd2q	79 MB	last used 2026-11-15 10:25
+naga-2m03qilgszdcb	173 MB	last used 2026-11-15 10:25
+pack_shared_state-1akq56kdcgtvy	5 MB	last used 2026-11-28 17:33
+pack_shared_state-1yjfypw110dxj	11 MB	last used 2026-11-28 18:17
+pit_probe-0jixo6v00hge0	13 MB	last used 2026-11-29 21:57
+ranges_probe-1kjdm3nk186uh	13 MB	last used 2026-11-15 10:26
+skies_frames-1u4t82iy40k9x	30 MB	last used 2026-11-28 18:13
+wgpu_hal-2o8tu8nez0a3e	99 MB	last used 2026-11-15 10:26
+wgpu_hal-3do4cejb66yv3	48 MB	last used 2026-11-15 10:25
+TOTAL 86 folders 11.46 GB
+```
