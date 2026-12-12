@@ -1,6 +1,7 @@
 //! Render the Continents map and find places to visit without starting the game.
 mod audit;
 mod bench;
+mod caves;
 mod biomes;
 mod coasts;
 mod landforms;
@@ -38,6 +39,9 @@ ranges-preview bands SEED X Z RADIUS STEP
 ranges-preview arches SEED X Z RADIUS
 ranges-preview section SEED X0 Z0 X1 Z1 OUT.png [--arch]
 ranges-preview section SEED --arch-near X Z OUT.png
+ranges-preview section SEED X0 Z0 X1 Z1 OUT.png --caves [Y0 Y1 [SCALE]]
+ranges-preview slice SEED Y X0 Z0 X1 Z1 OUT.png [SCALE]
+ranges-preview caves SEED X0 Z0 X1 Z1 [--places]
 ranges-preview bench SEED [WARM_COLUMNS [COLD_TILES]]
 ranges-preview patches SEED X Z RADIUS STEP SPACING [--params overworld.json]
 ranges-preview biomemap SEED X Z SIZE STEP OUT.png [--params overworld.json]
@@ -400,6 +404,43 @@ fn run(args: &[String]) -> Result<(), Box<dyn Error>> {
             let [from, to] = section::arch_line(arch);
             println!("{:?} arch at {:.2} {:.2}", arch.kind, arch.centre[0], arch.centre[1]);
             section::render(&world, from, to, Path::new(out), true)?;
+        }
+        ["section", seed, x0, z0, x1, z1, out, "--caves", rest @ ..] => {
+            let world = continents::world(number(seed, "seed")?);
+            let from = [number(x0, "x0")?, number(z0, "z0")?];
+            let to = [number(x1, "x1")?, number(z1, "z1")?];
+            let (y0, y1) = match rest {
+                [a, b, ..] => (number(a, "y0")?, number(b, "y1")?),
+                _ => (-8, 200),
+            };
+            let scale = match rest {
+                [_, _, s] => number(s, "scale")?,
+                _ => 2,
+            };
+            caves::section(&world, from, to, (y0, y1), scale, Path::new(out))?;
+        }
+        ["slice", seed, y, x0, z0, x1, z1, out, rest @ ..] => {
+            let world = continents::world(number(seed, "seed")?);
+            let scale = match rest {
+                [s] => number(s, "scale")?,
+                _ => 2,
+            };
+            let area = [number(x0, "x0")?, number(z0, "z0")?, number(x1, "x1")?, number(z1, "z1")?];
+            caves::slice(&world, number(y, "y")?, area, scale, Path::new(out))?;
+        }
+        ["caves", seed, x0, z0, x1, z1, rest @ ..] => {
+            let world = continents::world(number(seed, "seed")?);
+            let area = [number(x0, "x0")?, number(z0, "z0")?, number(x1, "x1")?, number(z1, "z1")?];
+            let c = caves::census(&world, area);
+            println!(
+                "{:.1} km2: karst {:.1}% of the land, table {:.1}%; {} sinkholes, {} karst chambers, {} tubes ({} skylights), {} halls, {} sea passages",
+                c.area_km2, 100.0 * c.karst_share, 100.0 * c.table_share, c.sinkholes, c.karst_chambers, c.tubes, c.skylights, c.halls, c.sea_passages
+            );
+            if rest == ["--places"] {
+                for (what, x, y, z) in &c.places {
+                    println!("{what} {x} {y} {z}");
+                }
+            }
         }
         ["section", seed, x0, z0, x1, z1, out, flag @ ..] if flag.is_empty() || *flag == ["--arch"] => {
             let world = continents::world(number(seed, "seed")?);

@@ -15,6 +15,14 @@ fn ranges_feature_terrain(
         return ControlFlow::Break(Ok(false));
     }
     if !name.starts_with("ranges:") {
+        // no pools of potent sulfur (a gameplay block) in a Continents world's sulfur caves: their sulfur stone and
+        // spikes only (docs/caves-upper.md 3.7)
+        if name == "minecraft:sulfur_pool"
+            && let Ok(seed) = world.world_seed()
+            && crate::worldgen::ranges_terrain::is_continents(seed)
+        {
+            return ControlFlow::Break(Ok(false));
+        }
         // vanilla's springs and lava: none of its lava under the sky, few springs out of the cliffs (by the sky's height
         // about the spring: the WORLD_SURFACE_WG heightmap)
         if (name.contains("spring_") || name.contains("lake_lava"))

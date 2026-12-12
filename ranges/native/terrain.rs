@@ -355,9 +355,21 @@ pub fn clone_of(biome: &str) -> Option<&'static str> {
 /// The biomes Ranges chooses (continents::ecology's palette) and the temperature code that selects each, for the
 /// Continents biome source: vanilla's own biomes by name, and Ranges' copies that have a "rule" definition.
 pub fn own_biomes() -> impl Iterator<Item = (&'static str, f32)> {
-    continents::ecology::biomes().filter(|(name, _)| {
-        proof_on() && (name.starts_with("minecraft:") || biome_defs().iter().any(|d| !d.swap && d.name == *name))
-    })
+    continents::ecology::biomes()
+        .filter(|(name, _)| {
+            proof_on() && (name.starts_with("minecraft:") || biome_defs().iter().any(|d| !d.swap && d.name == *name))
+        })
+        // and the caves' (continents::caves: the sulfur caves under the geothermal sites)
+        .chain(continents::caves::upper::cave_biomes().filter(|_| proof_on()))
+}
+
+/// The temperature field's value at a column's block y below its surface biome: a cave biome's code where the caves
+/// choose one (`cave`: continents::caves::upper::cave_biome), else `value`.
+fn cave_code(c: &continents::Column, cave: Option<(f32, i32, i32)>, y: i32, value: f32) -> f32 {
+    match cave {
+        Some((code, lo, hi)) if y >= lo && y <= hi && (y as f32) < c.ground - continents::ecology::SURFACE_DEPTH => code,
+        _ => value,
+    }
 }
 
 /// Whether Ranges chooses its own biomes (continents::ecology). `RANGES_OWN_BIOMES=off` turns it off for the whole
@@ -1981,7 +1993,9 @@ impl DensitySampler for MapSampler {
             Field::Opening => arch_value(self.field, continents::arch::near(world, x, z), x, y, z)
                 .min(hollow_value(&world.cached_column(x, z), y)),
             Field::Temperature if proof_on() => {
-                continents::ecology::temperature_field(world, x, z, &world.cached_column(x, z), y)
+                let c = world.cached_column(x, z);
+                let value = continents::ecology::temperature_field(world, x, z, &c, y);
+                cave_code(&c, continents::caves::upper::cave_biome(world, x, z, &c), y, value)
             }
             field => field.column_value(world.cached_column(x, z), y),
         })
@@ -2027,9 +2041,10 @@ impl DensitySampler for MapSampler {
                     // the palette's choice once a column, then the code near the surface, the temperature below
                     let c = world.cached_column(x, z);
                     let chosen = continents::ecology::surface(world, x, z, &c);
+                    let cave = continents::caves::upper::cave_biome(world, x, z, &c);
                     for (iy, value) in out.iter_mut().enumerate() {
                         let y = volume.block(Axis::Y, iy).unwrap();
-                        *value = continents::ecology::field_value(&c, chosen, y);
+                        *value = cave_code(&c, cave, y, continents::ecology::field_value(&c, chosen, y));
                     }
                 }
                 field => {
