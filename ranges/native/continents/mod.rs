@@ -885,11 +885,13 @@ impl World {
         let mut mushroom = false;
         // a volcanic island (peaks.rs): its cone out of the deep sea, its crater in its top
         let mut volcano = None;
+        let mut volcano_y = 0.0;
         if forms && hs < peaks::ISLAND.1 * 0.5
             && let Some((y, inland, at)) = peaks::island(self, px, pz)
             && y > natural
         {
             natural = y;
+            volcano_y = y;
             isle = true;
             volcano = Some(at);
             isle_in = Some(if natural >= 62.0 { inland } else { 0.0 });
@@ -1160,6 +1162,10 @@ impl World {
         if let Some(at) = volcano {
             c.peak = 2;
             c.volcano = at;
+            // (its crater block-exact, as the cone made it: no detail laid in it, review of ff087c1)
+            if at.crater {
+                c.ground = volcano_y as f32;
+            }
         }
         if let Some(d) = isle_in {
             c.isle = true;

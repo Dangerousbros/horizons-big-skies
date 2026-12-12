@@ -520,6 +520,15 @@ pub fn vanilla_feature_in_water(name: &str, seed: i64, [x, _, z]: [i32; 3]) -> b
     if name.starts_with("minecraft:iceberg") {
         return continents_world(seed).is_some();
     }
+    // nothing of vanilla's in a volcano's crater but its ores (review of ff087c1: moss and grass had grown on a ledge in
+    // one): the crater is cut block-exact in fill_proto, bare rock, sulfur and lava
+    if name.starts_with("minecraft:")
+        && !name.starts_with("minecraft:ore_")
+        && let Some(world) = continents_world(seed)
+        && world.cached_column(x, z).volcano.crater
+    {
+        return true;
+    }
     const WOODY: &[&str] = &["fallen_", "trees_", "tree", "bamboo"];
     const PLANTS: &[&str] = &[
         "flower", "patch_grass", "patch_tall_grass", "patch_large_fern", "patch_bush", "patch_berry", "patch_pumpkin",
@@ -1299,6 +1308,49 @@ pub fn fill_proto(
     let dirt = registry.default_state("minecraft:dirt").unwrap_or(stone);
     let pos = chunk.position();
     let (x0, z0) = (pos.x * 16, pos.z * 16);
+    // a volcano's crater cut block-exact (continents::peaks::crater_column): its air cleared, its floor laid and its
+    // lava pool set in it, whatever the density's lattice left (review of ff087c1: the lattice had filled the island's
+    // small crater over its lava's level, and left steps and spires in the inland one)
+    let crater_near = [(0, 0), (15, 0), (0, 15), (15, 15), (8, 8)].iter().any(|&(dx, dz)| {
+        let c = world.cached_column(x0 + dx, z0 + dz);
+        c.peak == 2 && c.volcano.t < 0.35
+    });
+    if crater_near && let Some(lava) = registry.default_state("minecraft:lava") {
+        use continents::peaks::CraterColumn;
+        let (min_y, max_y) = (chunk.terrain.min_y(), chunk.terrain.min_y() + chunk.terrain.height() - 1);
+        for dz in 0..16 {
+            for dx in 0..16 {
+                let (x, z) = (x0 + dx, z0 + dz);
+                let Some(cc) = continents::peaks::crater_column(&world, x, z) else { continue };
+                let (Some(top), Some(under)) = (registry.default_state(cc.top), registry.default_state(cc.under)) else {
+                    continue;
+                };
+                let base = registry.default_state("minecraft:basalt").unwrap_or(under);
+                let floor = cc.floor.clamp(min_y + CraterColumn::SEAL, max_y - 1);
+                // under the floor: its blocks, and any gap the lattice or a cave left filled
+                for y in floor - CraterColumn::SEAL..floor - CraterColumn::DEPTH {
+                    if chunk.terrain.block(x, y, z) == air {
+                        let _ = chunk.terrain.set_block_worldgen(x, y, z, base);
+                    }
+                }
+                for y in floor - CraterColumn::DEPTH..floor {
+                    let _ = chunk.terrain.set_block_worldgen(x, y, z, under);
+                }
+                let _ = chunk.terrain.set_block_worldgen(x, floor, z, top);
+                let mut y = floor + 1;
+                if let Some(lt) = cc.lava_top {
+                    while y <= lt.min(max_y) {
+                        let _ = chunk.terrain.set_block_worldgen(x, y, z, lava);
+                        y += 1;
+                    }
+                }
+                while y <= cc.clear_to.min(max_y) {
+                    let _ = chunk.terrain.set_block_worldgen(x, y, z, air);
+                    y += 1;
+                }
+            }
+        }
+    }
     // the map round the chunk (a ring NEAR_WATER wider): each column and its water
     const R: usize = NEAR_WATER;
     const N: usize = 16 + 2 * R;

@@ -34,6 +34,12 @@ pub const VOLCANO: (f64, (f64, f64), f64, (f64, f64), (f64, f64)) = (4096.0, (20
 pub const ISLAND: (f64, f64, f64, (f64, f64), (f64, f64)) = (4096.0, -12.0, 0.45, (85.0, 115.0), (150.0, 185.0));
 /// The highest a summit stands (y): world height 320, a few blocks of air over it.
 pub const TOP: f64 = 312.0;
+/// How deep a crater's lava pool stands over its floor's lowest block (blocks).
+const LAVA_DEEP: f64 = 3.0;
+/// How flat a crater's floor is: its bowl's power (the floor wide and level, the walls steep about it).
+const BOWL: i32 = 4;
+/// How far over its rim a crater's air is cleared, block-exact (the density's lattice had left spires in it).
+const CLEAR: i32 = 16;
 /// How far a horn's massif falls away about it, at the least (blocks; see find_summit).
 const HORN_FALL: f64 = 50.0;
 /// How far a horn's point and its massif's fall together stand, at the least (blocks).
@@ -328,6 +334,8 @@ fn volcano(seed: u64, kind: Kind, i: i64, j: i64, x: f64, z: f64, summit: f64, r
     // active (a small lava pool in the crater's floor) or dormant: the high cold ones dormant, under snow
     let active = u(2) < if temp < -0.3 { 0.25 } else { 0.7 };
     let floor = rim(summit, r, foot, crater) - depth;
+    // (review of ff087c1: the pool fills the basin's floor, its level LAVA_DEEP over the floor's lowest block; it had
+    // been a blob a block deep in the bowl's very bottom, or none where the floor stood higher)
     Peak {
         kind,
         x,
@@ -340,7 +348,7 @@ fn volcano(seed: u64, kind: Kind, i: i64, j: i64, x: f64, z: f64, summit: f64, r
         foot,
         crater,
         depth,
-        lava: active.then_some((floor + 1.0).floor()),
+        lava: active.then_some(floor.ceil() + LAVA_DEEP),
     }
 }
 
@@ -551,10 +559,82 @@ fn volcano_at(seed: u64, p: &Peak, px: f64, pz: f64, d: f64) -> (f64, At) {
     let keep = 1.0 - smooth(p.crater * 1.25, p.crater * 2.4, d);
     y += (near - y) * keep;
     if crater {
-        y = rim_y - p.depth * (1.0 - (d / p.crater).powi(2));
+        y = rim_y - p.depth * (1.0 - (d / p.crater).powi(BOWL));
     }
-    let lava = p.lava.filter(|&l| crater && y < l).map(|l| l as f32);
+    // (lava over a column whose top block, ceil(y) - 1, stands under the lava's top block, l - 1)
+    let lava = p.lava.filter(|&l| crater && y.ceil() < l).map(|l| l as f32);
     (y, At { t: t as f32, crater, lava })
+}
+
+/// A crater's column, block-exact: terrain.rs `fill_proto` cuts every crater column to it. (Review of ff087c1: the
+/// density's 4-block lattice smooths a small bowl, and had filled the island's crater floor over its lava's level, so
+/// no lava stood there in the game; and it had left steps and spires in the inland one, its pool a blob.)
+///
+/// From the rim down to the pool: blackstone and basalt walls; a broken zone of netherrack with patches of sulfur (and
+/// a little cinnabar by the pool); a ring of magma blocks; the lava. Every lava block has lava or solid ground on its
+/// four sides and solid ground under it: a column holds lava only where its floor stands under the lava's top, and
+/// every column about it is cut to its own floor, as high or higher. A dormant crater has no lava, magma or sulfur.
+pub struct CraterColumn {
+    /// The top solid block (y).
+    pub floor: i32,
+    /// The lava's top block (y), over the floor; None where the column holds none.
+    pub lava_top: Option<i32>,
+    /// The top block and the block under it (to `DEPTH` down), by name.
+    pub top: &'static str,
+    pub under: &'static str,
+    /// Air from over the floor (or the lava) up to here.
+    pub clear_to: i32,
+}
+
+impl CraterColumn {
+    /// How deep the crater's blocks go under its floor (and how far a gap under it is filled).
+    pub const DEPTH: i32 = 4;
+    pub const SEAL: i32 = 10;
+}
+
+pub fn crater_column(world: &Arc<World>, x: i32, z: i32) -> Option<CraterColumn> {
+    if !on() {
+        return None;
+    }
+    let c = world.cached_column(x, z);
+    if c.peak != 2 || !c.volcano.crater {
+        return None;
+    }
+    let floor = c.ground.ceil() as i32 - 1;
+    let (mx, mz) = world.map_point(x, z);
+    let p = near(world, mx, mz).find(|p| matches!(p.kind, Kind::Volcano | Kind::Island))?;
+    let rim_y = rim_of(&p).ceil() as i32;
+    let level = p.lava.map(|l| l as i32);
+    let lava_top = level.map(|l| l - 1).filter(|&top| floor < top);
+    let seed = world.seed();
+    let (fx, fz) = (f64::from(x), f64::from(z));
+    let patch = ops::perlin(seed ^ 0xC2A7, fx / 5.0, fz / 5.0);
+    let fine = ops::perlin(seed ^ 0xC2A8, fx / 2.3, fz / 2.3);
+    let wall = if patch > 0.1 { "minecraft:basalt" } else { "minecraft:blackstone" };
+    let (top, under) = match level {
+        // a dormant crater: its walls and floor of cold rock
+        None => (wall, wall),
+        Some(l) => {
+            let over = floor - (l - 1);
+            if lava_top.is_some() || over <= 1 {
+                ("minecraft:magma_block", "minecraft:magma_block")
+            } else if over <= 5 {
+                let b = if over <= 3 && fine > 0.55 {
+                    "minecraft:cinnabar"
+                } else if patch + 0.5 * fine > 0.25 {
+                    "minecraft:sulfur"
+                } else {
+                    "minecraft:netherrack"
+                };
+                (b, "minecraft:netherrack")
+            } else if over <= 7 && patch + fine > 0.6 {
+                ("minecraft:netherrack", wall)
+            } else {
+                (wall, wall)
+            }
+        }
+    };
+    Some(CraterColumn { floor, lava_top, top, under, clear_to: rim_y + CLEAR })
 }
 
 /// A volcanic island's ground at map point px pz (its cone out of the sea's floor), how far in from its waterline
@@ -611,25 +691,4 @@ pub fn all_near(world: &World, px: f64, pz: f64, reach: f64) -> Vec<Peak> {
         }
     }
     out
-}
-
-/// The lava in the active volcanoes' craters in the chunk at x0 z0: lava from the crater's floor up to its level, held
-/// in by the bowl about it (every column under the level is lava, every one about it stands over it), over magma
-/// (surface.rs). Nothing burnable stands in a crater (ecology `on_cone`), and none of it runs down the cone.
-pub fn build(world: &Arc<World>, x0: i32, z0: i32, ground: &mut dyn FnMut(i32, i32) -> Option<i32>, out: &mut Vec<([i32; 3], &'static str)>) {
-    let mid = world.cached_column(x0 + 8, z0 + 8);
-    if mid.peak != 2 || mid.volcano.t > 0.3 {
-        return;
-    }
-    for z in z0..z0 + 16 {
-        for x in x0..x0 + 16 {
-            let c = world.cached_column(x, z);
-            let Some(level) = c.volcano.lava else { continue };
-            let Some(g) = ground(x, z) else { continue };
-            let top = level.floor() as i32 - 1;
-            for y in g + 1..=top {
-                out.push(([x, y, z], "minecraft:lava"));
-            }
-        }
-    }
 }
