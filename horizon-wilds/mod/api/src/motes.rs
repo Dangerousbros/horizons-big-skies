@@ -845,8 +845,10 @@ impl Motes {
             return true;
         }
         if kind == Kind::Smoke {
-            // off the crater's lava, anywhere over it, a little above it
-            let spread = 0.4 * env.volcano_size.clamp(2.0, 30.0);
+            // off the crater's lava, over its middle, a little above it; the puffs as big as the crater is wide, so a
+            // great crater's plume is a broad column, not a string of puffs
+            let spread = 0.25 * env.volcano_size.clamp(2.0, 60.0);
+            let scale = (env.volcano_size / 9.0).sqrt().clamp(1.0, 2.6);
             let (a, d) = (rng.unit() * std::f32::consts::TAU, spread * rng.unit().sqrt());
             let foot = [env.volcano[0] + f64::from(a.cos() * d), env.volcano[1], env.volcano[2] + f64::from(a.sin() * d)];
             let pos = [foot[0], foot[1] + f64::from(rng.range(0.3, 2.0)), foot[2]];
@@ -854,7 +856,7 @@ impl Motes {
             if off[0] * off[0] + off[1] * off[1] + off[2] * off[2] > SMOKE_RADIUS * SMOKE_RADIUS {
                 return false;
             }
-            let (life, size, seed) = (rng.range(30.0, 46.0), rng.range(2.5, 4.0), rng.next());
+            let (life, size, seed) = (rng.range(30.0, 46.0), rng.range(2.5, 4.0) * scale, rng.next());
             let (spin, shade) = (rng.range(-0.08, 0.08), rng.unit());
             self.list.push(new(kind, pos, [0.0, 1.0, 0.0], foot, life, size, seed, [spin, shade]));
             return true;
