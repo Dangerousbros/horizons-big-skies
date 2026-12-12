@@ -25,6 +25,7 @@ mod scan;
 mod soundscape;
 mod sprites;
 mod synth;
+mod volcano;
 mod watch;
 mod water;
 mod wind;
@@ -412,6 +413,8 @@ struct State {
     far_job: Option<std::sync::mpsc::Receiver<water::FarMap>>,
     far_origin: Option<[i32; 2]>,
     far_age: f32,
+    /// How long since the land was last looked over for a volcano's crater (volcano.rs).
+    volcano_age: f32,
     far_version: u64,
     far_snapshot: Option<NativeClientChunks>,
     /// Chunks the scan has read that have changed since, not yet read again (so a change is never lost to the scan's
@@ -561,6 +564,7 @@ impl Default for State {
             far_job: None,
             far_origin: None,
             far_age: 0.0,
+            volcano_age: f32::MAX,
             far_version: 0,
             far_snapshot: None,
             water_snapshot: None,
@@ -1637,6 +1641,13 @@ impl Hooks for Wilds {
                 state.env.fall_width = f.width.max(1.0);
                 state.env.white = env::fall_white(f.drop, f.width);
             }
+        }
+        // (a volcano's crater round the player, from the land: looked for every few seconds, its smoke and embers the
+        // motes')
+        state.volcano_age += event.elapsed.as_secs_f32().min(1.0);
+        if state.volcano_age > 3.0 {
+            state.volcano_age = 0.0;
+            (state.env.volcano, state.env.volcano_size) = volcano::find(&land, camera.position).unwrap_or(([0.0; 3], 0.0));
         }
         state.motes.step(dt, camera.position, look, &state.env, settings.motes, &land);
         // the water round the player, for the waves: made again, on a thread of its own, when the land has changed,

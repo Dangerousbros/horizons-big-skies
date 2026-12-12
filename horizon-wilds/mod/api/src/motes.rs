@@ -42,8 +42,13 @@ pub enum Kind {
     Whitecap = 17,
     /// The low haze lying over a hot spring's pools: hugging the water, drifting slowly, thinning as it rises.
     Haze = 18,
+    /// A puff of a volcano's smoke: rising slowly off its crater, dark grey, drifting downwind and thinning as it
+    /// goes; seen from far off.
+    Smoke = 19,
+    /// An ember rising from a crater's lava: a small glowing speck, gone within a few blocks.
+    Ember = 20,
 }
-const KINDS: usize = 19;
+const KINDS: usize = 21;
 const ALL: [Kind; KINDS] = [
     Kind::Pollen,
     Kind::Fluff,
@@ -64,6 +69,8 @@ const ALL: [Kind; KINDS] = [
     Kind::Swell,
     Kind::Whitecap,
     Kind::Haze,
+    Kind::Smoke,
+    Kind::Ember,
 ];
 
 /// The cells of the sprite sheet (sprites.rs).
@@ -337,6 +344,10 @@ fn smooth(a: f32, b: f32, x: f32) -> f32 {
     crate::env::smoothstep(a, b, x)
 }
 
+/// How far off a volcano's smoke is seen (it is drawn so far, fading out from `SMOKE_FADE`).
+pub const SMOKE_RADIUS: f32 = 200.0;
+const SMOKE_FADE: f32 = 150.0;
+
 /// How far from the camera motes live, and where they start to fade.
 pub const RADIUS: f32 = 28.0;
 const FADE_FROM: f32 = 21.0;
@@ -359,6 +370,8 @@ fn budget(kind: Kind) -> (f32, f32) {
         Kind::Spindrift => (280.0, 18.0),
         Kind::Steam => (150.0, 24.0),
         Kind::Haze => (340.0, 28.0),
+        Kind::Smoke => (120.0, 28.0),
+        Kind::Ember => (45.0, 28.0),
         Kind::Foam => (260.0, 24.0),
         Kind::WhiteWater => (220.0, 24.0),
         Kind::Surf => (380.0, 24.0),
@@ -387,6 +400,7 @@ fn activity(kind: Kind, env: &Env) -> f32 {
         Kind::Spindrift => env.spindrift(),
         Kind::Steam => env.steam() * env.steam_density() * (env.vent_size > 0.0 && env.vent_column) as u8 as f32,
         Kind::Haze => env.steam() * env.steam_density() * (env.vent_size > 0.0) as u8 as f32,
+        Kind::Smoke | Kind::Ember => (env.volcano_size > 0.0) as u8 as f32,
         Kind::Foam | Kind::Eddy | Kind::Rapids => env.foam,
         Kind::WhiteWater => env.white * (env.fall_width > 0.0) as u8 as f32,
         Kind::Surf => env.breakers,
@@ -629,6 +643,27 @@ impl Motes {
                         m.vel[i] += (target[i] - m.vel[i]) * (dt * 1.6).min(1.0);
                     }
                 }
+                Kind::Smoke => {
+                    // rising slowly off the crater, slowing as it cools; the higher the more the wind takes it, so
+                    // the plume leans downwind and spreads; a slow roll in it
+                    let t = m.age / m.life;
+                    let h = ((m.pos[1] - m.home[1]) as f32).max(0.0);
+                    let rise = 1.3 * (1.0 - 0.7 * t) + 0.2;
+                    let carried = (0.3 + 0.1 * h.min(30.0)) * gust;
+                    let roll = [0.25 * (h * 0.3 + time * 0.2 + s * 9.0).sin(), 0.25 * (h * 0.27 - time * 0.17 + s * 7.0).cos()];
+                    let target = [wind[0] * carried + roll[0], rise, wind[1] * carried + roll[1]];
+                    for i in 0..3 {
+                        m.vel[i] += (target[i] - m.vel[i]) * (dt * 0.6).min(1.0);
+                    }
+                }
+                Kind::Ember => {
+                    // tossed up off the lava, flickering in the heat's turbulence, slowing as it cools
+                    let jig = [0.9 * (time * 7.0 + s * 40.0).sin(), 0.9 * (time * 6.1 + s * 31.0).cos()];
+                    let target = [wind[0] * 0.6 + jig[0], 0.6, wind[1] * 0.6 + jig[1]];
+                    for i in 0..3 {
+                        m.vel[i] += (target[i] - m.vel[i]) * (dt * 1.2).min(1.0);
+                    }
+                }
                 Kind::Haze => {
                     // drifting slowly over the water on the air, lifting a little as it goes and thinning
                     let h = ((m.pos[1] - m.home[1]) as f32).max(0.0);
@@ -717,7 +752,8 @@ impl Motes {
                 m.pos[i] += f64::from(m.vel[i] * dt);
             }
             let d = [(m.pos[0] - eye[0]) as f32, (m.pos[1] - eye[1]) as f32, (m.pos[2] - eye[2]) as f32];
-            m.age < m.life && d[0] * d[0] + d[1] * d[1] + d[2] * d[2] < (RADIUS + 4.0) * (RADIUS + 4.0)
+            let keep = if m.kind == Kind::Smoke { SMOKE_RADIUS + 16.0 } else { RADIUS + 4.0 };
+            m.age < m.life && d[0] * d[0] + d[1] * d[1] + d[2] * d[2] < keep * keep
         });
 
         // bring each kind up to what the place and the hour call for, over a few seconds
@@ -738,6 +774,9 @@ impl Motes {
             let rate = match kind {
                 Kind::Sand | Kind::Glint => want * 1.5,
                 Kind::Foam | Kind::Rapids | Kind::Surf | Kind::Whitecap | Kind::Steam | Kind::Haze => want * 0.6,
+                // (a volcano's smoke is there as you come in sight of it; its embers come and go fast)
+                Kind::Smoke => want * 0.5,
+                Kind::Ember => want * 1.5,
                 _ => (want * 0.25).max(4.0),
             };
             self.owed[k] = (self.owed[k] + rate * dt).min(want - have);
@@ -801,6 +840,43 @@ impl Motes {
             let home = [x, if spray { 1.0e9 } else { y - 1.0 }, z];
             self.list.push(new(kind, [x, y, z], vel, home, life, size, seed, [0.0; 2]));
             return true;
+        }
+        if kind == Kind::Smoke {
+            // off the crater's lava, anywhere over it, a little above it
+            let spread = 0.4 * env.volcano_size.clamp(2.0, 30.0);
+            let (a, d) = (rng.unit() * std::f32::consts::TAU, spread * rng.unit().sqrt());
+            let foot = [env.volcano[0] + f64::from(a.cos() * d), env.volcano[1], env.volcano[2] + f64::from(a.sin() * d)];
+            let pos = [foot[0], foot[1] + f64::from(rng.range(0.3, 2.0)), foot[2]];
+            let off = [(pos[0] - eye[0]) as f32, (pos[1] - eye[1]) as f32, (pos[2] - eye[2]) as f32];
+            if off[0] * off[0] + off[1] * off[1] + off[2] * off[2] > SMOKE_RADIUS * SMOKE_RADIUS {
+                return false;
+            }
+            let (life, size, seed) = (rng.range(22.0, 34.0), rng.range(3.0, 5.0), rng.next());
+            let (spin, shade) = (rng.range(-0.08, 0.08), rng.unit());
+            self.list.push(new(kind, pos, [0.0, 1.0, 0.0], foot, life, size, seed, [spin, shade]));
+            return true;
+        }
+        if kind == Kind::Ember {
+            // from a column of the crater's lava (none off its rim), near enough to be seen
+            let spread = 0.5 * env.volcano_size.clamp(2.0, 30.0) + 0.5;
+            for _ in 0..4 {
+                let (a, d) = (rng.unit() * std::f32::consts::TAU, spread * rng.unit().sqrt());
+                let (x, z) = (env.volcano[0] + f64::from(a.cos() * d), env.volcano[2] + f64::from(a.sin() * d));
+                let Some(col) = terrain.column(x.floor() as i32, z.floor() as i32) else { continue };
+                if col.ground != class::LAVA || (f64::from(col.ground_top) + 0.9 - env.volcano[1]).abs() > 2.5 {
+                    continue;
+                }
+                let pos = [x, f64::from(col.ground_top) + 1.0, z];
+                let off = [(pos[0] - eye[0]) as f32, (pos[1] - eye[1]) as f32, (pos[2] - eye[2]) as f32];
+                if off[0] * off[0] + off[1] * off[1] + off[2] * off[2] > RADIUS * RADIUS {
+                    return false;
+                }
+                let (life, size, seed) = (rng.range(1.0, 2.4), rng.range(0.05, 0.09), rng.next());
+                let vel = [rng.range(-0.4, 0.4), rng.range(1.4, 2.6), rng.range(-0.4, 0.4)];
+                self.list.push(new(kind, pos, vel, pos, life, size, seed, [0.0, 0.0]));
+                return true;
+            }
+            return false;
         }
         if kind == Kind::Haze {
             // a sheet of haze low over any of the spring's pools, wherever on their water (it covers them): a few
@@ -1007,11 +1083,15 @@ impl Motes {
             let s = m.seed as f32 * (1.0 / 4_294_967_296.0);
             let d = [(m.pos[0] - eye[0]) as f32, (m.pos[1] - eye[1]) as f32, (m.pos[2] - eye[2]) as f32];
             let dist = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
-            let far = 1.0 - ((dist - FADE_FROM) / (RADIUS - FADE_FROM)).clamp(0.0, 1.0);
+            let far = match m.kind {
+                Kind::Smoke => 1.0 - ((dist - SMOKE_FADE) / (SMOKE_RADIUS - SMOKE_FADE)).clamp(0.0, 1.0),
+                _ => 1.0 - ((dist - FADE_FROM) / (RADIUS - FADE_FROM)).clamp(0.0, 1.0),
+            };
             let t = m.age / m.life;
             // in over the first tenth of its life, out over the last quarter
-            // (and gone before it reaches the camera: a speck at your eye would fill the view)
-            let near = crate::env::smoothstep(0.35, 1.4, dist);
+            // (and gone before it reaches the camera: a speck at your eye would fill the view; a puff of smoke, wide
+            // as it is, sooner)
+            let near = if m.kind == Kind::Smoke { crate::env::smoothstep(2.0, 9.0, dist) } else { crate::env::smoothstep(0.35, 1.4, dist) };
             let envelope = (t / 0.1).min(1.0) * ((1.0 - t) / 0.25).min(1.0) * far * near;
             if envelope <= 0.003 {
                 continue;
@@ -1085,6 +1165,29 @@ impl Motes {
                         glow: light::VAPOUR,
                         ..plain([1.0, 1.0, 1.0], alpha.min(0.5), sprite::PLUME)
                     });
+                }
+                Kind::Smoke => {
+                    // a dark grey puff, spreading as it rises and thinning out: thin enough that the plume is a plume,
+                    // not a wall, however many lie behind each other
+                    let born = (m.age / 2.0).min(1.0);
+                    let grey = 0.26 + 0.12 * m.more[1];
+                    let alpha = 0.3 * (1.0 - t).powf(1.4) * born;
+                    out.push(Drawn {
+                        size: m.size * (1.0 + 3.2 * t.sqrt()),
+                        spin: s * 6.0 + m.more[0] * m.age,
+                        glow: light::VAPOUR,
+                        ..plain([grey, grey * 0.97, grey * 0.94], alpha, sprite::PLUME)
+                    });
+                }
+                Kind::Ember => {
+                    // a glowing speck, flickering, cooling from yellow-orange to dull red as it rises, with a faint
+                    // glow round it
+                    let flicker = 0.7 + 0.3 * (time * 23.0 + s * 50.0).sin();
+                    let hot = (1.0 - t).max(0.0);
+                    let color = [1.0, 0.3 + 0.4 * hot, 0.08 + 0.12 * hot];
+                    let a = flicker * hot.sqrt() * envelope;
+                    out.push(Drawn { pos: m.pos, size: m.size * 5.0, sprite: sprite::SOFT, color: [color[0], color[1], color[2], 0.22 * a], glow: light::OWN, spin: 0.0, flat: 0.0 });
+                    out.push(Drawn { pos: m.pos, size: m.size, sprite: sprite::SOLID, color: [color[0], color[1], color[2], a], glow: light::OWN, spin: 0.0, flat: 0.0 });
                 }
                 Kind::Haze => {
                     // a broad soft sheet hugging the water, spreading and thinning as it lifts; the thicker the colder
@@ -1341,6 +1444,56 @@ mod tests {
         assert!(vent_pool > terrace && terrace > 0.0 && great > 0.0, "{vent_pool} a column over the vent's pool, {terrace} over the terrace, {great} over the great pool");
         assert!(haze.iter().all(|m| m.home[0] < 40.0), "haze off the lake");
         assert!(drawn.iter().filter(|d| d.sprite == sprite::MIST).all(|d| d.glow == light::VAPOUR && d.color[3] <= 0.4));
+    }
+
+    /// A volcano's smoke rises off its crater in a slow dark plume leaning downwind, seen from far off and thin
+    /// enough not to be a wall; embers rise from its lava, only from its lava, and are gone within a few blocks; none
+    /// of either without a crater.
+    #[test]
+    fn a_volcano_smokes_and_throws_up_embers() {
+        struct Crater {
+            at: [f64; 2],
+            y: i32,
+        }
+        impl Terrain for Crater {
+            fn column(&self, x: i32, z: i32) -> Option<Column> {
+                let r = (f64::from(x) + 0.5 - self.at[0]).hypot(f64::from(z) + 0.5 - self.at[1]);
+                Some(if r < 4.5 {
+                    Column { ground_top: self.y, ground: class::LAVA, water: false, flowing: false }
+                } else {
+                    Column { ground_top: self.y + 3 - (r as i32 - 4) / 2, ground: class::SOLID, water: false, flowing: false }
+                })
+            }
+        }
+        let windy = |at: [f64; 2], y: i32| Env {
+            volcano: [at[0], f64::from(y) + 0.9, at[1]],
+            volcano_size: 9.0,
+            wind: [1.0, 0.0],
+            wind_speed: 0.4,
+            ..Env::default()
+        };
+        // far off: its plume, no embers
+        let (far, y) = ([90.0, 60.0], 140);
+        let (motes, drawn) = run(&windy(far, y), &Crater { at: far, y }, 30.0);
+        let smoke: Vec<&Mote> = motes.list.iter().filter(|m| m.kind == Kind::Smoke).collect();
+        assert!(smoke.len() > 60, "{}", smoke.len());
+        assert_eq!(count(&motes, Kind::Ember), 0);
+        let high: Vec<&&Mote> = smoke.iter().filter(|m| m.pos[1] > f64::from(y) + 12.0).collect();
+        assert!(!high.is_empty() && smoke.iter().any(|m| m.pos[1] > f64::from(y) + 20.0));
+        let lean = high.iter().map(|m| m.pos[0] - m.home[0]).sum::<f64>() / high.len() as f64;
+        assert!(lean > 3.0, "the plume leans downwind {lean}");
+        let puffs: Vec<&Drawn> = drawn.iter().filter(|d| d.sprite == sprite::PLUME).collect();
+        assert!(puffs.len() > 40 && puffs.iter().all(|d| d.color[3] <= 0.3 && d.color[0] < 0.45 && d.glow == light::VAPOUR));
+        // close by: embers off the lava, gone within a few blocks
+        let (near, y) = ([6.0, 8.0], 64);
+        let (motes, drawn) = run(&windy(near, y), &Crater { at: near, y }, 6.0);
+        let embers: Vec<&Mote> = motes.list.iter().filter(|m| m.kind == Kind::Ember).collect();
+        assert!(embers.len() > 10, "{}", embers.len());
+        assert!(embers.iter().all(|m| (m.home[0] - near[0]).hypot(m.home[2] - near[1]) < 5.3 && m.pos[1] - m.home[1] < 6.0), "{:?}", embers.iter().map(|m| (m.home, m.pos[1] - m.home[1])).collect::<Vec<_>>());
+        assert!(drawn.iter().any(|d| d.glow == light::OWN && d.color[0] == 1.0));
+        // no crater, none
+        let (motes, _) = run(&Env { volcano_size: 0.0, ..windy(near, y) }, &Crater { at: near, y }, 6.0);
+        assert_eq!(count(&motes, Kind::Smoke) + count(&motes, Kind::Ember), 0);
     }
 
     /// Foam drifts down a stream at its current, more where it runs rough, and none without the map's flow; white

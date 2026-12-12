@@ -93,6 +93,10 @@ pub struct Env {
     /// Whether it has a tall column of steam rising off its pool (a geyser's, a big spring's: `COLUMN_POOL`); every
     /// hot pool has its low haze.
     pub vent_column: bool,
+    /// The nearest volcano's crater (the middle of its lava's surface) and how wide its lava is across (0: none near,
+    /// volcano.rs): smoke drifts off it and embers rise from its lava.
+    pub volcano: [f64; 3],
+    pub volcano_size: f32,
     /// Foam on the water (Ranges' flow round the player): how much a stream's foam there is (0 to 1, the more and
     /// the rougher the water within reach), white water at a fall's foot (0 to 1, by its drop) and where that is
     /// (its pool's middle, and the fall's width: 0 for none), and surf breaking on a shore (0 to 1, the more on a
@@ -183,6 +187,8 @@ impl Default for Env {
             vent: [0.0; 3],
             vent_size: 0.0,
             vent_column: false,
+            volcano: [0.0; 3],
+            volcano_size: 0.0,
             foam: 0.0,
             white: 0.0,
             fall_at: [0.0; 3],
