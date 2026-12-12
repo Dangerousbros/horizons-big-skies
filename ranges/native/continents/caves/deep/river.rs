@@ -103,7 +103,8 @@ impl River {
         let rock = if hot { "minecraft:calcite" } else { "minecraft:deepslate" };
         let base = lmin - depth - 2;
         let roof_h = self.height[k] * (1.0 - (on.d / (tw + 0.5)).powi(2)).max(0.0).sqrt();
-        let roof = lmax + 1 + roof_h.floor() as i32;
+        // under TOP, with its rock over it (a lip can stand over the walkway's level: the air over it kept under TOP too)
+        let roof = (lmax + 1 + roof_h.floor() as i32).min(TOP - 1);
         let (fx, fz) = (f64::from(x), f64::from(z));
         if on.d <= half {
             // the channel: sealed under its bed, the bed, the water, a lip at a step, the tunnel's air
@@ -116,21 +117,27 @@ impl River {
                 out.push((y, Put::Set("minecraft:water")));
             }
             // the lip: upstream water at a side, higher
-            let up = [(1, 0), (-1, 0), (0, 1), (0, -1)].iter().filter_map(|(dx, dz)| self.wet(x + dx, z + dz)).max();
+            let ups: Vec<i32> = [(1, 0), (-1, 0), (0, 1), (0, -1)].iter().filter_map(|(dx, dz)| self.wet(x + dx, z + dz)).collect();
+            let up = ups.iter().copied().max();
             let mut top = level;
             if let Some(up) = up
                 && up > level
             {
+                // vanilla keeps a lip (water level 1) where it is fed by one or two sources over falling water, or by
+                // one source on a pool: else it would turn to a source or spread aside, so there a sill of rock
+                let fed = ups.iter().filter(|&&u| u == up).count();
+                let settled = if up == level + 1 { fed < 2 } else { fed < 3 };
                 for y in level + 1..up {
-                    out.push((y, Put::Set("minecraft:water[level=8]")));
+                    out.push((y, Put::Set(if settled { "minecraft:water[level=8]" } else { rock })));
                 }
-                out.push((up, Put::Set("minecraft:water[level=1]")));
+                out.push((up, Put::Set(if settled { "minecraft:water[level=1]" } else { rock })));
                 top = up;
             }
-            for y in top + 1..=roof.max(top + 2) {
+            let roof = roof.max(top + 2).min(TOP);
+            for y in top + 1..=roof {
                 out.push((y, Put::Set("minecraft:air")));
             }
-            for y in roof.max(top + 2) + 1..=roof.max(top + 2) + 2 {
+            for y in roof + 1..=roof + 2 {
                 out.push((y, Put::Damp(rock)));
             }
         } else if on.d <= tw {
@@ -138,10 +145,11 @@ impl River {
             for y in base..=lmax {
                 out.push((y, Put::Seal(rock)));
             }
-            for y in lmax + 1..=roof.max(lmax + 2) {
+            let roof = roof.max(lmax + 2).min(TOP);
+            for y in lmax + 1..=roof {
                 out.push((y, Put::Set("minecraft:air")));
             }
-            for y in roof.max(lmax + 2) + 1..=roof.max(lmax + 2) + 2 {
+            for y in roof + 1..=roof + 2 {
                 out.push((y, Put::Damp(rock)));
             }
         } else {
@@ -149,7 +157,7 @@ impl River {
             for y in base..=lmax + 1 {
                 out.push((y, Put::Seal(rock)));
             }
-            for y in lmax + 2..=lmax + 2 + self.height[k] as i32 {
+            for y in lmax + 2..=(lmax + 2 + self.height[k] as i32).min(TOP) {
                 out.push((y, Put::Damp(rock)));
             }
             if hot && on.d <= tw + 1.0 && hash3(self.seed, x, lmax + 2, z, 0x3A6) < 0.35 {
@@ -299,8 +307,7 @@ pub fn plan(world: &Arc<World>, rng: &mut ops::Rng, at: [f64; 2], cell: [f64; 4]
         x1 = x1.max(p[0]);
         z1 = z1.max(p[1]);
     }
-    let sample: Vec<[f64; 2]> = pts.iter().step_by(3).copied().collect();
-    if !clear_of_structures(world, [x0, z0, x1, z1], &sample, reach) {
+    if !clear_of_structures(world, [x0, z0, x1, z1], &pts, reach) {
         return no("structures");
     }
     // a warm stretch under a geothermal site

@@ -19,6 +19,9 @@ pub const VANILLA_GEODE_BUDDING: f64 = 30.0;
 /// Copper-family blocks a copper cave may hold at most (cut, chiseled, grates, bars, chain, bulbs, lanterns, rods),
 /// and lit bulbs.
 pub const COPPER_CAP: usize = 500;
+/// Vanilla's copper ore in a chunk of these worlds (`ore_copper`, measured by the engine probe: docs/caves.md
+/// *Counts*): a copper cave's ore is at most this over the chunks it spans.
+pub const VANILLA_COPPER_PER_CHUNK: f64 = 40.0;
 pub const BULB_CAP: usize = 8;
 
 fn bounds(c: [f64; 3], r: [f64; 3], pad: f64) -> ([i32; 3], [i32; 3]) {
@@ -214,7 +217,26 @@ impl Geode {
         }
     }
 
-    /// The budding amethyst the geode holds, counted (for the tests).
+    /// The blocks named `name` the geode leaves over its box (the last put at a height, as the fill does).
+    fn count(&self, (min, max): ([i32; 3], [i32; 3]), name: &str) -> usize {
+        let mut n = 0;
+        let mut out = Vec::new();
+        let mut last: std::collections::HashMap<i32, &str> = std::collections::HashMap::new();
+        for z in min[2]..=max[2] {
+            for x in min[0]..=max[0] {
+                out.clear();
+                last.clear();
+                self.column(x, z, &mut out);
+                for &(y, p) in &out {
+                    last.insert(y, p.block());
+                }
+                n += last.values().filter(|b| **b == name).count();
+            }
+        }
+        n
+    }
+
+    /// The share of the amethyst layer that buds.
     pub fn budding_share(&self) -> f64 {
         self.budding
     }
@@ -252,10 +274,6 @@ pub fn geode(world: &Arc<World>, rng: &mut ops::Rng, at: [f64; 2]) -> Option<(Ge
     let pa = rng.uniform(0.0, TAU);
     let pool = ([c[0] + 0.35 * r[0] * pa.cos(), c[2] + 0.35 * r[2] * pa.sin()], rng.uniform(3.5, 7.0));
     let tunnels = tunnels(rng, [c[0], f64::from(floor) + 2.5, c[2]], reach, 2, (2.0, 2.7));
-    // the budding share: the cap over the amethyst layer's blocks (its area, Thomsen's formula, times its thickness)
-    let p = 1.6075;
-    let area = 2.0 * TAU * (((r[0] * r[1]).powf(p) + (r[0] * r[2]).powf(p) + (r[1] * r[2]).powf(p)) / 3.0).powf(1.0 / p);
-    let budding = BUDDING_CAP / (area * INNER);
     let mut b = bounds(c, r, OUTER + 1.0);
     for t in &tunnels {
         b = grow(b, bounds([(t.a[0] + t.b[0]) / 2.0, (t.a[1] + t.b[1]) / 2.0, (t.a[2] + t.b[2]) / 2.0],
@@ -266,7 +284,14 @@ pub fn geode(world: &Arc<World>, rng: &mut ops::Rng, at: [f64; 2]) -> Option<(Ge
         return no("structures");
     }
     b.1[1] = b.1[1].min(TOP);
-    Some((Geode { seed, c, r, floor, pool, spires, tunnels, budding }, b))
+    // the budding share: from the amethyst layer's own blocks, to come under the cap
+    let mut g = Geode { seed, c, r, floor, pool, spires, tunnels, budding: 1.0 };
+    let layer = g.count(b, "minecraft:budding_amethyst").max(1);
+    g.budding = 0.9 * BUDDING_CAP / layer as f64;
+    while g.count(b, "minecraft:budding_amethyst") as f64 > BUDDING_CAP {
+        g.budding *= 0.85;
+    }
+    Some((g, b))
 }
 
 // ---- the mushroom grove ----------------------------------------------------------------------------------------------
@@ -333,6 +358,8 @@ struct Shroom {
     stem: f64,
     cap: f64,
     red: bool,
+    /// How much of its cap is shroomlight (1 the full share; the grove turns it down to keep its floor dark).
+    glow: f64,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -356,7 +383,7 @@ impl Shroom {
             let d = rho.hypot(f64::from(y) + 0.5 - cy);
             if d <= self.cap && d > self.cap - 1.25 && f64::from(y) + 0.5 >= cy - 0.55 * self.cap {
                 let low = f64::from(y) + 0.5 < cy - 0.25 * self.cap;
-                return Some(if (low && hash3(seed, x, y, z, 0x611) < 0.22) || hash3(seed, x, y, z, 0x612) < 0.03 {
+                return Some(if (low && hash3(seed, x, y, z, 0x611) < 0.08 * self.glow) || hash3(seed, x, y, z, 0x612) < 0.01 * self.glow {
                     Part::Light
                 } else {
                     Part::Cap
@@ -369,7 +396,7 @@ impl Shroom {
             if y == top - 1 && rho <= self.cap && rho > self.cap - 1.2 {
                 return Some(Part::Cap);
             }
-            if y == top - 1 && rho > self.stem + 0.4 && rho < self.stem + 2.6 && hash3(seed, x, y, z, 0x613) < 0.3 {
+            if y == top - 1 && rho > self.stem + 0.4 && rho < self.stem + 2.6 && hash3(seed, x, y, z, 0x613) < 0.12 * self.glow {
                 return Some(Part::Light);
             }
         }
@@ -405,9 +432,82 @@ pub struct Grove {
     seed: u64,
     pub domes: Domes,
     shrooms: Vec<Shroom>,
+    /// How much shroomlight hangs from the roof (1 the full share).
+    glow: f64,
 }
 
+/// The share of a mushroom cave's floor left dark (block light 0: vanilla's monsters spawn there) at least.
+pub const DARK_FLOOR: f64 = 0.5;
+
 impl Grove {
+    /// The share of the floor (air over ground) at block light 0, the light spread from each shroomlight through the
+    /// cave's own air and water.
+    fn dark_share(&self, (min, max): ([i32; 3], [i32; 3])) -> f64 {
+        let n = [(max[0] - min[0] + 1) as usize, (max[1] - min[1] + 1) as usize, (max[2] - min[2] + 1) as usize];
+        let idx = |x: i32, y: i32, z: i32| ((y - min[1]) as usize * n[2] + (z - min[2]) as usize) * n[0] + (x - min[0]) as usize;
+        // 0 rock, 1 open, 2 shroomlight
+        let mut kind = vec![0u8; n[0] * n[1] * n[2]];
+        let mut out = Vec::new();
+        for z in min[2]..=max[2] {
+            for x in min[0]..=max[0] {
+                out.clear();
+                self.column(x, z, &mut out);
+                for &(y, p) in &out {
+                    if y < min[1] || y > max[1] {
+                        continue;
+                    }
+                    let k = match p {
+                        Put::Set("minecraft:air" | "minecraft:water") => 1,
+                        Put::Set("minecraft:shroomlight") => 2,
+                        Put::Set(_) | Put::Seal(_) => 0,
+                        _ => continue,
+                    };
+                    kind[idx(x, y, z)] = k;
+                }
+            }
+        }
+        let mut light = vec![0u8; kind.len()];
+        let mut queue = std::collections::VecDeque::new();
+        for (i, k) in kind.iter().enumerate() {
+            if *k == 2 {
+                light[i] = 15;
+                queue.push_back(i);
+            }
+        }
+        let (sx, sz) = (1, n[0]);
+        let sy = n[0] * n[2];
+        while let Some(i) = queue.pop_front() {
+            let l = light[i];
+            if l <= 1 {
+                continue;
+            }
+            let (x, rest) = (i % n[0], i / n[0]);
+            let (z, y) = (rest % n[2], rest / n[2]);
+            let mut go = |j: usize| {
+                if kind[j] == 1 && light[j] < l - 1 {
+                    light[j] = l - 1;
+                    queue.push_back(j);
+                }
+            };
+            if x > 0 { go(i - sx) }
+            if x + 1 < n[0] { go(i + sx) }
+            if z > 0 { go(i - sz) }
+            if z + 1 < n[2] { go(i + sz) }
+            if y > 0 { go(i - sy) }
+            if y + 1 < n[1] { go(i + sy) }
+        }
+        let (mut floors, mut dark) = (0u32, 0u32);
+        for i in sy..kind.len() {
+            if kind[i] == 1 && kind[i - sy] != 1 {
+                floors += 1;
+                if light[i] == 0 {
+                    dark += 1;
+                }
+            }
+        }
+        f64::from(dark) / f64::from(floors.max(1))
+    }
+
     pub fn column(&self, x: i32, z: i32, out: &mut Vec<(i32, Put)>) {
         let (fx, fz) = (f64::from(x) + 0.5, f64::from(z) + 0.5);
         if let Some((floor, roof)) = self.domes.span(x, z) {
@@ -438,7 +538,7 @@ impl Grove {
             // shroomlight hanging from the roof in small clusters
             if roof - floor > 9 {
                 let (gx, gz) = (x.div_euclid(7), z.div_euclid(7));
-                if hash3(self.seed, gx, 0, gz, 0x5A) < 0.3 {
+                if hash3(self.seed, gx, 0, gz, 0x5A) < 0.1 * self.glow {
                     let (cx, cz) = (gx * 7 + 3, gz * 7 + 3);
                     let d = (x - cx).abs() + (z - cz).abs();
                     let len = 1 + (hash3(self.seed, gx, 1, gz, 0x5B) * 3.0) as i32;
@@ -560,7 +660,7 @@ pub fn grove(world: &Arc<World>, rng: &mut ops::Rng, at: [f64; 2]) -> Option<(Gr
             continue;
         }
         let h = rng.int(7, i64::from(room.min(22)) + 1) as i32;
-        shrooms.push(Shroom { x: x.floor() + 0.5, z: z.floor() + 0.5, base: floor + 1, h, stem: rng.uniform(0.8, 1.6), cap, red });
+        shrooms.push(Shroom { x: x.floor() + 0.5, z: z.floor() + 0.5, base: floor + 1, h, stem: rng.uniform(0.8, 1.6), cap, red, glow: 1.0 });
     }
     let b = domes.bounds();
     if !clear_of_structures(world, [f64::from(b.0[0]), f64::from(b.0[2]), f64::from(b.1[0]), f64::from(b.1[2])], &[at], reach + 40.0) {
@@ -568,7 +668,18 @@ pub fn grove(world: &Arc<World>, rng: &mut ops::Rng, at: [f64; 2]) -> Option<(Gr
     }
     let mut b = b;
     b.1[1] = b.1[1].min(TOP);
-    Some((Grove { seed, domes, shrooms }, b))
+    // dark enough: the lights turned down till DARK_FLOOR of the floor is dark
+    let mut g = Grove { seed, domes, shrooms, glow: 1.0 };
+    for _ in 0..6 {
+        if g.dark_share(b) >= DARK_FLOOR {
+            break;
+        }
+        g.glow *= 0.6;
+        for s in &mut g.shrooms {
+            s.glow = g.glow;
+        }
+    }
+    Some((g, b))
 }
 
 // ---- the copper works ------------------------------------------------------------------------------------------------
@@ -975,8 +1086,17 @@ pub fn works(world: &Arc<World>, rng: &mut ops::Rng, at: [f64; 2], cell: [f64; 4
     if !ground_suits(world, Type::Copper, at, reach, floor0 - 6, floor0 + 22) {
         return no("ground");
     }
-    let pts: Vec<[f64; 2]> = rooms.iter().map(|r| r.c).collect();
-    if !clear_of_structures(world, [f64::from(b.0[0]), f64::from(b.0[2]), f64::from(b.1[0]), f64::from(b.1[2])], &pts, 40.0) {
+    // the rooms' middles and every few blocks of every passage, each with the widest room's reach
+    let mut pts: Vec<[f64; 2]> = rooms.iter().map(|r| r.c).collect();
+    for p in &works.passages {
+        let n = ((p.b[0] - p.a[0]).hypot(p.b[1] - p.a[1]) / 6.0).ceil() as usize;
+        pts.extend((0..=n).map(|k| {
+            let t = k as f64 / n.max(1) as f64;
+            [p.a[0] + (p.b[0] - p.a[0]) * t, p.a[1] + (p.b[1] - p.a[1]) * t]
+        }));
+    }
+    let wide = rooms.iter().map(|r| r.w[0].max(r.w[1])).fold(0.0, f64::max) + 6.0;
+    if !clear_of_structures(world, [f64::from(b.0[0]), f64::from(b.0[2]), f64::from(b.1[0]), f64::from(b.1[2])], &pts, wide) {
         return no("structures");
     }
     // within the caps: without the plates if need be, else none
