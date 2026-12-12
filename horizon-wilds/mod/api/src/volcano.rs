@@ -91,10 +91,69 @@ fn crater_at(terrain: &dyn Terrain, x: i32, z: i32, y: i32) -> Option<([f64; 3],
     (walled >= 13 && known >= 8 && fallen * 4 >= known * 3).then(|| ([cx, f64::from(y) + 0.9, cz], (2.0 * r) as f32))
 }
 
+/// Whether a crater a volcano's sense tells of (`at`: its middle, on its lava's surface; `radius` blocks) really
+/// holds lava in the land as loaded: a few dozen of its columns looked at, a lava top at or a few blocks under the
+/// lava's level in any of them is lava (Some(true)); none, with most of them loaded, is an empty crater (Some(false));
+/// too few loaded yet, not known (None: wait, rather than smoke over a crater not seen).
+pub fn lava_in(terrain: &dyn Terrain, at: [f64; 3], radius: f32) -> Option<bool> {
+    let level = at[1].floor() as i32;
+    let r = f64::from(radius.clamp(1.0, 40.0));
+    let (mut looked, mut loaded) = (0u32, 0u32);
+    // (a spiral of points over the crater: its middle out to its rim, evenly)
+    for k in 0..48u32 {
+        let d = r * (f64::from(k) + 0.5).sqrt() / 48f64.sqrt();
+        let a = f64::from(k) * 2.399_963;
+        let (x, z) = ((at[0] + a.cos() * d).floor() as i32, (at[2] + a.sin() * d).floor() as i32);
+        looked += 1;
+        let Some(c) = terrain.column(x, z) else { continue };
+        loaded += 1;
+        if c.ground == class::LAVA && (level - 4..=level + 1).contains(&c.ground_top) {
+            return Some(true);
+        }
+    }
+    (loaded * 4 >= looked * 3).then_some(false)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::motes::Column;
+
+    /// A sensed crater's lava is looked for in the land: there, it smokes; an empty crater (lava told of, none
+    /// there), not; its chunks not loaded yet, not known.
+    #[test]
+    fn a_craters_lava_is_looked_for() {
+        let cone = Cone { at: [60, -40], lava: 9.0 };
+        let at = [60.5, 146.9, -39.5];
+        assert_eq!(lava_in(&cone, at, 9.0), Some(true));
+        // (its lava a block under the level told, as a top block a block under it is)
+        assert_eq!(lava_in(&cone, [60.5, 147.9, -39.5], 9.0), Some(true));
+        struct Empty;
+        impl Terrain for Empty {
+            fn column(&self, x: i32, z: i32) -> Option<Column> {
+                let c = Cone { at: [60, -40], lava: 9.0 }.column(x, z)?;
+                Some(if c.ground == class::LAVA { Column { ground: class::SOLID, ground_top: 140, ..c } } else { c })
+            }
+        }
+        assert_eq!(lava_in(&Empty, at, 9.0), Some(false));
+        struct Unloaded;
+        impl Terrain for Unloaded {
+            fn column(&self, _x: i32, _z: i32) -> Option<Column> {
+                None
+            }
+        }
+        assert_eq!(lava_in(&Unloaded, at, 9.0), None);
+        // (half its chunks loaded, the lava in the others: not known yet)
+        struct Half;
+        impl Terrain for Half {
+            fn column(&self, x: i32, z: i32) -> Option<Column> {
+                (x < 60).then(|| Empty.column(x, z)).flatten()
+            }
+        }
+        assert_eq!(lava_in(&Half, at, 9.0), None);
+        // lava far under the level told (a lava lake deep in a dry crater's floor, a cave): not the crater's
+        assert_eq!(lava_in(&cone, [60.5, 156.9, -39.5], 9.0), Some(false));
+    }
 
     /// A volcano: a cone rising to a rim at 150 round a crater of lava at 146 (`lava` blocks across), its flanks
     /// falling away a block for every two out.

@@ -418,6 +418,9 @@ struct State {
     /// The nearest volcano Ranges tells of (its crater's middle on its lava, or under its rim if dormant; how wide;
     /// whether active), None if none is near; unset without Ranges' senses, when the land is looked over instead.
     sensed_volcano: Option<Option<([f64; 3], f32, bool)>>,
+    /// Whether that volcano's crater was last seen to hold lava in the land (`volcano::lava_in`), and which crater.
+    volcano_lava: bool,
+    volcano_checked: Option<[f64; 3]>,
     far_version: u64,
     far_snapshot: Option<NativeClientChunks>,
     /// Chunks the scan has read that have changed since, not yet read again (so a change is never lost to the scan's
@@ -569,6 +572,8 @@ impl Default for State {
             far_age: 0.0,
             volcano_age: f32::MAX,
             sensed_volcano: None,
+            volcano_lava: false,
+            volcano_checked: None,
             far_version: 0,
             far_snapshot: None,
             water_snapshot: None,
@@ -1656,7 +1661,18 @@ impl Hooks for Wilds {
         // Ranges' senses, one found in the land, looked for every few seconds)
         state.volcano_age += event.elapsed.as_secs_f32().min(1.0);
         if let Some(sensed) = state.sensed_volcano {
-            (state.env.volcano, state.env.volcano_size, state.env.volcano_active) = sensed.unwrap_or(([0.0; 3], 0.0, false));
+            // (only an active one, and only once lava is seen in its crater in the land as loaded: looked for every
+            // few seconds; an empty crater, or one whose chunks aren't loaded yet, has none, not even a wisp)
+            let active = sensed.filter(|v| v.2);
+            if state.volcano_age > 3.0 || active.map(|v| v.0) != state.volcano_checked {
+                state.volcano_age = 0.0;
+                state.volcano_checked = active.map(|v| v.0);
+                state.volcano_lava = active.is_some_and(|(at, size, _)| volcano::lava_in(&land, at, 0.5 * size) == Some(true));
+            }
+            (state.env.volcano, state.env.volcano_size, state.env.volcano_active) = match active {
+                Some((at, size, _)) if state.volcano_lava => (at, size, true),
+                _ => ([0.0; 3], 0.0, false),
+            };
         } else if state.volcano_age > 3.0 {
             state.volcano_age = 0.0;
             (state.env.volcano, state.env.volcano_size, state.env.volcano_active) =
