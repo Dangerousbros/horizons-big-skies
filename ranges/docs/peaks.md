@@ -9,7 +9,14 @@ stream's ground or a still water's, and the rivers are untouched.
 
 - **Horns** (Matterhorn-like): a steep pointed summit with three or four faces and sharp ridges (aretes) running down
   from the point. Each crowns the highest ground of its cell (`HORN`: 2,048-block cells, the massif 108+ over the
-  sea), rising 55 to 80 over it (no horn where the room under the top allows less than two thirds of that). The faces are steep, so the rock rule gives them bare rock. They're stepped in
+  sea), rising 55 to 80 over it.
+  - After the review of 2c76a12 (a horn on a broad dome read as a small spire): a horn stands only where its massif
+    falls away. On the ground as laid, the land 1.2 ridges out must stand at least 50 under its top on average
+    (`HORN_FALL`), and at least 35 under it at 9 of 12 points round it.
+  - On the highest massifs the point may be shorter (down to 35% of its rise), but only where the point and the fall
+    together come to 110 (`HORN_SHOW`).
+  - Horns and pyramids alike: the faces cut down into the massif between the ridges (a horn's by half its planned
+    rise, a pyramid's by 0.42), so the ridges stand out from far down and the faces fall steep. The faces are steep, so the rock rule gives them bare rock. They're stepped in
   ragged ledges a few blocks high, where the snow lies. No tree grows on the raised summit.
 - **Pyramids** (Everest-like): the greatest summits, on a coarser grid (`PYRAMID`: 4,096-block cells, massif 124+).
   Each stands clear above everything within 1.4 of its ridges' reach. They're broad four-ridged pyramids rising 75 to
@@ -26,6 +33,11 @@ stream's ground or a still water's, and the rivers are untouched.
   - Nothing burnable stands on a cone: no trees, plants or boulders (ecology `on_cone`, the vanilla feature veto,
     species spots).
   - Cold volcanoes are mostly dormant: no lava, and snow-capped above the snow line.
+  - (after the review of 2c76a12: a true cone read as machine-made, its block steps as even rings) Each cone is
+    uneven, all inside its reach. Its reach and profile vary round it (lopsided), and some have an old collapse scar
+    down one flank. Wandering gullies and spurs run down the flanks, lumps lie over it, and an island's shore has
+    coves and spurs. About the crater it stays the true cone, so the rim, the bowl and the lava are as before.
+  - No sea arch (arch.rs) stands on a cone: one had stood out from an island's flank as a turfed block.
 - Every summit stays under `TOP` (y 312, world height 320). It's eased in over its last 8 blocks, and a horn's or
   pyramid's rise is sized so its point finishes under that easing.
 - Peaks keep clear of the geothermal sites. A site is found from the land without the peaks (`peaks::without`), so
@@ -62,14 +74,14 @@ stream's ground or a still water's, and the rivers are untouched.
 
 | Kind | Where (world x z) | Note |
 |---|---|---|
-| Horn | -2408 -2927, 1370 3839, 3660 2586, 4964 4832 | summits 253 to 288 |
+| Horn | -2408 -2927, 3098 -4222, 3289 -3617, -5786 489 | summits 287 to 303 |
 | Pyramid | -3492 3669, 4764 -5043 | summits about 303 |
 | Volcano | 1057 2601 | active, lava at y 160 |
 | Volcanic island | 6582 -1180 | active, lava at y 114 |
 | Volcanic island | 5610 1072 | active, lava at y 123 |
 | Volcanic island | -1582 6036 | active, lava at y 123 |
 
-The grids: horns on 2,048-block cells (45% may hold one), pyramids, volcanoes and islands on 4,096-block cells, all on
+The grids: horns on 2,048-block cells (60% may hold one), pyramids, volcanoes and islands on 4,096-block cells, all on
 the tiles' grid.
 
 ## Tools

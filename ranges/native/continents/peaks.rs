@@ -24,7 +24,7 @@ use super::{ops, smooth, World};
 
 /// Horns: the cell (blocks), the least map height (over the sea) of the cell's highest ground, the share of cells
 /// that may hold one, the rise (blocks, least and most), a face's reach and a ridge's (blocks).
-pub const HORN: (f64, f64, f64, (f64, f64), f64, f64) = (2048.0, 108.0, 0.45, (55.0, 80.0), 52.0, 150.0);
+pub const HORN: (f64, f64, f64, (f64, f64), f64, f64) = (2048.0, 108.0, 0.6, (55.0, 80.0), 52.0, 150.0);
 /// Pyramids: as HORN, on a coarser grid.
 pub const PYRAMID: (f64, f64, f64, (f64, f64), f64, f64) = (4096.0, 124.0, 0.9, (75.0, 105.0), 105.0, 270.0);
 /// Inland volcanoes: the cell, the map height range of the site, the share of cells, the rise, the cone's reach.
@@ -34,6 +34,10 @@ pub const VOLCANO: (f64, (f64, f64), f64, (f64, f64), (f64, f64)) = (4096.0, (20
 pub const ISLAND: (f64, f64, f64, (f64, f64), (f64, f64)) = (4096.0, -12.0, 0.45, (85.0, 115.0), (150.0, 185.0));
 /// The highest a summit stands (y): world height 320, a few blocks of air over it.
 pub const TOP: f64 = 312.0;
+/// How far a horn's massif falls away about it, at the least (blocks; see find_summit).
+const HORN_FALL: f64 = 50.0;
+/// How far a horn's point and its massif's fall together stand, at the least (blocks).
+const HORN_SHOW: f64 = 110.0;
 
 /// The cells lie on the tiles' grid (their sizes divide a tile's), and each site and its reach stay inside its own
 /// cell: a column asks only its own cell of each grid, and choosing a site reads only its own tile (after the first
@@ -195,6 +199,25 @@ fn find_summit(world: &World, grid: u8, i: i64, j: i64) -> Option<Peak> {
             }
         }
     }
+    // (review of 2c76a12: a horn on a broad dome read as a small spire on it) a horn's massif falls away about it: the
+    // land 1.2 ridges out stands on average HORN_FALL under its top
+    let mut fall = f64::INFINITY;
+    if grid == 0 {
+        // (and most of the way round, not by a gorge or two cut in a plateau: one had stood on a tableland)
+        // (measured on the ground as laid, strata and tablelands in it, not the map's smooth height)
+        let h = f64::from(world.base_at_map(x, z).ground);
+        let (mut sum, mut low) = (0.0, 0);
+        for k in 0..12 {
+            let a = std::f64::consts::TAU * f64::from(k) / 12.0;
+            let hx = f64::from(world.base_at_map(x + 1.2 * ridge * a.cos(), z + 1.2 * ridge * a.sin()).ground);
+            sum += hx;
+            low += usize::from(h - hx >= 0.7 * HORN_FALL);
+        }
+        if h - sum / 12.0 < HORN_FALL || low < 9 {
+            return None;
+        }
+        fall = h - sum / 12.0;
+    }
     // (and no horn in a pyramid's cell: the pyramid is the summit there; a horn's cell lies in one)
     if grid == 0 && site(world, 1, cell_index(x, PYRAMID.0), cell_index(z, PYRAMID.0)).is_some() {
         return None;
@@ -202,9 +225,11 @@ fn find_summit(world: &World, grid: u8, i: i64, j: i64) -> Option<Peak> {
     let ground = world.base_at_map(x, z).ground as f64;
     let u = |k: u64| unit(seed, i, j, u64::from(grid) * 16 + k);
     let want = rise.0 + (rise.1 - rise.0) * u(1);
-    // (its point under the soft top's easing, mod.rs, so it stays a point)
+    // (its point under the soft top's easing, mod.rs, so it stays a point; on the highest massifs a shorter point,
+    // its faces cut as deep as a full one's, so the shape is made by the faces falling away)
     let rise = want.min(TOP - 9.0 - ground);
-    if rise < 0.65 * want {
+    // (and a short point only over a massif that falls far: the point and the fall together HORN_SHOW at the least)
+    if rise < 0.35 * want || rise + fall < HORN_SHOW {
         return None;
     }
     let faces = if grid == 1 { 4 } else if u(2) < 0.5 { 3 } else { 4 };
@@ -219,7 +244,8 @@ fn find_summit(world: &World, grid: u8, i: i64, j: i64) -> Option<Peak> {
         ridge: ridge * (0.85 + 0.3 * u(5)),
         foot: ground,
         crater: 0.0,
-        depth: 0.0,
+        // (for a horn or a pyramid: how deep its faces cut into the massif between its ridges)
+        depth: want * if grid == 1 { 0.42 } else { 0.5 },
         lava: None,
     })
 }
@@ -415,12 +441,18 @@ fn summit_rise(seed: u64, p: &Peak, px: f64, pz: f64) -> f64 {
     let width = 0.16 + 0.12 * (d / p.ridge).min(1.0);
     let q = (-(off / width).powi(2)).exp();
     let reach = p.reach + (p.ridge - p.reach) * q;
-    let t = d / reach;
-    if t >= 1.0 {
+    let t = (d / reach).min(1.0);
+    if d >= p.ridge {
         return 0.0;
     }
     let power = if p.kind == Kind::Pyramid { 1.45 } else { 1.7 };
     let mut h = p.rise * (1.0 - t).powf(power);
+    // (review of 2c76a12: on broad high ground a summit had read as a small point on a dome) the faces cut down into
+    // the massif between the ridges, so the ridges stand out from far down and the faces fall steep from the point
+    let t2 = d / p.ridge;
+    let cut = p.depth;
+    let face = (1.0 - q) * smooth(0.04, 0.3, t2) * (1.0 - smooth(0.55, 1.0, t2));
+    h -= cut * face;
     // ledges on the faces: steps a few blocks high, ragged, where the snow lies
     let n2 = ops::fbm(seed ^ 0x1ED6, px, pz, 9.0, 2);
     let step = 4.0 + 1.5 * n2;
@@ -428,7 +460,7 @@ fn summit_rise(seed: u64, p: &Peak, px: f64, pz: f64) -> f64 {
     h -= step * 0.45 * smooth(0.55, 0.95, frac) * (1.0 - q) * smooth(0.0, 0.25, t);
     // (a little roughness, none at the point)
     h += 1.2 * ops::fbm(seed ^ 0x1ED7, px, pz, 6.0, 2) * smooth(0.02, 0.2, t);
-    h.max(0.0)
+    h
 }
 
 /// The peaks' shape at map point px pz.
@@ -443,8 +475,8 @@ pub fn shape(world: &World, px: f64, pz: f64) -> Option<Shape> {
         match p.kind {
             Kind::Horn | Kind::Pyramid => {
                 let h = summit_rise(seed, &p, px, pz);
-                if h > out.add {
-                    out.add = h;
+                if h != 0.0 {
+                    out.add += h;
                     any = true;
                 }
             }
@@ -466,14 +498,58 @@ pub fn shape(world: &World, px: f64, pz: f64) -> Option<Shape> {
 }
 
 /// A volcano's ground at map point px pz, d from its middle (inside its reach), and where in it that is.
+///
+/// (after the first renders, review of 2c76a12: a cone true to its formula read as machine-made, a perfect circle with
+/// its block steps as even rings like contour lines) The cone is uneven, all inside its reach:
+/// - lopsided: its reach and its profile vary round it, so one side runs out long and gentle and another short and
+///   steep;
+/// - on some, an old collapse scar: a broad hollow down one flank, under the rim;
+/// - gullies and the ridges between them down the flanks, wandering and of varied depth;
+/// - lumps over it, and at the sea's level coves and spurs (an island's uneven shore).
+/// About the crater it stays the true cone, so the rim and the crater's bowl (and the lava held in it) are as before.
 fn volcano_at(seed: u64, p: &Peak, px: f64, pz: f64, d: f64) -> (f64, At) {
+    use std::f64::consts::{PI, TAU};
     let rim_y = rim(p.rise, p.reach, p.foot, p.crater);
-    let mut y = cone(p.rise, p.reach, p.foot, d);
     let crater = d < p.crater;
     let t = d / p.reach;
-    // gullies down the cone, fading out at its foot and under the rim
-    let a = (pz - p.z).atan2(px - p.x) - p.turn;
-    y -= 1.6 * (0.5 + 0.5 * (a * 11.0 + 2.0 * ops::fbm(seed ^ 0x6A11, px, pz, 60.0, 2)).cos()) * smooth(0.25, 0.4, t) * (1.0 - smooth(0.75, 0.95, t));
+    let v = |k: u64| (ops::mix(&[seed, p.x.to_bits(), p.z.to_bits(), 0x7015 + k]) >> 11) as f64 / (1u64 << 53) as f64;
+    let ks = ops::mix(&[seed, p.x.to_bits(), p.z.to_bits(), 0x7016]);
+    let a = (pz - p.z).atan2(px - p.x);
+    // (noise round the circle: the angle as a point on a ring, so it joins up)
+    let round = |salt: u64, k: f64, oct: u32| ops::fbm(ks ^ salt, k * a.cos(), k * a.sin(), 1.0, oct);
+    // lopsided: the reach and the profile's power by direction
+    let lean = (a - TAU * v(0)).cos();
+    let r_eff = p.reach * (0.84 + 0.08 * lean + 0.08 * round(1, 1.6, 2)).clamp(0.68, 1.0);
+    let power = 1.8 + 0.35 * round(2, 1.3, 2) - 0.15 * lean;
+    let te = d / r_eff;
+    let mut y = if te >= 1.0 { p.foot } else { p.foot + (p.rise - p.foot) * (1.0 - te).powf(power) };
+    let h = p.rise - p.foot;
+    // a collapse scar on some: a hollow a sector wide down one flank, under the rim, its edges stepped
+    if v(1) < 0.6 {
+        let off = ((a - TAU * v(2) + PI).rem_euclid(TAU) - PI).abs();
+        let half = 0.32 + 0.12 * v(3);
+        let across = 1.0 - smooth(half * 0.6, half, off);
+        let down = smooth(0.17, 0.3, te) * (1.0 - smooth(0.55, 0.85, te));
+        y -= h * (0.08 + 0.06 * v(4)) * across * down;
+    }
+    // gullies and ridges: narrow cuts and broad spurs between, their line wandering
+    let n = (9.0 + 6.0 * v(5)).floor();
+    let wander = 2.2 * ops::fbm(ks ^ 3, px, pz, 70.0, 2);
+    let g = 0.5 + 0.5 * (a * n + wander).cos();
+    let flank = smooth(0.2, 0.36, te) * (1.0 - smooth(0.82, 0.98, te));
+    let deep = 2.5 + 3.5 * (0.5 + 0.5 * ops::fbm(ks ^ 4, px, pz, 45.0, 2));
+    y -= deep * g.powi(4) * flank;
+    y += 1.6 * (1.0 - g).powi(3) * flank;
+    // lumps, so the block steps no longer lie as even rings
+    let lumps = smooth(0.24, 0.4, te);
+    y += lumps * (2.4 * ops::fbm(ks ^ 5, px, pz, 22.0, 3) + 3.5 * ops::fbm(ks ^ 6, px, pz, 60.0, 2));
+    // coves and spurs where the cone meets the sea
+    let shore = 1.0 - smooth(3.0, 11.0, (y - 63.0).abs());
+    y += shore * 6.5 * ops::fbm(ks ^ 7, px, pz, 18.0, 2);
+    // (about the crater the true cone: the rim whole, the bowl as before)
+    let near = cone(p.rise, p.reach, p.foot, d);
+    let keep = 1.0 - smooth(p.crater * 1.25, p.crater * 2.4, d);
+    y += (near - y) * keep;
     if crater {
         y = rim_y - p.depth * (1.0 - (d / p.crater).powi(2));
     }
@@ -495,9 +571,8 @@ pub fn island(world: &World, px: f64, pz: f64) -> Option<(f64, f64, At)> {
         return None;
     }
     let (y, at) = volcano_at(seed, &p, px, pz, d);
-    // (its waterline: where the cone stands at the sea's level)
-    let tw = 1.0 - ((63.0 - p.foot) / (p.rise - p.foot)).max(0.0).powf(1.0 / 1.8);
-    Some((y, (tw * p.reach - d).max(0.0), at))
+    // (how far in from its waterline: by its height over the sea, the flank about two blocks out for each up)
+    Some((y, ((y - 62.5) * 2.0).max(0.0), at))
 }
 
 /// The volcanoes whose middles lie within `reach` of map point px pz.

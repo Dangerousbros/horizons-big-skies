@@ -1057,7 +1057,8 @@ impl World {
             && let Some(sh) = peaks::shape(self, px, pz)
         {
             let mut g = ground;
-            if sh.add > 0.0 {
+            // (a summit's faces may cut down into the massif: never by a stream, faded out toward it)
+            if sh.add != 0.0 {
                 let add = sh.add * smooth(4.0, 30.0, to_stream);
                 g += add;
                 // (its upper part bare: no tree on a raised summit)

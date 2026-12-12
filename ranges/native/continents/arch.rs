@@ -126,6 +126,11 @@ fn sea(world: &Arc<World>, p: [f64; 2], seed: u64) -> Option<Arch> {
     if cliffed(world.seed, mx, mz) < 0.6 {
         return None;
     }
+    // (none on a volcano's cone, peaks.rs: its shore isn't a cliffed coast; one had stood out from an island's flank
+    // as a turfed block)
+    if column(world, p).peak == 2 || super::peaks::near(world, mx, mz).any(|v| matches!(v.kind, super::peaks::Kind::Volcano | super::peaks::Kind::Island)) {
+        return None;
+    }
     let inland = uphill(world, p, 8.0)?;
     // up the shallows to the waterline itself
     let mut p = p;
