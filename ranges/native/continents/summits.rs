@@ -19,7 +19,8 @@ const TOR: (f64, f64, i32, i32) = (2.2, 4.2, 3, 6);
 
 /// How much a column is a high top (0 to 1; 0 for none).
 pub fn top(world: &Arc<World>, x: i32, z: i32, c: &Column) -> f64 {
-    if c.ground < super::ecology::SEA + 60.0 || c.water > DRY || c.slope > TOP.3 {
+    // (nor a volcano's cone: its own rock, peaks.rs)
+    if c.ground < super::ecology::SEA + 60.0 || c.water > DRY || c.peak == 2 || c.slope > TOP.3 {
         return 0.0;
     }
     let g = f64::from(c.ground);

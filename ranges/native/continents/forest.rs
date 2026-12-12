@@ -63,6 +63,10 @@ struct S {
 }
 
 fn stand(world: &Arc<World>, x: i32, z: i32) -> S {
+    // (no wood on a volcano's cone, peaks.rs: fallen logs had lain on its crater's lava, review of ff087c1)
+    if world.cached_column(x, z).peak == 2 {
+        return S::default();
+    }
     let st = ecology::stand(world, x, z);
     let Some(b) = st.biome else { return S::default() };
     S { grove: st.grove, old: st.old, wet: st.wet, wood: wood(ecology::NAMES[b]) }
@@ -122,7 +126,7 @@ pub fn build(
             let s = at(x, z);
             let Some((log, kind)) = s.wood else { continue };
             let c = world.cached_column(x, z);
-            if c.water > DRY || c.to_water < 1.5 {
+            if c.water > DRY || c.to_water < 1.5 || c.peak == 2 {
                 continue;
             }
             let Some(g) = ground(x, z) else { continue };
@@ -187,7 +191,7 @@ pub fn build(
             let cols: Vec<_> = (-1..=len).map(|k| world.cached_column(x + k * dx, z + k * dz)).collect();
             let lo = cols.iter().map(|c| c.ground).fold(f32::INFINITY, f32::min);
             let hi = cols.iter().map(|c| c.ground).fold(f32::NEG_INFINITY, f32::max);
-            if hi - lo > 2.0 || cols.iter().any(|c| c.water > DRY || c.to_water < 2.0 || c.slope > 0.5) {
+            if hi - lo > 2.0 || cols.iter().any(|c| c.water > DRY || c.to_water < 2.0 || c.slope > 0.5 || c.peak == 2) {
                 continue;
             }
             let moss = f64::from(s.wet.max(s.old)) > 0.25 || kind == Kind::Dark;
@@ -256,7 +260,7 @@ pub fn build(
                     continue;
                 }
                 let c = world.cached_column(px, pz);
-                if c.water > DRY {
+                if c.water > DRY || c.peak == 2 {
                     continue;
                 }
                 let Some(g) = ground(px, pz) else { continue };

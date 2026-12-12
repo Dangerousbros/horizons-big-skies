@@ -84,7 +84,8 @@ fn find(world: &Arc<World>, i: i32, j: i32) -> Option<Cone> {
     for z in (j * CELL + oz % STEP..(j + 1) * CELL).step_by(STEP as usize) {
         for x in (i * CELL + ox % STEP..(i + 1) * CELL).step_by(STEP as usize) {
             let c = world.cached_column(x, z);
-            if c.water > DRY || c.ground < super::ecology::SEA + 2.0 || c.slope > RISE.2 || c.to_water < 3.0 || c.to_sea < 8.0 {
+            // (none on a volcano's cone, peaks.rs: one had piled its rubble on a crater's floor, over the lava)
+            if c.water > DRY || c.peak == 2 || c.ground < super::ecology::SEA + 2.0 || c.slope > RISE.2 || c.to_water < 3.0 || c.to_sea < 8.0 {
                 continue;
             }
             // (no wall within reach: no ground a grid step round, already sampled, two blocks over this; the ring's
@@ -174,7 +175,7 @@ pub fn build(
                 continue;
             };
             let c = world.cached_column(x, z);
-            if c.water > DRY || c.to_water < 1.5 {
+            if c.water > DRY || c.to_water < 1.5 || c.volcano.crater {
                 continue;
             }
             let Some(g) = ground(x, z) else { continue };

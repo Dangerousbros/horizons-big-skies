@@ -175,7 +175,8 @@ fn ground_ok(world: &Arc<World>, x: f64, z: f64, reach: f64, steep: f32) -> Opti
     let c = world.cached_column(x as i32, z as i32);
     let wet = |c: &Column| c.water > DRY || c.ground < ecology::SEA + 1.0;
     // (none on a tropical island: the hot country's boulders are terracotta, red lumps on the sand and grass)
-    if wet(&c) || c.isle || c.slope > steep || f64::from(c.to_water) < reach + 2.0 || f64::from(c.to_sea) < reach + 4.0 {
+    // (nor on a volcano's cone, peaks.rs)
+    if wet(&c) || c.isle || c.peak == 2 || c.slope > steep || f64::from(c.to_water) < reach + 2.0 || f64::from(c.to_sea) < reach + 4.0 {
         return None;
     }
     for (dx, dz) in [(1.0, 0.0), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0)] {

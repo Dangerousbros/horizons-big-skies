@@ -27,9 +27,27 @@ stream's ground or a still water's, and the rivers are untouched.
   - Volcanic islands (`ISLAND`) rise out of the deep open sea, summits 85 to 115 over the sea.
   - Cover (surface.rs `volcano_cover`): ash-grey tuff down the cone, with andesite and gravel in streaks; basalt and
     blackstone about the rim and in the crater; magma under the lava.
-  - Active volcanoes have a small lava pool in the crater's floor (`peaks::build`, at decoration). The pool is held
-    in by the bowl about it: every column under the lava's level is lava, and every column about it stands over it.
-    No lava runs down the sides.
+  - Active volcanoes have a lava pool filling the crater's floor, 3 deep over its lowest block (`LAVA_DEEP`), well
+    under the rim. No lava runs down the sides.
+  - (review of ff087c1: the island at 5610 1072 had no lava in the game, and the inland pool was a blob with its side
+    showing over a step) The density's 4-block lattice smooths a small bowl. It had filled the island's crater floor
+    3 blocks over the lava's level, so the decoration's lava found no room. Every crater is now cut block-exact in
+    terrain.rs `fill_proto` (`peaks::crater_column`):
+    - its air is cleared up to 16 over the rim (no lattice steps or spires);
+    - its floor is laid to the column's height (the bowl flat-floored, power `BOWL` 4), with any gap under it filled;
+    - its lava set from the floor up to the lava's top.
+    A column holds lava only where its floor stands under the lava's top, and every column about it is cut to its
+    own floor, as high or higher, so every lava block has lava or solid rock on its four sides and under it. The
+    sense's `lava` is the same level, so it names lava the world really holds.
+  - The crater's rock, from the pool out: magma blocks under the lava and in a ring about it; then a broken band of
+    netherrack with patches of sulfur and a little cinnabar near the pool; then blackstone and basalt walls. A dormant
+    crater is blackstone and basalt only. Plain sulfur and cinnabar are inert blocks (no block entity; sulfur cubes
+    spawn by biome, not on sulfur). Potent sulfur is left out: it is a geyser block entity that makes mobs and players
+    nauseous and throws them. No netherite, and no sulfur spikes.
+  - Nothing grows or lies in a crater: no vanilla feature but its ores (terrain.rs `vanilla_feature_in_water`), and
+    no scree fan, summit rubble, boulder or forest floor (fallen logs, stumps, moss) on a cone (scree.rs, summits.rs,
+    boulders.rs, forest.rs). A scree fan had piled
+    granite and cobble on the island's crater floor, over the lava.
   - Nothing burnable stands on a cone: no trees, plants or boulders (ecology `on_cone`, the vanilla feature veto,
     species spots).
   - Cold volcanoes are mostly dormant: no lava, and snow-capped above the snow line.
@@ -76,10 +94,10 @@ stream's ground or a still water's, and the rivers are untouched.
 |---|---|---|
 | Horn | -2408 -2927, 3098 -4222, 3289 -3617, -5786 489 | summits 287 to 303 |
 | Pyramid | -3492 3669, 4764 -5043 | summits about 303 |
-| Volcano | 1057 2601 | active, lava at y 160 |
-| Volcanic island | 6582 -1180 | active, lava at y 114 |
-| Volcanic island | 5610 1072 | active, lava at y 123 |
-| Volcanic island | -1582 6036 | active, lava at y 123 |
+| Volcano | 1057 2601 | active, lava at y 163 |
+| Volcanic island | 6582 -1180 | active, lava at y 117 |
+| Volcanic island | 5610 1072 | active, lava at y 126 |
+| Volcanic island | -1582 6036 | active, lava at y 126 |
 
 The grids: horns on 2,048-block cells (60% may hold one), pyramids, volcanoes and islands on 4,096-block cells, all on
 the tiles' grid.
