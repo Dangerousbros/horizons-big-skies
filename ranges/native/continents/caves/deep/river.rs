@@ -17,7 +17,7 @@
 
 use super::super::super::{World, geothermal, ops};
 use super::super::Sense;
-use super::{FLOOR, Put, TOP, Type, clear_of_structures, ground_suits, hash3, noise3};
+use super::{FLOOR, Put, no, TOP, Type, clear_of_structures, ground_suits, hash3, noise3};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -246,7 +246,8 @@ pub fn plan(world: &Arc<World>, rng: &mut ops::Rng, at: [f64; 2], cell: [f64; 4]
         a[0] * b[0] + a[1] * b[1] > 0.94
     };
     let l0 = rng.int(-27, -19) as i32;
-    let total = rng.int(10, 27) as i32;
+    // the whole drop, the sump (its bed 6 under its water, and 4 of rock) kept over FLOOR
+    let total = (rng.int(10, 27) as i32).min(l0 - FLOOR - 11);
     let mut drops = vec![0i32; n];
     drops[2] = 3;
     let mut left = total;
@@ -268,7 +269,7 @@ pub fn plan(world: &Arc<World>, rng: &mut ops::Rng, at: [f64; 2], cell: [f64; 4]
         level.push(l);
     }
     if level[n - 1] - depth[n - 1] - 4 < FLOOR {
-        return None;
+        return no("floor");
     }
     let cascades: Vec<(usize, i32)> = drops.iter().enumerate().filter(|(_, d)| **d > 0).map(|(k, d)| (k, *d)).collect();
     // the tunnel's height (6 to 10 over the walkway), low at the slot and the sump, and under TOP
@@ -280,14 +281,14 @@ pub fn plan(world: &Arc<World>, rng: &mut ops::Rng, at: [f64; 2], cell: [f64; 4]
         })
         .collect();
     if height.iter().skip(2).any(|&h| h < 3.0) {
-        return None;
+        return no("height");
     }
     // the ground: land all along, none of vanilla's lush, dripstone, sulfur caves or deep dark about the water
     let lo = level[n - 1] - 8;
     let hi = l0 + 12;
     for k in (0..n).step_by(16).chain([n - 1]) {
         if !ground_suits(world, Type::River, pts[k], 10.0, lo, hi.min(TOP)) {
-            return None;
+            return no("ground");
         }
     }
     let reach = 1.6 + 3.2 + LEDGE + SHELL + 1.0;
@@ -300,7 +301,7 @@ pub fn plan(world: &Arc<World>, rng: &mut ops::Rng, at: [f64; 2], cell: [f64; 4]
     }
     let sample: Vec<[f64; 2]> = pts.iter().step_by(3).copied().collect();
     if !clear_of_structures(world, [x0, z0, x1, z1], &sample, reach) {
-        return None;
+        return no("structures");
     }
     // a warm stretch under a geothermal site
     let mut hot = vec![false; n];

@@ -4,6 +4,7 @@
 use super::super::super::{World, ops};
 use super::super::Cell;
 use super::{
+    no,
     Deep, FLOOR, Planned, Put, SIDES, TOP, Type, add, clear_of_structures, copper, fbm3, ground_suits, hash3, noise3,
     state,
 };
@@ -225,13 +226,13 @@ pub fn geode(world: &Arc<World>, rng: &mut ops::Rng, at: [f64; 2]) -> Option<(Ge
     let lo = f64::from(FLOOR) + 0.55 * r[1] + 2.0;
     let hi = f64::from(TOP) - r[1] - OUTER - 1.0;
     if lo > hi {
-        return None;
+        return no("floor");
     }
     let c = [at[0], rng.uniform(lo, hi).floor(), at[1]];
     let floor = (c[1] - 0.55 * r[1]).round() as i32;
     let reach = r[0].max(r[2]) + OUTER;
     if !ground_suits(world, Type::Crystal, at, reach, (c[1] - r[1]) as i32, (c[1] + r[1]) as i32) {
-        return None;
+        return no("ground");
     }
     // spires from the floor up and the roof down, leaning in
     let n = rng.int(9, 19) as usize;
@@ -262,7 +263,7 @@ pub fn geode(world: &Arc<World>, rng: &mut ops::Rng, at: [f64; 2]) -> Option<(Ge
     }
     let pts: Vec<[f64; 2]> = vec![at];
     if !clear_of_structures(world, [f64::from(b.0[0]), f64::from(b.0[2]), f64::from(b.1[0]), f64::from(b.1[2])], &pts, reach + 60.0) {
-        return None;
+        return no("structures");
     }
     b.1[1] = b.1[1].min(TOP);
     Some((Geode { seed, c, r, floor, pool, spires, tunnels, budding }, b))
@@ -536,7 +537,7 @@ pub fn grove(world: &Arc<World>, rng: &mut ops::Rng, at: [f64; 2]) -> Option<(Gr
     let domes = Domes { seed, domes };
     let reach = r[0].max(r[1]) + 20.0;
     if !ground_suits(world, Type::Mushroom, at, reach, y0 - 4, y0 + h as i32) {
-        return None;
+        return no("ground");
     }
     // giant mushrooms, spaced
     let mut shrooms: Vec<Shroom> = Vec::new();
@@ -563,7 +564,7 @@ pub fn grove(world: &Arc<World>, rng: &mut ops::Rng, at: [f64; 2]) -> Option<(Gr
     }
     let b = domes.bounds();
     if !clear_of_structures(world, [f64::from(b.0[0]), f64::from(b.0[2]), f64::from(b.1[0]), f64::from(b.1[2])], &[at], reach + 40.0) {
-        return None;
+        return no("structures");
     }
     let mut b = b;
     b.1[1] = b.1[1].min(TOP);
@@ -590,7 +591,8 @@ impl Room {
 
     /// The vault's highest air over a column with footprint reach v (in whole steps of 2: a worked look).
     fn roof(&self, v: f64) -> i32 {
-        let r = self.h * (1.0 - v.min(1.0)).max(0.0).powf(0.25);
+        // the gear hall stands near upright to three quarters of its height (its gears are in its long wall)
+        let r = self.h * (1.0 - v.min(1.0)).max(0.0).powf(if self.hall { 0.08 } else { 0.25 });
         self.floor + 2 * (r / 2.0).floor() as i32
     }
 
@@ -921,7 +923,7 @@ pub fn works(world: &Arc<World>, rng: &mut ops::Rng, at: [f64; 2], cell: [f64; 4
     let wall = (hall.c[1 - ax] + side * (hall.w[1 - ax] + 0.5)).floor() as i32;
     let out = -(side as i32);
     let mut gears = Vec::new();
-    let mut along = hall.c[ax] - hall.w[ax] * 0.55;
+    let mut along = hall.c[ax] - hall.w[ax] * 0.75;
     let mut phase = rng.f64();
     let top = f64::from(hall.roof(0.9)) - 1.0;
     for k in 0..rng.int(2, 4) {
@@ -929,11 +931,10 @@ pub fn works(world: &Arc<World>, rng: &mut ops::Rng, at: [f64; 2], cell: [f64; 4
         if r < 4.0 {
             break;
         }
-        if k > 0 {
-            along += r + 1.2;
-        }
+        // meshed: the next's teeth in the last's gaps
+        along += if k > 0 { r + 0.2 } else { r };
         let cy = f64::from(hall.floor) + r * rng.uniform(0.55, 0.9) + 1.0;
-        if along + r + 1.5 > hall.c[ax] + hall.w[ax] * 0.75 {
+        if along + r + 1.5 > hall.c[ax] + hall.w[ax] * 0.85 {
             break;
         }
         let teeth = ((TAU * r) / 3.2).round() as usize;
@@ -955,7 +956,7 @@ pub fn works(world: &Arc<World>, rng: &mut ops::Rng, at: [f64; 2], cell: [f64; 4
         waxed: false,
         out: 99,
     });
-    let mut works = Works { seed, rooms: rooms.clone(), passages, gears, ore: 0.35, plates: 0.08 };
+    let mut works = Works { seed, rooms: rooms.clone(), passages, gears, ore: 0.35, plates: 0.2 };
     let _ = &rooms;
     // the box
     let mut b = ([i32::MAX; 3], [i32::MIN; 3]);
@@ -968,25 +969,25 @@ pub fn works(world: &Arc<World>, rng: &mut ops::Rng, at: [f64; 2], cell: [f64; 4
     }
     b.1[1] = b.1[1].min(TOP);
     if f64::from(b.0[0]) < cell[0] + 4.0 || f64::from(b.1[0]) > cell[2] - 4.0 || f64::from(b.0[2]) < cell[1] + 4.0 || f64::from(b.1[2]) > cell[3] - 4.0 {
-        return None;
+        return no("cell edge");
     }
     let reach = rooms.iter().map(|r| (r.c[0] - at[0]).hypot(r.c[1] - at[1]) + r.w[0].max(r.w[1])).fold(0.0, f64::max);
     if !ground_suits(world, Type::Copper, at, reach, floor0 - 6, floor0 + 22) {
-        return None;
+        return no("ground");
     }
     let pts: Vec<[f64; 2]> = rooms.iter().map(|r| r.c).collect();
     if !clear_of_structures(world, [f64::from(b.0[0]), f64::from(b.0[2]), f64::from(b.1[0]), f64::from(b.1[2])], &pts, 40.0) {
-        return None;
+        return no("structures");
     }
     // within the caps: without the plates if need be, else none
     let (cu, bulbs, _) = works.counts(b.0, b.1);
     if bulbs > BULB_CAP {
-        return None;
+        return no("bulbs");
     }
     if cu > COPPER_CAP {
         works.plates = 0.0;
         if works.counts(b.0, b.1).0 > COPPER_CAP {
-            return None;
+            return no("copper cap");
         }
     }
     Some((works, b))

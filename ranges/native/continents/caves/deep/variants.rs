@@ -11,7 +11,7 @@
 use super::super::super::{World, ops};
 use super::super::Cell;
 use super::rooms::{Dome, Domes};
-use super::{Deep, FLOOR, Planned, Put, SIDES, TOP, Type, Under, add, clear_of_structures, ground_suits, hash3, noise3, state, vanilla_under};
+use super::{Deep, FLOOR, no, Planned, Put, SIDES, TOP, Type, Under, add, clear_of_structures, ground_suits, hash3, noise3, state, vanilla_under};
 use std::f64::consts::TAU;
 use std::sync::Arc;
 
@@ -131,11 +131,11 @@ pub fn garden(world: &Arc<World>, rng: &mut ops::Rng, at: [f64; 2]) -> Option<(G
     let hi = TOP - h as i32 - 4;
     let lo = lowest.max(FLOOR + 6);
     if lo > hi {
-        return None;
+        return no("floor");
     }
     let y0 = rng.int(i64::from(lo), i64::from(hi) + 1) as i32;
     if vanilla_under(&c, f64::from(y0)) != Some(Under::Lush) || vanilla_under(&c, f64::from(y0) + h) != Some(Under::Lush) {
-        return None;
+        return no("vanilla biome");
     }
     let r = [rng.uniform(18.0, 34.0), rng.uniform(18.0, 34.0)];
     let mut domes = vec![Dome { c: at, r, y0, h }];
@@ -147,11 +147,11 @@ pub fn garden(world: &Arc<World>, rng: &mut ops::Rng, at: [f64; 2]) -> Option<(G
     let domes = Domes { seed, domes };
     let reach = r[0].max(r[1]) + 16.0;
     if !ground_suits(world, Type::Lush, at, reach, y0, y0 + h as i32) {
-        return None;
+        return no("ground");
     }
     let mut b = domes.bounds();
     if !clear_of_structures(world, [f64::from(b.0[0]), f64::from(b.0[2]), f64::from(b.1[0]), f64::from(b.1[2])], &[at], reach + 30.0) {
-        return None;
+        return no("structures");
     }
     b.1[1] = b.1[1].min(TOP);
     Some((Garden { seed, domes }, b))
@@ -304,7 +304,7 @@ pub fn rift(world: &Arc<World>, rng: &mut ops::Rng, at: [f64; 2], cell: [f64; 4]
     let depth = rng.int(20, 36) as i32;
     let bottom = (top - depth).max(FLOOR + 1);
     if top - bottom < 14 || vanilla_under(&c, f64::from(top)) != Some(Under::DeepDark) {
-        return None;
+        return no("floor");
     }
     let n = rng.int(12, 26) as usize;
     let mut a = rng.uniform(0.0, TAU);
@@ -316,11 +316,11 @@ pub fn rift(world: &Arc<World>, rng: &mut ops::Rng, at: [f64; 2], cell: [f64; 4]
     }
     for p in &pts {
         if p[0] < cell[0] + 40.0 || p[0] > cell[2] - 40.0 || p[1] < cell[1] + 40.0 || p[1] > cell[3] - 40.0 {
-            return None;
+            return no("cell edge");
         }
         let pc = world.cached_column(p[0] as i32, p[1] as i32);
         if vanilla_under(&pc, f64::from(top)) != Some(Under::DeepDark) || pc.to_sea < super::SEA_CLEAR {
-            return None;
+            return no("vanilla biome");
         }
     }
     let end = *pts.last()?;
@@ -329,7 +329,7 @@ pub fn rift(world: &Arc<World>, rng: &mut ops::Rng, at: [f64; 2], cell: [f64; 4]
     let hall_h = rng.uniform(10.0, 13.0).min(f64::from(top + 6 - hall_y));
     let hall = Domes { seed: seed ^ 0x4A11, domes: vec![Dome { c: [end[0] + a.cos() * hr * 0.7, end[1] + a.sin() * hr * 0.7], r: [hr, hr * rng.uniform(0.75, 1.0)], y0: hall_y, h: hall_h }] };
     if !ground_suits(world, Type::Dark, at, 20.0, bottom, top) {
-        return None;
+        return no("ground");
     }
     let half = rng.uniform(1.5, 3.0);
     let (mut x0, mut z0, mut x1, mut z1) = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);
@@ -344,7 +344,7 @@ pub fn rift(world: &Arc<World>, rng: &mut ops::Rng, at: [f64; 2], cell: [f64; 4]
     let max = [((x1 + half + 4.0).ceil() as i32).max(hb.1[0]), top.max(hb.1[1]).min(TOP), ((z1 + half + 4.0).ceil() as i32).max(hb.1[2])];
     let sample: Vec<[f64; 2]> = pts.iter().step_by(3).copied().chain([hall.domes[0].c]).collect();
     if !clear_of_structures(world, [f64::from(min[0]), f64::from(min[2]), f64::from(max[0]), f64::from(max[2])], &sample, hr + 10.0) {
-        return None;
+        return no("structures");
     }
     Some((Rift { seed, pts, top, bottom, half, hall }, (min, max)))
 }

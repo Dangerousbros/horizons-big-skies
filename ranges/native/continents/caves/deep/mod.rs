@@ -235,6 +235,16 @@ pub(crate) const SIDES: [([i32; 3], &str); 6] = [
     ([0, 0, -1], "south"),
 ];
 
+thread_local! {
+    static WHY: std::cell::Cell<&'static str> = const { std::cell::Cell::new("") };
+}
+
+/// A plan turned down, and why (the census reads it).
+pub(crate) fn no<T>(why: &'static str) -> Option<T> {
+    WHY.set(why);
+    None
+}
+
 pub(crate) fn add(p: [i32; 3], d: [i32; 3]) -> [i32; 3] {
     [p[0] + d[0], p[1] + d[1], p[2] + d[2]]
 }
@@ -432,18 +442,39 @@ pub fn sites_in(world: &Arc<World>, x0: i32, z0: i32, x1: i32, z1: i32) -> Vec<D
 /// How suited the ground over a point is to each kind (copper under high country, mushrooms under wet, crystals
 /// under the high rock and the volcanic country), and the kind a cell takes.
 fn choose(world: &Arc<World>, i: i64, j: i64) -> Option<Deep> {
+    why(world, i, j).ok()
+}
+
+/// A cell's site, or why it has none (the preview's census): up to TRIES places in the cell, each with its own kind,
+/// the first whose plan suits the ground there.
+pub fn why(world: &Arc<World>, i: i64, j: i64) -> Result<Deep, String> {
     let seed = world.seed();
     if unit(seed, i, j, 0) > SHARE {
-        return None;
+        return Err("share".into());
     }
+    let mut last = String::new();
+    for t in 0..TRIES {
+        match attempt(world, i, j, t) {
+            Ok(d) => return Ok(d),
+            Err(e) => last = e,
+        }
+    }
+    Err(last)
+}
+
+/// How many places in a cell are tried for its site.
+pub const TRIES: u64 = 5;
+
+fn attempt(world: &Arc<World>, i: i64, j: i64, t: u64) -> Result<Deep, String> {
+    let seed = world.seed();
     let (ox, oz) = (origin(i), origin(j));
-    let (x, z) = (ox + CELL * (0.3 + 0.4 * unit(seed, i, j, 1)), oz + CELL * (0.3 + 0.4 * unit(seed, i, j, 2)));
+    let (x, z) = (ox + CELL * (0.25 + 0.5 * unit(seed, i, j, 1 + 2 * t)), oz + CELL * (0.25 + 0.5 * unit(seed, i, j, 2 + 2 * t)));
     let c = world.cached_column(x as i32, z as i32);
     if c.to_sea < 160.0 || c.ground < 40.0 {
-        return None;
+        return Err("sea".into());
     }
     let g = f64::from(c.ground);
-    let mut rng = ops::Rng::new(ops::mix(&[seed, i as u64, j as u64, 0xCA7E]));
+    let mut rng = ops::Rng::new(ops::mix(&[seed, i as u64, j as u64, 0xCA7E, t]));
     // vanilla's own deep dark or lush caves under the point: their variants
     let dark = (FLOOR + 6..=-24).step_by(6).any(|y| vanilla_under(&c, f64::from(y)) == Some(Under::DeepDark));
     let lush = (-40..=-16).step_by(6).filter(|&y| vanilla_under(&c, f64::from(y)) == Some(Under::Lush)).count() >= 2;
@@ -459,7 +490,7 @@ fn choose(world: &Arc<World>, i: i64, j: i64) -> Option<Deep> {
             (Type::River, 0.25),
             (Type::Crystal, 0.15 * if volcanic { 3.0 } else if g > 110.0 { 1.4 } else { 0.8 }),
             (Type::Mushroom, 0.20 * if wet > 0.2 { 1.6 } else if wet > -0.2 { 0.9 } else { 0.25 }),
-            (Type::Copper, 0.25 * if g > 90.0 { 1.6 } else if g > 60.0 { 1.0 } else { 0.4 }),
+            (Type::Copper, 0.2 * if g > 90.0 { 1.2 } else if g > 60.0 { 0.9 } else { 0.4 }),
         ]
     };
     let total: f64 = weights.iter().map(|w| w.1).sum();
@@ -467,8 +498,9 @@ fn choose(world: &Arc<World>, i: i64, j: i64) -> Option<Deep> {
     let ty = weights.iter().find(|w| {
         pick -= w.1;
         pick <= 0.0
-    })?.0;
+    }).ok_or("pick")?.0;
     let cell = [ox, oz, ox + CELL, oz + CELL];
+    WHY.set("");
     let site = match ty {
         Type::River => river::plan(world, &mut rng, [x, z], cell).map(|p| (Plan::River(Arc::new(p.0)), p.1)),
         Type::Crystal => rooms::geode(world, &mut rng, [x, z]).map(|p| (Plan::Crystal(Arc::new(p.0)), p.1)),
@@ -477,17 +509,17 @@ fn choose(world: &Arc<World>, i: i64, j: i64) -> Option<Deep> {
         Type::Lush => variants::garden(world, &mut rng, [x, z]).map(|p| (Plan::Lush(Arc::new(p.0)), p.1)),
         Type::Dark => variants::rift(world, &mut rng, [x, z], cell).map(|p| (Plan::Dark(Arc::new(p.0)), p.1)),
     };
-    let (plan, (min, max)) = site?;
+    let (plan, (min, max)) = site.ok_or_else(|| format!("{} plan: {}", ty.name(), WHY.replace("")))?;
     // the whole box inside the cell (so a chunk need ask only its own cells), clear of the sea
     if f64::from(min[0]) < ox + 2.0 || f64::from(max[0]) > ox + CELL - 2.0 || f64::from(min[2]) < oz + 2.0 || f64::from(max[2]) > oz + CELL - 2.0 {
-        return None;
+        return Err(format!("{} outside cell", ty.name()));
     }
     for (px, pz) in [(min[0], min[2]), (max[0], min[2]), (min[0], max[2]), (max[0], max[2])] {
         if world.cached_column(px, pz).to_sea < SEA_CLEAR {
-            return None;
+            return Err(format!("{} corner sea", ty.name()));
         }
     }
-    Some(Deep { ty, min, max, plan })
+    Ok(Deep { ty, min, max, plan })
 }
 
 /// Whether every column round a point (a ring of `r`) is land clear of the sea, and none of vanilla's cave biomes that
