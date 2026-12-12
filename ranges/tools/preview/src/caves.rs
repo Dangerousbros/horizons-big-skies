@@ -220,6 +220,19 @@ pub fn census(world: &Arc<World>, [x0, z0, x1, z1]: [i32; 4]) -> Census {
             c.places.push(("hall", h.x as i32, h.floor as i32, h.z as i32));
         }
     });
+    // glacier caves: a 24-block grid, the first few
+    let mut glaciers = 0;
+    'ice: for z in (z0..z1).step_by(24) {
+        for x in (x0..x1).step_by(24) {
+            if ice::tunnel(world, x, z).is_some() {
+                c.places.push(("glacier", x, world.cached_column(x, z).ground as i32, z));
+                glaciers += 1;
+                if glaciers >= 12 {
+                    break 'ice;
+                }
+            }
+        }
+    }
     let mut sea_sites = Vec::new();
     sea::sites_near(world, mx, mz, r, &mut sea_sites);
     for s in &sea_sites {
