@@ -1,0 +1,649 @@
+//! The deep tier: the fantasy caves (docs/caves.md), under the hand-over band (caves/mod.rs `tier_weight`), every
+//! block of them between FLOOR and TOP. Each is a site on a grid of CELL-block cells, chosen once from the map over it
+//! (its ground, climate and water) and kept, and wholly inside its own cell, so a chunk asks only the cells it lies in.
+//!
+//! - **Rivers** (`river.rs`): a tunnel with a channel of still water drawn running (flow.rs) and real flowing water at
+//!   its cascades, written settled; a spring out of the rock at its head, a sump at its foot.
+//! - **Crystal caves** (`rooms.rs`, `Geode`): a giant geode, smooth basalt, calcite and amethyst, with leaning spires of
+//!   amethyst and tinted glass, and a still pool.
+//! - **Mushroom caves** (`rooms.rs`, `Grove`): a domed hall on mycelium and mud, with giant red and brown mushrooms
+//!   lit by shroomlight.
+//! - **Copper caves** (`rooms.rs`, `Works`): old works in tuff, copper-faced, with a gear hall of copper machinery
+//!   sunk in its walls and floor.
+//! - **Lush gardens** and **deep dark rifts** (`variants.rs`): only where vanilla's own lush caves or deep dark lie.
+//!
+//! Everything is vanilla blocks; no biome changes (so no spawn list changes), no container, spawner, golem, shrieker or
+//! catalyst; copper ore only in copper caves, at most the vanilla copper about it; budding amethyst capped; ancient
+//! cities and trial chambers kept clear (their starts worked out from the seed as vanilla places them), and every
+//! structure piece's box kept out, with water kept 3 blocks off it (so no structure's corridor opens on a river).
+
+pub mod river;
+pub mod rooms;
+pub mod variants;
+
+use super::super::{World, ops};
+use super::{Cell, Chunk, Kind, Sense, Site};
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+
+/// The cells the sites are chosen on (blocks; a tile's 16,384 is a whole number of them).
+pub const CELL: f64 = 1024.0;
+/// The share of cells that hold a site (before the map turns some down).
+pub const SHARE: f64 = 0.62;
+/// The highest block a deep site sets (under the band's foot, y -8, with a block of rock between).
+pub const TOP: i32 = -10;
+/// The lowest air or water a deep site makes: vanilla's aquifers hold lava under y -54.
+pub const FLOOR: i32 = -53;
+/// How far (blocks) every column a site reaches keeps from the sea (fill_proto floods and walls the caves beside it).
+pub const SEA_CLEAR: f32 = 48.0;
+/// How far a site keeps from a trial chamber's start (blocks, besides its own reach), and from an ancient city's.
+pub const TRIAL_CLEAR: f64 = 100.0;
+pub const CITY_CLEAR: f64 = 64.0 + 128.0;
+/// Water is kept this many blocks off any structure piece's box (it is rock there instead).
+pub const DRY_OF_STRUCTURES: i32 = 3;
+
+/// The deep tier's kinds (caves/mod.rs `Kind::Deep(n)`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Type {
+    River = 1,
+    Crystal = 2,
+    Mushroom = 3,
+    Copper = 4,
+    Lush = 5,
+    Dark = 6,
+}
+
+impl Type {
+    pub fn kind(self) -> Kind {
+        Kind::Deep(self as u8)
+    }
+    pub fn name(self) -> &'static str {
+        match self {
+            Type::River => "river",
+            Type::Crystal => "crystal",
+            Type::Mushroom => "mushroom",
+            Type::Copper => "copper",
+            Type::Lush => "lush",
+            Type::Dark => "dark",
+        }
+    }
+    pub const ALL: [Type; 6] = [Type::River, Type::Crystal, Type::Mushroom, Type::Copper, Type::Lush, Type::Dark];
+}
+
+/// What a site puts at a block.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Put {
+    /// This block, whatever is there.
+    Set(&'static str),
+    /// This block where there is air or a fluid (a wall closed, a fluid kept out); the ground left as it is.
+    Seal(&'static str),
+    /// This block where there is a fluid only (no vanilla water or lava runs into the cave).
+    Damp(&'static str),
+    /// This block where there is solid ground only (a wall's face lined, a vanilla cave left open).
+    Coat(&'static str),
+}
+
+impl Put {
+    pub fn block(self) -> &'static str {
+        match self {
+            Put::Set(b) | Put::Seal(b) | Put::Damp(b) | Put::Coat(b) => b,
+        }
+    }
+}
+
+/// A site's plan.
+#[derive(Clone)]
+pub enum Plan {
+    River(Arc<river::River>),
+    Crystal(Arc<rooms::Geode>),
+    Mushroom(Arc<rooms::Grove>),
+    Copper(Arc<rooms::Works>),
+    Lush(Arc<variants::Garden>),
+    Dark(Arc<variants::Rift>),
+}
+
+/// A deep site: its kind, its box (inclusive), and its plan.
+#[derive(Clone)]
+pub struct Deep {
+    pub ty: Type,
+    pub min: [i32; 3],
+    pub max: [i32; 3],
+    pub plan: Plan,
+}
+
+impl Deep {
+    /// What the site puts in column x z (y and what), in any order.
+    pub fn column(&self, x: i32, z: i32, out: &mut Vec<(i32, Put)>) {
+        match &self.plan {
+            Plan::River(p) => p.column(x, z, out),
+            Plan::Crystal(p) => p.column(x, z, out),
+            Plan::Mushroom(p) => p.column(x, z, out),
+            Plan::Copper(p) => p.column(x, z, out),
+            Plan::Lush(p) => p.column(x, z, out),
+            Plan::Dark(p) => p.column(x, z, out),
+        }
+    }
+
+    fn covers(&self, x: i32, z: i32) -> bool {
+        x >= self.min[0] && x <= self.max[0] && z >= self.min[2] && z <= self.max[2]
+    }
+
+    pub fn site(&self) -> Site {
+        Site { kind: self.ty.kind(), min: self.min, max: self.max }
+    }
+}
+
+// ---- small tools ----------------------------------------------------------------------------------------------------
+
+pub(crate) fn unit(seed: u64, i: i64, j: i64, salt: u64) -> f64 {
+    (ops::mix(&[seed ^ 0xDEE9_CA7E, i as u64, j as u64, salt]) >> 11) as f64 / (1u64 << 53) as f64
+}
+
+/// A hash of a block in [0, 1).
+pub(crate) fn hash3(seed: u64, x: i32, y: i32, z: i32, salt: u64) -> f64 {
+    let h = ops::mix(&[seed ^ 0xB10C, x as u64, y as u64, z as u64, salt]);
+    (h >> 11) as f64 / (1u64 << 53) as f64
+}
+
+/// Smooth 3-D value noise (about -1..1), features about `period` blocks across.
+pub(crate) fn noise3(seed: u64, x: f64, y: f64, z: f64, period: f64) -> f64 {
+    let (x, y, z) = (x / period, y / period, z / period);
+    let (xf, yf, zf) = (x.floor(), y.floor(), z.floor());
+    let (xi, yi, zi) = (xf as i64, yf as i64, zf as i64);
+    let fade = |t: f64| t * t * (3.0 - 2.0 * t);
+    let (u, v, w) = (fade(x - xf), fade(y - yf), fade(z - zf));
+    let at = |i: i64, j: i64, k: i64| {
+        (ops::mix(&[seed ^ 0x3D_0153, i as u64, j as u64, k as u64]) >> 11) as f64 / (1u64 << 52) as f64 - 1.0
+    };
+    let lerp = |a: f64, b: f64, t: f64| a + (b - a) * t;
+    let x00 = lerp(at(xi, yi, zi), at(xi + 1, yi, zi), u);
+    let x10 = lerp(at(xi, yi + 1, zi), at(xi + 1, yi + 1, zi), u);
+    let x01 = lerp(at(xi, yi, zi + 1), at(xi + 1, yi, zi + 1), u);
+    let x11 = lerp(at(xi, yi + 1, zi + 1), at(xi + 1, yi + 1, zi + 1), u);
+    lerp(lerp(x00, x10, v), lerp(x01, x11, v), w)
+}
+
+/// Two octaves of `noise3`.
+pub(crate) fn fbm3(seed: u64, x: f64, y: f64, z: f64, period: f64) -> f64 {
+    (noise3(seed, x, y, z, period) * 2.0 + noise3(seed ^ 0x55, x, y, z, period * 0.5)) / 3.0
+}
+
+/// A block state's name made once and kept (a site's few states with properties).
+pub(crate) fn state(s: String) -> &'static str {
+    static KEPT: Mutex<Option<HashMap<String, &'static str>>> = Mutex::new(None);
+    let mut kept = KEPT.lock().unwrap_or_else(|e| e.into_inner());
+    let kept = kept.get_or_insert_with(HashMap::new);
+    if let Some(s) = kept.get(&s) {
+        return s;
+    }
+    let leaked: &'static str = Box::leak(s.clone().into_boxed_str());
+    kept.insert(s, leaked);
+    leaked
+}
+
+/// The copper stages, unwaxed (`waxed` false) or waxed, as a block name's prefix ("", "exposed_", ...).
+pub(crate) const STAGES: [&str; 4] = ["", "exposed_", "weathered_", "oxidized_"];
+
+/// A copper block's name at a stage (0..4), waxed or not: `copper("cut_copper", 2, true)` is
+/// "minecraft:waxed_weathered_cut_copper". (Names whose unoxidized form starts "copper_" or is "lightning_rod" take the
+/// stage before them the same way.)
+pub(crate) fn copper(base: &str, stage: usize, waxed: bool) -> &'static str {
+    let w = if waxed { "waxed_" } else { "" };
+    state(format!("minecraft:{w}{}{base}", STAGES[stage.min(3)]))
+}
+
+/// A site's planned blocks about a chunk (its columns and a ring of `pad` round them), for the decoration: what the
+/// site put at a block (the last put at a height, as the fill does).
+pub(crate) struct Planned {
+    cols: HashMap<(i32, i32), Vec<(i32, Put)>>,
+}
+
+impl Planned {
+    pub(crate) fn new(site: &Deep, x0: i32, z0: i32, pad: i32) -> Self {
+        let mut cols = HashMap::new();
+        for z in (z0 - pad).max(site.min[2])..=(z0 + 15 + pad).min(site.max[2]) {
+            for x in (x0 - pad).max(site.min[0])..=(x0 + 15 + pad).min(site.max[0]) {
+                let mut out = Vec::new();
+                site.column(x, z, &mut out);
+                if !out.is_empty() {
+                    cols.insert((x, z), out);
+                }
+            }
+        }
+        Planned { cols }
+    }
+
+    pub(crate) fn at(&self, [x, y, z]: [i32; 3]) -> Option<&'static str> {
+        self.cols.get(&(x, z))?.iter().rev().find(|(py, _)| *py == y).map(|(_, p)| p.block())
+    }
+
+    /// The columns planned in the chunk at x0 z0 (and their puts).
+    pub(crate) fn in_chunk(&self, x0: i32, z0: i32) -> impl Iterator<Item = (i32, i32, &Vec<(i32, Put)>)> {
+        self.cols.iter().filter(move |((x, z), _)| *x >= x0 && *x < x0 + 16 && *z >= z0 && *z < z0 + 16).map(|((x, z), v)| (*x, *z, v))
+    }
+}
+
+/// The six neighbours: offset and the facing of a thing set on the far side of that neighbour (from it toward the
+/// block): the neighbour under a block is what a thing facing up stands on.
+pub(crate) const SIDES: [([i32; 3], &str); 6] = [
+    ([0, -1, 0], "up"),
+    ([0, 1, 0], "down"),
+    ([1, 0, 0], "west"),
+    ([-1, 0, 0], "east"),
+    ([0, 0, 1], "north"),
+    ([0, 0, -1], "south"),
+];
+
+pub(crate) fn add(p: [i32; 3], d: [i32; 3]) -> [i32; 3] {
+    [p[0] + d[0], p[1] + d[1], p[2] + d[2]]
+}
+
+// ---- what vanilla puts under a column (its cave biomes, its structures) -------------------------------------------
+
+/// Vanilla's cave biome at height y under a column of the map (biome_parameters/overworld.json, 26.3: the depth is
+/// (ground - y) / 128 on the map, its offset being the ground's), or None for the column's own surface biome.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Under {
+    Lush,
+    Dripstone,
+    Sulfur,
+    DeepDark,
+}
+
+pub fn vanilla_under(c: &super::super::Column, y: f64) -> Option<Under> {
+    let depth = (f64::from(c.ground) - y) / 128.0;
+    let (cont, ero, weird, hum) = (c.continentalness, c.erosion, c.weirdness, c.humidity);
+    if depth >= 1.1 - 0.02 && ero <= -0.375 {
+        return Some(Under::DeepDark);
+    }
+    if !(0.2..=0.9).contains(&depth) {
+        return None;
+    }
+    if (-0.19..=0.55).contains(&cont) && ero >= 0.45 && (-1.1..=-0.85).contains(&weird) {
+        return Some(Under::Sulfur);
+    }
+    if cont >= 0.8 {
+        return Some(Under::Dripstone);
+    }
+    if hum >= 0.7 {
+        return Some(Under::Lush);
+    }
+    None
+}
+
+/// Java's `Random`, for working out where vanilla's random-spread structures start.
+struct JavaRandom(u64);
+
+impl JavaRandom {
+    const MASK: u64 = (1 << 48) - 1;
+    fn new(seed: i64) -> Self {
+        JavaRandom((seed as u64 ^ 0x5DEE_CE66D) & Self::MASK)
+    }
+    fn next(&mut self, bits: u32) -> i32 {
+        self.0 = (self.0.wrapping_mul(0x5DEE_CE66D).wrapping_add(0xB)) & Self::MASK;
+        (self.0 >> (48 - bits)) as i64 as i32
+    }
+    fn next_int(&mut self, bound: i32) -> i32 {
+        if bound & bound.wrapping_neg() == bound {
+            return ((i64::from(bound) * i64::from(self.next(31))) >> 31) as i32;
+        }
+        loop {
+            let bits = self.next(31);
+            let val = bits % bound;
+            if bits.wrapping_sub(val).wrapping_add(bound - 1) >= 0 {
+                return val;
+            }
+        }
+    }
+}
+
+/// The chunk a random-spread structure set may start in, in region (rx, rz) (`RandomSpreadStructurePlacement`,
+/// linear spread): vanilla's own sum, so the answer is the game's.
+pub fn spread_start(seed: i64, spacing: i32, separation: i32, salt: i32, rx: i32, rz: i32) -> (i32, i32) {
+    let s = i64::from(rx)
+        .wrapping_mul(341_873_128_712)
+        .wrapping_add(i64::from(rz).wrapping_mul(132_897_987_541))
+        .wrapping_add(seed)
+        .wrapping_add(i64::from(salt));
+    let mut r = JavaRandom::new(s);
+    let limit = spacing - separation;
+    let ox = r.next_int(limit);
+    let oz = r.next_int(limit);
+    (rx * spacing + ox, rz * spacing + oz)
+}
+
+/// The middles (block x z) of every start of a random-spread set within `r` of a box (x0 z0 .. x1 z1).
+pub fn spread_starts(seed: i64, (spacing, separation, salt): (i32, i32, i32), [x0, z0, x1, z1]: [f64; 4], r: f64) -> Vec<[f64; 2]> {
+    let span = f64::from(spacing * 16);
+    let (rx0, rx1) = (((x0 - r) / span).floor() as i32 - 1, ((x1 + r) / span).floor() as i32 + 1);
+    let (rz0, rz1) = (((z0 - r) / span).floor() as i32 - 1, ((z1 + r) / span).floor() as i32 + 1);
+    let mut out = Vec::new();
+    for rz in rz0..=rz1 {
+        for rx in rx0..=rx1 {
+            let (cx, cz) = spread_start(seed, spacing, separation, salt, rx, rz);
+            let (x, z) = (f64::from(cx * 16 + 8), f64::from(cz * 16 + 8));
+            if x >= x0 - r && x <= x1 + r && z >= z0 - r && z <= z1 + r {
+                out.push([x, z]);
+            }
+        }
+    }
+    out
+}
+
+/// Trial chambers (structure_sets.json): spacing, separation, salt. Every overworld biome but the deep dark has them.
+pub const TRIAL_CHAMBERS: (i32, i32, i32) = (34, 12, 94_251_327);
+/// Ancient cities: only where the deep dark lies under the start (`has_structure/ancient_city`).
+pub const ANCIENT_CITIES: (i32, i32, i32) = (24, 8, 20_083_232);
+
+/// Whether a site whose columns lie in `bbox` (x0 z0 x1 z1), each within `reach` of a point of `points`, keeps clear of
+/// the trial chambers and the ancient cities.
+pub fn clear_of_structures(world: &Arc<World>, bbox: [f64; 4], points: &[[f64; 2]], reach: f64) -> bool {
+    let seed = world.seed() as i64;
+    let near = |starts: Vec<[f64; 2]>, clear: f64| {
+        starts.iter().any(|s| points.iter().any(|p| (p[0] - s[0]).hypot(p[1] - s[1]) < clear + reach))
+    };
+    if near(spread_starts(seed, TRIAL_CHAMBERS, bbox, TRIAL_CLEAR + reach), TRIAL_CLEAR) {
+        return false;
+    }
+    // an ancient city only where the deep dark lies under its start (y -27, with a margin): a deep, low-erosion column
+    let cities: Vec<[f64; 2]> = spread_starts(seed, ANCIENT_CITIES, bbox, CITY_CLEAR + reach)
+        .into_iter()
+        .filter(|s| {
+            let c = world.cached_column(s[0] as i32, s[1] as i32);
+            c.erosion <= -0.3 && f64::from(c.ground) >= 100.0
+        })
+        .collect();
+    !near(cities, CITY_CLEAR)
+}
+
+// ---- the sites ------------------------------------------------------------------------------------------------------
+
+const HALF: f64 = super::super::tile::SIZE / 2.0;
+
+fn cell_index(p: f64) -> i64 {
+    ((p + HALF) / CELL).floor() as i64
+}
+
+/// A cell's corner (block x or z).
+pub fn origin(i: i64) -> f64 {
+    i as f64 * CELL - HALF
+}
+
+type Cache = HashMap<(u64, i64, i64), Option<Deep>>;
+thread_local! {
+    static SITES: RefCell<Cache> = RefCell::new(HashMap::new());
+}
+static SHARED: Mutex<Option<Cache>> = Mutex::new(None);
+
+/// The site of cell (i, j), chosen once (kept a thread, and shared).
+pub fn site(world: &Arc<World>, i: i64, j: i64) -> Option<Deep> {
+    let key = (world.seed(), i, j);
+    if let Some(s) = SITES.with_borrow(|m| m.get(&key).cloned()) {
+        return s;
+    }
+    let shared = SHARED.lock().ok().and_then(|m| m.as_ref().and_then(|m| m.get(&key).cloned()));
+    let s = match shared {
+        Some(s) => s,
+        None if super::super::reading_only() => return None,
+        None => {
+            let missed = super::super::misses();
+            let s = choose(world, i, j);
+            if super::super::misses() != missed {
+                return s;
+            }
+            if let Ok(mut m) = SHARED.lock() {
+                let m = m.get_or_insert_with(HashMap::new);
+                if m.len() > 20_000 {
+                    m.clear();
+                }
+                m.insert(key, s.clone());
+            }
+            s
+        }
+    };
+    SITES.with_borrow_mut(|m| {
+        if m.len() > 4_000 {
+            m.clear();
+        }
+        m.insert(key, s.clone());
+    });
+    s
+}
+
+/// The sites whose box meets the box x0 z0 .. x1 z1.
+pub fn sites_in(world: &Arc<World>, x0: i32, z0: i32, x1: i32, z1: i32) -> Vec<Deep> {
+    let mut out = Vec::new();
+    for j in cell_index(f64::from(z0))..=cell_index(f64::from(z1)) {
+        for i in cell_index(f64::from(x0))..=cell_index(f64::from(x1)) {
+            if let Some(s) = site(world, i, j)
+                && s.max[0] >= x0
+                && s.min[0] <= x1
+                && s.max[2] >= z0
+                && s.min[2] <= z1
+            {
+                out.push(s);
+            }
+        }
+    }
+    out
+}
+
+/// How suited the ground over a point is to each kind (copper under high country, mushrooms under wet, crystals
+/// under the high rock and the volcanic country), and the kind a cell takes.
+fn choose(world: &Arc<World>, i: i64, j: i64) -> Option<Deep> {
+    let seed = world.seed();
+    if unit(seed, i, j, 0) > SHARE {
+        return None;
+    }
+    let (ox, oz) = (origin(i), origin(j));
+    let (x, z) = (ox + CELL * (0.3 + 0.4 * unit(seed, i, j, 1)), oz + CELL * (0.3 + 0.4 * unit(seed, i, j, 2)));
+    let c = world.cached_column(x as i32, z as i32);
+    if c.to_sea < 160.0 || c.ground < 40.0 {
+        return None;
+    }
+    let g = f64::from(c.ground);
+    let mut rng = ops::Rng::new(ops::mix(&[seed, i as u64, j as u64, 0xCA7E]));
+    // vanilla's own deep dark or lush caves under the point: their variants
+    let dark = (FLOOR + 6..=-24).step_by(6).any(|y| vanilla_under(&c, f64::from(y)) == Some(Under::DeepDark));
+    let lush = (-40..=-16).step_by(6).filter(|&y| vanilla_under(&c, f64::from(y)) == Some(Under::Lush)).count() >= 2;
+    let volcanic = super::super::geothermal::sites_near(world, x as i32, z as i32).iter().any(|s| (s.x - x).hypot(s.z - z) < 400.0)
+        || matches!(c.peak, 2);
+    let weights: Vec<(Type, f64)> = if dark && rng.f64() < 0.8 {
+        vec![(Type::Dark, 1.0)]
+    } else if lush && rng.f64() < 0.8 {
+        vec![(Type::Lush, 1.0)]
+    } else {
+        let wet = f64::from(c.humidity);
+        vec![
+            (Type::River, 0.25),
+            (Type::Crystal, 0.15 * if volcanic { 3.0 } else if g > 110.0 { 1.4 } else { 0.8 }),
+            (Type::Mushroom, 0.20 * if wet > 0.2 { 1.6 } else if wet > -0.2 { 0.9 } else { 0.25 }),
+            (Type::Copper, 0.25 * if g > 90.0 { 1.6 } else if g > 60.0 { 1.0 } else { 0.4 }),
+        ]
+    };
+    let total: f64 = weights.iter().map(|w| w.1).sum();
+    let mut pick = rng.f64() * total;
+    let ty = weights.iter().find(|w| {
+        pick -= w.1;
+        pick <= 0.0
+    })?.0;
+    let cell = [ox, oz, ox + CELL, oz + CELL];
+    let site = match ty {
+        Type::River => river::plan(world, &mut rng, [x, z], cell).map(|p| (Plan::River(Arc::new(p.0)), p.1)),
+        Type::Crystal => rooms::geode(world, &mut rng, [x, z]).map(|p| (Plan::Crystal(Arc::new(p.0)), p.1)),
+        Type::Mushroom => rooms::grove(world, &mut rng, [x, z]).map(|p| (Plan::Mushroom(Arc::new(p.0)), p.1)),
+        Type::Copper => rooms::works(world, &mut rng, [x, z], cell).map(|p| (Plan::Copper(Arc::new(p.0)), p.1)),
+        Type::Lush => variants::garden(world, &mut rng, [x, z]).map(|p| (Plan::Lush(Arc::new(p.0)), p.1)),
+        Type::Dark => variants::rift(world, &mut rng, [x, z], cell).map(|p| (Plan::Dark(Arc::new(p.0)), p.1)),
+    };
+    let (plan, (min, max)) = site?;
+    // the whole box inside the cell (so a chunk need ask only its own cells), clear of the sea
+    if f64::from(min[0]) < ox + 2.0 || f64::from(max[0]) > ox + CELL - 2.0 || f64::from(min[2]) < oz + 2.0 || f64::from(max[2]) > oz + CELL - 2.0 {
+        return None;
+    }
+    for (px, pz) in [(min[0], min[2]), (max[0], min[2]), (min[0], max[2]), (max[0], max[2])] {
+        if world.cached_column(px, pz).to_sea < SEA_CLEAR {
+            return None;
+        }
+    }
+    Some(Deep { ty, min, max, plan })
+}
+
+/// Whether every column round a point (a ring of `r`) is land clear of the sea, and none of vanilla's cave biomes that
+/// would clash with `ty` lies under it between y `lo` and `hi`.
+pub(crate) fn ground_suits(world: &Arc<World>, ty: Type, [x, z]: [f64; 2], r: f64, lo: i32, hi: i32) -> bool {
+    for k in 0..9 {
+        let (px, pz) = if k == 0 {
+            (x, z)
+        } else {
+            let a = f64::from(k) * std::f64::consts::TAU / 8.0;
+            (x + r * a.cos(), z + r * a.sin())
+        };
+        let c = world.cached_column(px as i32, pz as i32);
+        if c.to_sea < SEA_CLEAR || c.ground < 30.0 {
+            return false;
+        }
+        for y in (lo..=hi).step_by(4) {
+            let under = vanilla_under(&c, f64::from(y));
+            let clash = match ty {
+                Type::Lush => under != Some(Under::Lush) && k == 0,
+                Type::Dark => false,
+                Type::Copper | Type::Crystal => matches!(under, Some(Under::Lush | Under::DeepDark | Under::Sulfur)),
+                Type::Mushroom | Type::River => {
+                    matches!(under, Some(Under::Lush | Under::DeepDark | Under::Sulfur | Under::Dripstone))
+                }
+            };
+            if clash {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+// ---- the fill, the decoration, and what the tier tells others ------------------------------------------------------
+
+/// The deep tier's blocks in a chunk as it is generated.
+pub fn fill(world: &Arc<World>, chunk: &mut Chunk) {
+    let (x0, z0) = (chunk.x0, chunk.z0);
+    let sites = sites_in(world, x0, z0, x0 + 15, z0 + 15);
+    if sites.is_empty() {
+        return;
+    }
+    // structure pieces' boxes grown by DRY_OF_STRUCTURES, for the water
+    let wet_boxes: Vec<([i32; 3], [i32; 3])> = chunk
+        .boxes
+        .iter()
+        .map(|(a, b)| {
+            let d = DRY_OF_STRUCTURES;
+            ([a[0] - d, a[1] - d, a[2] - d], [b[0] + d, b[1] + d, b[2] + d])
+        })
+        .collect();
+    let near_structure = |[x, y, z]: [i32; 3]| {
+        wet_boxes.iter().any(|(a, b)| x >= a[0] && x <= b[0] && y >= a[1] && y <= b[1] && z >= a[2] && z <= b[2])
+    };
+    let mut out = Vec::new();
+    for s in &sites {
+        for z in z0.max(s.min[2])..=(z0 + 15).min(s.max[2]) {
+            for x in x0.max(s.min[0])..=(x0 + 15).min(s.max[0]) {
+                out.clear();
+                s.column(x, z, &mut out);
+                for &(y, put) in &out {
+                    if y < chunk.min_y + 1 || y > chunk.max_y || y > TOP || chunk.in_structure([x, y, z]) {
+                        continue;
+                    }
+                    let mut put = put;
+                    if put.block().starts_with("minecraft:water") && near_structure([x, y, z]) {
+                        put = Put::Set("minecraft:deepslate");
+                    }
+                    match put {
+                        Put::Set(b) => (chunk.set)([x, y, z], b),
+                        Put::Seal(b) => {
+                            if matches!((chunk.look)([x, y, z]), Cell::Air | Cell::Water | Cell::Lava) {
+                                (chunk.set)([x, y, z], b);
+                            }
+                        }
+                        Put::Damp(b) => {
+                            if matches!((chunk.look)([x, y, z]), Cell::Water | Cell::Lava) {
+                                (chunk.set)([x, y, z], b);
+                            }
+                        }
+                        Put::Coat(b) => {
+                            if (chunk.look)([x, y, z]) == Cell::Solid {
+                                (chunk.set)([x, y, z], b);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// The deep tier's decoration in the chunk at x0 z0: what sits on its finished walls.
+pub fn decorate(
+    world: &Arc<World>,
+    x0: i32,
+    z0: i32,
+    look: &mut dyn FnMut([i32; 3]) -> Cell,
+    plan: &mut Vec<([i32; 3], &'static str)>,
+) {
+    for s in sites_in(world, x0, z0, x0 + 15, z0 + 15) {
+        match &s.plan {
+            Plan::River(_) => {}
+            Plan::Crystal(p) => p.decorate(&s, x0, z0, look, plan),
+            Plan::Mushroom(p) => p.decorate(&s, x0, z0, look, plan),
+            Plan::Copper(p) => p.decorate(&s, x0, z0, look, plan),
+            Plan::Lush(p) => p.decorate(&s, x0, z0, look, plan),
+            Plan::Dark(p) => p.decorate(&s, x0, z0, look, plan),
+        }
+    }
+    variants::fringe(world, x0, z0, look, plan);
+}
+
+/// The deep tier's volumes within r of x z.
+pub fn sites_near(world: &Arc<World>, x: i32, z: i32, r: i32) -> Vec<Site> {
+    sites_in(world, x - r, z - r, x + r, z + r).iter().map(Deep::site).collect()
+}
+
+/// The planned block at x y z (the preview's: no vanilla caves, and a seal shown as the block it would set).
+pub fn block(world: &Arc<World>, x: i32, y: i32, z: i32) -> Option<(&'static str, Kind)> {
+    if y > TOP {
+        return None;
+    }
+    let mut out = Vec::new();
+    for s in sites_in(world, x, z, x, z) {
+        if y < s.min[1] || y > s.max[1] || !s.covers(x, z) {
+            continue;
+        }
+        out.clear();
+        s.column(x, z, &mut out);
+        // the last put at a height wins, as in the fill
+        if let Some(&(_, put)) = out.iter().rev().find(|(py, _)| *py == y) {
+            return Some((put.block(), s.ty.kind()));
+        }
+    }
+    None
+}
+
+/// The deep tier's sense about column x z: the rivers' cascades (falls), their pools (lakes).
+pub fn sense(world: &Arc<World>, x: i32, z: i32, sense: &mut Sense) {
+    let r = super::SENSE_REACH;
+    for s in sites_in(world, x - r, z - r, x + r, z + r) {
+        if let Plan::River(p) = &s.plan {
+            p.sense(x, z, r, sense);
+        }
+    }
+}
+
+/// The running water's current at block x y z (blocks a second, east and south), if a deep river's channel holds it.
+pub fn current(world: &Arc<World>, x: i32, y: i32, z: i32) -> Option<[f32; 2]> {
+    if y > TOP {
+        return None;
+    }
+    sites_in(world, x, z, x, z).iter().find_map(|s| match &s.plan {
+        Plan::River(p) if s.covers(x, z) => p.current(x, y, z),
+        _ => None,
+    })
+}
