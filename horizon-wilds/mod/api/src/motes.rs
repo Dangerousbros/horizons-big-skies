@@ -774,8 +774,9 @@ impl Motes {
             let rate = match kind {
                 Kind::Sand | Kind::Glint => want * 1.5,
                 Kind::Foam | Kind::Rapids | Kind::Surf | Kind::Whitecap | Kind::Steam | Kind::Haze => want * 0.6,
-                // (a volcano's smoke is there as you come in sight of it; its embers come and go fast)
-                Kind::Smoke => want * 0.5,
+                // (a volcano's smoke comes off it steadily, about as fast as its puffs die, so the plume has puffs of
+                // every age, from the crater up, not a cloud of them all born at once; its embers come and go fast)
+                Kind::Smoke => want / 32.0,
                 Kind::Ember => want * 1.5,
                 _ => (want * 0.25).max(4.0),
             };
@@ -1476,12 +1477,15 @@ mod tests {
         };
         // far off: its plume, no embers
         let (far, y) = ([90.0, 60.0], 140);
-        let (motes, drawn) = run(&windy(far, y), &Crater { at: far, y }, 30.0);
+        let (motes, drawn) = run(&windy(far, y), &Crater { at: far, y }, 60.0);
         let smoke: Vec<&Mote> = motes.list.iter().filter(|m| m.kind == Kind::Smoke).collect();
         assert!(smoke.len() > 60, "{}", smoke.len());
         assert_eq!(count(&motes, Kind::Ember), 0);
         let high: Vec<&&Mote> = smoke.iter().filter(|m| m.pos[1] > f64::from(y) + 12.0).collect();
         assert!(!high.is_empty() && smoke.iter().any(|m| m.pos[1] > f64::from(y) + 35.0));
+        // (puffs of every age: some just off the crater, a minute on, so the plume rises out of it)
+        let low = smoke.iter().filter(|m| m.pos[1] - m.home[1] < 5.0).count();
+        assert!(low >= 3, "{low} puffs at the crater");
         let lean = high.iter().map(|m| m.pos[0] - m.home[0]).sum::<f64>() / high.len() as f64;
         assert!(lean > 8.0, "the plume leans downwind {lean}");
         let puffs: Vec<&Drawn> = drawn.iter().filter(|d| d.sprite == sprite::PLUME).collect();
