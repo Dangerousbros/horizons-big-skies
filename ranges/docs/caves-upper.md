@@ -1,0 +1,341 @@
+# Caves, upper tier: design (phase 1)
+
+Branch `claude/ranges-caves-upper`, cut from `claude/modpack-synergy` at e6ba224. Phase 1 is design only: nothing is
+built yet.
+
+James: *"i like the idea of tiering caves, surface entrances aren't too unusual its only deeper than things get
+wacky."* The upper tier runs from the surface down to the tier boundary. Its caves should be believable, and shaped
+by the land above them. The deep fantasy tier (copper and gears, glowing mushrooms, underground rivers, giant
+crystals, bigger lush caves and deep dark) belongs to the Fantasy caves session on `claude/ranges-caves`.
+
+## 1. How caves work under Ranges now
+
+- **Vanilla's caves, kept under a lid.** Vanilla's noise caves are the cheese, spaghetti and noodle caves, plus the
+  `cave` and `canyon` carvers. In `terrain.rs` `definition("terrain")`, vanilla's big-cave switch reads
+  `min(sloped_cheese, cover)`. No big cave comes within `COVER` (12) blocks of the map's ground.
+- **The throat** (`THROAT`, stronger on flat ground) tames vanilla's entrances. They become hillside mouths and
+  narrow shafts, not pits (`foundation.md`, *The cover over the caves*).
+- **Undercuts** (`carve.rs`, `Column::hollow`): alcoves and shallow caves at the foot of strata walls, and sea caves
+  6–16 blocks deep at cliffed headlands with the floor at y 61 (`landforms.md`). Each is a single span per column.
+- **`fill_proto`** (`terrain.rs`) is the RETURN on `GeneratorWorker::generate_proto`. It runs after noise fill,
+  aquifers, surface rules and carvers, and before any feature (engine `generator.rs:3753`; features are
+  `decorate`, :3913).
+  - It already cuts blocks exactly: the volcano craters (`peaks::crater_column`), the streams, and the sea's `SEAL`.
+  - Anything set there is seen by ore placement, geodes and structure pieces, which all run later.
+- **The water.** Vanilla's aquifers fill caves to noise-chosen levels around the sea. Lava appears only near the
+  bottom of the world.
+  - Map streams stand above the sea, where the aquifers put no water. `fill_proto` adds the streams' water and seals
+    6 blocks under every stream and the shallow sea.
+  - There is no underground water table that relates to the rivers.
+- **Cave biomes** come from vanilla's multi-noise entries, with depth 0.2–0.9:
+  - `lush_caves`: humidity 0.7 or more;
+  - `dripstone_caves`: continentalness 0.8 or more;
+  - `sulfur_caves`: continentalness 0.8 or more, or continentalness −0.19 to 0.55 with erosion 0.45 or more and
+    weirdness −0.85 or less;
+  - `deep_dark`: deep.
+
+  Ranges already overrides the `temperature` field near the surface with its own biome codes
+  (`ecology::field_value`). The same trick can choose a cave biome under a column.
+
+**Where the upper tier hooks in.** Two things, both in new files under the map code:
+
+1. **Block-exact carving in `fill_proto`**, done the way the craters are, so the shapes don't depend on the 4×8×4
+   density lattice. It runs first in `fill_proto`, before the crater cut and the water pass. Those passes then still
+   seal every stream and the sea over the new caves, which keeps `pit_probe`'s "streams over a gap" at zero.
+2. **One `ecology::field_value` branch** for the cave biomes: sulfur under the hot sites and dripstone in karst
+   (section 2.7).
+
+Vanilla's own caves stay as the background. The upper tier adds the land-shaped systems and the water table on top
+of them, and makes chambers taller under high relief. It does not replace vanilla's noise.
+
+## 2. The shared hook and the tier boundary
+
+**Proposed to Fantasy caves; their answer is not in yet.**
+
+- **Tier boundary, in absolute y:**
+  - the natural tier at full weight from the surface down to y 8;
+  - a smoothstep handover from y 8 to y −8;
+  - fantasy at full weight below y −8, down to bedrock.
+- **Why there:**
+  - It matches vanilla's deepslate change (a gradient from y 0 to 8, confirmed in the 26.3 `rules.json`), so
+    "fantasy" reads as "the deepslate world".
+  - Trial chambers (y −40 to −20) and the ancient city (y −27) fall in the fantasy tier.
+  - Under mountains the natural tier is simply taller, often 150+ blocks.
+  - One function, `caves::tier_weight(x, z, y) -> (upper, deep)`, holds the numbers.
+- **Deepslate following the land:** a possible extension, not proposed as a default. The deepslate line (and the
+  tier line with it) would ride ±8 blocks with the land's height smoothed over 256 blocks: up under ranges, down
+  under the sea. It changes only which ores are the deepslate variant, not ore counts. It is held back because it
+  moves the fantasy tier's floor plan, so Fantasy caves has to agree first.
+- **The shared folder:** `ranges/native/continents/caves/`. It lives inside the map code so that `ranges-preview`
+  (which includes `continents/mod.rs` by `#[path]`) renders and tests the same shapes without the engine.
+  - `caves/mod.rs` is the small shared registration point: `tier_weight`, and a `fill(world, chunk-view)` that calls
+    `upper::fill` and then `deep::fill`.
+  - `caves/upper*.rs` belongs to this session; `caves/deep*.rs` to Fantasy caves.
+  - `terrain.rs` gets one call at the top of `fill_proto`, and `ecology.rs` gets one branch in `field_value`.
+  - The first phase-2 commit lands `mod.rs` with an empty `deep` stub, so Fantasy caves can cherry-pick it.
+- **The preview tool:** `ranges-preview section … --caves` colours cave air by source (vanilla, karst, tube, ice,
+  sea, hall, water table), and a new `slice <seed> y x0 z0 x1 z1 out.png` draws a top-down plane. The tool is shared,
+  and whichever session lands first builds it.
+- **Engine proof:** a new `cave_probe`, next to `pit_probe` and using the engine's own generator. It gives
+  cross-sections of real chunks, entrance counts and ore counts.
+
+## 3. The cave types, tied to the land
+
+Every type is a pure function of the map (`Column`, the strata, peaks, glaciers, geothermal sites, streams), as
+`carve.rs` is. Near terrain, the preview and the tests therefore agree. Each one runs only where its land is, so most
+chunks do no extra work beyond the water table.
+
+### 3.1 Karst: under calcite country
+
+- **Where:** columns whose strata beds near the surface include calcite (`surface::ROCKS[3]`, the third bed kind
+  in the temperate, cold and humid-warm suites; the dry and hot suites have none), with humidity over about −0.2.
+  Karst needs water, so none forms in deserts.
+- **Solution passages** follow the bedding, as real ones do along limestone bedding planes and joints.
+  - On two or three bed levels about 12–20 blocks apart, passages run where a slow, ridged 2D noise is near zero
+    (a maze of joint-guided passages).
+  - They are 3–6 wide and 2–5 high, with round tubes at and below the water table and taller, narrow canyon passages
+    cut down from them above it.
+  - The levels step down toward the nearest valley, the way real cave levels track old river levels.
+- **Chambers** where passages cross: 8–16 across.
+  - Dripstone blocks and pointed dripstone (vanilla's) on the roof and floor.
+  - Calcite flowstone on the floor and walls.
+  - Still pools where a chamber dips under the water table.
+- **Flooded chambers:** everything under the water table is water, as sumps (section 3.5).
+- **Sinkholes:** the rare surface entrance.
+  - At most one per about 256 × 256 blocks of karst.
+  - Only on gentle ground (slope under 0.3), away from streams (`to_water` over 12), and over a passage within 20
+    blocks.
+  - A cover-collapse doline: a shallow funnel 8–14 across and 3–5 deep, its sides at the soil's own angle, with grass
+    or moss down them and a throat 3–4 wide at the bottom. The throat drops at most 10 blocks onto a rubble and
+    gravel cone in a chamber.
+  - No sheer pit: the funnel is the edge you see first.
+
+### 3.2 Lava tubes: from the volcanoes
+
+- **Where:** each volcano from `peaks::volcanoes_near` (seed 20261112: inland at 1057 2601; islands at 6582 −1180,
+  5610 1072 and −1582 6036). Each gets 2–4 tubes.
+- **The path:** a tube starts under the upper flank (cone t about 0.3) and runs down the map's fall line, with a
+  gentle meander. It ends between 1.2 and 1.6 cone radii out, on the land at the foot. On islands it stops 12 or more
+  blocks short of the sea.
+- **The depth:** the tube follows the ground 6–10 blocks down, roof to surface. That is real tubes' habit, and it
+  keeps the roof whole.
+- **The section:** a flattened ellipse 5–9 wide and 4–6 high, with a flat floor and a lava shelf (a 1-block bench
+  along one wall).
+- **The rock:**
+  - basalt and smooth basalt lining the walls, 1 block thick;
+  - blackstone patches;
+  - a floor of basalt with magma-block spots.
+- **Lava:** restrained, as at the craters. At most one walled lava pool, a few blocks across and 1 deep, at the
+  vent end of each tube. No lava falls and no flowing lava. Magma blocks give the glow elsewhere.
+- **Skylights:** the tube's entrances. Each tube gets 1–3 where the roof is thinnest, on the flank and never near
+  the crater.
+  - A collapsed hole 3–5 across, ragged-edged, over a rubble cone of basalt and tuff.
+  - The rubble cone reaches high enough that the drop onto it is 4–6 blocks.
+  - Many real tubes are entered only this way.
+- **Interior:** always dry (above the water table). The tube's lower end may finish as a low collapse mouth in the
+  foot slope.
+
+### 3.3 Ice caves: under glaciers and cold peaks
+
+- **Glacier caves:**
+  - Under valley glaciers (`glaciers::ice` thick enough, its valley flag set), a meltwater tunnel runs along the
+    glacier's bed from the snout upstream for 40–120 blocks.
+  - The mouth is the classic portal at the snout, the entrance.
+  - The roof and walls are packed ice with blue-ice bands in the ice itself. The floor is the rock bed, with a
+    shallow stream on gravel that is the same water as the meltwater stream at the snout.
+  - Where the map's ice is too thin to hold a 4-block tunnel with 3 blocks of roof, the tunnel stops.
+- **Cold rock caves:** above the snow line (`surface::snow_line`) and under cold peaks, a cave's skin is iced within
+  about 24 blocks of its mouth, applied to vanilla's caves and the halls alike.
+  - Packed ice replaces 30–60% of the air-facing stone; blue ice is rarer, in the deepest pockets.
+  - Water under the table is ice at its top block.
+  - Snow layers lie on floors at the mouth.
+
+### 3.4 Sea caves, expanded
+
+- Today's sea caves stay as they are: a 6–16 block undercut.
+- On about a third of them (a slow noise), a passage carries on from the back inland for 20–48 blocks.
+  - It is 4–7 wide, and the roof falls from 6–9 down to 3.
+  - The floor rises from y 58 under water to a small sand-and-gravel beach at the back, at y 63–64.
+  - The sea fills it to y 62, so it is lit only from the mouth.
+- They form only where the headland's rock holds 5+ blocks of roof the whole way, and they stop at any stream.
+- No blowholes. A blowhole would be a pit opening to the sky.
+
+### 3.5 A coherent water table
+
+- **The surface:** a water-table height W(x, z) on a 16-block grid, cached the way the tiles are, and interpolated
+  between grid points.
+  - Near the water, W starts from the nearest stream, lake or sea level, found by a ring search over
+    `cached_column`.
+  - It rises under the land as a subdued copy of it: `W = W_water + k·(ground − W_water)`, with k about 0.25.
+  - k drops to about 0.08 in karst, which drains well.
+  - W is always kept at least `COVER` under the ground.
+- **What it does (upper tier only, weighted by `tier_weight`):**
+  - Any cave air below W becomes still water: vanilla's caves, the karst, the halls and the sea caves alike.
+  - Vanilla aquifer water standing above W becomes air.
+  - Under mountains W lies far down, so their caves are dry. Under lowlands, caves near the river level are flooded
+    to the river's level.
+- **Under the sea:** the sea's own flooding in `fill_proto` stays in charge; there the table is the sea.
+- **Springs:**
+  - Where W meets a valley side (a karst passage or vanilla cave at W within 3 blocks of a steep face over a
+    stream), a small resurgence mouth opens 2–3 wide, with its water marked to pour out into the stream.
+  - Where W steps between grid cells inside one connected passage, the upper water is marked to pour. That makes an
+    underground waterfall, as the surface falls already do.
+- **Risk:**
+  - Static water that sits on a level step pours once it gets a block update.
+  - Each step is one grid cell's difference, capped at 4 blocks, so the worst case is a short fall into the lower
+    pool.
+  - The ring search must be cached, or it costs tick time.
+
+### 3.6 Cave size following the relief
+
+- **Halls under high relief:** where the land's relief (max − min within 256 blocks) passes about 80, at most one
+  big chamber per 128 × 128 cell.
+  - A flattened ellipsoid 16–40 across and 12–30 high.
+  - Its roof sits 30 or more under the surface, and its floor at least 12 above the tier line.
+  - It has a breakdown floor: boulders of the strata's rock and gravel.
+  - It links to the nearest vanilla cave by a short passage.
+  - The hall's size scales with the relief.
+- **Calmer caves under flat lowland:** vanilla's cheese is turned slightly down there through the same `cover`
+  field (a deeper soft cover, 16–20 blocks under the plains). Lowland caves are then smaller and fewer.
+- **The deepslate boundary:** see section 2. It is kept at vanilla's y 0–8 unless Fantasy caves agrees to the land
+  following it.
+
+### 3.7 Cave biomes: sulfur under the hot sites, dripstone in karst
+
+- **The mechanism:** below the surface depth, `ecology::field_value` returns, in a few places, a code that
+  `biome_source.rs` maps to a vanilla cave biome. It is the same mechanism Ranges' own surface biomes use, with one
+  new entry per code.
+- **Sulfur caves under geothermal sites:** from the cave depth down to y 8, within each site's reach
+  (`geothermal::reach`), the biome is `minecraft:sulfur_caves`. Each site then asks the engine, as it does now, and
+  finds sulfur caves under every patch. That closes the open "prefer sites over sulfur caves" ask in
+  `features-geothermal.md`.
+  - **Note:** sulfur caves' own vanilla features place `minecraft:potent_sulfur` (`sulfur_pool`). It is a gameplay
+    block: nausea in a box over it, and it launches entities.
+  - That block is vanilla's own, from vanilla's biome, so the rule allows it. Still, it would sit under every hot
+    site, a few chunks each (sites are at most one per 2048² cell). Vanilla's sulfur caves elsewhere stay as they
+    are, so the total grows by about 0.1% of chunks.
+  - **Question for James:** sulfur caves under the sites as described (vanilla features included), or the sulfur
+    stone and spikes only, without the pools of potent sulfur? The second means filtering `sulfur_pool` in Ranges'
+    feature filter, which is easy.
+- **Dripstone caves in karst:** in karst country, the passages' depths take `minecraft:dripstone_caves`. Vanilla's
+  pointed dripstone and dripstone blocks then come from its own features, and the karst code adds only calcite
+  flowstone.
+
+### 3.8 Entrances
+
+- **Allowed:**
+  - hillside mouths (vanilla's, as tamed now);
+  - sinkholes (karst only);
+  - lava-tube skylights;
+  - glacier portals;
+  - sea caves;
+  - resurgence springs.
+- **Not allowed:** open pits on flat ground.
+- **The count:** measured with `pit_probe` (deep openings, large openings, open shafts) against Ranges today. The
+  target is no more than +20% openings per km² on average. Sinkholes and skylights are counted separately: sinkholes
+  at most 1 per 256² in karst, and each tube's skylights at 3 or fewer.
+- **Against vanilla:** the openings per km² are also compared with a vanilla world on the same probe grid, using
+  `vanilla_hash`'s world. Vanilla has many more pits.
+
+## 4. Ores and structures
+
+**Ores** (26.3's placed features, read from the exported `worldgen/placed_features.json`).
+
+| Ore | Height | Per chunk |
+|---|---|---|
+| coal | trapezoid 0..192 | 20 |
+| coal | uniform 136..top | 30 |
+| iron | trapezoid 80..384 | 90 |
+| iron | trapezoid −24..56 | 10 |
+| iron | 0..72 | 10 small |
+| copper | trapezoid −16..112 | 16 + 16 large |
+| gold | −64..32 | 4 |
+| gold | 32..256 (badlands) | 50 extra |
+| lapis | −32..32 | 2 |
+| lapis | 0..64 | 4 buried |
+| emerald | trapezoid −16..480 | 100 (mountain biomes) |
+| redstone, diamond | deep tier | |
+
+Granite, diorite and andesite blobs and the copper ore veins (noise router, roughly y 0–50) also lie in the upper
+band.
+
+- **Order:** all of it places after `fill_proto`, so the upper tier never removes an ore. What it can do is take away
+  stone the ores would have replaced. That is what vanilla's caves do too.
+- **The budget:** the carved volume added in the upper tier is kept under about 2% of its stone per chunk, measured.
+  The basalt, calcite and ice linings (1 block thick) are counted with it, because ores replace only the stone and
+  deepslate tags.
+- **The check:** `cave_probe` counts every ore block per chunk over the probe grid, with decoration on:
+  - Ranges with the upper tier;
+  - Ranges with it off (`RANGES_CAVES=off`);
+  - vanilla.
+
+  The pass mark is each ore within ±3% of Ranges-off. Ranges-off against vanilla is reported too: today's ground is
+  higher than vanilla's, so the upper-band ores already differ.
+- **Structures:**
+  - Mineshafts, strongholds and buried and trail structures place as structure pieces after `fill_proto`. They cut
+    through our caves the way they cut through vanilla's, and are never suppressed.
+  - Trial chambers (y −40..−20) and the ancient city (y −27) are deep-tier ground.
+  - Geodes (y up to 30, 1 in 24 chunks) are features and place after us.
+  - `cave_probe` also lists the structure starts on the probe grid, Ranges against Ranges-off, which must be
+    identical: starts don't read caves, so a difference would mean a bug.
+
+## 5. Codex's Lost Realms (`gpt/lost-realms`, read-only)
+
+- Its tower and shrines are placed at runtime on the surface (`tower.rs`, `shrines.rs`). A site needs dry support at
+  every foundation column and at most 4 blocks of relief.
+- Nothing of it is underground, so there is no shared code or shared depth.
+- The one contact: a site's survey will skip ground over a sinkhole or skylight. Its foundation check already
+  rejects air under a footprint, so no change is needed on either side.
+
+## 6. Wilds ambience: a brief for the Wilds session (not built here)
+
+Passive, without shaders, with CC0 recordings only. Ranges will expose what Wilds needs through `senses.rs`, as it
+does for falls and volcanoes:
+
+- `cave_lakes`: still cave water near the player (W pools), with level and extent;
+- `cave_falls`: water marked to pour (springs, W steps) with height;
+- `skylights`: skylights, cave mouths and portals, with centre, size and facing;
+- `cave_kind`: karst, tube, ice, sea or vanilla, for the 64 blocks around the player.
+
+What Wilds does with it:
+
+1. **Dripping water and echo.**
+   - Drip particles from ceiling blocks over still water and in karst. Vanilla's pointed dripstone already drips;
+     Wilds adds drips from flat ceilings.
+   - Sparse CC0 drip one-shots, denser in karst and absent in lava tubes.
+   - The echo is a reverb send on cave sounds, scaled by the open volume around the player. This needs a check that
+     Horizon's audio can do it; otherwise use dry plus a quiet delayed copy.
+2. **Mist over underground lakes:** low, slow, translucent particle sheets a block over `cave_lakes` water, with the
+   steam visuals' technique. Thicker in cold and ice caves; none in tubes.
+3. **Light beams through mouths and skylights:** additive, vertex-coloured quads from each `skylights` entry, angled
+   by the sun and faded by the time of day and the weather (Big Skies' cloud cover). No shaders.
+4. **Underground waterfalls:** the surface falls' CC0 loop, low-passed and with more reverb, at `cave_falls`, and
+   quieter for small springs.
+
+## 7. Off-game proof (phase 2)
+
+- `ranges-preview section --caves` and `slice` renders of a karst area, a lava tube, an ice cave, an expanded sea
+  cave and a hall, in `docs/caves-upper/`.
+- `cave_probe` sections of the same places from the engine's own generator, with entrance counts, ore counts and
+  structure starts.
+- Preview suite tests:
+  - karst only where calcite beds and the humidity allow;
+  - tubes stay 6+ under the ground except at skylights;
+  - no new opening on flat dry ground;
+  - W is never within `COVER` of the ground;
+  - no cave air within `SEAL` under any stream.
+- `features_probe` 24/24.
+- `--tick-at` at a karst area, at the inland volcano's tubes (near 1057 2601), and at a glacier cave, with no tick
+  over 50 ms.
+
+## 8. What can't be done, or is weak
+
+- **Vanilla's own caves aren't reshaped one by one.** They are only lidded, flooded or dried by W, iced in cold
+  country, and toned down under plains. The land-shaped systems are added beside them.
+- **Water on a W step pours when updated.** That is by design (a small fall), but it means cave lakes are not
+  perfectly static.
+- **Sulfur caves under sites bring potent sulfur** unless James chooses the filtered option.
+- **The deepslate line following the land** waits on Fantasy caves' agreement.
+- **Echo** depends on what Horizon's audio supports; that is for the Wilds session to find out.
+- **Cost:** the water table's ring search and the per-chunk shape tests must stay cheap. The target is under 2 ms
+  more per chunk generated, shown by `--tick-at`.
