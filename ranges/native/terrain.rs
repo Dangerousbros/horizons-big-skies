@@ -664,6 +664,26 @@ pub fn detail_plan(
     Some(plan)
 }
 
+/// The caves' decoration (continents::caves::decorate: both tiers' things on finished walls; a no_op placed once a
+/// chunk in the underground decoration step, Ranges builds its blocks there).
+pub const CAVES: &str = "ranges:ground/caves";
+
+/// The caves' decoration blocks in the chunk holding `position`, from `look` (what a block is). None in a world that
+/// isn't a Continents world.
+pub fn caves_plan(
+    seed: i64,
+    position: [i32; 3],
+    look: &mut dyn FnMut([i32; 3]) -> continents::caves::Cell,
+) -> Option<Vec<([i32; 3], &'static str)>> {
+    let world = continents_world(seed)?;
+    Some(continents::caves::decorate(&world, position[0] & !15, position[2] & !15, look))
+}
+
+/// What a block's name is to the caves.
+pub fn caves_cell(name: &str) -> continents::caves::Cell {
+    continents::caves::cell(name)
+}
+
 /// The geothermal feature (a no_op placed once a chunk; Ranges builds the patch's blocks there).
 pub const GEOTHERMAL: &str = "ranges:ground/geothermal";
 
@@ -951,6 +971,15 @@ fn with_trees(name: &str, vanilla: &str) -> Option<String> {
             steps[LOCAL] = json!([steps[LOCAL].take()]);
         }
         steps[LOCAL].as_array_mut()?.push(Value::from(DETAIL));
+        // the caves' decoration (continents::caves), in the underground decoration step
+        const UNDERGROUND: usize = 7;
+        while steps.len() <= UNDERGROUND {
+            steps.push(json!([]));
+        }
+        if !steps[UNDERGROUND].is_array() {
+            steps[UNDERGROUND] = json!([steps[UNDERGROUND].take()]);
+        }
+        steps[UNDERGROUND].as_array_mut()?.push(Value::from(CAVES));
         changed = true;
     }
     // wind-scoured ground in the cold: after vanilla's freeze has laid its snow layer over everything, the layer is
@@ -1308,6 +1337,8 @@ pub fn fill_proto(
     let dirt = registry.default_state("minecraft:dirt").unwrap_or(stone);
     let pos = chunk.position();
     let (x0, z0) = (pos.x * 16, pos.z * 16);
+    // the caves (continents::caves, both tiers), first: the crater and the water below still seal what lies under them
+    fill_caves(&world, registry, chunk, x0, z0);
     // a volcano's crater cut block-exact (continents::peaks::crater_column): its air cleared, its floor laid and its
     // lava pool set in it, whatever the density's lattice left (review of ff087c1: the lattice had filled the island's
     // small crater over its lava's level, and left steps and spires in the inland one)
@@ -1583,6 +1614,56 @@ pub fn fill_proto(
 }
 
 /// The block of a stream's bed (`Column::bed`), None for the ground's own (bare rock, or none given).
+/// The caves' blocks in a chunk (continents::caves::fill_chunk), through the chunk's own blocks, with the structures
+/// reaching into it kept out.
+fn fill_caves(
+    world: &Arc<World>,
+    registry: &crate::registry::BlockRegistry,
+    chunk: &mut crate::worldgen::generator::ProtoChunk,
+    x0: i32,
+    z0: i32,
+) {
+    use std::collections::HashMap;
+    let boxes: Vec<([i32; 3], [i32; 3])> = chunk.structures().into_iter().map(|(_, _, a, b)| (a, b)).collect();
+    let (min_y, max_y) = (chunk.terrain.min_y(), chunk.terrain.min_y() + chunk.terrain.height() - 1);
+    let chunk = RefCell::new(chunk);
+    let mut cells: HashMap<crate::registry::BlockStateId, continents::caves::Cell> = HashMap::new();
+    let mut look = |[x, y, z]: [i32; 3]| {
+        let id = chunk.borrow().terrain.block(x, y, z);
+        *cells.entry(id).or_insert_with(|| continents::caves::cell(registry.state(id).map_or("", |s| s.name.as_str())))
+    };
+    let mut ids: HashMap<&'static str, Option<crate::registry::BlockStateId>> = HashMap::new();
+    let mut set = |[x, y, z]: [i32; 3], d: &'static str| {
+        let id = *ids.entry(d).or_insert_with(|| {
+            let (n, props) = d.split_once('[').map_or((d, ""), |(n, r)| (n, r.trim_end_matches(']')));
+            if props.is_empty() {
+                return registry.default_state(n);
+            }
+            let properties: crate::chunk::BlockProperties = props
+                .split(',')
+                .filter_map(|kv| kv.split_once('='))
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect();
+            registry.resolve(&crate::chunk::BlockState { name: n.to_string(), properties }).ok()
+        });
+        if let Some(id) = id {
+            let _ = chunk.borrow_mut().terrain.set_block_worldgen(x, y, z, id);
+        }
+    };
+    let mut pour = |[x, y, z]: [i32; 3]| chunk.borrow_mut().terrain.mark_postprocessing(x, y, z);
+    let mut c = continents::caves::Chunk {
+        x0,
+        z0,
+        min_y,
+        max_y,
+        look: &mut look,
+        set: &mut set,
+        pour: &mut pour,
+        boxes: &boxes,
+    };
+    continents::caves::fill_chunk(world, &mut c);
+}
+
 fn bed_block(bed: u8) -> Option<&'static str> {
     Some(match bed {
         continents::GRAVEL => "minecraft:gravel",
