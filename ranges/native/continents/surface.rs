@@ -366,6 +366,10 @@ pub const BLUE_ICE: f64 = 21.0;
 /// A landform's rock all down its sides (strata rock; basalt).
 pub const FORM_ROCK: f64 = 22.0;
 pub const FORM_BASALT: f64 = 23.0;
+/// A volcano's rock all down its sides (peaks.rs): ash-grey tuff and andesite on its cone, blackstone in its crater.
+pub const TUFF: f64 = 24.0;
+pub const BLACKSTONE: f64 = 25.0;
+pub const ANDESITE: f64 = 26.0;
 const MOSS: f64 = 1.0;
 const ROCK: f64 = 7.0;
 
@@ -445,6 +449,32 @@ fn sea_strip(world: &Arc<World>, x: i32, z: i32, c: &super::Column, s: f64) -> f
     }
 }
 
+/// A volcano's cover: magma under its crater's lava, blackstone in the crater, basalt and blackstone about the rim,
+/// and down the cone ash-grey tuff with andesite and gravel in streaks down it.
+fn volcano_cover(seed: u64, x: i32, z: i32, c: &super::Column) -> f64 {
+    let v = c.volcano;
+    if v.lava.is_some() {
+        return MAGMA;
+    }
+    let (fx, fz) = (f64::from(x), f64::from(z));
+    let patch = ops::perlin(seed ^ 0xA5A1, fx / 9.0, fz / 9.0);
+    if v.crater {
+        return if patch > 0.35 { FORM_BASALT } else { BLACKSTONE };
+    }
+    if v.t < 0.2 {
+        return if patch > -0.1 { FORM_BASALT } else { BLACKSTONE };
+    }
+    // (streaks running down the cone: the noise stretched along the way down)
+    let streak = ops::perlin(seed ^ 0xA5A2, fx / 7.0, fz / 7.0) + 0.6 * patch;
+    if streak > 0.55 {
+        f64::from(super::GRAVEL)
+    } else if streak < -0.45 {
+        ANDESITE
+    } else {
+        TUFF
+    }
+}
+
 /// What covers dry land at a column (a cover code), or -1 for the biome's own ground. Steep ground is left to the
 /// rock rule, and frozen and arid country mostly to its biomes (snow; sand and terracotta).
 pub fn land_cover(world: &Arc<World>, x: i32, z: i32) -> f64 {
@@ -457,6 +487,10 @@ fn land_cover_inner(world: &Arc<World>, x: i32, z: i32) -> f64 {
     // (a block flush with the sea's water, ground 62 to 63, is dry land: the shore's, the coasts pass)
     if c.water > DRY {
         return -1.0;
+    }
+    // a volcano's cone (peaks.rs), steep or not
+    if c.peak == 2 && c.volcano.t < 0.8 {
+        return volcano_cover(world.seed, x, z, &c);
     }
     // a tropical island: sand on its shallows and rim (the lagoon's floor too, where vanilla's ocean would lay
     // gravel), the biome's own ground inside; none of the mainland coast's shore kinds (a rocky shore's bare rock, in

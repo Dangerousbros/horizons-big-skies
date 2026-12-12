@@ -113,7 +113,7 @@ def rotate(cols, frm):
     return out
 
 
-def draw(cols, px, title, marks=(), clear=False):
+def draw(cols, px, title, marks=(), clear=False, flat=0.5):
     blocks = {}
     for (x, z), v in cols.items():
         for y, b in v:
@@ -132,13 +132,13 @@ def draw(cols, px, title, marks=(), clear=False):
     n = max(x for x, _ in cols) + 1
     a, h = px, px * 1.15
     W = int(2 * n * a) + 4 * px
-    H = int(n * a + (yhi - ylo) * h + 6 * px) + (26 if title else 0)
+    H = int(2 * n * a * flat + (yhi - ylo) * h + 6 * px) + (26 if title else 0)
     img = Image.new("RGB", (W, H), (236, 238, 242))
     d = ImageDraw.Draw(img)
     ox, oy = n * a + 2 * px, (yhi - ylo) * h + 3 * px + (26 if title else 0)
 
     def P(x, y, z):
-        return (ox + (x - z) * a, oy + (x + z) * a / 2 - (y - ylo) * h)
+        return (ox + (x - z) * a, oy + (x + z) * a * flat - (y - ylo) * h)
 
     order = sorted(blocks, key=lambda k: (k[0] + k[2], k[1]))
     for (x, y, z) in order:
@@ -196,6 +196,7 @@ def main():
     ap.add_argument("--bare", action="store_true")
     ap.add_argument("--clear", action="store_true", help="shallow water shows its bed (tinted)")
     ap.add_argument("--floor", action="store_true", help="leave standing trunks out (4+ logs), to see the forest floor")
+    ap.add_argument("--flat", type=float, default=0.5, help="how far the ground recedes (0.5 the usual view; lower: a lower camera)")
     ap.add_argument("--mark", default="", help="columns to ring, x,z;x,z (the dump's own coordinates)")
     a = ap.parse_args()
     raw = load(a.scene, a.bare, a.floor)
@@ -205,7 +206,7 @@ def main():
         pts = [tuple(int(v) for v in m.split(",")) for m in a.mark.split(";") if m]
         turned = rotate({**{k: None for k in raw}, **{p: "mark" for p in pts}}, a.frm)
         marks = [k for k, v in turned.items() if v == "mark"]
-    img = draw(cols, a.px, a.title, marks, a.clear)
+    img = draw(cols, a.px, a.title, marks, a.clear, a.flat)
     bbox = Image.eval(img, lambda v: 255 - v if v < 230 else 0).getbbox()
     if bbox:
         img = img.crop((max(0, bbox[0] - 6), 0, min(img.width, bbox[2] + 6), min(img.height, bbox[3] + 6)))

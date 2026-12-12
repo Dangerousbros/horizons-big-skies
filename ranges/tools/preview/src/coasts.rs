@@ -417,6 +417,26 @@ pub fn perched(seed: i64, x0: i32, z0: i32, x1: i32, z1: i32) {
     }
 }
 
+/// `ranges-preview peaks SEED R`: the peaks (horns, pyramids, volcanoes, volcanic islands) within R blocks of the
+/// world's origin: where (world), their rise and the summit's height.
+pub fn peaks(seed: i64, r: f64) {
+    let world = continents::world(seed);
+    let (ox, oz) = world.map_point(0, 0);
+    let mut all = continents::peaks::all_near(&world, ox, oz, r * 1.1);
+    all.sort_by(|a, b| format!("{:?}", a.kind).cmp(&format!("{:?}", b.kind)));
+    let mut counts = std::collections::BTreeMap::new();
+    for p in &all {
+        let (wx, wz) = world.unwarp(p.x, p.z);
+        if wx.hypot(wz) > r {
+            continue;
+        }
+        *counts.entry(format!("{:?}", p.kind)).or_insert(0) += 1;
+        let c = world.cached_column(wx.round() as i32, wz.round() as i32);
+        println!("{:?} at {:.0} {:.0}: rise {:.0}, reach {:.0}, crater {:.0}, lava {:?}, summit ground {:.1}", p.kind, wx, wz, p.rise, p.reach, p.crater, p.lava, c.ground);
+    }
+    println!("seed {seed} within {r}: {counts:?}");
+}
+
 /// `ranges-preview mushrooms SEED R`: the mushroom islands within R of 0 0 (isles.rs `mushroom_cell`): how many, where,
 /// and their land (mushroom fields columns on an 8-block grid about each).
 pub fn mushrooms(seed: i64, r: i32) {

@@ -37,6 +37,7 @@ pub mod rivers;
 pub mod isles;
 pub mod shores;
 pub mod senses;
+pub mod peaks;
 
 use std::{
     cell::RefCell,
@@ -313,6 +314,9 @@ pub struct Column {
     pub hollow: [f32; 2],
     /// How much of a glacial trough's floor this is (0 to 1, tile::glacial_troughs), for the glaciers (glaciers.rs).
     pub trough: f32,
+    /// A peak raised here (peaks.rs): 0 none, 1 a horn's or pyramid's, 2 a volcano's; and where in a volcano it lies.
+    pub peak: u8,
+    pub volcano: peaks::At,
 }
 
 impl Default for Column {
@@ -341,6 +345,8 @@ impl Default for Column {
             hollow: [0.0; 2],
             dry: [0.0, 1.0],
             trough: 0.0,
+            peak: 0,
+            volcano: peaks::At { t: 1.0, crater: false, lava: None },
         }
     }
 }
@@ -639,7 +645,7 @@ impl World {
 
     /// Whether map point px pz lies far out on the deep open sea, temperate to warm, where a mushroom island may
     /// stand (isles.rs `mushroom_cell`): the map's height under DEEP_SEA.0 there and DEEP_SEA.1 blocks about it.
-    fn deep_sea_at(&self, px: f64, pz: f64) -> bool {
+    pub(super) fn deep_sea_at(&self, px: f64, pz: f64) -> bool {
         let deep = |x: f64, z: f64| self.sea_climate(x, z).is_some_and(|(t, hs)| hs < DEEP_SEA.0 && (DEEP_SEA.2..DEEP_SEA.3).contains(&t));
         deep(px, pz) && (0..8).all(|k| {
             let a = std::f64::consts::TAU * f64::from(k) / 8.0;
@@ -648,7 +654,7 @@ impl World {
     }
 
     /// The map's sea-level temperature and height at map point px pz (None at the map's edge).
-    fn sea_climate(&self, px: f64, pz: f64) -> Option<(f64, f64)> {
+    pub(super) fn sea_climate(&self, px: f64, pz: f64) -> Option<(f64, f64)> {
         let (tx, tz, lx, lz) = Self::locate(px, pz);
         if SIZE / 2.0 - lx.abs().max(lz.abs()) < EDGE {
             return None;
@@ -877,7 +883,18 @@ impl World {
         // (after playtest 37: whether the warm open sea holds an island is judged at its middle, so it stands whole;
         // judged column by column, one had ended in a straight cut along the warm sea's edge)
         let mut mushroom = false;
-        if hs < -0.5 && temperature > DEEP_SEA.2 - 0.1 {
+        // a volcanic island (peaks.rs): its cone out of the deep sea, its crater in its top
+        let mut volcano = None;
+        if forms && hs < peaks::ISLAND.1 * 0.5
+            && let Some((y, inland, at)) = peaks::island(self, px, pz)
+            && y > natural
+        {
+            natural = y;
+            isle = true;
+            volcano = Some(at);
+            isle_in = Some(if natural >= 62.0 { inland } else { 0.0 });
+        }
+        if volcano.is_none() && hs < -0.5 && temperature > DEEP_SEA.2 - 0.1 {
             // (in the mainland's near-shore water an island's land eases down to its shallows, so it never joins the
             // mainland or closes a river's mouth: one had)
             let cap = 61.9 + 40.0 * smooth(isles::OPEN.0, isles::OPEN.0 - 2.0, hs);
@@ -1034,6 +1051,33 @@ impl World {
             ground = CAP.0 + (CAP.1 - CAP.0) * ((ground - CAP.0) / (CAP.1 - CAP.0)).tanh();
         }
         c.ground = ground as f32;
+        // the peaks (peaks.rs): a horn's or a pyramid's rise over a high massif, faded out toward the streams; an
+        // inland volcano's cone and crater (sited clear of them), blended into the land at its foot
+        if forms && wet.is_none() && pond.is_none() && !isle
+            && let Some(sh) = peaks::shape(self, px, pz)
+        {
+            let mut g = ground;
+            if sh.add > 0.0 {
+                let add = sh.add * smooth(4.0, 30.0, to_stream);
+                g += add;
+                // (its upper part bare: no tree on a raised summit)
+                if add > 15.0 {
+                    c.peak = 1;
+                }
+            }
+            if let (Some((y, w)), Some(at)) = (sh.set, sh.volcano) {
+                // (outside its crater a cone only raises the land: its foot never cuts a stream's bank down)
+                let blended = g + (y - g) * w;
+                g = if at.crater { blended } else { g.max(blended) };
+                c.peak = 2;
+                c.volcano = at;
+            }
+            let soft = peaks::TOP - 8.0;
+            if g > soft {
+                g = soft + 8.0 * ((g - soft) / 8.0).tanh();
+            }
+            c.ground = g as f32;
+        }
         // a bar: a river's gravel or sand standing at its water's surface along its edges, here and there (never in a
         // fall's pool, nor against higher water)
         // (a mouth's piece over the sea's floor is the sea: no bar or island raised in it)
@@ -1112,6 +1156,10 @@ impl World {
         // for the surface and biomes: water near, slope and aspect
         c.to_water = if c.water != DRY { 0.0 } else { to_stream.max(0.0).min(sea) as f32 };
         c.to_sea = sea as f32;
+        if let Some(at) = volcano {
+            c.peak = 2;
+            c.volcano = at;
+        }
         if let Some(d) = isle_in {
             c.isle = true;
             c.mushroom = mushroom;

@@ -131,6 +131,9 @@ pub fn plan(world: &Arc<World>, x0: i32, z0: i32, look: &mut dyn FnMut([i32; 3])
         };
         super::shores::build(world, x0, z0, &mut ground, &mut shore_block, &mut out);
     }
+    if on("peaks") {
+        super::peaks::build(world, x0, z0, &mut ground, &mut out);
+    }
     // none of it in a geothermal area or within GEO_CLEAR blocks of one (its kit is built there; geothermal.rs)
     if geo_near(world, x0, z0) && !super::geothermal::sites_near(world, x0 + 8, z0 + 8).is_empty() {
         let mut near: HashMap<(i32, i32), bool> = HashMap::new();

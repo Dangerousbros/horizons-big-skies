@@ -181,7 +181,7 @@ const SMALL: (f64, f64) = (24.0, 40.0);
 
 /// Whether a patch of radius r suits the land about x z: dry land off the sea, the middle off the streams and fairly
 /// level, and no ground about it far over or under the middle's.
-fn suits(world: &Arc<World>, x: f64, z: f64, r: f64, wet: bool) -> bool {
+fn suits(world: &World, x: f64, z: f64, r: f64, wet: bool) -> bool {
     let c = world.column(x as i32, z as i32);
     let g = f64::from(c.ground);
     if c.water > DRY || !(66.0..200.0).contains(&g) || c.slope > 0.25 || f64::from(c.to_water) < 16.0 || f64::from(c.to_sea) < r + 30.0 {
@@ -209,12 +209,13 @@ thread_local! {
         std::cell::RefCell::new((0, std::collections::HashMap::new()));
 }
 
-fn cached(world: &Arc<World>, key: (i32, i32, bool), make: impl FnOnce() -> Option<Site>) -> Option<Site> {
+fn cached(world: &World, key: (i32, i32, bool), make: impl FnOnce() -> Option<Site>) -> Option<Site> {
     if let Some(s) = SITES.with_borrow(|(seed, m)| if *seed == world.seed { m.get(&key).cloned() } else { None }) {
         return s;
     }
     let missed = super::misses();
-    let s = make();
+    // (from the land without the peaks, which keep clear of the sites: peaks.rs)
+    let s = super::peaks::without(make);
     // (a site read past an unbuilt tile, on the pack's reader, isn't the map's: not kept)
     if super::misses() != missed {
         return s;
@@ -230,12 +231,12 @@ fn cached(world: &Arc<World>, key: (i32, i32, bool), make: impl FnOnce() -> Opti
 }
 
 /// The site of cell (cx, cz), if it has one.
-pub fn site(world: &Arc<World>, cx: i32, cz: i32) -> Option<Site> {
+pub fn site(world: &World, cx: i32, cz: i32) -> Option<Site> {
     cached(world, (cx, cz, false), || site_inner(world, cx, cz))
 }
 
 /// The lone hot spring of lone cell (cx, cz), if it has one.
-pub fn lone(world: &Arc<World>, cx: i32, cz: i32) -> Option<Site> {
+pub fn lone(world: &World, cx: i32, cz: i32) -> Option<Site> {
     cached(world, (cx, cz, true), || lone_inner(world, cx, cz))
 }
 
@@ -273,7 +274,7 @@ fn empty(x: f64, z: f64, r: f64, kind: Kind, ground: f64, lone: bool) -> Site {
     }
 }
 
-fn lone_inner(world: &Arc<World>, cx: i32, cz: i32) -> Option<Site> {
+fn lone_inner(world: &World, cx: i32, cz: i32) -> Option<Site> {
     let seed = world.seed;
     let (a, b) = (i64::from(cx), i64::from(cz));
     if unit(seed, a, b, 90_001) >= LONE_KEEP {
@@ -317,7 +318,7 @@ fn lone_inner(world: &Arc<World>, cx: i32, cz: i32) -> Option<Site> {
     Some(s)
 }
 
-fn site_inner(world: &Arc<World>, cx: i32, cz: i32) -> Option<Site> {
+fn site_inner(world: &World, cx: i32, cz: i32) -> Option<Site> {
     let seed = world.seed;
     let (a, b) = (i64::from(cx), i64::from(cz));
     if unit(seed, a, b, 1) >= KEEP {
@@ -362,7 +363,7 @@ fn site_inner(world: &Arc<World>, cx: i32, cz: i32) -> Option<Site> {
 
 /// Puts a site's sub-features together: what every patch of its kind has, then others from its kit in an order of
 /// the site's own until it has 3 to 6 (each only where it fits: a terrace needs a slope, a lake level ground).
-fn build(world: &Arc<World>, s: &mut Site, a: i64, b: i64) {
+fn build(world: &World, s: &mut Site, a: i64, b: i64) {
     let seed = world.seed;
     let (x, z, r) = (s.x, s.z, s.r);
     let u = |salt: u64| unit(seed, a, b, salt);

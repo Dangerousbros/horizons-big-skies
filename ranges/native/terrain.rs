@@ -448,7 +448,7 @@ pub fn species_plan(
         }
         // (none on a shore's low bare ground, after playtest 40: a Monterey cypress had leaned out over the rock pools'
         // shelf from its gravel; a cliff's top keeps them)
-        if continents::ecology::shore_ground(&world, x, z) {
+        if continents::ecology::shore_ground(&world, x, z) || continents::ecology::on_cone(&world, x, z) || world.cached_column(x, z).peak == 1 {
             continue;
         }
         let mut see = |p: [i32; 3]| planned.get(&p).map_or_else(|| look(p), |b| continents::species::cell(b));
@@ -534,6 +534,10 @@ pub fn vanilla_feature_in_water(name: &str, seed: i64, [x, _, z]: [i32; 3]) -> b
     // no vanilla tree on a shore's low bare ground (after playtest 40: a spruce had stood on the rock pools' shelf;
     // only Ranges' palms stand there)
     if woody && continents::ecology::shore_ground(&world, x, z) {
+        return true;
+    }
+    // nor on a volcano's bare cone (continents::peaks)
+    if continents::ecology::on_cone(&world, x, z) || (woody && world.cached_column(x, z).peak == 1) {
         return true;
     }
     // (a fallen log lies several blocks along the ground from where it's placed)
@@ -1155,6 +1159,13 @@ fn surface_rule() -> Value {
             "add_surface_depth": false, "secondary_depth_range": 0, "surface_type": "floor"}), strata.clone())),
         when(noise("cover", 22.5, 23.5, false), when(json!({"type": "minecraft:stone_depth", "offset": 16,
             "add_surface_depth": false, "secondary_depth_range": 0, "surface_type": "floor"}), block("minecraft:basalt"))),
+        // a volcano's rock down its sides (continents::peaks): tuff, blackstone, andesite
+        when(noise("cover", 23.5, 24.5, false), when(json!({"type": "minecraft:stone_depth", "offset": 16,
+            "add_surface_depth": false, "secondary_depth_range": 0, "surface_type": "floor"}), block("minecraft:tuff"))),
+        when(noise("cover", 24.5, 25.5, false), when(json!({"type": "minecraft:stone_depth", "offset": 16,
+            "add_surface_depth": false, "secondary_depth_range": 0, "surface_type": "floor"}), block("minecraft:blackstone"))),
+        when(noise("cover", 25.5, 26.5, false), when(json!({"type": "minecraft:stone_depth", "offset": 16,
+            "add_surface_depth": false, "secondary_depth_range": 0, "surface_type": "floor"}), block("minecraft:andesite"))),
     ]});
     // snow on the ground (not under water) above the snow line
     let snow = when("minecraft:under_floor".into(), when(noise("snow", 0.0, f64::MAX, true),

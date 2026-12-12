@@ -1,0 +1,560 @@
+//! Peaks (after playtest 41: "most summits are flat-topped cliffs; there are no true sharp peaks"): a few landmark
+//! summits raised over the ranges, and volcanoes.
+//!
+//! - Horns: a steep pointed summit of three or four faces, sharp ridges (aretes) running down from the point, over a
+//!   high massif (the highest ground of its cell, HORN.1 or more over the sea). Bare rock on the faces (the rock
+//!   rule's: they're steep), the faces stepped in ledges a few blocks high where the snow lies.
+//! - Pyramids: the greatest of them, over the highest massifs (PYRAMID.1), clearly above its neighbours: a broad
+//!   four-ridged pyramid with long ridges and a snowy summit.
+//! - Volcanoes: a cone with a summit crater, inland on open ground clear of the streams (VOLCANO) or out on the deep
+//!   sea as an island (ISLAND). Ash-grey slopes (tuff and andesite with gravel), basalt and blackstone in the crater;
+//!   an active one has a small pool of lava in the crater's floor, held in by the crater (none on its sides); a dormant
+//!   one none, and the high cold ones are snow-capped. Each crater is told to the other mods (senses.rs `volcanoes`).
+//!
+//! Sites sit on cells of the map, each cell's chosen once a thread from the land without landforms (the map's height
+//! and climate, `World::sea_climate`) and kept. A peak is laid on the column after everything else (mod.rs), never
+//! on a stream's ground nor a still water's (it fades out toward them), and its summit stays under TOP.
+
+use std::cell::RefCell;
+use std::collections::HashMap;
+
+use std::sync::Arc;
+
+use super::{ops, smooth, World};
+
+/// Horns: the cell (blocks), the least map height (over the sea) of the cell's highest ground, the share of cells
+/// that may hold one, the rise (blocks, least and most), a face's reach and a ridge's (blocks).
+pub const HORN: (f64, f64, f64, (f64, f64), f64, f64) = (2048.0, 108.0, 0.45, (55.0, 80.0), 52.0, 150.0);
+/// Pyramids: as HORN, on a coarser grid.
+pub const PYRAMID: (f64, f64, f64, (f64, f64), f64, f64) = (4096.0, 124.0, 0.9, (75.0, 105.0), 105.0, 270.0);
+/// Inland volcanoes: the cell, the map height range of the site, the share of cells, the rise, the cone's reach.
+pub const VOLCANO: (f64, (f64, f64), f64, (f64, f64), (f64, f64)) = (4096.0, (20.0, 130.0), 0.75, (105.0, 140.0), (170.0, 220.0));
+/// Volcanic islands: the cell, the greatest map height (the deep sea), the share of cells, the summit (over the sea),
+/// the cone's reach.
+pub const ISLAND: (f64, f64, f64, (f64, f64), (f64, f64)) = (4096.0, -12.0, 0.45, (85.0, 115.0), (150.0, 185.0));
+/// The highest a summit stands (y): world height 320, a few blocks of air over it.
+pub const TOP: f64 = 312.0;
+
+/// The cells lie on the tiles' grid (their sizes divide a tile's), and each site and its reach stay inside its own
+/// cell: a column asks only its own cell of each grid, and choosing a site reads only its own tile (after the first
+/// tick runs: a site chosen across a tile's edge had built the next tile, seconds, on the weather's thread).
+const HALF: f64 = super::tile::SIZE / 2.0;
+
+fn cell_index(p: f64, cell: f64) -> i64 {
+    ((p + HALF) / cell).floor() as i64
+}
+
+fn origin(i: i64, cell: f64) -> f64 {
+    i as f64 * cell - HALF
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Kind {
+    Horn,
+    Pyramid,
+    Volcano,
+    Island,
+}
+
+/// A peak: its kind, its middle (map), its rise (blocks over the ground, or for a volcano its summit's y), its reach,
+/// and its shape.
+#[derive(Clone, Copy, Debug)]
+pub struct Peak {
+    pub kind: Kind,
+    pub x: f64,
+    pub z: f64,
+    pub rise: f64,
+    pub reach: f64,
+    /// A horn's or pyramid's faces and how they're turned; a ridge's reach (blocks).
+    pub faces: u8,
+    pub turn: f64,
+    pub ridge: f64,
+    /// A volcano's foot (y: the ground about it, or the sea's floor), its crater (radius, depth) and the lava's level in
+    /// it (y), if active.
+    pub foot: f64,
+    pub crater: f64,
+    pub depth: f64,
+    pub lava: Option<f64>,
+}
+
+fn unit(seed: u64, i: i64, j: i64, salt: u64) -> f64 {
+    (ops::mix(&[seed ^ 0x9EA5, i as u64, j as u64, salt]) >> 11) as f64 / (1u64 << 53) as f64
+}
+
+type Cache = HashMap<(u64, u8, i64, i64), Option<Peak>>;
+thread_local! {
+    static SITES: RefCell<Cache> = RefCell::new(HashMap::new());
+}
+
+/// Every thread's sites, shared: a site is chosen once in the game, so a thread that first reads a peak's columns
+/// (the weather's, on the server's tick) finds it made by the world's generation (a site's choice reads the map
+/// about it and the geothermal sites, tens of milliseconds).
+static SHARED: std::sync::Mutex<Option<Cache>> = std::sync::Mutex::new(None);
+
+/// The peak of a cell of a grid (0 horns, 1 pyramids, 2 volcanoes, 3 islands), chosen once (kept a thread, and
+/// shared).
+fn site(world: &World, grid: u8, i: i64, j: i64) -> Option<Peak> {
+    let key = (world.seed(), grid, i, j);
+    if let Some(p) = SITES.with_borrow(|m| m.get(&key).copied()) {
+        return p;
+    }
+    let shared = SHARED.lock().ok().and_then(|m| m.as_ref().and_then(|m| m.get(&key).copied()));
+    let p = match shared {
+        Some(p) => p,
+        // (the pack's reader reads only built tiles: it never chooses a site, only finds one made)
+        None if super::reading_only() => return None,
+        None => {
+            let missed = super::misses();
+            let p = choose(world, grid, i, j);
+            // (a site read past an unbuilt tile, on the pack's reader, isn't the map's: not kept)
+            if super::misses() != missed {
+                return p;
+            }
+            if let Ok(mut m) = SHARED.lock() {
+                let m = m.get_or_insert_with(HashMap::new);
+                if m.len() > 50_000 {
+                    m.clear();
+                }
+                m.insert(key, p);
+            }
+            p
+        }
+    };
+    SITES.with_borrow_mut(|m| {
+        if m.len() > 20_000 {
+            m.clear();
+        }
+        m.insert(key, p);
+    });
+    p
+}
+
+fn choose(world: &World, grid: u8, i: i64, j: i64) -> Option<Peak> {
+    match grid {
+        0 | 1 => find_summit(world, grid, i, j),
+        2 => find_volcano(world, i, j),
+        _ => find_island(world, i, j),
+    }
+}
+
+/// The map height (over the sea) and temperature at a map point.
+fn land(world: &World, x: f64, z: f64) -> Option<(f64, f64)> {
+    world.sea_climate(x, z).map(|(t, hs)| (hs, t))
+}
+
+/// The highest ground of a cell's middle part: a coarse search, then a climb.
+fn highest(world: &World, cell: f64, i: i64, j: i64) -> Option<(f64, f64, f64)> {
+    let (x0, z0) = (origin(i, cell), origin(j, cell));
+    let mut best: Option<(f64, f64, f64)> = None;
+    for b in 0..7 {
+        for a in 0..7 {
+            let (x, z) = (x0 + cell * (0.15 + 0.7 * a as f64 / 6.0), z0 + cell * (0.15 + 0.7 * b as f64 / 6.0));
+            if let Some((h, _)) = land(world, x, z)
+                && best.is_none_or(|(_, _, bh)| h > bh)
+            {
+                best = Some((x, z, h));
+            }
+        }
+    }
+    let (mut x, mut z, mut h) = best?;
+    let mut step = cell / 14.0;
+    while step > 8.0 {
+        let mut moved = false;
+        for (dx, dz) in [(1.0, 0.0), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0), (0.7, 0.7), (-0.7, 0.7), (0.7, -0.7), (-0.7, -0.7)] {
+            let (nx, nz) = (x + dx * step, z + dz * step);
+            let inside = (x0 + 0.1 * cell..x0 + 0.9 * cell).contains(&nx) && (z0 + 0.1 * cell..z0 + 0.9 * cell).contains(&nz);
+            if inside && let Some((nh, _)) = land(world, nx, nz) && nh > h {
+                (x, z, h) = (nx, nz, nh);
+                moved = true;
+            }
+        }
+        if !moved {
+            step *= 0.5;
+        }
+    }
+    Some((x, z, h))
+}
+
+fn find_summit(world: &World, grid: u8, i: i64, j: i64) -> Option<Peak> {
+    let seed = world.seed();
+    let (cell, least, share, rise, face, ridge) = if grid == 0 { HORN } else { PYRAMID };
+    if unit(seed, i, j, u64::from(grid) * 16) > share {
+        return None;
+    }
+    let (x, z, h) = highest(world, cell, i, j)?;
+    if h < least {
+        return None;
+    }
+    // (a pyramid stands clear above its neighbours: nothing within 1.5 reaches of a ridge stands near it)
+    if grid == 1 {
+        for k in 0..12 {
+            let a = std::f64::consts::TAU * f64::from(k) / 12.0;
+            let (hx, _) = land(world, x + 1.4 * ridge * a.cos(), z + 1.4 * ridge * a.sin())?;
+            if hx > h - 10.0 {
+                return None;
+            }
+        }
+    }
+    // (and no horn in a pyramid's cell: the pyramid is the summit there; a horn's cell lies in one)
+    if grid == 0 && site(world, 1, cell_index(x, PYRAMID.0), cell_index(z, PYRAMID.0)).is_some() {
+        return None;
+    }
+    let ground = world.base_at_map(x, z).ground as f64;
+    let u = |k: u64| unit(seed, i, j, u64::from(grid) * 16 + k);
+    let want = rise.0 + (rise.1 - rise.0) * u(1);
+    // (its point under the soft top's easing, mod.rs, so it stays a point)
+    let rise = want.min(TOP - 9.0 - ground);
+    if rise < 0.65 * want {
+        return None;
+    }
+    let faces = if grid == 1 { 4 } else if u(2) < 0.5 { 3 } else { 4 };
+    Some(Peak {
+        kind: if grid == 0 { Kind::Horn } else { Kind::Pyramid },
+        x,
+        z,
+        rise,
+        reach: face * (0.9 + 0.25 * u(3)),
+        faces,
+        turn: std::f64::consts::TAU * u(4),
+        ridge: ridge * (0.85 + 0.3 * u(5)),
+        foot: ground,
+        crater: 0.0,
+        depth: 0.0,
+        lava: None,
+    })
+}
+
+fn find_volcano(world: &World, i: i64, j: i64) -> Option<Peak> {
+    let seed = world.seed();
+    let (cell, (lo, hi), share, rise, reach) = VOLCANO;
+    let u = |k: u64| unit(seed, i, j, 40 + k);
+    if u(0) > share {
+        return None;
+    }
+    let r = reach.0 + (reach.1 - reach.0) * u(1);
+    // a few tries in the cell's middle for open ground clear of the streams, the land about it even enough
+    for t in 0..10u64 {
+        let x = origin(i, cell) + (0.2 + 0.6 * unit(seed, i, j, 60 + 2 * t)) * cell;
+        let z = origin(j, cell) + (0.2 + 0.6 * unit(seed, i, j, 61 + 2 * t)) * cell;
+        let c = world.base_at_map(x, z);
+        let h = c.ground as f64 - 63.0;
+        if !(lo..hi).contains(&h) || c.water > super::DRY || c.to_water < (r * 0.9) as f32 || c.to_sea < (r * 1.3) as f32 {
+            continue;
+        }
+        let mut ring = Vec::with_capacity(12);
+        for k in 0..12 {
+            let a = std::f64::consts::TAU * f64::from(k) / 12.0;
+            let q = world.base_at_map(x + r * a.cos(), z + r * a.sin());
+            if q.water > super::DRY {
+                break;
+            }
+            ring.push(q.ground as f64);
+        }
+        if ring.len() < 12 {
+            continue;
+        }
+        let (min, max) = ring.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), &g| (a.min(g), b.max(g)));
+        if max - min > 60.0 || near_hot(world, x, z, r) {
+            continue;
+        }
+        let foot = ring.iter().sum::<f64>() / 12.0;
+        let summit = (foot + rise.0 + (rise.1 - rise.0) * u(2)).min(TOP - 4.0);
+        return Some(volcano(seed, Kind::Volcano, i, j, x, z, summit, r, foot, c.temperature as f64));
+    }
+    None
+}
+
+fn find_island(world: &World, i: i64, j: i64) -> Option<Peak> {
+    let seed = world.seed();
+    let (cell, deep, share, rise, reach) = ISLAND;
+    let u = |k: u64| unit(seed, i, j, 80 + k);
+    if u(0) > share {
+        return None;
+    }
+    let r = reach.0 + (reach.1 - reach.0) * u(1);
+    for t in 0..8u64 {
+        let x = origin(i, cell) + (0.2 + 0.6 * unit(seed, i, j, 90 + 2 * t)) * cell;
+        let z = origin(j, cell) + (0.2 + 0.6 * unit(seed, i, j, 91 + 2 * t)) * cell;
+        let Some((h, temp)) = land(world, x, z) else { continue };
+        if h > deep {
+            continue;
+        }
+        // (open sea all about it, past its foot)
+        let open = (0..8).all(|k| {
+            let a = std::f64::consts::TAU * f64::from(k) / 8.0;
+            land(world, x + 2.0 * r * a.cos(), z + 2.0 * r * a.sin()).is_some_and(|(h, _)| h < deep * 0.5)
+        });
+        if !open {
+            continue;
+        }
+        let summit = 63.0 + rise.0 + (rise.1 - rise.0) * u(2);
+        let foot = (63.0 + h).clamp(20.0, 50.0);
+        return Some(volcano(seed, Kind::Island, i, j, x, z, summit, r, foot, temp));
+    }
+    None
+}
+
+#[allow(clippy::too_many_arguments)]
+fn volcano(seed: u64, kind: Kind, i: i64, j: i64, x: f64, z: f64, summit: f64, r: f64, foot: f64, temp: f64) -> Peak {
+    let u = |k: u64| unit(seed, i, j, 120 + k);
+    let crater = r * (0.11 + 0.04 * u(0));
+    let depth = 13.0 + 8.0 * u(1);
+    // active (a small lava pool in the crater's floor) or dormant: the high cold ones dormant, under snow
+    let active = u(2) < if temp < -0.3 { 0.25 } else { 0.7 };
+    let floor = rim(summit, r, foot, crater) - depth;
+    Peak {
+        kind,
+        x,
+        z,
+        rise: summit,
+        reach: r,
+        faces: 0,
+        turn: std::f64::consts::TAU * u(3),
+        ridge: 0.0,
+        foot,
+        crater,
+        depth,
+        lava: active.then_some((floor + 1.0).floor()),
+    }
+}
+
+/// A volcano's cone at a distance d from its middle (y), without the crater: steep near its top, easing to its foot.
+fn cone(summit: f64, r: f64, foot: f64, d: f64) -> f64 {
+    let t = (d / r).clamp(0.0, 1.0);
+    foot + (summit - foot) * (1.0 - t).powf(1.8)
+}
+
+/// A volcano's crater rim (y).
+pub fn rim_of(p: &Peak) -> f64 {
+    rim(p.rise, p.reach, p.foot, p.crater)
+}
+
+/// The crater's rim (y).
+fn rim(summit: f64, r: f64, foot: f64, crater: f64) -> f64 {
+    cone(summit, r, foot, crater)
+}
+
+thread_local! {
+    static WITHOUT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Runs `f` on the land without the peaks (the geothermal sites are found so, and the peaks keep clear of them).
+pub fn without<R>(f: impl FnOnce() -> R) -> R {
+    let was = WITHOUT.with(|w| w.replace(true));
+    let r = f();
+    WITHOUT.with(|w| w.set(was));
+    r
+}
+
+/// Whether a geothermal site lies within `reach` of map point x z (its own radius added). (A lone hot spring, a
+/// pool a few blocks across, isn't looked for.)
+fn near_hot(world: &World, x: f64, z: f64, reach: f64) -> bool {
+    use super::geothermal::{self, CELL};
+    let (wx, wz) = world.unwarp(x, z);
+    let cell = f64::from(CELL);
+    let n = ((reach + 200.0) / cell).ceil() as i32;
+    let (ci, cj) = ((wx / cell).floor() as i32, (wz / cell).floor() as i32);
+    for j in cj - n..=cj + n {
+        for i in ci - n..=ci + n {
+            if geothermal::site(world, i, j).is_some_and(|s| (s.x - wx).hypot(s.z - wz) < reach + s.r * 1.4 + 40.0) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// Whether the peaks are on: `RANGES_PEAKS=off` turns them off (to measure them, or to see the land without them).
+pub fn on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("RANGES_PEAKS").map_or(true, |v| v.trim() != "off"))
+}
+
+/// The peaks whose reach may touch map point px pz: each grid's own cell's.
+pub fn near(world: &World, px: f64, pz: f64) -> impl Iterator<Item = Peak> {
+    let mut out: Vec<Peak> = Vec::new();
+    for (grid, cell) in [(0u8, HORN.0), (1, PYRAMID.0), (2, VOLCANO.0), (3, ISLAND.0)] {
+        if let Some(p) = site(world, grid, cell_index(px, cell), cell_index(pz, cell))
+            && (p.x - px).hypot(p.z - pz) < p.reach.max(p.ridge) * 1.15
+        {
+            out.push(p);
+        }
+    }
+    out.into_iter()
+}
+
+/// What a peak does to a column: horns and pyramids raise the ground by `add`; a volcano sets it to `set` (blended
+/// with the land at its foot by `w`), and tells where in it the column lies.
+pub struct Shape {
+    pub add: f64,
+    pub set: Option<(f64, f64)>,
+    pub volcano: Option<At>,
+}
+
+/// Where in a volcano a column lies: how far out on its cone (0 its middle, 1 its foot), in its crater, and the lava's
+/// level over it (y), if any.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct At {
+    pub t: f32,
+    pub crater: bool,
+    pub lava: Option<f32>,
+}
+
+/// A horn's or a pyramid's rise at map point px pz: its faces' height, its ridges reaching further, ledges stepped in
+/// it.
+fn summit_rise(seed: u64, p: &Peak, px: f64, pz: f64) -> f64 {
+    let (dx, dz) = (px - p.x, pz - p.z);
+    let d = dx.hypot(dz);
+    let n = f64::from(p.faces);
+    // the angle to the nearest ridge
+    let a = dz.atan2(dx) - p.turn;
+    let sector = std::f64::consts::TAU / n;
+    let off = (a.rem_euclid(sector) - sector / 2.0).abs();
+    let off = sector / 2.0 - off;
+    // (a ridge sharp near the summit, broadening down: its spread grows with the distance)
+    let width = 0.16 + 0.12 * (d / p.ridge).min(1.0);
+    let q = (-(off / width).powi(2)).exp();
+    let reach = p.reach + (p.ridge - p.reach) * q;
+    let t = d / reach;
+    if t >= 1.0 {
+        return 0.0;
+    }
+    let power = if p.kind == Kind::Pyramid { 1.45 } else { 1.7 };
+    let mut h = p.rise * (1.0 - t).powf(power);
+    // ledges on the faces: steps a few blocks high, ragged, where the snow lies
+    let n2 = ops::fbm(seed ^ 0x1ED6, px, pz, 9.0, 2);
+    let step = 4.0 + 1.5 * n2;
+    let frac = (h / step).fract();
+    h -= step * 0.45 * smooth(0.55, 0.95, frac) * (1.0 - q) * smooth(0.0, 0.25, t);
+    // (a little roughness, none at the point)
+    h += 1.2 * ops::fbm(seed ^ 0x1ED7, px, pz, 6.0, 2) * smooth(0.02, 0.2, t);
+    h.max(0.0)
+}
+
+/// The peaks' shape at map point px pz.
+pub fn shape(world: &World, px: f64, pz: f64) -> Option<Shape> {
+    if !on() || WITHOUT.with(std::cell::Cell::get) {
+        return None;
+    }
+    let seed = world.seed();
+    let mut out = Shape { add: 0.0, set: None, volcano: None };
+    let mut any = false;
+    for p in near(world, px, pz) {
+        match p.kind {
+            Kind::Horn | Kind::Pyramid => {
+                let h = summit_rise(seed, &p, px, pz);
+                if h > out.add {
+                    out.add = h;
+                    any = true;
+                }
+            }
+            Kind::Island => {}
+            Kind::Volcano => {
+                let d = (px - p.x).hypot(pz - p.z);
+                if d >= p.reach {
+                    continue;
+                }
+                let (y, at) = volcano_at(seed, &p, px, pz, d);
+                // (the foot blended into the land about it)
+                out.set = Some((y, 1.0 - smooth(0.82, 1.0, d / p.reach)));
+                out.volcano = Some(at);
+                any = true;
+            }
+        }
+    }
+    any.then_some(out)
+}
+
+/// A volcano's ground at map point px pz, d from its middle (inside its reach), and where in it that is.
+fn volcano_at(seed: u64, p: &Peak, px: f64, pz: f64, d: f64) -> (f64, At) {
+    let rim_y = rim(p.rise, p.reach, p.foot, p.crater);
+    let mut y = cone(p.rise, p.reach, p.foot, d);
+    let crater = d < p.crater;
+    let t = d / p.reach;
+    // gullies down the cone, fading out at its foot and under the rim
+    let a = (pz - p.z).atan2(px - p.x) - p.turn;
+    y -= 1.6 * (0.5 + 0.5 * (a * 11.0 + 2.0 * ops::fbm(seed ^ 0x6A11, px, pz, 60.0, 2)).cos()) * smooth(0.25, 0.4, t) * (1.0 - smooth(0.75, 0.95, t));
+    if crater {
+        y = rim_y - p.depth * (1.0 - (d / p.crater).powi(2));
+    }
+    let lava = p.lava.filter(|&l| crater && y < l).map(|l| l as f32);
+    (y, At { t: t as f32, crater, lava })
+}
+
+/// A volcanic island's ground at map point px pz (its cone out of the sea's floor), how far in from its waterline
+/// that is, and where in it; None off every island's cone.
+pub fn island(world: &World, px: f64, pz: f64) -> Option<(f64, f64, At)> {
+    if !on() || WITHOUT.with(std::cell::Cell::get) {
+        return None;
+    }
+    let seed = world.seed();
+    let cell = ISLAND.0;
+    let p = site(world, 3, cell_index(px, cell), cell_index(pz, cell))?;
+    let d = (px - p.x).hypot(pz - p.z);
+    if d >= p.reach {
+        return None;
+    }
+    let (y, at) = volcano_at(seed, &p, px, pz, d);
+    // (its waterline: where the cone stands at the sea's level)
+    let tw = 1.0 - ((63.0 - p.foot) / (p.rise - p.foot)).max(0.0).powf(1.0 / 1.8);
+    Some((y, (tw * p.reach - d).max(0.0), at))
+}
+
+/// The volcanoes whose middles lie within `reach` of map point px pz.
+pub fn volcanoes_near(world: &World, px: f64, pz: f64, reach: f64) -> Vec<Peak> {
+    let mut out = Vec::new();
+    for (grid, cell) in [(2u8, VOLCANO.0), (3, ISLAND.0)] {
+        let r = (reach / cell).ceil() as i64 + 1;
+        let (ci, cj) = (cell_index(px, cell), cell_index(pz, cell));
+        for j in cj - r..=cj + r {
+            for i in ci - r..=ci + r {
+                if let Some(p) = site(world, grid, i, j)
+                    && (p.x - px).hypot(p.z - pz) <= reach
+                {
+                    out.push(p);
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Every peak whose middle lies within `reach` of map point px pz (for the preview's count).
+pub fn all_near(world: &World, px: f64, pz: f64, reach: f64) -> Vec<Peak> {
+    let mut out = Vec::new();
+    for (grid, cell) in [(0u8, HORN.0), (1, PYRAMID.0), (2, VOLCANO.0), (3, ISLAND.0)] {
+        let r = (reach / cell).ceil() as i64 + 1;
+        let (ci, cj) = (cell_index(px, cell), cell_index(pz, cell));
+        for j in cj - r..=cj + r {
+            for i in ci - r..=ci + r {
+                if let Some(p) = site(world, grid, i, j)
+                    && (p.x - px).hypot(p.z - pz) <= reach
+                {
+                    out.push(p);
+                }
+            }
+        }
+    }
+    out
+}
+
+/// The lava in the active volcanoes' craters in the chunk at x0 z0: lava from the crater's floor up to its level, held
+/// in by the bowl about it (every column under the level is lava, every one about it stands over it), over magma
+/// (surface.rs). Nothing burnable stands in a crater (ecology `on_cone`), and none of it runs down the cone.
+pub fn build(world: &Arc<World>, x0: i32, z0: i32, ground: &mut dyn FnMut(i32, i32) -> Option<i32>, out: &mut Vec<([i32; 3], &'static str)>) {
+    let mid = world.cached_column(x0 + 8, z0 + 8);
+    if mid.peak != 2 || mid.volcano.t > 0.3 {
+        return;
+    }
+    for z in z0..z0 + 16 {
+        for x in x0..x0 + 16 {
+            let c = world.cached_column(x, z);
+            let Some(level) = c.volcano.lava else { continue };
+            let Some(g) = ground(x, z) else { continue };
+            let top = level.floor() as i32 - 1;
+            for y in g + 1..=top {
+                out.push(([x, y, z], "minecraft:lava"));
+            }
+        }
+    }
+}
