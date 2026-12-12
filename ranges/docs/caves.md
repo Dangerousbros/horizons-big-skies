@@ -418,8 +418,10 @@ caves aren't in the map, so it can't show them. Two levels of proof:
 - **Sinkholes touch the surface.** They are off until James and the terrain session agree.
 - **Glow lowers spawns locally.** This is unavoidable with self-lit caves, and the same as lush caves. It is measured
   and kept to a dark-floor target.
-- **Strongholds.** Whether a site can see a stronghold's start at generation is unknown until phase 2. If it can't, a
-  stronghold may overwrite part of a cave. It is never the other way round.
+- **Structures at generation: settled.** `fill_proto` can see them. `ProtoChunk::structures()` (`generator.rs`) lists
+  every start whose pieces reach the chunk, with its bounding box, before `fill_proto` runs. Both tiers skip every block
+  inside those boxes. Only a chunk's own list is visible, so a whole site is not dropped. Its blocks inside a structure
+  are left out, and the structure's pieces, written later in decoration, fill them.
 - **Generation cost.** The cut runs on the generation threads, once per chunk with sites. It is cheap per block, like
   the crater cut, but it will be timed in the chunk-generation and tick runs.
 - **Copper recipes** (no route back to ingots) and the budding count of a vanilla geode are stated from vanilla
