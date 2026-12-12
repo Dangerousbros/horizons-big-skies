@@ -871,7 +871,7 @@ impl Motes {
                 if off[0] * off[0] + off[1] * off[1] + off[2] * off[2] > RADIUS * RADIUS {
                     return false;
                 }
-                let (life, size, seed) = (rng.range(1.0, 2.4), rng.range(0.05, 0.09), rng.next());
+                let (life, size, seed) = (rng.range(1.0, 2.4), rng.range(0.06, 0.1), rng.next());
                 let vel = [rng.range(-0.4, 0.4), rng.range(1.4, 2.6), rng.range(-0.4, 0.4)];
                 self.list.push(new(kind, pos, vel, pos, life, size, seed, [0.0, 0.0]));
                 return true;
@@ -1171,7 +1171,8 @@ impl Motes {
                     // not a wall, however many lie behind each other
                     let born = (m.age / 2.0).min(1.0);
                     let grey = 0.42 + 0.14 * m.more[1];
-                    let alpha = 0.16 * (1.0 - t).powf(1.2) * born;
+                    // (as strong for most of its life, so the plume reads all the way up, not only at its foot)
+                    let alpha = 0.13 * (1.0 - smooth(0.55, 1.0, t)) * born;
                     out.push(Drawn {
                         size: m.size * (1.0 + 4.0 * t.sqrt()),
                         spin: s * 6.0 + m.more[0] * m.age,
@@ -1186,7 +1187,7 @@ impl Motes {
                     let hot = (1.0 - t).max(0.0);
                     let color = [1.0, 0.3 + 0.4 * hot, 0.08 + 0.12 * hot];
                     let a = flicker * hot.sqrt() * envelope;
-                    out.push(Drawn { pos: m.pos, size: m.size * 5.0, sprite: sprite::SOFT, color: [color[0], color[1], color[2], 0.22 * a], glow: light::OWN, spin: 0.0, flat: 0.0 });
+                    out.push(Drawn { pos: m.pos, size: m.size * 5.0, sprite: sprite::SOFT, color: [color[0], color[1], color[2], 0.3 * a], glow: light::OWN, spin: 0.0, flat: 0.0 });
                     out.push(Drawn { pos: m.pos, size: m.size, sprite: sprite::SOLID, color: [color[0], color[1], color[2], a], glow: light::OWN, spin: 0.0, flat: 0.0 });
                 }
                 Kind::Haze => {
