@@ -1,7 +1,63 @@
-# Caves, upper tier: design (phase 1)
+# Caves, upper tier
 
-Branch `claude/ranges-caves-upper`, cut from `claude/modpack-synergy` at e6ba224. Phase 1 is design only: nothing is
-built yet.
+Branch `claude/ranges-caves-upper`, cut from `claude/modpack-synergy` at e6ba224, with a5373f1 (the new build script)
+merged in. Phase 1 (sections 1–8 below) was the design. James approved it as *"Approve with your picks"*, and phase 2
+built it. Section 0 says what was built and where it differs from the design. Section 7 has the proof.
+
+## 0. What was built (phase 2)
+
+**James's picks:**
+
+- Sulfur caves under the geothermal sites, with sulfur stone and spikes but **no potent sulfur pools**:
+  `minecraft:sulfur_pool` is filtered in Continents worlds only (`hooks/feature_terrain.rs`).
+- The deepslate line stays at vanilla's fixed y 0–8.
+- The tier line as agreed: the natural tier at full weight down to y 8, a smoothstep to y −8, fantasy below.
+
+**The files.** All the cave code lives in new files under `ranges/native/continents/caves/`.
+
+| File | What it does |
+|---|---|
+| `caves/mod.rs` | The shared hook for both tiers (frozen; Fantasy caves has it): `tier_weight`, `Kind`, `Cell`, the `Chunk` view, `fill_chunk`, `decorate`, `sites_near`, `block`, `Sense`. `RANGES_CAVES=off\|upper\|deep` switches tiers off for probes. |
+| `caves/deep.rs` | An empty stub. Fantasy caves replaces it with a `deep/` folder. |
+| `caves/upper/mod.rs` | Spans per column (cut, fill, line, seal), their materials, the column cache, the sulfur-cave biome under geothermal sites, the decoration entry. |
+| `caves/upper/karst.rs` | Karst provinces, passage levels, chambers, sinkholes, dripstone and calcite decoration. |
+| `caves/upper/tubes.rs` | Lava tubes down the volcanoes' flanks, with skylights and a lava or water pool at the top. |
+| `caves/upper/ice.rs` | Tunnels at the beds of valley glaciers, and packed and blue ice on cave walls in cold country (at decoration). |
+| `caves/upper/sea.rs` | Sea passages running inland from the sea caves, flooded to the sea's level. |
+| `caves/upper/halls.rs` | Halls under high relief, with a rubble floor and an exit passage. |
+| `caves/upper/table.rs` | The water table: cave air at the level of the nearest stream or sea becomes still water. |
+
+The few lines in existing files:
+
+- `continents/mod.rs`: `pub mod caves;`.
+- `continents/senses.rs`: the `Senses.cave` field.
+- `terrain.rs`:
+  - the `fill_caves` call at the top of `fill_proto`;
+  - the `ranges:ground/caves` decoration step (step 7, underground decoration);
+  - the cave-biome code in the temperature field;
+  - the sulfur-cave biome in `own_biomes`.
+- `hooks/feature_terrain.rs`: the decoration dispatch, and the `sulfur_pool` filter.
+- `tools/build_native.py`: it now joins `continents/` subfolders that have their own `mod.rs`.
+- `tools/build_modpack.py`: `--cave-probe [DIR]`.
+- The preview: `section --caves`, `slice`, `caves --places` (`src/caves.rs`), and the tests in `tests/caves.rs`.
+
+**Where the build differs from the design:**
+
+- **No dripstone-caves biome in karst.** Vanilla's `dripstone_caves` swaps `ore_copper` for `ore_copper_large`, which
+  is an ore change. Karst gets its own dripstone and calcite decoration instead, from vanilla blocks.
+- **Vanilla aquifer water is left as it is.** The water table only adds still water, in cave air at the level of
+  the nearest stream or the sea:
+  - the floor under it must lie within 6 blocks;
+  - the water must not touch open air inside the chunk.
+
+  It never removes water, so vanilla's aquifers keep their own lakes.
+- **No springs or underground falls yet.** `Sense.falls` is there for Wilds but stays empty (section 8).
+- **Lowland cheese isn't turned down.** Vanilla's caves under the plains are as before; the cover and throat do that
+  job already.
+- **`Sense` is per column**, not a "kind of cave around the player". Wilds gets lakes and openings within
+  `SENSE_REACH` (48 blocks).
+- **The folders:** each tier lives in its own folder (`caves/upper/`, `caves/deep/`), so the two sessions never edit
+  the same file.
 
 James: *"i like the idea of tiering caves, surface entrances aren't too unusual its only deeper than things get
 wacky."* The upper tier runs from the surface down to the tier boundary. Its caves should be believable, and shaped
@@ -307,13 +363,23 @@ band.
 
 ## 6. Wilds ambience: a brief for the Wilds session (not built here)
 
-Passive, without shaders, with CC0 recordings only. Ranges will expose what Wilds needs through `senses.rs`, as it
-does for falls and volcanoes:
+Passive, without shaders, with CC0 recordings only. Ranges exposes what Wilds needs through `senses.rs`, as it does
+for falls and volcanoes. **Built:** `Senses.cave` (`continents/caves/mod.rs` `Sense`) covers every cave within
+`SENSE_REACH` (48 blocks) of the column:
 
-- `cave_lakes`: still cave water near the player (W pools), with level and extent;
-- `cave_falls`: water marked to pour (springs, W steps) with height;
-- `skylights`: skylights, cave mouths and portals, with centre, size and facing;
-- `cave_kind`: karst, tube, ice, sea or vanilla, for the 64 blocks around the player.
+- `lakes: Vec<([f32; 3], f32)>`: still cave water. The centre (with y at the water's top) and the reach in blocks:
+  karst chambers under the table, and the sea passages.
+- `openings: Vec<([f32; 3], f32, [f32; 3])>`: openings to the sky. The centre, the size, and the facing as a unit
+  vector:
+  - sinkholes and tube skylights face up;
+  - sea passages face out to sea.
+- `falls: Vec<([f32; 3], f32)>`: water pouring underground. **Empty for now**, because springs and table falls
+  aren't built (section 8). Wilds can code against it now.
+- **What kind of cave the player is in:** ask `caves::sites_near(world, x, z, r)`. Each `Site` has a `kind` (karst,
+  tube, ice, sea, hall; `Deep(n)` for the fantasy tier) and a box. A player inside no box is in vanilla's caves.
+
+Wilds picks by the player's height: everything is per column, at every depth. Both tiers fill the same `Sense`, so
+the fantasy tier's lakes and falls come through the same field.
 
 What Wilds does with it:
 
@@ -323,11 +389,11 @@ What Wilds does with it:
    - Sparse CC0 drip one-shots, denser in karst and absent in lava tubes.
    - The echo is a reverb send on cave sounds, scaled by the open volume around the player. This needs a check that
      Horizon's audio can do it; otherwise use dry plus a quiet delayed copy.
-2. **Mist over underground lakes:** low, slow, translucent particle sheets a block over `cave_lakes` water, with the
+2. **Mist over underground lakes:** low, slow, translucent particle sheets a block over `lakes` water, with the
    steam visuals' technique. Thicker in cold and ice caves; none in tubes.
-3. **Light beams through mouths and skylights:** additive, vertex-coloured quads from each `skylights` entry, angled
+3. **Light beams through mouths and skylights:** additive, vertex-coloured quads from each `openings` entry, angled
    by the sun and faded by the time of day and the weather (Big Skies' cloud cover). No shaders.
-4. **Underground waterfalls:** the surface falls' CC0 loop, low-passed and with more reverb, at `cave_falls`, and
+4. **Underground waterfalls:** the surface falls' CC0 loop, low-passed and with more reverb, at `falls`, and
    quieter for small springs.
 
 ## 7. Off-game proof (phase 2)

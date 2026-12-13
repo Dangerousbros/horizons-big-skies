@@ -35,7 +35,8 @@ static TUBES: Mutex<Option<HashMap<(u64, i64, i64), Arc<Vec<Tube>>>>> = Mutex::n
 /// The volcanoes (world middle x z, cone radius) whose tubes could reach x z.
 fn volcanoes(world: &Arc<World>, x: i32, z: i32) -> Vec<(f64, f64, peaks::Peak)> {
     let (px, pz) = world.map_point(x, z);
-    peaks::volcanoes_near(world, px, pz, 1400.0)
+    // (its own cell's only: a volcano's tubes end at its cell's edge, and choosing far cells' sites builds far tiles)
+    peaks::volcanoes_in_cell(world, px, pz)
         .into_iter()
         .map(|p| {
             let (wx, wz) = world.unwarp(p.x, p.z);
@@ -79,7 +80,13 @@ fn make(world: &Arc<World>, wx: f64, wz: f64, p: &peaks::Peak) -> Vec<Tube> {
         let mut pts: Vec<[f64; 3]> = Vec::new();
         let mut travelled = 0.0;
         while travelled < length - r0 {
-            let c = world.cached_column(x.floor() as i32, z.floor() as i32);
+            let (ix, iz) = (x.floor() as i32, z.floor() as i32);
+            // (out of the volcano's own cell, the tube ends: chunks there never look for it)
+            let (mx, mz) = world.map_point(ix, iz);
+            if !peaks::volcanoes_in_cell(world, mx, mz).iter().any(|q| q.x == p.x && q.z == p.z) {
+                break;
+            }
+            let c = world.cached_column(ix, iz);
             if c.to_sea < 14.0 || c.water > DRY || c.to_water < 6.0 || c.ground < 66.0 {
                 break;
             }

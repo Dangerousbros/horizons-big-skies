@@ -674,6 +674,15 @@ pub fn volcanoes_near(world: &World, px: f64, pz: f64, reach: f64) -> Vec<Peak> 
     out
 }
 
+/// The volcanoes (and volcanic islands) of the cells that hold map point px pz: a peak's own cell is all the land it
+/// shapes, so nothing further off is chosen (caves/upper/tubes.rs).
+pub fn volcanoes_in_cell(world: &World, px: f64, pz: f64) -> Vec<Peak> {
+    [(2u8, VOLCANO.0), (3, ISLAND.0)]
+        .iter()
+        .filter_map(|&(grid, cell)| site(world, grid, cell_index(px, cell), cell_index(pz, cell)))
+        .collect()
+}
+
 /// Every peak whose middle lies within `reach` of map point px pz (for the preview's count).
 pub fn all_near(world: &World, px: f64, pz: f64, reach: f64) -> Vec<Peak> {
     let mut out = Vec::new();
