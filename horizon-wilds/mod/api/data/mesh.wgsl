@@ -121,6 +121,7 @@ struct Stage {
     // (in a cave, the water lit by the light there, not the sky's)
     cave_now = cave_at(in.u);
     cave_seen_now = base;
+    cave_at_now = in.at;
     var color: vec3<f32>;
     var n = vec3<f32>(0.0, 1.0, 0.0);
     if !land {

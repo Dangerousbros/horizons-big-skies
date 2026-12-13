@@ -51,10 +51,23 @@ pub fn pack(top: f32, foot: f32) -> f32 {
     (top.clamp(0.0, 1.0) * 31.0).round() + 32.0 * (foot.clamp(0.0, 1.0) * 31.0).round()
 }
 
-/// `pack` undone: the top's and the foot's.
+/// A cave's pool under the land (water the map doesn't take for its own: under the rock, `water::covered_at`), its
+/// cave `cave` and its block's `y`: as `pack`'s, and over 1024 its y (128 under the world's bottom and up).
+pub fn pack_pool(cave: f32, y: i32) -> f32 {
+    pack(cave, cave) + 1024.0 * (y + 128).max(1) as f32
+}
+
+/// `pack` or `pack_pool` undone: the top's and the foot's.
 pub fn unpack(v: f32) -> (f32, f32) {
-    let foot = (v.max(0.0) / 32.0 + 0.001).floor();
-    ((v.max(0.0) - 32.0 * foot) / 31.0, foot / 31.0)
+    let v = v.max(0.0) - 1024.0 * (v.max(0.0) / 1024.0 + 0.0001).floor();
+    let foot = (v / 32.0 + 0.001).floor();
+    ((v - 32.0 * foot) / 31.0, foot / 31.0)
+}
+
+/// `pack_pool`'s y, if it is one.
+pub fn pool(v: f32) -> Option<i32> {
+    let n = (v.max(0.0) / 1024.0 + 0.0001).floor() as i32;
+    (n > 0).then_some(n - 128)
 }
 
 #[cfg(test)]
@@ -109,5 +122,12 @@ mod tests {
             assert!((t - top).abs() < 0.02 && (f - foot).abs() < 0.02, "{top} {foot}: {t} {f}");
         }
         assert_eq!(pack(0.0, 0.0), 0.0);
+        assert_eq!(pool(pack(1.0, 1.0)), None);
+        for y in [-64, 0, 62, 319] {
+            let v = pack_pool(0.8, y);
+            assert_eq!(pool(v), Some(y));
+            let (t, f) = unpack(v);
+            assert!((t - 0.8).abs() < 0.02 && (f - 0.8).abs() < 0.02, "{y}: {t} {f}");
+        }
     }
 }

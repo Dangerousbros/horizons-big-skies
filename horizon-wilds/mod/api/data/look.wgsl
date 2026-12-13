@@ -321,6 +321,7 @@ fn past_map(p: vec3<f32>, mapped: bool, low: bool) -> bool {
     let sky = depth_at(uv) <= 0.0;
     let seen = picture(uv);
     cave_seen_now = seen;
+    cave_at_now = p;
     let dir = way_at(uv);
     let haze = mist(dir, select(length(p), 1000.0, sky));
     var facing = normalize(cross(dy, dx));
@@ -533,6 +534,14 @@ fn past_map(p: vec3<f32>, mapped: bool, low: bool) -> bool {
                 color = still_water(p, u, uv, footprint, mapped, far);
                 drawn = true;
             }
+        }
+        // a pool or a stream in a cave under the land (not the map's water): the game's own, toned as the cave's water
+        // is (`in_cave`)
+        let pool = cave_pool_of(vec2<i32>(floor(u))) - water.map.z;
+        if !drawn && mapped && look_on() && facing.y > 0.5 && p.y > pool - 0.05 && p.y < pool + 1.02 && game_water_seen(seen, smooth_c(u).rgb) {
+            cave_now = cave_of(vec2<i32>(floor(u))).x;
+            color = seen;
+            drawn = cave_now > 0.004;
         }
     }
     if drawn && !beside {

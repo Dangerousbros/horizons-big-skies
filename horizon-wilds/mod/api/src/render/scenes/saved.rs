@@ -39,7 +39,20 @@ struct Saved {
     looks: Vec<Look>,
 }
 
-/// The sky's light through a saved world's near square (`Saved::sky_light`), 0 to 15 a block.
+/// The light a block gives, as the game's are (0 none): lava, a torch, glowstone, a lantern and the like.
+fn glow_of(state: &str) -> u8 {
+    let name = state.split('[').next().unwrap_or(state).trim_start_matches("minecraft:");
+    match name {
+        "lava" | "glowstone" | "lantern" | "sea_lantern" | "shroomlight" | "jack_o_lantern" | "campfire" | "fire" | "beacon" | "froglight" | "ochre_froglight" | "verdant_froglight" | "pearlescent_froglight" | "redstone_lamp" => 15,
+        "torch" | "wall_torch" | "end_rod" => 14,
+        "soul_torch" | "soul_wall_torch" | "soul_lantern" | "soul_campfire" | "soul_fire" => 10,
+        "glow_lichen" => 7,
+        "magma_block" => 3,
+        _ => 0,
+    }
+}
+
+/// The light through a saved world's near square (`Saved::sky_light`), 0 to 15 a block.
 struct SkyLight {
     origin: [i32; 3],
     side: i32,
@@ -237,10 +250,10 @@ impl Saved {
         if weight > 0.0 { sum / weight } else { 0.0 }
     }
 
-    /// The sky's light through the near square, block by block, as the game spreads it (a save keeps its light, but
-    /// not one `save_scene.py` reads): 15 straight down through the open blocks from the sky, a block of water or
-    /// leaves taking 1 off it; and from there out into the blocks beside, 1 less each block. (No block light: a
-    /// torch's, lava's.)
+    /// The light through the near square, block by block, as the game spreads it (a save keeps its light, but not
+    /// one `save_scene.py` reads): the sky's, 15 straight down through the open blocks from the sky, a block of water
+    /// or leaves taking 1 off it, and from there out into the blocks beside, 1 less each block; and a torch's, lava's
+    /// and the like (`glow_of`), spread the same way from the block giving it. Each block the more of the two.
     fn sky_light(&self) -> SkyLight {
         let [x0, z0, n] = self.near;
         let h = self.near_cols.iter().flatten().map(|c| c.blocks.len() as i32).max().unwrap_or(0) + 1;
@@ -281,6 +294,35 @@ impl Saved {
                 }
             }
         }
+        // the blocks' own light
+        let mut glow = vec![0u8; (n * n * h) as usize];
+        for j in 0..n {
+            for i in 0..n {
+                for y in 0..h {
+                    let level = glow_of(&self.names[usize::from(self.id([x0 + i, self.y0 + y, z0 + j]))]);
+                    if level > 0 {
+                        glow[index(i, y, j)] = level;
+                        queue.push_back((i, y, j));
+                    }
+                }
+            }
+        }
+        while let Some((i, y, j)) = queue.pop_front() {
+            let level = glow[index(i, y, j)];
+            for (di, dy, dj) in [(1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, -1, 0), (0, 0, 1), (0, 0, -1)] {
+                let (a, b, c) = (i + di, y + dy, j + dj);
+                if !(0..n).contains(&a) || !(0..h).contains(&b) || !(0..n).contains(&c) {
+                    continue;
+                }
+                let Some(l) = loss(a, b, c) else { continue };
+                let next = level.saturating_sub(l.max(1));
+                if next > glow[index(a, b, c)] {
+                    glow[index(a, b, c)] = next;
+                    queue.push_back((a, b, c));
+                }
+            }
+        }
+        levels.iter_mut().zip(&glow).for_each(|(l, g)| *l = (*l).max(*g));
         SkyLight { origin: [x0, self.y0, z0], side: n, height: h, levels }
     }
 
