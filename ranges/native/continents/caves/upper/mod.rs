@@ -325,7 +325,9 @@ pub fn apply(seed: u64, chunk: &mut Chunk, x: i32, z: i32, spans: &[Span], modes
                 let cell = (chunk.look)(p);
                 let change = match mode {
                     Mode::Cut => {
-                        matches!(cell, Cell::Solid | Cell::Ore)
+                        // (and the surface's snow and ice over a sinkhole's throat or a skylight on a snowy peak: the
+                        // glaciers come later, at decoration)
+                        (matches!(cell, Cell::Solid | Cell::Ore) || (cell == Cell::Ice && matches!(s.kind, Kind::Karst | Kind::Tube)))
                             && ![[x + 1, y, z], [x - 1, y, z], [x, y, z + 1], [x, y, z - 1], [x, y + 1, z]]
                                 .iter()
                                 .any(|&q| inside(q[0], q[2]) && matches!((chunk.look)(q), Cell::Water | Cell::Lava))
