@@ -416,6 +416,29 @@ fn skylights(data: &Arc<GeneratorData>, map: &Arc<rc::World>) -> Result<(), Erro
         }
     }
     println!("skylights open from the sky into their tubes: {ok} of {all}");
+    // the sinkholes: open from the sky down the throat to the rubble cone in the chamber
+    let (mut ok, mut all) = (0, 0);
+    for j in -16..16 {
+        for i in -16..16 {
+            let Some(s) = rc::caves::upper::karst::sink_in(map, i, j) else { continue };
+            all += 1;
+            let (x, z) = (s.x.floor() as i32, s.z.floor() as i32);
+            let region = decorated(&g, &mut worker, ChunkPos::new(x >> 4, z >> 4))?;
+            let c = &region[4];
+            let block = |y: i32| name_of(c.terrain.block(x & 15, y, z & 15));
+            let ground = map.cached_column(x, z).ground.ceil() as i32;
+            let floor = s.chamber.floor as i32;
+            let top = (floor - 1..ground + 24).rev().find(|&y| !open(block(y))).unwrap_or(floor);
+            // open down past the throat's foot into the chamber (within 8 of its floor)
+            let way_in = top <= floor + 8;
+            if way_in {
+                ok += 1;
+            }
+            println!("  sinkhole {x} {z}: ground {ground}, chamber floor {floor}, first solid {top} ({}): {}", block(top),
+                if way_in { "open into the chamber" } else { "PLUGGED" });
+        }
+    }
+    println!("sinkholes open from the sky into their chambers: {ok} of {all}");
     Ok(())
 }
 

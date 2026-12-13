@@ -213,6 +213,16 @@ pub fn column(world: &Arc<World>, x: i32, z: i32) -> Vec<Span> {
     out
 }
 
+/// Whether column x z is one of the tier's ways in from the sky (a skylight, a sinkhole's throat): its cut air reaches
+/// the ground. Ranges' detail leaves these open (detail.rs `plug_shafts` fills vanilla's narrow deep shafts).
+pub fn entrance(world: &Arc<World>, x: i32, z: i32) -> bool {
+    if !super::on("upper") {
+        return false;
+    }
+    let top = world.cached_column(x, z).ground.ceil() as i32 - 1;
+    column(world, x, z).iter().any(|s| s.mode == Mode::Cut && s.hi >= top)
+}
+
 /// What the tier makes of the blocks of column x z from y0 up to under y1, in solid ground (the preview: no vanilla
 /// caves), and their kinds: as the fill applies the spans (cuts, fills, linings; seals change only air, which solid
 /// ground isn't), and the tier's own air under the lake's level water.

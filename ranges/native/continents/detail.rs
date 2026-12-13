@@ -174,6 +174,10 @@ fn plug_shafts(
             if c.water > super::DRY {
                 continue;
             }
+            // (a cave tier's own way in, a skylight or a sinkhole's throat, stays open)
+            if super::caves::upper::entrance(world, x, z) {
+                continue;
+            }
             // the ground about it (in the chunk: a shaft on its edge is judged by the side it has)
             let mut tops = Vec::new();
             let mut seen = 0;
