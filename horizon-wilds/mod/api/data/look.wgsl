@@ -503,11 +503,18 @@ fn past_map(p: vec3<f32>, mapped: bool, low: bool) -> bool {
         }
         if cut {
             let gap = behind_fall(uv, p, footprint);
-            if gap.w > 0.5 {
+            // (in a cave, not the game's own water past the ribbon: lit by a shaft's full sky light, it would stand
+            // out against the cave as the fall did; toned as the cave's water is instead, `in_cave`)
+            let caved = cave_now > 0.004;
+            if gap.w > 0.5 && !(caved && game_water_seen(gap.rgb, smooth_c(u).rgb)) {
                 color = gap.rgb;
                 drawn = true;
                 frayed = true;
                 beside = true;
+            } else if caved && game_water_seen(seen, smooth_c(u).rgb) {
+                color = seen;
+                drawn = true;
+                frayed = true;
             }
         }
         if frayed {
