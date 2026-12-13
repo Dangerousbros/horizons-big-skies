@@ -5,7 +5,7 @@
 //! cone under each.
 
 use super::super::super::{DRY, World, peaks};
-use super::{AIR, FLOOR_MIN, LAVA, Mat, Mode, Span, unit};
+use super::{AIR, FLOOR_MIN, LAVA, Mat, Mode, OVERCUT, Span, unit};
 use super::super::{Kind, Sense, Site};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -226,7 +226,7 @@ pub fn column(world: &Arc<World>, near: &Near, x: i32, z: i32, c: &super::super:
             let rr = r * (1.0 + 0.25 * super::super::super::ops::perlin(world.seed() ^ 0x7B11, fx / 2.5, fz / 2.5));
             let floor = p[2] - 0.55 * t.b;
             if d < rr {
-                out.extend(Span::new(p[2], ground + 2.0, Mode::Cut, AIR, Kind::Tube));
+                out.extend(Span::new(p[2], ground + OVERCUT, Mode::Cut, AIR, Kind::Tube));
             }
             // (its top under the tube's roof, with room to walk off it along the tube: the skylight a way in)
             let cone = ((ground - DROP).min(p[2] + t.b - HEADROOM) - floor) - 1.3 * d;

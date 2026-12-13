@@ -8,7 +8,7 @@
 //! - At decoration, dripstone hanging from the karst's ceilings and standing on its floors, and calcite flowstone.
 
 use super::super::super::{Column, DRY, World, ops, smooth};
-use super::{AIR, COVER, FLOOR_MIN, Mat, Mode, Span, hash, unit};
+use super::{AIR, COVER, FLOOR_MIN, Mat, Mode, OVERCUT, Span, hash, unit};
 use super::super::{Cell, Kind, Sense, Site};
 use super::table;
 use std::sync::Arc;
@@ -219,13 +219,13 @@ pub fn column(world: &Arc<World>, near: &Near, x: i32, z: i32, c: &Column, out: 
         let ch = &s.chamber;
         let roof = ch.floor + 1.6 * ch.ry;
         if d < throat {
-            out.extend(Span::new(roof - 1.0, ground + 2.0, Mode::Cut, AIR, Kind::Karst));
+            out.extend(Span::new(roof - 1.0, ground + OVERCUT, Mode::Cut, AIR, Kind::Karst));
         } else if d < rim {
             // the funnel: its turf down to the throat's lip, the soil's own slope
             let t = d / rim;
             let sag = s.depth * (1.0 - t * t);
             let top = (s.ground - sag).min(ground);
-            out.extend(Span::new(top, ground + 2.0, Mode::Cut, AIR, Kind::Karst));
+            out.extend(Span::new(top, ground + OVERCUT, Mode::Cut, AIR, Kind::Karst));
             let turf = if t < 0.45 { "minecraft:coarse_dirt" } else if hash(seed, x, 0, z) < 0.3 { "minecraft:moss_block" } else { "minecraft:grass_block" };
             out.extend(Span::new(top - 1.0, top, Mode::Line, Mat::Block(turf), Kind::Karst));
         }

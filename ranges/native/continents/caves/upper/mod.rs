@@ -106,6 +106,11 @@ impl Span {
     }
 }
 
+/// How far over the map's ground a way in from the sky (a skylight, a sinkhole) is cut (blocks): the engine's
+/// surface is interpolated from a 4-block lattice, and on a steep cone stands up to 8 over the map's ground. (A cut
+/// takes only solid blocks, so it stops at the sky.)
+pub const OVERCUT: f64 = 12.0;
+
 /// A uniform 0..1 from the seed, a block and nothing else.
 pub fn hash(seed: u64, x: i32, y: i32, z: i32) -> f64 {
     (ops::mix(&[seed ^ 0xCA7E_5000, x as u64, y as u64, z as u64]) >> 11) as f64 / (1u64 << 53) as f64
