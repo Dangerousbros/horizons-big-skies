@@ -189,6 +189,20 @@ fn nearest(t: &Tube, x: f64, z: f64) -> (f64, f64, f64) {
     best
 }
 
+/// How far column x z lies outside the nearest tube's wall (blocks past its half-width), and that tube's axis
+/// height and half-height there: for the palette's fade into vanilla's caves (blend.rs).
+pub fn beyond(near: &Near, x: i32, z: i32) -> Option<(f64, f64, f64)> {
+    let (fx, fz) = (f64::from(x) + 0.5, f64::from(z) + 0.5);
+    near.tubes
+        .iter()
+        .filter(|t| fx >= t.min[0] - 16.0 && fx <= t.max[0] + 16.0 && fz >= t.min[1] - 16.0 && fz <= t.max[1] + 16.0)
+        .map(|t| {
+            let (h, yc, _) = nearest(t, fx, fz);
+            (h - t.a, yc, t.b)
+        })
+        .min_by(|a, b| a.0.total_cmp(&b.0))
+}
+
 /// The tubes' spans in column x z.
 pub fn column(world: &Arc<World>, near: &Near, x: i32, z: i32, c: &super::super::super::Column, out: &mut Vec<Span>) {
     let (fx, fz) = (f64::from(x) + 0.5, f64::from(z) + 0.5);

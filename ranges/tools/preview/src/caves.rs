@@ -17,7 +17,13 @@ const ICE: [u8; 3] = [170, 210, 240];
 /// The colour of a block the caves made, by its kind and block.
 fn cave_colour(block: &str, kind: Kind) -> [u8; 3] {
     let b = block.trim_start_matches("minecraft:");
+    let b = b.split('[').next().unwrap_or(b);
     match b {
+        "ice" => [195, 228, 250],
+        "packed_ice" => [150, 190, 235],
+        "blue_ice" => [90, 140, 230],
+        "snow_block" | "snow" => [250, 250, 252],
+        "sea_lantern" => [255, 245, 150],
         "air" => match kind {
             Kind::Karst => [250, 236, 160],
             Kind::Tube => [255, 170, 110],

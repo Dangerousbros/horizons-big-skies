@@ -190,6 +190,21 @@ fn chunks(map: &Arc<rc::World>) -> Vec<(&'static str, ChunkPos)> {
             }
         }
     }
+    // volcanoes' cones (where vanilla's caves are shut now): a grid over each cone
+    for (vx, vz) in VOLCANOES {
+        for p in rc::peaks::volcanoes_in_cell(map, f64::from(vx), f64::from(vz)) {
+            for (i, j) in [(0, 0), (1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (-1, -1)] {
+                let r = 0.35 * p.reach;
+                push("volcano", (p.x + f64::from(i) * r) as i32, (p.z + f64::from(j) * r) as i32, &mut out);
+            }
+        }
+    }
+    // the great ice caverns: every eighth point of three
+    for c in rc::caves::upper::cavern::caverns_near(map, 0, 0, 5000).iter().take(3) {
+        for p in c.pts.iter().step_by(8) {
+            push("cavern", p[0] as i32, p[1] as i32, &mut out);
+        }
+    }
     // an island's tubes
     for t in tubes::tubes_near(map, 814, -9725) {
         for p in t.pts.iter().step_by(5) {
@@ -442,6 +457,111 @@ fn skylights(data: &Arc<GeneratorData>, map: &Arc<rc::World>) -> Result<(), Erro
     Ok(())
 }
 
+/// The probe's volcanoes (a point in each one's cell).
+const VOLCANOES: [(i32, i32); 4] = [(1057, 2601), (814, -9725), (-2163, -7690), (5137, 6896)];
+
+/// The new sections (the volcano, the ice cavern, a join), with `tag` after their names ("-before" with the caves off).
+fn new_sections(data: &Arc<GeneratorData>, map: &Arc<rc::World>, out: &Path, tag: &str) -> Result<(), Error> {
+    // the inland volcano, across its cone through James's view (1141 2481) and its middle
+    if let Some(p) = rc::peaks::volcanoes_in_cell(map, 1141.0, 2481.0).first() {
+        let top = map.cached_column(p.x as i32, p.z as i32).ground as i32;
+        let r = (p.reach * 0.8) as i32;
+        section(data, out, &format!("volcano{tag}"), (p.x as i32 - r, 2481), (p.x as i32 + r, 2481), (20, top + 12))?;
+        slice(data, out, &format!("volcano-slice{tag}"), (p.x as i32 - r, p.z as i32 - r), (p.x as i32 + r, p.z as i32 + r), 70)?;
+    }
+    // an ice cavern: across its middle, along a stretch, and a slice at its floor (with the joins to vanilla's caves)
+    if let Some(c) = rc::caves::upper::cavern::caverns_near(map, -380, -3658, 600).iter().max_by_key(|c| c.pts.len()) {
+        let m = c.pts.len() / 2;
+        let (a, b) = (c.pts[m], c.pts[m + 1]);
+        let (dx, dz) = (b[0] - a[0], b[1] - a[1]);
+        let l = dx.hypot(dz).max(1e-9);
+        let (nx, nz) = (-dz / l, dx / l);
+        let half = a[4] + 14.0;
+        section(data, out, &format!("cavern-across{tag}"), ((a[0] - nx * half) as i32, (a[1] - nz * half) as i32),
+            ((a[0] + nx * half) as i32, (a[1] + nz * half) as i32), (a[2] as i32 - 24, (a[2] + a[3]) as i32 + 24))?;
+        let (p, q) = (c.pts[m - 6], c.pts[m + 6]);
+        section(data, out, &format!("cavern-along{tag}"), (p[0] as i32, p[1] as i32), (q[0] as i32, q[1] as i32),
+            (a[2] as i32 - 24, (a[2] + a[3]) as i32 + 24))?;
+        let (x0, z0, x1, z1) = c.pts[m - 8..m + 8].iter().fold((i32::MAX, i32::MAX, i32::MIN, i32::MIN), |b, p| {
+            (b.0.min(p[0] as i32 - 30), b.1.min(p[1] as i32 - 30), b.2.max(p[0] as i32 + 30), b.3.max(p[1] as i32 + 30))
+        });
+        slice(data, out, &format!("cavern-slice{tag}"), (x0, z0), (x1, z1), a[2] as i32 + 4)?;
+        println!("  cavern at {:.0} {:.0}: floor {:.0}, height {:.0}, half-width {:.0}; way in from {:.0} {:.0}",
+            a[0], a[1], a[2], a[3], a[4], c.pts[0][0] + c.adit.0[0] * c.adit.1, c.pts[0][1] + c.adit.0[1] * c.adit.1);
+    }
+    Ok(())
+}
+
+/// The engine's blocks from lo to hi (inclusive), as "x y z name" lines, stone and deepslate left out.
+fn dump(data: &Arc<GeneratorData>, out: &Path, lo: [i32; 3], hi: [i32; 3]) -> Result<(), Error> {
+    let registry = data.registry();
+    let g = OverworldGenerator::for_world_with_settings(data.clone(), SEED, "minecraft:normal", "minecraft:overworld", true, Some(&stem("ranges:continents")))?;
+    let mut worker = g.worker();
+    let name_of = |s| registry.state(s).map_or("", |b| b.name.as_str());
+    let mut text = String::new();
+    for cz in lo[2] >> 4..=hi[2] >> 4 {
+        for cx in lo[0] >> 4..=hi[0] >> 4 {
+            let r = decorated(&g, &mut worker, ChunkPos::new(cx, cz))?;
+            let c = &r[4];
+            for z in (cz * 16).max(lo[2])..=(cz * 16 + 15).min(hi[2]) {
+                for x in (cx * 16).max(lo[0])..=(cx * 16 + 15).min(hi[0]) {
+                    for y in lo[1]..=hi[1] {
+                        let n = name_of(c.terrain.block(x & 15, y, z & 15));
+                        if n != "minecraft:stone" && n != "minecraft:deepslate" {
+                            text.push_str(&format!("{x} {y} {z} {n}\n"));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    // (a corner of stone marked, so the dump's box is whole even where its edge is all rock)
+    text.push_str(&format!("{} {} {} minecraft:stone\n{} {} {} minecraft:stone\n", lo[0], lo[1], lo[2], hi[0], hi[1], hi[2]));
+    std::fs::write(out, text)?;
+    println!("dump: {} {} {} to {} {} {} into {}", lo[0], lo[1], lo[2], hi[0], hi[1], hi[2], out.display());
+    Ok(())
+}
+
+/// A flat slice at height y over from .. to, each block 2 pixels: air under the map's ground is cave air.
+fn slice(data: &Arc<GeneratorData>, out: &Path, name: &str, from: (i32, i32), to: (i32, i32), y: i32) -> Result<(), Error> {
+    let registry = data.registry();
+    let g = OverworldGenerator::for_world_with_settings(data.clone(), SEED, "minecraft:normal", "minecraft:overworld", true, Some(&stem("ranges:continents")))?;
+    let mut worker = g.worker();
+    let map = rc::world(SEED);
+    let name_of = |s| registry.state(s).map_or("", |b| b.name.as_str());
+    let (w, h, s) = ((to.0 - from.0) as usize, (to.1 - from.1) as usize, 2usize);
+    let mut img = vec![0u8; w * h * s * s * 3];
+    let mut regions: BTreeMap<(i32, i32), [ProtoChunk; 9]> = BTreeMap::new();
+    for z in from.1..to.1 {
+        for x in from.0..to.0 {
+            let key = (x >> 4, z >> 4);
+            if !regions.contains_key(&key) {
+                let r = decorated(&g, &mut worker, ChunkPos::new(key.0, key.1))?;
+                regions.insert(key, r);
+            }
+            let c = &regions[&key][4];
+            let n = name_of(c.terrain.block(x & 15, y, z & 15)).trim_start_matches("minecraft:");
+            let air = n == "air" || n == "cave_air";
+            let sky = f64::from(y) > f64::from(map.cached_column(x, z).ground) - 2.0;
+            let colour = engine_colour(n, air, sky);
+            let (px, py) = ((x - from.0) as usize, (z - from.1) as usize);
+            for dy in 0..s {
+                for dx in 0..s {
+                    let o = ((py * s + dy) * w * s + px * s + dx) * 3;
+                    img[o..o + 3].copy_from_slice(&colour);
+                }
+            }
+        }
+        // (a region per chunk row is enough: the slice runs row by row)
+        regions.retain(|k, _| k.1 >= (z >> 4));
+    }
+    let mut file = format!("P6\n{} {}\n255\n", w * s, h * s).into_bytes();
+    file.extend(img);
+    std::fs::write(out.join(format!("{name}.ppm")), file)?;
+    println!("slice {name}: {} {} to {} {}, y {y}", from.0, from.1, to.0, to.1);
+    Ok(())
+}
+
 fn section(data: &Arc<GeneratorData>, out: &Path, name: &str, from: (i32, i32), to: (i32, i32), (y0, y1): (i32, i32)) -> Result<(), Error> {
     let registry = data.registry();
     let g = OverworldGenerator::for_world_with_settings(data.clone(), SEED, "minecraft:normal", "minecraft:overworld", true, Some(&stem("ranges:continents")))?;
@@ -495,7 +615,9 @@ fn engine_colour(n: &str, air: bool, sky: bool) -> [u8; 3] {
         "magma_block" => [200, 70, 20],
         "basalt" | "smooth_basalt" => [70, 70, 76],
         "blackstone" => [40, 36, 44],
-        "packed_ice" | "ice" => [150, 190, 235],
+        "ice" => [195, 228, 250],
+        "packed_ice" => [150, 190, 235],
+        "sea_lantern" => [255, 245, 150],
         "blue_ice" => [90, 140, 230],
         "snow_block" | "snow" | "powder_snow" => [245, 248, 250],
         "calcite" => [230, 230, 220],
@@ -522,6 +644,20 @@ fn main() -> Result<(), Error> {
     let registry = vanilla_hash_registry(resources)?;
     let data: Arc<GeneratorData> = GeneratorData::load(&resources.join("worldgen"), registry)?;
     let map = rc::world(SEED);
+    // a dump of the engine's blocks in a box, for `ranges-preview inside dump` (run by hand): CAVE_PROBE_DUMP is
+    // "x,y,z,r,h"; the box is x ± r, y ± h, z ± r; stone and deepslate are left out
+    if let Ok(spec) = std::env::var("CAVE_PROBE_DUMP") {
+        let v: Vec<i32> = spec.split(',').map(|t| t.trim().parse().unwrap_or(0)).collect();
+        let [x, y, z, r, h] = [v[0], v[1], v[2], v[3], v[4]];
+        return dump(&data, Path::new(&args[2]), [x - r, y - h, z - r], [x + r, y + h, z + r]);
+    }
+    // the sections only (run by hand, with RANGES_CAVES=off for the "before")
+    if std::env::var("CAVE_PROBE_SECTIONS").is_ok() {
+        let out = Path::new(&args[2]);
+        std::fs::create_dir_all(out)?;
+        let tag = if std::env::var("RANGES_CAVES").is_ok_and(|v| v.trim() == "off") { "-before" } else { "" };
+        return new_sections(&data, &map, out, tag);
+    }
     let mut list = chunks(&map);
     list.extend(structure_chunks(&data)?);
     if std::env::var("CAVE_PROBE_CHILD").is_ok() {
@@ -586,6 +722,7 @@ fn main() -> Result<(), Error> {
     if let Some(dir) = args.get(2) {
         let out = Path::new(dir);
         std::fs::create_dir_all(out)?;
+        new_sections(&data, &map, out, "")?;
         use rc::caves::upper::{halls, karst, tubes};
         if let Some(t) = tubes::tubes_near(&map, 1057, 2601).first() {
             let (i, _) = t.skylights[0];

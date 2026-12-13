@@ -35,6 +35,28 @@ pub fn tunnel(world: &Arc<World>, x: i32, z: i32) -> Option<f64> {
     ridge.then(|| (t - ROOF).clamp(2.0, TUNNEL))
 }
 
+/// The cold country's ice over a cave's rock at p, `depth` under the ground: broad masses of it (low, smooth noise),
+/// layered in bands by height (blue ice deeper), and the rock showing between them; never a block-by-block speckle.
+pub fn sheath(seed: u64, [x, y, z]: [i32; 3], depth: i32) -> Option<&'static str> {
+    use super::super::super::ops::perlin;
+    let (fx, fy, fz) = (f64::from(x), f64::from(y), f64::from(z));
+    // the masses: where they lie (in 3D, leaning with height), thicker deeper down
+    let mass = perlin(seed ^ 0x1CE3, fx / 13.0 + fy / 29.0, fz / 13.0 - fy / 23.0)
+        + 0.5 * perlin(seed ^ 0x1CE4, fx / 5.0 + fy / 11.0, fz / 5.0);
+    if mass < 0.25 - 0.012 * f64::from(depth) {
+        return None;
+    }
+    // the bands: level layers, warped a little across the rock
+    let band = (fy / 2.3 + 2.2 * perlin(seed ^ 0x1CE5, fx / 21.0, fz / 21.0)).sin();
+    Some(if band > 0.55 && depth > 8 {
+        "minecraft:blue_ice"
+    } else if band > -0.45 {
+        "minecraft:packed_ice"
+    } else {
+        "minecraft:ice"
+    })
+}
+
 pub fn decorate(
     world: &Arc<World>,
     x0: i32,
@@ -51,6 +73,28 @@ pub fn decorate(
     if !cold {
         return;
     }
+    // each column's open air from the sky down: the lowest y of its unbroken run of air under the map's ground + 24
+    // (a cave's air near a column open to the sky is the open air by a cliff, not a cave: it is not iced)
+    let mut sky = [[i32::MAX; 16]; 16];
+    for dz in 0..16 {
+        for dx in 0..16 {
+            let (x, z) = (x0 + dx, z0 + dz);
+            let top = world.cached_column(x, z).ground as i32 + 24;
+            let mut y = top;
+            while y > super::FLOOR_MIN as i32 && look([x, y - 1, z]) == Cell::Air {
+                y -= 1;
+            }
+            sky[dz as usize][dx as usize] = y;
+        }
+    }
+    let by_sky = |dx: i32, dz: i32, y: i32| {
+        (-4..=4).any(|i| {
+            (-4..=4).any(|k| {
+                let (a, b) = (dx + i, dz + k);
+                (0..16).contains(&a) && (0..16).contains(&b) && sky[b as usize][a as usize] <= y + 2
+            })
+        })
+    };
     for dz in 0..16 {
         for dx in 0..16 {
             let (x, z) = (x0 + dx, z0 + dz);
@@ -81,20 +125,25 @@ pub fn decorate(
                 continue;
             }
             let g = ground as i32;
-            for y in (g - ICED).max(super::FLOOR_MIN as i32)..g - 2 {
-                match look([x, y, z]) {
-                    Cell::Air => {
-                        let depth = g - y;
+            // (air with a roof: a cave's, not the open air by a cliff, whose face the map's ground may stand behind)
+            let mut roofed = false;
+            for y in ((g - ICED).max(super::FLOOR_MIN as i32)..g + 16).rev() {
+                let cell = look([x, y, z]);
+                if cell != Cell::Air {
+                    roofed = true;
+                }
+                if y >= g - 2 {
+                    continue;
+                }
+                match cell {
+                    Cell::Air if roofed && !by_sky(dx, dz, y) => {
                         for (ox, oy, oz) in [(1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, -1, 0), (0, 0, 1), (0, 0, -1)] {
                             let p = [x + ox, y + oy, z + oz];
                             if p[0] >> 4 != x0 >> 4 || p[2] >> 4 != z0 >> 4 || look(p) != Cell::Solid {
                                 continue;
                             }
-                            let u = hash(seed ^ 0x1CE2, p[0], p[1], p[2]);
-                            if depth > 14 && u < 0.06 {
-                                plan.push((p, "minecraft:blue_ice"));
-                            } else if u < 0.4 {
-                                plan.push((p, "minecraft:packed_ice"));
+                            if let Some(b) = sheath(seed, p, g - p[1]) {
+                                plan.push((p, b));
                             }
                         }
                     }

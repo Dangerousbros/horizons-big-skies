@@ -53,6 +53,8 @@ const THROAT_FLAT: (f64, (f64, f64)) = (1.0, (0.1, 0.4));
 /// The throat fades out by the water (to_water 2..6), where the cover alone keeps the caves shut: across the
 /// engine's 4-block cells a bank's throat would otherwise spill a block-thick lid over the stream beside it.
 const THROAT_FADE: (f64, f64) = (2.0, 6.0);
+/// How much a volcano's cone adds to the throat (fully in its cone): vanilla's entrances shut there.
+const VOLCANO_THROAT: f64 = 6.0;
 /// The terrain's top slide, from vanilla's 240..256 to this, so the highest summits round off under the build limit.
 const TOP_SLIDE: (i64, i64) = (264, 316);
 
@@ -1806,6 +1808,25 @@ pub fn definition(name: &str, vanilla: impl Fn(&str) -> Option<String>) -> Optio
             if covered == 0 {
                 log::warn!("Ranges: vanilla's final density has no sloped_cheese switch; caves may open by the water");
             }
+            // vanilla's noodle caves (outside the switch): floored by the map's solid, so none in a volcano's cone
+            let noodle = format!("{PREFIX}caves/noodle");
+            let mut floored = 0;
+            let solid = field("solid");
+            walk(&mut d, &mut |o| {
+                // (not the floor just made: walk goes on into it)
+                if o.get("right") == Some(&solid) {
+                    return;
+                }
+                for v in o.values_mut() {
+                    if v.as_str() == Some(noodle.as_str()) {
+                        *v = json!({"type": "minecraft:max", "left": noodle.clone(), "right": field("solid")});
+                        floored += 1;
+                    }
+                }
+            });
+            if floored == 0 {
+                log::warn!("Ranges: vanilla's final density has no noodle caves to floor");
+            }
             d
         }
         _ => serde_json::from_str(&rename(&vanilla(&format!("{VANILLA}{key}"))?)).ok()?,
@@ -1874,6 +1895,9 @@ enum Field {
     Cover,
     /// The throat of the cave entrances (THROAT): 0 over the map's ground and COVER blocks under it.
     Throat,
+    /// A floor under vanilla's noodle caves: past them (no effect) but in a volcano, where it rises over them
+    /// (continents::caves::upper::volcano_solid).
+    Solid,
 }
 
 impl Field {
@@ -1894,6 +1918,7 @@ impl Field {
             "calm" => Self::Calm,
             "cover" => Self::Cover,
             "throat" => Self::Throat,
+            "solid" => Self::Solid,
             _ => return None,
         })
     }
@@ -1915,7 +1940,8 @@ impl Field {
             Self::Temperature => (-1.0, 8.0),
             Self::Calm => (0.0, CALM.0),
             Self::Cover => (-8.0, 8.0),
-            Self::Throat => (0.0, (THROAT + THROAT_FLAT.0) as f32),
+            Self::Throat => (0.0, (THROAT + THROAT_FLAT.0 + VOLCANO_THROAT) as f32),
+            Self::Solid => (-1.5, 0.5),
             _ => (-1.0, 1.0),
         };
         Interval::new(a, b).unwrap_or(Interval::INFINITE)
@@ -1951,15 +1977,30 @@ impl Field {
                 let low_coast = 1.0 - continents::smooth(CALM.3, CALM.4, f64::from(c.ground));
                 (CALM.0 as f64 * near_water.max(low_coast)) as f32
             }
-            Field::Cover => ((c.ground - (y as f32 + 0.5)) * (1.5625 / COVER) as f32).clamp(-8.0, 8.0),
+            Field::Cover => {
+                // (in a volcano the cover reaches down to y 0: no big cave in the cone, faded over its foot)
+                let w = continents::caves::upper::volcano_solid(&c);
+                let cover = COVER + w * (f64::from(c.ground) - COVER).max(0.0);
+                ((f64::from(c.ground) - (f64::from(y) + 0.5)) * (1.5625 / cover)).clamp(-8.0, 8.0) as f32
+            }
             Field::Throat => {
                 let d = f64::from(c.ground) - (f64::from(y) + 0.5);
-                if d <= 2.0 || d >= COVER {
+                if d <= 2.0 {
                     return 0.0;
+                }
+                // (in a volcano the entrances are shut too, down to y 0)
+                let w = continents::caves::upper::volcano_solid(&c);
+                let shut = w * VOLCANO_THROAT * ((d - 2.0) / 2.0).min(1.0) * continents::smooth(-8.0, 0.0, f64::from(y));
+                if d >= COVER {
+                    return shut as f32;
                 }
                 let room = continents::smooth(THROAT_FADE.0, THROAT_FADE.1, f64::from(c.to_water));
                 let flat = 1.0 - continents::smooth(THROAT_FLAT.1.0, THROAT_FLAT.1.1, f64::from(c.slope));
-                ((THROAT + THROAT_FLAT.0 * flat) * ((d - 2.0) / 2.0).min(1.0) * (1.0 - d / COVER) * room) as f32
+                ((THROAT + THROAT_FLAT.0 * flat) * ((d - 2.0) / 2.0).min(1.0) * (1.0 - d / COVER) * room + shut) as f32
+            }
+            Field::Solid => {
+                let w = continents::caves::upper::volcano_solid(&c);
+                (2.0 * w - 1.5) as f32
             }
             Field::Arch | Field::Opening => unreachable!("arch fields use site geometry"),
         }
@@ -1996,7 +2037,7 @@ impl DensitySampler for MapSampler {
                 let c = world.cached_column(x, z);
                 let value = continents::ecology::temperature_field(world, x, z, &c, y);
                 // (the cave biome only in its band: y 0 up to 20 under the ground)
-                let cave = (y >= 0 && y as f32 <= c.ground - 20.0).then(|| continents::caves::upper::cave_biome(world, x, z, &c)).flatten();
+                let cave = (y >= 0 && y as f32 <= c.ground - continents::ecology::SURFACE_DEPTH).then(|| continents::caves::upper::cave_biome(world, x, z, &c)).flatten();
                 cave_code(&c, cave, y, value)
             }
             field => field.column_value(world.cached_column(x, z), y),
@@ -2044,7 +2085,7 @@ impl DensitySampler for MapSampler {
                     let c = world.cached_column(x, z);
                     let chosen = continents::ecology::surface(world, x, z, &c);
                     let low = volume.block(Axis::Y, 0).unwrap();
-                    let cave = (low as f32 <= c.ground - 20.0).then(|| continents::caves::upper::cave_biome(world, x, z, &c)).flatten();
+                    let cave = (low as f32 <= c.ground - continents::ecology::SURFACE_DEPTH).then(|| continents::caves::upper::cave_biome(world, x, z, &c)).flatten();
                     for (iy, value) in out.iter_mut().enumerate() {
                         let y = volume.block(Axis::Y, iy).unwrap();
                         *value = cave_code(&c, cave, y, continents::ecology::field_value(&c, chosen, y));

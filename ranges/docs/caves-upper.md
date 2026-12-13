@@ -4,6 +4,159 @@ Branch `claude/ranges-caves-upper`, cut from `claude/modpack-synergy` at e6ba224
 merged in. Phase 1 (sections 1–8 below) was the design. James approved it as *"Approve with your picks"*, and phase 2
 built it. Section 0 says what was built and where it differs from the design. Section 7 has the proof.
 
+## 0b. The ice caverns, round 2 (Hydrology's review of cc0a00b)
+
+**Shape** (`upper/cavern.rs`). Each cavern now swells and narrows along its length.
+- **Great chamber.** One near the middle, 52–84 tall and 63–71 wide. Its floor is sunk so the roof keeps 12 blocks of rock under the ground. The floor ramps down into it and back out at no more than 3 blocks a step.
+- **Pillar forest.** In the chamber, ice pillars 3–9 across stand on a jittered 14-block lattice. They flare at foot and head and have sea lanterns in their cores.
+- **Narrows.** One or two, 11–13 wide, where curtains of frozen falls from both walls leave a passage of about 6.
+- **Chasms and galleries.** A chasm crosses the chamber, and long caverns get a second one. Each drops 14–24 blocks into a lower gallery that runs 5 steps either side of the chasm and is wider than it, so it is seen through the chasm. The chamber's chasm has two blue-ice bridges, the other one; every bridge has sea lanterns set in its underside.
+- **Grottos.** Two to five domed side grottos, 10–24 across, off the walls.
+- **Glow.** Broad patches of the walls and roof are clear ice with sea lanterns behind, ringed with blue ice. Blue ice and packed ice stop light in the game and clear ice lets it through, so the lit panes are clear ice. Floor lanterns under ice are denser, and denser again in the chamber.
+- **Sheath.** The walls are mostly packed ice and blue ice, with clear ice only in thin courses: a wall of clear ice showed the dark rock behind it.
+- **Pointed dripstone.** It hangs from the bare stone patches in the roof, 1–3 long, and now and then rises from bare stone underfoot (`cavern::decorate`).
+
+The test `ice_caverns_are_destinations` lists 8 caverns within 8 km. Each has a chamber of at least 45 tall and 56 wide, at least one chasm, and two or more grottos.
+
+**Views from inside** (`ranges-preview inside`, a new ray-caster for this tier, `tools/preview/src/view.rs`).
+- **Lighting.** It is lit as the game lights blocks without a shader: block light from lanterns spread a level a block, through air, clear ice and snow layers, and daylight from the sky down the same way. Clear ice is drawn see-through.
+- **Eye.** It is at standing height, moved to the roomiest spot within 6 blocks.
+- **Sources.** `inside tour SEED X Z PREFIX` frames each showpiece of the nearest cavern from the map's own blocks. `inside dump` draws an engine dump from `cave_probe` with `CAVE_PROBE_DUMP=x,y,z,r,h`.
+
+The views below are of the cavern at -437 -3764, from the map's blocks:
+
+| | |
+|---|---|
+| ![hall](caves-upper/inside/map-hall.png) hall, looking toward the chamber | ![chamber](caves-upper/inside/map-chamber.png) the chamber from its near end |
+| ![bridge](caves-upper/inside/map-bridge.png) across a bridge (lit beneath), the gallery's glow below | ![chasm](caves-upper/inside/map-chasm.png) down the chasm from its rim |
+| ![pillars](caves-upper/inside/map-pillars.png) up into the pillar forest and icicles | ![grotto](caves-upper/inside/map-grotto.png) into a grotto |
+| ![narrows](caves-upper/inside/map-narrows.png) the narrows' curtains | |
+
+The same cavern from the engine's own blocks (build 21, a `cave_probe` dump), with vanilla's caves and all decoration:
+
+| | |
+|---|---|
+| ![hall](caves-upper/inside/engine-hall.png) hall | ![chamber](caves-upper/inside/engine-chamber.png) chamber |
+| ![bridge](caves-upper/inside/engine-bridge.png) the chamber's two bridges over the chasm | ![pillars](caves-upper/inside/engine-pillars.png) pillars and icicles |
+
+**Glacier face** (James's spot, 286 221 -1868: a cliff about 115 tall, at x 346 and z -1808, rendered from engine dumps).
+- **Before:** the 50ff1db rule laid over the engine's blocks.
+- **Caves off:** Ranges' surface alone.
+- **After:** the current build.
+
+The old rule speckled every rock face beside air under the map's ground, with no test for open air. That made the barcode.
+
+My first fix (cc0a00b) still iced faces under the cliff's overhangs. Now the cold-cave ice also skips any air within 4 blocks of a column open to the sky. The cliff's vertical fluting is Ranges' own cliff, the same with the caves off, so it is not ice.
+
+| before (50ff1db's rule) | caves off | after (build 21) |
+|---|---|---|
+| ![before](caves-upper/inside/glacier-before.png) | ![off](caves-upper/inside/glacier-caves-off.png) | ![after](caves-upper/inside/glacier-after.png) |
+
+In the box round the face, Ranges' own glacier has 7,976 packed or blue ice blocks. The old rule added about 6,300 more. Now the caves add 420, all in roofed caves: the two short bands at the left of "after" are inside a cave mouth in the cliff.
+
+**Proof (build 21, from 2637c77, which merges synergy e2773ec; `--probe --server-tick --cave-probe`)**
+
+| Check | Result |
+|---|---|
+| features_probe | 24/24 |
+| Ticks over 50 ms | 0 |
+| Worst tick, ordinary run | 5.6 ms |
+| Worst tick at the great chamber (-399 -3672) | 6.4 ms |
+| Worst tick at the glacier face (316 -1840) | 5.6 ms |
+| Worst tick at the volcano (1141 2481) | 3.8 ms |
+| Skylights | 18/18 open |
+| Sinkholes | 5/5 open |
+| Structures | the same on and off |
+| Ores, all | −3.4% (thinned only; the largest rise is 0.06 a chunk) |
+| Fluid ticks | 478 on, 478 off |
+| Cave tests | 11 passed, 1 ignored |
+
+**Places for go.ps1**
+
+```
+cavern-way-in   = "-355 175 -3799"   # the passage down into the cavern
+cavern-chamber  = "-422 90 -3690"    # the great chamber's near end
+cavern-bridge   = "-388 77 -3684"    # the edge of the chamber's chasm, its bridges in front
+glacier-face    = "286 221 -1868"    # James's spot; face the cliff to the north-east
+```
+
+**Gaps**
+
+- The views are this tier's own ray-caster, not the game. Light levels follow vanilla's spread, but the game's smooth lighting and textures differ.
+- The full preview suite was not re-run this round. It was stopped to keep the machine free for the engine build. The cave tests pass.
+
+## 0a. James's feedback on 50ff1db (build 18)
+
+**1. Volcanoes are no longer hollowed by vanilla's caves.**
+
+Across a volcano's cone and a margin, vanilla's noise caves are shut in the density, so the cone is solid rock
+apart from the lava tubes and skylights. This is `terrain.rs` together with `upper::volcano_solid`.
+- **Weight.** The weight is 1 on the cone and fades to 0 between 0.72 and 0.97 of its reach, so there is no wall where vanilla's caves come back.
+- **Cheese and spaghetti.** The cave cover is raised to the ground.
+- **Noodles.** They are floored by a new `solid` field.
+- **Throat.** The throat term shuts the switch.
+- **Cave biomes.** None are placed there: the band is plains, so no lush or dripstone caves, and the tubes' own palette is basalt and blackstone.
+- **Carver holes.** Anything vanilla's carvers still open under the cone's top is filled with stone (`solidify_cones`), outside structure boxes.
+- **Ores.** All ores are −2.8% with the caves on against off, and no ore class rose by more than 0.12 a chunk. They are thinned where rock is solid, not added.
+
+![before](caves-upper/engine/volcano-before.png)
+![after](caves-upper/engine/volcano.png)
+
+The section runs west to east at z 2481, through James's view at 1141 2481.
+- **Before:** the cone's top is a vanilla void.
+- **After:** the cone is solid stone.
+
+**2. Glacier faces.** The barcode came from this tier's `ice.rs`. It iced every face beside air under the map's ground with a random 40% packed and 6% blue ice, and that included open cliff faces. Now it ices only faces with rock overhead (in caves, not on cliffs). It lays smooth bands: ice, packed ice and blue ice in level courses that wander with a broad noise, in masses about 13 blocks across. Ranges' glacier surface (`glaciers.rs`) already used smooth noise and is unchanged.
+
+**3. The great ice caverns** (`upper/cavern.rs`). *Superseded by 0b.* This is the first round, kept for the record. The caverns were reshaped in round 2, so the sizes and the slices below are the old shape. Section 0b has the current caverns and views from inside. There were 9 within 8 km of the middle.
+- **Size and route.** Most run 380 blocks along a mountain's side under the cold country. They are 25–41 tall and 26–34 wide, with a vaulted roof and a bowl floor.
+- **Ice.** The walls and roof are sheathed in banded ice, packed ice and blue ice, with rock showing in patches.
+- **Pillars and icicles.** Great pillars, 5–10 across, flare at their foot and head. Icicles hang from the roof, up to half its height.
+- **Frozen falls, ledges, chasms.** Frozen falls pour down the walls, packed-ice ledges with snow run along them, and one or two chasms 9–16 deep are crossed by blue-ice bridges.
+- **Floor.** It is snow, drifted.
+- **Light without shaders.** Sea lanterns sit behind ice panes in the roof and floor and in the pillars' cores. Two to four crevasses let daylight in from the glacier.
+- **The way in.** A passage climbs from its upper end out to the hillside.
+
+*The first round's cavern, superseded by section 0b:*
+
+![across, first round](caves-upper/engine/cavern-across.png)
+![along, first round](caves-upper/engine/cavern-along.png)
+![slice at the floor + 4, first round](caves-upper/engine/cavern-slice.png)
+
+**4. Joins with vanilla's caves** (`upper/blend.rs`).
+- **At the fill.** Fins of rock left between our cuts and vanilla's (a block open on 4 of its 6 sides) are cut away, so the joins are widened and rounded. This is never done next to the tier's water or lava.
+- **At decoration.** Cave faces within 14 blocks past a tube's wall take basalt, smooth basalt and blackstone, and past a cavern's wall its ice. The share falls with distance, in broad noise patches, so the palette fades into vanilla's stone instead of stopping at a face.
+
+The first round's cavern slice above shows vanilla tunnels meeting the cavern. The joins' code is unchanged in round 2.
+
+**Proof (build 18, `--probe --server-tick --cave-probe`)**
+
+| Check | Result |
+|---|---|
+| features_probe | 24/24 |
+| Ticks, 4 places (volcano 1141 2481, cavern -380 -3658, karst 1957 1678, island 839 -9660) | 0 over 50 ms; worst 11.5 ms (cavern) |
+| Skylights | 18/18 open |
+| Sinkholes | 5/5 open |
+| Structures | the same on and off |
+| Ores, all | −2.8% |
+| Cave tests | 11 passed, 1 ignored (census) |
+
+`ice_caverns_are_destinations` lists the caverns.
+
+**Places for go.ps1**
+
+```
+volcano   = "1141 104 2481"    # the cone James saw, now solid
+cavern    = "-358 175 -3797"   # the way in to the ice cavern (walk down it)
+cavern-in = "-380 145 -3658"   # inside, mid-cavern
+```
+
+**Gaps**
+
+- The ice fix (2) has not been rendered at James's spot, 286 221 -1868. The code no longer touches faces open to the sky.
+- Pointed dripstone where stone shows in the cavern is not placed.
+- The go.ps1 heights are estimates from the map's floor. Use `/tp` with `~` if needed.
+
 ## 0. What was built (phase 2)
 
 **James's picks:**
