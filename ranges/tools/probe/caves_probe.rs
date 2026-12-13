@@ -64,6 +64,12 @@ fn main() -> Result<(), Error> {
         }
         return Ok(());
     }
+    if args.get(3).map(String::as_str) == Some("sblk") {
+        for (k, v) in structure_blocks(&continents(seed)?, seed, &state_of)? {
+            println!("SBLK {k} {v}");
+        }
+        return Ok(());
+    }
     if args.get(3).map(String::as_str) == Some("child") {
         let ore = copper_ore(&continents(seed)?, seed, &name_of)?;
         for (k, n) in ore {
@@ -77,7 +83,7 @@ fn main() -> Result<(), Error> {
                 println!("STRUCT {k} {v}");
             }
             if s < 4 {
-                for (k, v) in structure_blocks(&continents(seed + s)?, seed + s)? {
+                for (k, v) in structure_blocks(&continents(seed + s)?, seed + s, &state_of)? {
                     println!("SBLK {k} {v}");
                 }
             }
@@ -277,6 +283,7 @@ fn main() -> Result<(), Error> {
                     cav.min[0], cav.min[1], cav.max[0], cav.max[1], t.elapsed().as_secs_f64()
                 );
                 if let Ok(dir) = std::env::var("CAVES_DUMP") {
+                    std::fs::create_dir_all(&dir)?;
                     std::fs::write(Path::new(&dir).join("ice-biome.txt"), lines)?;
                 }
             }
@@ -664,7 +671,7 @@ fn trial_chambers(cont: &OverworldGenerator, seed: i64) -> Result<(), Error> {
 
 /// The blocks inside structures' pieces in the decorated chunks round the two nearest copper regions' trial chambers:
 /// a hash and a count a chunk, to compare caves off and on. Keys are "seed:cx,cz|structure names".
-fn structure_blocks(g: &OverworldGenerator, seed: i64) -> Result<Vec<(String, String)>, Error> {
+fn structure_blocks(g: &OverworldGenerator, seed: i64, state_of: &dyn Fn(BlockStateId) -> String) -> Result<Vec<(String, String)>, Error> {
     use std::hash::{DefaultHasher, Hash, Hasher};
     let map = rc::world(seed);
     let mut w = g.worker();
@@ -714,6 +721,8 @@ fn structure_blocks(g: &OverworldGenerator, seed: i64) -> Result<Vec<(String, St
                     let region = decorated(&mut w, pos)?;
                     let p = &region[4];
                     let (mut h, mut n) = (DefaultHasher::new(), 0usize);
+                    // (SBLK_DUMP=DIR: the blocks too, to DIR/<seed>_<x>_<z>_<caves>.txt, to see what differs)
+                    let mut dump = std::env::var("SBLK_DUMP").ok().map(|d| (d, String::new()));
                     for lx in 0..16i32 {
                         for lz in 0..16i32 {
                             for y in -64..320 {
@@ -721,9 +730,17 @@ fn structure_blocks(g: &OverworldGenerator, seed: i64) -> Result<Vec<(String, St
                                 if boxes.iter().any(|b| (b.min[0]..=b.max[0]).contains(&x) && (b.min[1]..=b.max[1]).contains(&y) && (b.min[2]..=b.max[2]).contains(&z)) {
                                     (lx, y, lz, format!("{:?}", p.terrain.block(lx, y, lz))).hash(&mut h);
                                     n += 1;
+                                    if let Some((_, text)) = &mut dump {
+                                        text.push_str(&format!("{x} {y} {z} {}\n", state_of(p.terrain.block(lx, y, lz))));
+                                    }
                                 }
                             }
                         }
+                    }
+                    if let Some((dir, text)) = dump {
+                        let caves = std::env::var("RANGES_CAVES").unwrap_or_else(|_| "on".into());
+                        std::fs::create_dir_all(&dir)?;
+                        std::fs::write(Path::new(&dir).join(format!("{seed}_{}_{}_{caves}.txt", pos.x, pos.z)), text)?;
                     }
                     out.push((format!("{seed}:{},{}|{}", pos.x, pos.z, names.join("+")), format!("{:x} {n}", h.finish())));
                     done += 1;

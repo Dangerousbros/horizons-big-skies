@@ -256,7 +256,9 @@ pub enum Under {
 pub fn vanilla_under(c: &super::super::Column, y: f64) -> Option<Under> {
     let depth = (f64::from(c.ground) - y) / 128.0;
     let (cont, ero, weird, hum) = (c.continentalness, c.erosion, c.weirdness, c.humidity);
-    if depth >= 1.1 - 0.02 && ero <= -0.375 {
+    // (the deep dark beats the surface entries, depth 1, past depth 1.05 + 5e², e the erosion over -0.375)
+    let e = (f64::from(ero) + 0.375).max(0.0);
+    if depth > 1.05 + 5.0 * e * e {
         return Some(Under::DeepDark);
     }
     if !(0.2..=0.9).contains(&depth) {

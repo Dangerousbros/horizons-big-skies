@@ -96,7 +96,16 @@ fn supported(name: &str, p: [i32; 3], at: &dyn Fn([i32; 3]) -> Option<String>) -
     let full = |d: [i32; 3]| off(d).is_none_or(|n| holds(&n));
     match hold(name) {
         Hold::Full | Hold::Free => true,
-        Hold::Floor => full([0, -1, 0]),
+        Hold::Floor => {
+            // a tall plant's upper half stands on its lower, a dripleaf on its stem
+            let b = bare(name);
+            off([0, -1, 0]).is_none_or(|n| {
+                let below = bare(&n);
+                holds(&n)
+                    || (prop(name, "half") == Some("upper") && below == b)
+                    || (b.starts_with("big_dripleaf") && below == "big_dripleaf_stem")
+            })
+        }
         Hold::OnWater => off([0, -1, 0]).is_none_or(|n| bare(&n) == "water"),
         Hold::Hang => {
             let b = bare(name);

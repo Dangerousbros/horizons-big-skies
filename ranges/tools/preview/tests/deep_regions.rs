@@ -317,6 +317,11 @@ fn settling_clears_what_hangs() {
     put([x0 + 6, -28, z0 + 6], "minecraft:red_mushroom", &mut blocks);
     put([x0 + 3, -20, z0 + 3], "minecraft:spore_blossom", &mut blocks);
     put([x0 + 3, -40, z0 + 3], "minecraft:red_mushroom", &mut blocks);
+    // tall plants on the floor: an upper half on its lower, a dripleaf on its stem
+    put([x0 + 12, -40, z0 + 3], "minecraft:tall_grass[half=lower]", &mut blocks);
+    put([x0 + 12, -39, z0 + 3], "minecraft:tall_grass[half=upper]", &mut blocks);
+    put([x0 + 12, -40, z0 + 5], "minecraft:big_dripleaf_stem[facing=north,waterlogged=false]", &mut blocks);
+    put([x0 + 12, -39, z0 + 5], "minecraft:big_dripleaf[facing=north,tilt=none,waterlogged=false]", &mut blocks);
     let name_at = |blocks: &HashMap<[i32; 3], &'static str>, [x, y, z]: [i32; 3]| -> &'static str {
         if let Some(b) = blocks.get(&[x, y, z]) {
             return b;
@@ -342,6 +347,7 @@ fn settling_clears_what_hangs() {
     assert!(gone([x0 + 10, -25, z0 + 10]), "the floating cap stays");
     assert!(gone([x0 + 5, -31, z0 + 5]) && gone([x0 + 6, -28, z0 + 6]), "what hung on the cube stays");
     assert!(!gone([x0 + 3, -20, z0 + 3]) && !gone([x0 + 3, -40, z0 + 3]), "a held decoration cleared");
+    assert!(!gone([x0 + 12, -39, z0 + 3]) && !gone([x0 + 12, -39, z0 + 5]), "a tall plant's top cleared");
     let f = settle::faults([x0, -50, z0], [x0 + 15, -10, z0 + 15], &|p| Some(name_at(&blocks, p).to_owned()));
     assert_eq!((f.floating_blocks(), f.unsupported_blocks()), (0, 0), "{f:?}");
 }

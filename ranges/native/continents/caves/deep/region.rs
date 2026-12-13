@@ -143,11 +143,14 @@ pub const DARK_MARGIN: i32 = 6;
 /// A column is a region's only where it may own at least this tall a band.
 const MIN_BAND: i32 = 14;
 
-/// The highest y at which the engine may find the deep dark under a column (or far under the world where it can't).
-/// Vanilla's surface biomes (depth 1) give way to the deep dark (depth 1.1, erosion up to -0.375) at about depth 1.05:
-/// this errs wide of it, at depth 1.0 and erosion up to -0.345.
+/// The highest y at which the engine may find the deep dark under a column. The deep dark's entry (depth 1.1, erosion
+/// up to -0.375, all else any) beats the nearest of vanilla's surface entries (depth 1, all else matched) where
+/// e² + (depth - 1.1)² < (depth - 1)², e being how far the erosion is over -0.375: at depth over 1.05 + 5e². The depth
+/// is (ground - y) / 128 (the map's offset). This errs wide of it by 0.04 of depth and 0.03 of erosion.
 pub fn dark_top(c: &super::super::super::Column) -> i32 {
-    if f64::from(c.erosion) <= -0.375 + 0.03 { (f64::from(c.ground) - 128.0).floor() as i32 } else { BAND_LO - 64 }
+    let e = (f64::from(c.erosion) + 0.375 - 0.03).max(0.0);
+    let depth = 1.05 - 0.04 + 5.0 * e * e;
+    (f64::from(c.ground) - 128.0 * depth).floor() as i32
 }
 
 /// The lowest y a region may own under column x z: clear of the deep dark under it and under the columns round it.

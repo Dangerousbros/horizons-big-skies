@@ -19,6 +19,8 @@ fn ranges_biome_source(
     let Ok(source) = source else {
         return ControlFlow::Continue(());
     };
+    // (vanilla's own table, kept: the caves never take a cell it gives the deep dark)
+    crate::worldgen::ranges_terrain::keep_vanilla_climate(source.parameters().entries());
     // vanilla's entries, its biomes that Ranges copies swapped for the copies ("swap")...
     let mut entries: Vec<(ParameterPoint, String)> = source
         .parameters()

@@ -415,9 +415,38 @@ pub fn own_biomes() -> impl Iterator<Item = (&'static str, f32)> {
 }
 
 /// The temperature field's value at a column's block y below its surface biome: a cave biome's code where the caves
-/// choose one (`bands`: continents::caves::biome), else `value`.
+/// choose one (`bands`: continents::caves::biome), else `value`. Never where vanilla's own table gives the deep dark
+/// (its ancient cities, and the structures it turns away, stay as they are): the regions keep clear of it already
+/// (continents::caves::deep::region `dark_top`), this makes sure.
 fn cave_code(c: &continents::Column, bands: &continents::caves::biome::Bands, y: i32, value: f32) -> f32 {
-    bands.code(c, y).unwrap_or(value)
+    match bands.code(c, y) {
+        Some(code) if !vanilla_deep_dark(c, y, value) => code,
+        _ => value,
+    }
+}
+
+/// Vanilla's multi-noise table (its biome names; Ranges' copies not swapped in), as the biome source last found it.
+static VANILLA_CLIMATE: std::sync::RwLock<Option<Arc<crate::worldgen::climate::ClimateIndex<bool>>>> = std::sync::RwLock::new(None);
+
+/// Keeps vanilla's table (each entry: whether it is the deep dark), for `vanilla_deep_dark`.
+pub fn keep_vanilla_climate(entries: &[(crate::worldgen::climate::ParameterPoint, String)]) {
+    let marked = entries.iter().map(|(p, n)| (*p, n == "minecraft:deep_dark")).collect();
+    if let Ok(index) = crate::worldgen::climate::ClimateIndex::new(marked)
+        && let Ok(mut kept) = VANILLA_CLIMATE.write()
+    {
+        *kept = Some(Arc::new(index));
+    }
+}
+
+/// Whether vanilla's table gives the deep dark at a column's block y, the temperature there being `temperature`
+/// (the climate as the router gives it: the map's fields, and the depth (ground - y) / 128 by the map's offset).
+fn vanilla_deep_dark(c: &continents::Column, y: i32, temperature: f32) -> bool {
+    let Ok(kept) = VANILLA_CLIMATE.read() else { return false };
+    let Some(index) = kept.as_ref() else { return false };
+    let offset = Field::Offset.column_value(*c, y);
+    let depth = offset + 1.5 - 3.0 * (y as f32 + 64.0) / 384.0;
+    let target = crate::worldgen::climate::TargetPoint::from_values([temperature, c.humidity, c.continentalness, c.erosion, depth, c.weirdness]);
+    index.searcher().find(target).is_ok_and(|dark| *dark)
 }
 
 /// Whether Ranges chooses its own biomes (continents::ecology). `RANGES_OWN_BIOMES=off` turns it off for the whole
