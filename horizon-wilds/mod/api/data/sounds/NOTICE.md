@@ -41,6 +41,10 @@ to 44.1 kHz, filtered (a 25 Hz high-pass), normalised and encoded as OGG Vorbis 
 | `river_rush.ogg` | bed | 125.0 | `water/126014_430339-hq.ogg` |
 | `river_roar.ogg` | bed | 58.4 | `water/682204_10938187-hq.ogg` |
 | `falls_big.ogg` | bed | 75.0 | `water/656632_11673893-hq.ogg` |
+| `cave_drips.ogg` | bed | 40.0 | `caves/609161_938246-hq.ogg` |
+| `lush_drips.ogg` | bed | 40.0 | `caves/452297_612689-hq.ogg` |
+| `soft_drips.ogg` | bed | 50.0 | `caves/459983_6253486-hq.ogg` |
+| `cave_river.ogg` | bed | 22.0 | `caves/552485_9847211-hq.ogg` |
 | `calving_1.ogg` | shot | 2.9 | `ice-snow/271008_4119059-hq.ogg` |
 | `calving_2.ogg` | shot | 2.9 | `ice-snow/271008_4119059-hq.ogg` |
 | `calving_3.ogg` | shot | 2.9 | `ice-snow/271008_4119059-hq.ogg` |
@@ -129,6 +133,16 @@ to 44.1 kHz, filtered (a 25 Hz high-pass), normalised and encoded as OGG Vorbis 
 | `chirp_4.ogg` | shot | 2.6 | `insects/328966_850678-hq.ogg` |
 | `katydid.ogg` | shot | 7.3 | `insects/637065_6922646-hq.ogg` |
 | `serengeti.ogg` | shot | 29.0 | `savanna/818986_676927-hq.ogg` |
+| `crystal_a.ogg` | shot | 3.5 | `caves/716907_13167176-hq.ogg` |
+| `crystal_b.ogg` | shot | 4.2 | `caves/447799_5923045-hq.ogg` |
+| `metal_creak_a.ogg` | shot | 3.1 | `caves/119468_1819253-hq.ogg` |
+| `metal_creak_b.ogg` | shot | 3.1 | `caves/238289_1554038-hq.ogg` |
+| `metal_drip_1.ogg` | shot | 0.5 | `caves/683778_14876768-hq.ogg` |
+| `metal_drip_2.ogg` | shot | 0.5 | `caves/683778_14876768-hq.ogg` |
+| `metal_drip_3.ogg` | shot | 0.5 | `caves/683778_14876768-hq.ogg` |
+| `metal_drip_4.ogg` | shot | 0.5 | `caves/683778_14876768-hq.ogg` |
+| `metal_drip_5.ogg` | shot | 0.5 | `caves/683778_14876768-hq.ogg` |
+| `metal_drip_6.ogg` | shot | 0.5 | `caves/683778_14876768-hq.ogg` |
 
 ---
 
@@ -280,4 +294,20 @@ Courtesy line (optional, from the BigSoundBank licence page, which says nothing 
 > Additional sounds: Joseph SARDIN - BigSoundBank.com
 
 Add that line to the pack's credits or README once any BigSoundBank file is included.
+
+## Caves (2026-12-13)
+
+Added 2026-12-13 for the cave soundscapes (`src/caves/`). Same rules as the other Freesound tables: **CC0** ("Creative Commons 0" with the `publicdomain/zero/1.0` link, read on each sound's own page at download time), and each file is the public lossy HQ preview (Ogg Vorbis), not the original upload. BigSoundBank s1382 ("Drops, metal pan") was not downloaded: its server returned HTTP 403 to a plain request (see the BigSoundBank section above), so it was replaced by the Freesound sound on the last row.
+
+| Folder | File | Title (as listed on Freesound) | Author | Source page | Licence | What it is |
+|---|---|---|---|---|---|---|
+| caves | `609161_938246-hq.ogg` | Many drops of water in a big cave (Karstic system Ojo Guareña, Burgos, Spain) | nomadas | <https://freesound.org/people/nomadas/sounds/609161/> | CC0 (preview) | Field recording of water drops in a large cavern: cavern drip bed. |
+| caves | `552485_9847211-hq.ogg` | Water Flowing into Underground Sinkhole | hinchinbrook | <https://freesound.org/people/hinchinbrook/sounds/552485/> | CC0 (preview) | Water pouring into a sinkhole, with the low rumble of the chamber: cave river bed. |
+| caves | `716907_13167176-hq.ogg` | Wine Glass Medium Low | +Elias+ | <https://freesound.org/people/+Elias+/sounds/716907/> | CC0 (preview) | A struck wine glass ringing: crystal tone. |
+| caves | `447799_5923045-hq.ogg` | glass - singing wine glass - half full 05.wav | Anthousai | <https://freesound.org/people/Anthousai/sounds/447799/> | CC0 (preview) | A wine glass sung by a wet finger: crystal tone. |
+| caves | `452297_612689-hq.ogg` | rain drips on wet leaves.flac | kyles | <https://freesound.org/people/kyles/sounds/452297/> | CC0 (preview) | Rain dripping on wet leaves: lush cave drips. |
+| caves | `459983_6253486-hq.ogg` | Rain Water Dripping Softly | florianreichelt | <https://freesound.org/people/florianreichelt/sounds/459983/> | CC0 (preview) | Very soft, quiet water drips: mushroom cave bed. |
+| caves | `119468_1819253-hq.ogg` | Metal Creak 4.wav | ingudios | <https://freesound.org/people/ingudios/sounds/119468/> | CC0 (preview) | A groan of creaking metal: copper cave. |
+| caves | `238289_1554038-hq.ogg` | Long Metal Creak | LoafDV | <https://freesound.org/people/LoafDV/sounds/238289/> | CC0 (preview) | A long creak of metal: copper cave. |
+| caves | `683778_14876768-hq.ogg` | Water Dripping on Thin Metal | Elements-Library | <https://freesound.org/people/Elements-Library/sounds/683778/> | CC0 (preview) | Water dripping on thin sheet metal: copper drips (substitute for BigSoundBank s1382). |
 
