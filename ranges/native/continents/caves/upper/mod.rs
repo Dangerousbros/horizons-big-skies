@@ -90,9 +90,10 @@ impl Mat {
                     return "minecraft:stone";
                 }
                 let band = (fy / 2.6 + 2.4 * ops::perlin(seed ^ 0x1CE7, fx / 23.0, fz / 23.0)).sin();
-                if band > 0.6 {
+                // (clear ice only in thin courses: a wall of it shows the dark rock behind)
+                if band > 0.5 {
                     "minecraft:blue_ice"
-                } else if band > -0.25 {
+                } else if band > -0.8 {
                     "minecraft:packed_ice"
                 } else {
                     "minecraft:ice"
@@ -460,6 +461,7 @@ pub fn decorate(
     springs::decorate(world, x0, z0, look, plan);
     ice::decorate(world, x0, z0, look, plan);
     karst::decorate(world, x0, z0, look, plan);
+    cavern::decorate(world, x0, z0, look, plan);
     blend::decorate(world, x0, z0, look, plan);
 }
 

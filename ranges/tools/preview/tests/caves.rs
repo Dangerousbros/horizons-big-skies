@@ -419,10 +419,14 @@ fn ice_caverns_are_destinations() {
     for c in &all {
         let len: f64 = c.pts.windows(2).map(|w| (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1])).sum();
         let p = c.pts[0];
-        let m = c.pts[c.pts.len() / 2];
-        println!("cavern from {:.0} {:.0} (floor {:.0}): {} steps, {len:.0} blocks; middle {:.0} {:.0} floor {:.0} height {:.0} half-width {:.0}; {} chasms, {} crevasses",
-            p[0], p[1], p[2], c.pts.len(), m[0], m[1], m[2], m[3], m[4], c.chasms.len(), c.crevasses.len());
+        let m = c.pts.iter().copied().max_by(|a, b| a[5].total_cmp(&b[5])).unwrap();
+        let narrow = c.pts.iter().map(|p| p[4]).fold(f64::MAX, f64::min);
+        println!("cavern from {:.0} {:.0} (floor {:.0}): {} steps, {len:.0} blocks; chamber at {:.0} {:.0} floor {:.0}, {:.0} tall, {:.0} wide; narrowest {:.0} wide; {} chasms (galleries at {:?}), {} grottos, {} crevasses",
+            p[0], p[1], p[2], c.pts.len(), m[0], m[1], m[2], m[3], 2.0 * m[4], 2.0 * narrow, c.chasms.len(),
+            c.chasms.iter().map(|ch| ch.bottom).collect::<Vec<_>>(), c.grottos.len(), c.crevasses.len());
         assert!(len >= 160.0);
+        assert!(m[3] >= 45.0 && m[4] >= 28.0, "no great chamber");
+        assert!(!c.chasms.is_empty() && c.grottos.len() >= 2);
     }
     println!("{} caverns within 8 km", all.len());
     assert!(!all.is_empty());

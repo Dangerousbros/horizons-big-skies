@@ -10,6 +10,7 @@ mod landforms;
 #[allow(dead_code)]
 mod continents;
 mod measure;
+mod view;
 mod places;
 mod recheck;
 mod relief;
@@ -48,7 +49,8 @@ ranges-preview patches SEED X Z RADIUS STEP SPACING [--params overworld.json]
 ranges-preview biomemap SEED X Z SIZE STEP OUT.png [--params overworld.json]
 ranges-preview biome SEED X Z [X Z ...] [--params overworld.json]
 ranges-preview tile SEED X Z SIZE [--params overworld.json]
-ranges-preview deep ... (the deep caves: ranges-preview deep for its own usage)";
+ranges-preview deep ... (the deep caves: ranges-preview deep for its own usage)
+ranges-preview inside ... (inside the upper tier's caves: ranges-preview inside for its own usage)";
 
 fn number<T: FromStr>(value: &str, name: &str) -> Result<T, Box<dyn Error>> {
     value.parse().map_err(|_| format!("invalid {name}: {value}").into())
@@ -483,6 +485,7 @@ fn run(args: &[String]) -> Result<(), Box<dyn Error>> {
             );
         }
         ["deep", rest @ ..] => deep::run(rest)?,
+        ["inside", rest @ ..] => view::run(rest)?,
         [] | ["-h" | "--help"] => println!("{USAGE}"),
         _ => return Err(USAGE.into()),
     }

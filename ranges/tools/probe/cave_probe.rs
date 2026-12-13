@@ -492,6 +492,36 @@ fn new_sections(data: &Arc<GeneratorData>, map: &Arc<rc::World>, out: &Path, tag
     Ok(())
 }
 
+/// The engine's blocks from lo to hi (inclusive), as "x y z name" lines, stone and deepslate left out.
+fn dump(data: &Arc<GeneratorData>, out: &Path, lo: [i32; 3], hi: [i32; 3]) -> Result<(), Error> {
+    let registry = data.registry();
+    let g = OverworldGenerator::for_world_with_settings(data.clone(), SEED, "minecraft:normal", "minecraft:overworld", true, Some(&stem("ranges:continents")))?;
+    let mut worker = g.worker();
+    let name_of = |s| registry.state(s).map_or("", |b| b.name.as_str());
+    let mut text = String::new();
+    for cz in lo[2] >> 4..=hi[2] >> 4 {
+        for cx in lo[0] >> 4..=hi[0] >> 4 {
+            let r = decorated(&g, &mut worker, ChunkPos::new(cx, cz))?;
+            let c = &r[4];
+            for z in (cz * 16).max(lo[2])..=(cz * 16 + 15).min(hi[2]) {
+                for x in (cx * 16).max(lo[0])..=(cx * 16 + 15).min(hi[0]) {
+                    for y in lo[1]..=hi[1] {
+                        let n = name_of(c.terrain.block(x & 15, y, z & 15));
+                        if n != "minecraft:stone" && n != "minecraft:deepslate" {
+                            text.push_str(&format!("{x} {y} {z} {n}\n"));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    // (a corner of stone marked, so the dump's box is whole even where its edge is all rock)
+    text.push_str(&format!("{} {} {} minecraft:stone\n{} {} {} minecraft:stone\n", lo[0], lo[1], lo[2], hi[0], hi[1], hi[2]));
+    std::fs::write(out, text)?;
+    println!("dump: {} {} {} to {} {} {} into {}", lo[0], lo[1], lo[2], hi[0], hi[1], hi[2], out.display());
+    Ok(())
+}
+
 /// A flat slice at height y over from .. to, each block 2 pixels: air under the map's ground is cave air.
 fn slice(data: &Arc<GeneratorData>, out: &Path, name: &str, from: (i32, i32), to: (i32, i32), y: i32) -> Result<(), Error> {
     let registry = data.registry();
@@ -614,6 +644,13 @@ fn main() -> Result<(), Error> {
     let registry = vanilla_hash_registry(resources)?;
     let data: Arc<GeneratorData> = GeneratorData::load(&resources.join("worldgen"), registry)?;
     let map = rc::world(SEED);
+    // a dump of the engine's blocks in a box, for `ranges-preview inside dump` (run by hand): CAVE_PROBE_DUMP is
+    // "x,y,z,r,h"; the box is x ± r, y ± h, z ± r; stone and deepslate are left out
+    if let Ok(spec) = std::env::var("CAVE_PROBE_DUMP") {
+        let v: Vec<i32> = spec.split(',').map(|t| t.trim().parse().unwrap_or(0)).collect();
+        let [x, y, z, r, h] = [v[0], v[1], v[2], v[3], v[4]];
+        return dump(&data, Path::new(&args[2]), [x - r, y - h, z - r], [x + r, y + h, z + r]);
+    }
     // the sections only (run by hand, with RANGES_CAVES=off for the "before")
     if std::env::var("CAVE_PROBE_SECTIONS").is_ok() {
         let out = Path::new(&args[2]);
