@@ -669,6 +669,20 @@ pub fn sense(world: &Arc<World>, x: i32, z: i32, sense: &mut Sense) {
     }
 }
 
+/// The deep river's channel at column x z, if one holds it: its water level and current (the window's push and the
+/// drawn current, banded under the hand-over band so a river over it never runs it).
+pub fn channel(world: &Arc<World>, x: i32, z: i32) -> Option<(i32, [f32; 2])> {
+    sites_in(world, x, z, x, z).iter().find_map(|s| match &s.plan {
+        Plan::River(p) if s.covers(x, z) => p.channel(x, z),
+        _ => None,
+    })
+}
+
+/// Whether a deep river runs anywhere in the box x0 z0 .. x1 z1.
+pub fn rivers_in(world: &Arc<World>, x0: i32, z0: i32, x1: i32, z1: i32) -> bool {
+    sites_in(world, x0, z0, x1, z1).iter().any(|s| s.ty == Type::River)
+}
+
 /// The running water's current at block x y z (blocks a second, east and south), if a deep river's channel holds it.
 pub fn current(world: &Arc<World>, x: i32, y: i32, z: i32) -> Option<[f32; 2]> {
     if y > TOP {

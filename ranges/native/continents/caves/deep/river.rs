@@ -181,6 +181,13 @@ impl River {
         Some([(d[0] * speed) as f32, (d[1] * speed) as f32])
     }
 
+    /// The channel's water level at column x z and its current there, if the channel holds the column.
+    pub fn channel(&self, x: i32, z: i32) -> Option<(i32, [f32; 2])> {
+        let on = self.near(f64::from(x) + 0.5, f64::from(z) + 0.5)?;
+        let level = self.level[on.k];
+        self.current(x, level, z).map(|c| (level, c))
+    }
+
     /// The cascades (falls) and the sump (a lake) within r of x z.
     pub fn sense(&self, x: i32, z: i32, r: i32, sense: &mut Sense) {
         let r = f64::from(r);

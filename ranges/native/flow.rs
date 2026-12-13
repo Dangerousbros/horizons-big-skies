@@ -20,11 +20,29 @@ pub struct Map {
     pub step: i32,
     pub size: i32,
     pub flow: Vec<f32>,
+    /// The deep caves' rivers' current over the same grid (empty where none runs), for water under DEEP_Y.
+    pub deep: Vec<f32>,
 }
+
+/// Water at or under this height takes the deep rivers' current (continents::caves::deep: every block of the deep
+/// tier is under y -9), and none of a river's on the map over it.
+pub const DEEP_Y: i32 = -9;
 
 impl Map {
     /// The current at world point (`x`, `z`), between the centres of the four cells round it; none outside.
     pub fn at(&self, x: f64, z: f64) -> Option<[f32; 2]> {
+        self.sample(&self.flow, x, z)
+    }
+
+    /// The deep rivers' current at world point (`x`, `z`), as `at`.
+    pub fn deep_at(&self, x: f64, z: f64) -> Option<[f32; 2]> {
+        if self.deep.is_empty() {
+            return None;
+        }
+        self.sample(&self.deep, x, z)
+    }
+
+    fn sample(&self, flow: &[f32], x: f64, z: f64) -> Option<[f32; 2]> {
         let step = f64::from(self.step.max(1));
         let u = (x - f64::from(self.x)) / step - 0.5;
         let v = (z - f64::from(self.z)) / step - 0.5;
@@ -37,7 +55,7 @@ impl Map {
         let cell = |i: i32, j: i32| {
             let (i, j) = (i.clamp(0, n - 1), j.clamp(0, n - 1));
             let k = ((j * n + i) * 2) as usize;
-            [self.flow.get(k).copied().unwrap_or(0.0), self.flow.get(k + 1).copied().unwrap_or(0.0)]
+            [flow.get(k).copied().unwrap_or(0.0), flow.get(k + 1).copied().unwrap_or(0.0)]
         };
         let (a, b, c, d) = (cell(i0, j0), cell(i0 + 1, j0), cell(i0, j0 + 1), cell(i0 + 1, j0 + 1));
         let mix = |k: usize| {
@@ -59,9 +77,11 @@ impl Map {
         for j in lo(z0, self.z)..=hi(z1, self.z) {
             for i in lo(x0, self.x)..=hi(x1, self.x) {
                 let k = ((j * self.size + i) * 2) as usize;
-                let (fx, fz) = (self.flow.get(k).copied().unwrap_or(0.0), self.flow.get(k + 1).copied().unwrap_or(0.0));
-                if fx.hypot(fz) >= MIN_SPEED {
-                    return true;
+                for flow in [&self.flow, &self.deep] {
+                    let (fx, fz) = (flow.get(k).copied().unwrap_or(0.0), flow.get(k + 1).copied().unwrap_or(0.0));
+                    if fx.hypot(fz) >= MIN_SPEED {
+                        return true;
+                    }
                 }
             }
         }
@@ -135,8 +155,11 @@ fn lower(c: BlockPos, k: usize, n: FluidState, centre: &impl Fn(BlockPos) -> Flu
     }
     let Ok(m) = MAP.read() else { return n };
     let Some(map) = m.as_ref() else { return n };
-    let [ox, _, oz] = ORIGIN.with(Cell::get);
-    let Some([fx, fz]) = map.at(f64::from(ox + c.x) + 0.5, f64::from(oz + c.z) + 0.5) else { return n };
+    let [ox, oy, oz] = ORIGIN.with(Cell::get);
+    let (wx, wz) = (f64::from(ox + c.x) + 0.5, f64::from(oz + c.z) + 0.5);
+    // under the deep tier's top only the deep rivers run (no surface river's current reaches down to them)
+    let here = if oy + c.y <= DEEP_Y { map.deep_at(wx, wz) } else { map.at(wx, wz) };
+    let Some([fx, fz]) = here else { return n };
     let speed = fx.hypot(fz);
     if speed < MIN_SPEED {
         return n;
