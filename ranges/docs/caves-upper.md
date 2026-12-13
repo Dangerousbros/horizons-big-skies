@@ -108,7 +108,7 @@ The section runs west to east at z 2481, through James's view at 1141 2481.
 
 **2. Glacier faces.** The barcode came from this tier's `ice.rs`. It iced every face beside air under the map's ground with a random 40% packed and 6% blue ice, and that included open cliff faces. Now it ices only faces with rock overhead (in caves, not on cliffs). It lays smooth bands: ice, packed ice and blue ice in level courses that wander with a broad noise, in masses about 13 blocks across. Ranges' glacier surface (`glaciers.rs`) already used smooth noise and is unchanged.
 
-**3. The great ice caverns** (`upper/cavern.rs`). There are 9 within 8 km of the middle.
+**3. The great ice caverns** (`upper/cavern.rs`). *Superseded by 0b.* This is the first round, kept for the record. The caverns were reshaped in round 2, so the sizes and the slices below are the old shape. Section 0b has the current caverns and views from inside. There were 9 within 8 km of the middle.
 - **Size and route.** Most run 380 blocks along a mountain's side under the cold country. They are 25–41 tall and 26–34 wide, with a vaulted roof and a bowl floor.
 - **Ice.** The walls and roof are sheathed in banded ice, packed ice and blue ice, with rock showing in patches.
 - **Pillars and icicles.** Great pillars, 5–10 across, flare at their foot and head. Icicles hang from the roof, up to half its height.
@@ -117,15 +117,17 @@ The section runs west to east at z 2481, through James's view at 1141 2481.
 - **Light without shaders.** Sea lanterns sit behind ice panes in the roof and floor and in the pillars' cores. Two to four crevasses let daylight in from the glacier.
 - **The way in.** A passage climbs from its upper end out to the hillside.
 
-![across](caves-upper/engine/cavern-across.png)
-![along](caves-upper/engine/cavern-along.png)
-![slice at the floor + 4](caves-upper/engine/cavern-slice.png)
+*The first round's cavern, superseded by section 0b:*
+
+![across, first round](caves-upper/engine/cavern-across.png)
+![along, first round](caves-upper/engine/cavern-along.png)
+![slice at the floor + 4, first round](caves-upper/engine/cavern-slice.png)
 
 **4. Joins with vanilla's caves** (`upper/blend.rs`).
 - **At the fill.** Fins of rock left between our cuts and vanilla's (a block open on 4 of its 6 sides) are cut away, so the joins are widened and rounded. This is never done next to the tier's water or lava.
 - **At decoration.** Cave faces within 14 blocks past a tube's wall take basalt, smooth basalt and blackstone, and past a cavern's wall its ice. The share falls with distance, in broad noise patches, so the palette fades into vanilla's stone instead of stopping at a face.
 
-The cavern slice above shows vanilla tunnels meeting the cavern.
+The first round's cavern slice above shows vanilla tunnels meeting the cavern. The joins' code is unchanged in round 2.
 
 **Proof (build 18, `--probe --server-tick --cave-probe`)**
 
