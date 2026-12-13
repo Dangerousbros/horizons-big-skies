@@ -291,3 +291,90 @@ fn a_fall_pours_settled() {
     assert!(lips >= 5, "the step's edge pours along its width: {lips} lips");
     assert!(falling >= lips, "each lip falls to the lower lake: {falling} falling blocks under {lips} lips");
 }
+
+/// A census of the falls and springs over a wide square of karst and hills (the map's model: stone under the ground,
+/// the streams' water, the tier's cuts and its water table): how many chunks get each. Run by hand (`--ignored`).
+#[test]
+#[ignore]
+fn falls_and_springs_census() {
+    use std::cell::RefCell;
+    use std::collections::HashMap;
+    let world = continents::world(SEED);
+    let (mut chunks, mut fall_chunks, mut lips, mut spring_chunks, mut lake_chunks) = (0, 0, 0, 0, 0);
+    let mut seen = Vec::new();
+    let mut sites = 0;
+    for (x0, z0, size, stride) in [(1200, 1000, 1536, 16), (-2900, -4200, 1024, 16), (-8000, -8000, 16000, 96)] {
+        for cz in (z0..z0 + size).step_by(stride) {
+            for cx in (x0..x0 + size).step_by(stride) {
+                let (cx, cz) = (cx & !15, cz & !15);
+                chunks += 1;
+                let set: RefCell<HashMap<[i32; 3], &'static str>> = RefCell::new(HashMap::new());
+                let base = |[x, y, z]: [i32; 3]| {
+                    let c = world.cached_column(x, z);
+                    let y = f64::from(y) + 0.5;
+                    if y < f64::from(c.ground) { "minecraft:stone" } else if c.water > DRY && y < f64::from(c.water) { "minecraft:water" } else { "minecraft:air" }
+                };
+                let block = |p: [i32; 3]| set.borrow().get(&p).copied().unwrap_or_else(|| base(p));
+                {
+                    let mut look = |p: [i32; 3]| caves::cell(block(p).split('[').next().unwrap());
+                    let mut put = |p: [i32; 3], b: &'static str| {
+                        set.borrow_mut().insert(p, b);
+                    };
+                    let mut pour = |_p: [i32; 3]| {};
+                    let mut chunk = caves::Chunk { x0: cx, z0: cz, min_y: -64, max_y: 319, look: &mut look, set: &mut put, pour: &mut pour, boxes: &[] };
+                    upper::fill(&world, &mut chunk);
+                }
+                let n = set.borrow().values().filter(|b| **b == "minecraft:water[level=1]").count();
+                if set.borrow().values().any(|b| *b == "minecraft:water") {
+                    lake_chunks += 1;
+                }
+                if n > 0 {
+                    fall_chunks += 1;
+                    lips += n;
+                    seen.push(("fall", cx, cz));
+                }
+                if let Some(sp) = upper::springs::site(&world, cx, cz) {
+                    sites += 1;
+                    if sites <= 3 {
+                        let [x, z] = sp.stream;
+                        let col: Vec<&str> = (sp.water - 1..=sp.level + 2).map(|y| block([x, y, z])).collect();
+                        println!("  site {sp:?}: stream column {col:?}");
+                    }
+                }
+                let mut plan = Vec::new();
+                let mut look = |p: [i32; 3]| caves::cell(block(p).split('[').next().unwrap());
+                upper::springs::decorate(&world, cx, cz, &mut look, &mut plan);
+                for (p, b) in &plan {
+                    set.borrow_mut().insert(*p, *b);
+                }
+                // settled: still water never beside or over air, flowing and falling water always over water
+                let air = |p: [i32; 3]| block(p) == "minecraft:air";
+                let wet = |p: [i32; 3]| block(p).starts_with("minecraft:water");
+                for (p, b) in &plan {
+                    let [x, y, z] = *p;
+                    match *b {
+                        "minecraft:water" => {
+                            assert!(!air([x, y - 1, z]), "still water over air at {p:?}");
+                            for n in [[x + 1, y, z], [x - 1, y, z], [x, y, z + 1], [x, y, z - 1]] {
+                                assert!(!air(n), "still water beside air at {p:?}");
+                            }
+                        }
+                        "minecraft:water[level=1]" | "minecraft:water[level=8]" => assert!(wet([x, y - 1, z]), "{b} over no water at {p:?}"),
+                        _ => {}
+                    }
+                }
+                let lips = plan.iter().filter(|(_, b)| *b == "minecraft:water[level=1]").count();
+                if lips > 0 {
+                    let channel = plan.iter().any(|(_, b)| *b == "minecraft:air");
+                    if channel { spring_chunks += 1; seen.push(("spring", cx, cz)); }
+                    if lips > usize::from(channel) { fall_chunks += 1; seen.push(("cave fall", cx, cz)); }
+                }
+            }
+        }
+    }
+    println!("{sites} spring sites by the map");
+    println!("{chunks} chunks: {lake_chunks} with a cave lake, {fall_chunks} with a fall ({lips} lips), {spring_chunks} with a spring");
+    for s in seen.iter().take(12) {
+        println!("  {s:?}");
+    }
+}

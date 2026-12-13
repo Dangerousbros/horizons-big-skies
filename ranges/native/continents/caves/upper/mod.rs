@@ -356,4 +356,5 @@ pub fn sense(world: &Arc<World>, x: i32, z: i32, sense: &mut Sense) {
     tubes::sense(world, x, z, r, sense);
     karst::sense(world, x, z, r, sense);
     sea::sense(world, x, z, r, sense);
+    springs::sense(world, x, z, r, sense);
 }

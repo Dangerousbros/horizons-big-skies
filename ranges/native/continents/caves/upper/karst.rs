@@ -334,18 +334,5 @@ pub fn sense(world: &Arc<World>, x: i32, z: i32, r: i32, sense: &mut Sense) {
         {
             sense.lakes.push(([cx as f32, l as f32 + 1.0, cz as f32], ((s.max[0] - s.min[0]) / 2) as f32));
         }
-        // a chamber across a step of the table (its lake higher on one side, by 1 to FALL_MOST): a fall where the
-        // levels meet (the map's estimate: the chunk fill makes the falls themselves, in any cave)
-        let probes = [(cx, cz), (s.min[0], cz), (s.max[0], cz), (cx, s.min[2]), (cx, s.max[2])];
-        let levels: Vec<([i32; 2], i32)> =
-            probes.iter().filter_map(|&(px, pz)| table::lake_level(world, px, pz).map(|l| ([px, pz], l))).collect();
-        if let (Some(hi), Some(lo)) = (levels.iter().max_by_key(|p| p.1), levels.iter().min_by_key(|p| p.1))
-            && (1..=table::FALL_MOST).contains(&(hi.1 - lo.1))
-            && lo.1 > s.min[1]
-            && hi.1 < s.max[1]
-        {
-            let (mx, mz) = ((hi.0[0] + lo.0[0]) as f32 / 2.0, (hi.0[1] + lo.0[1]) as f32 / 2.0);
-            sense.falls.push(([mx, hi.1 as f32 + 1.0, mz], (hi.1 - lo.1) as f32));
-        }
     }
 }

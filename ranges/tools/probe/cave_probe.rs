@@ -44,6 +44,8 @@ struct Tally {
     marks: usize,
     /// blocks inside the structures' boxes (in the chunk): (not air, air)
     boxed: (usize, usize),
+    /// the open blocks in the structures' boxes, as "x y z" (to find where on and off differ)
+    boxed_open: Vec<String>,
     /// chunks by class: (class, count)
     classes: BTreeMap<String, usize>,
 }
@@ -54,7 +56,7 @@ impl Tally {
             "cave_water": self.cave_water, "cave_lava": self.cave_lava, "dry_columns": self.dry_columns,
             "open_columns": self.open_columns, "openings": self.openings, "large": self.large,
             "structures": self.structures, "classes": self.classes, "flowing": self.flowing, "falling": self.falling,
-            "unsettled": self.unsettled, "fluid_ticks": self.fluid_ticks, "marks": self.marks, "boxed": [self.boxed.0, self.boxed.1]})
+            "unsettled": self.unsettled, "fluid_ticks": self.fluid_ticks, "marks": self.marks, "boxed": [self.boxed.0, self.boxed.1], "boxed_open": self.boxed_open})
     }
     fn from_json(v: &Value) -> Tally {
         let n = |k: &str| v[k].as_u64().unwrap_or(0) as usize;
@@ -77,6 +79,7 @@ impl Tally {
             fluid_ticks: n("fluid_ticks"),
             marks: n("marks"),
             boxed: (v["boxed"][0].as_u64().unwrap_or(0) as usize, v["boxed"][1].as_u64().unwrap_or(0) as usize),
+            boxed_open: v["boxed_open"].as_array().map(|a| a.iter().filter_map(|s| s.as_str().map(str::to_string)).collect()).unwrap_or_default(),
         }
     }
 }
@@ -166,6 +169,22 @@ fn chunks(map: &Arc<rc::World>) -> Vec<(&'static str, ChunkPos)> {
                     n += 1;
                     if n >= 10 {
                         break 'steps;
+                    }
+                }
+            }
+        }
+    }
+    // springs: chunks the map gives a spring
+    {
+        use rc::caves::upper::springs;
+        let mut n = 0;
+        'springs: for j in (-250..250).step_by(2) {
+            for i in (-250..250).step_by(2) {
+                if let Some(s) = springs::site(map, i * 16, j * 16) {
+                    push("spring", s.stream[0], s.stream[1], &mut out);
+                    n += 1;
+                    if n >= 10 {
+                        break 'springs;
                     }
                 }
             }
@@ -267,7 +286,12 @@ fn measure(data: &Arc<GeneratorData>, settings: &str, list: &[(&'static str, Chu
             for y in min[1].max(-64)..=max[1].min(319) {
                 for z in min[2].max(z0)..=max[2].min(z0 + 15) {
                     for x in min[0].max(x0)..=max[0].min(x0 + 15) {
-                        if open(name_of(c.terrain.block(x & 15, y, z & 15))) { t.boxed.1 += 1 } else { t.boxed.0 += 1 }
+                        if open(name_of(c.terrain.block(x & 15, y, z & 15))) {
+                            t.boxed.1 += 1;
+                            t.boxed_open.push(format!("{x} {y} {z}"));
+                        } else {
+                            t.boxed.0 += 1
+                        }
                     }
                 }
             }
@@ -489,6 +513,13 @@ fn main() -> Result<(), Error> {
     println!("fluid ticks scheduled {} on / {} off; postprocessing marks {} / {}", on.fluid_ticks, off.fluid_ticks, on.marks, off.marks);
     println!("blocks in the structures' boxes: on {} solid {} open; off {} solid {} open; {}", on.boxed.0, on.boxed.1, off.boxed.0, off.boxed.1,
         if on.boxed == off.boxed { "the same" } else { "DIFFER" });
+    {
+        let (a, b): (std::collections::BTreeSet<&String>, std::collections::BTreeSet<&String>) =
+            (on.boxed_open.iter().collect(), off.boxed_open.iter().collect());
+        for p in a.symmetric_difference(&b).take(8) {
+            println!("  open {} at {p}", if a.contains(p) { "on only" } else { "off only" });
+        }
+    }
     println!("structures reaching the chunks: on {:?}\n                                off {:?}\n                                vanilla {:?}", on.structures, off.structures, vanilla.structures);
     println!("structures {} (on and off)", if on.structures == off.structures { "the same" } else { "DIFFER" });
     println!("ms a decorated region: on {:.1}, off {:.1}, vanilla {:.1}", on.ms / n as f64, off.ms / n as f64, vanilla.ms / n as f64);
