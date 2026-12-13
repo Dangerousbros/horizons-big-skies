@@ -112,8 +112,7 @@ pub fn bands(world: &Arc<World>, x: i32, z: i32, c: &Column) -> Bands {
     out
 }
 
-/// The ice caverns' band under a column (the upper tier's: the cavern's air and shell). (Until the upper tier's query,
-/// `upper::ice_cavern_band`, lands: none.)
-fn ice_band(_world: &Arc<World>, _x: i32, _z: i32, _c: &Column) -> Option<(i32, i32)> {
-    None
+/// The ice caverns' band under a column (the upper tier's: its floor less 2 up to its roof and 3 over).
+fn ice_band(world: &Arc<World>, x: i32, z: i32, c: &Column) -> Option<(i32, i32)> {
+    super::upper::ice_cavern_band(world, x, z, c)
 }

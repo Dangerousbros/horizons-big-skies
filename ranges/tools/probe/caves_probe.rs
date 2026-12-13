@@ -228,6 +228,61 @@ fn main() -> Result<(), Error> {
 
     trial_chambers(&cont, seed)?;
 
+    // the nearest ice cavern's biome: the engine's against the upper tier's band
+    {
+        let map = rc::world(seed);
+        let mut w = cont.worker();
+        let mut near = rc::caves::upper::cavern::caverns_near(&map, 0, 0, 6000);
+        near.sort_by(|a, b| a.min[0].hypot(a.min[1]).total_cmp(&b.min[0].hypot(b.min[1])));
+        match near.first() {
+            None => println!("ice caverns: none within 6000 blocks"),
+            Some(cav) => {
+                let t = Instant::now();
+                let (mut owned, mut wrong, mut leak) = (0usize, 0usize, 0usize);
+                let mut seen: BTreeMap<String, usize> = BTreeMap::new();
+                let mut lines = String::new();
+                let (c0, c1) = (((cav.min[0] as i32) >> 4).max(((cav.max[0] as i32) >> 4) - 24), (cav.max[0] as i32) >> 4);
+                let (d0, d1) = (((cav.min[1] as i32) >> 4).max(((cav.max[1] as i32) >> 4) - 24), (cav.max[1] as i32) >> 4);
+                for qz in d0..=d1 {
+                    for qx in c0..=c1 {
+                        let p = w.generate_proto(ChunkPos::new(qx, qz))?;
+                        for lz in (0..16i32).step_by(4) {
+                            for lx in (0..16i32).step_by(4) {
+                                let (x, z) = (qx * 16 + lx, qz * 16 + lz);
+                                let c = map.cached_column(x, z);
+                                let band = rc::caves::upper::ice_cavern_band(&map, x, z, &c);
+                                for y in (-64..320).step_by(4) {
+                                    if y as f32 >= c.ground - rc::ecology::SURFACE_DEPTH {
+                                        break;
+                                    }
+                                    let name = p.biome_at(lx, y, lz).to_owned();
+                                    let inside = band.is_some_and(|(lo, hi)| y >= lo && y <= hi);
+                                    if inside {
+                                        owned += 1;
+                                        wrong += usize::from(name != "ranges:ice_caves");
+                                    } else if name == "ranges:ice_caves" {
+                                        leak += 1;
+                                    }
+                                    if y % 16 == 0 {
+                                        *seen.entry(name.clone()).or_default() += 1;
+                                        lines.push_str(&format!("{x} {z} {y} {name}\n"));
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                println!(
+                    "ice cavern at {:.0} {:.0}..{:.0} {:.0}: {owned} quarts in its band, {wrong} not ranges:ice_caves, {leak} ranges:ice_caves outside it ({:.0} s); seen {seen:?}",
+                    cav.min[0], cav.min[1], cav.max[0], cav.max[1], t.elapsed().as_secs_f64()
+                );
+                if let Ok(dir) = std::env::var("CAVES_DUMP") {
+                    std::fs::write(Path::new(&dir).join("ice-biome.txt"), lines)?;
+                }
+            }
+        }
+    }
+
     // 3. the rivers' water after generation
     let map = rc::world(seed);
     let sites = deep::sites_in(&map, -8192, -8192, 8192, 8192);
