@@ -285,7 +285,7 @@ struct BiomeDef {
     /// Placed features taken out of every step (the caves' biomes: a copy of the dripstone caves without its dripstone).
     remove: Vec<String>,
     /// Placed features swapped for others in their place (in place, so the steps keep vanilla's order).
-    swap: Vec<(String, String)>,
+    swaps: Vec<(String, String)>,
     /// Keys set over the copy's own, object into object (the caves' biomes: their water colour).
     merge: Value,
 }
@@ -319,7 +319,7 @@ impl BiomeDef {
                 Some(list) => list.as_array()?.iter().map(|n| n.as_str().map(str::to_owned)).collect::<Option<_>>()?,
             },
             merge: v.get("merge").cloned().unwrap_or(Value::Null),
-            swap: match v.get("swap") {
+            swaps: match v.get("swap") {
                 None => Vec::new(),
                 Some(map) => map.as_object()?.iter().map(|(a, b)| b.as_str().map(|b| (a.clone(), b.to_owned()))).collect::<Option<_>>()?,
             },
@@ -344,7 +344,7 @@ impl BiomeDef {
         }
         let steps = v.get_mut("features")?.as_array_mut()?;
         for step in steps.iter_mut() {
-            for (from, to) in &self.swap {
+            for (from, to) in &self.swaps {
                 match step {
                     Value::Array(list) => list.iter_mut().filter(|n| n.as_str() == Some(from.as_str())).for_each(|n| *n = Value::from(to.as_str())),
                     Value::String(n) if n == from => *step = Value::from(to.as_str()),
