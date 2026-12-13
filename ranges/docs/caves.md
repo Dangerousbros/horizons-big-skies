@@ -551,7 +551,7 @@ All from the engine build of this commit (merged up to `claude/modpack-synergy` 
 | A chunk's generation, 49 chunks round each kind's centre | 16.1 ms caves off, 12.3 ms on in this run; 14.4 / 14.6 ms and 10.8 / 15.0 ms in earlier runs. The cost is within the noise of the measure: at most about 4 ms a chunk |
 | Structures' own blocks | **96 decorated chunks round trial chambers (with a mineshaft and an ancient city among them), 362,048 blocks inside their pieces: all the same, caves off and on** (4 seeds) |
 | Structure lists | 1,080 chunks, the same caves off and on (20 seeds). This check is weak, see the gaps |
-| Trial chambers | Seed 20261112: 120 starts worked out, 94 built by the engine; **41 copper regions, 40 of them on a real chamber** |
+| Trial chambers | Over 3 seeds (20261112, 7, 424242), 120 starts each: **132 copper regions, 127 of them (96%) on a chamber the engine really builds** |
 | Ore in 24 chunks of the regions | 10,651 caves off, 10,522 on (-1.2%) |
 | Rivers | 0 fluid ticks on 3,576 planned water blocks; 39 became vanilla's waterlogged glow lichen |
 | Preview: `deep_regions` (3), `deep_caves` (4) | Pass |
@@ -600,7 +600,7 @@ The vanilla caves stay the connective tissue: the restyle only dresses and widen
 - **Nothing was checked in the game.**
 - **The phase-2 structure check was empty.** Its probe made its worlds without structures, so the "360 chunks the same" in phase 2's proof compared empty lists. The probe now makes them with structures. Checking the installed phase-2 build the same way would mean staging that old commit and back-porting the probe: a full engine rebuild of the shared stage, and a forced recompile for the other sessions. It was not done. Phase 2's rooms kept off structures' boxes by the same guard the regions use now, and that guard is what this build's block check proves.
 - **Structure lists can't show harm.** Which structures start is settled before the cave fill runs, so the list check can never differ. The block check above is the one that counts.
-- **One copper region in 41 has no chamber** (568,-2920 on seed 20261112): the engine refused that start for a reason other than the deep dark. Its caves are styled as copper with nothing at the middle.
+- **About one copper region in 25 has no chamber** (5 of 132 over 3 seeds; 568,-2920 on seed 20261112). The engine refused those starts for some reason other than the deep dark test here, probably its exact biome at the start piece. Their caves are styled as copper with nothing at the middle. Keying the regions off the engine's own starts would need the starts at fill time, which the fill hook does not give.
 - **Rivers don't link regions.** They are planned per cell, not routed between regions.
 - **Chunk borders.** The widening can't see a fluid in the next chunk, so on a border it may open rock beside water. Vanilla's own fluid rules then settle it.
 - **Ore.** The restyle replaces ore-replaceable rock on cave surfaces, but never ore itself. Measured: ore -1.2%.
