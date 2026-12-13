@@ -70,11 +70,15 @@ fn make(world: &Arc<World>, wx: f64, wz: f64, p: &peaks::Peak) -> Vec<Tube> {
         let salt = 40 + 10 * k as u64;
         let angle = turn + std::f64::consts::TAU * (k as f64 + 0.3 * unit(s, ki, kj, salt)) / n as f64;
         let (mut dx, mut dz) = (angle.cos(), angle.sin());
-        // from outside the crater (cone t over 0.45) down past the foot
-        let r0 = (0.45 * radius).max(p.crater * 1.8 + 8.0);
+        // from outside the crater down past the foot: inland from 0.45 of the cone's reach; on an island, whose dry
+        // land is a ring from the crater (about 0.13 of the reach) to the shore (about 0.45), just past the crater
+        let island = p.kind == peaks::Kind::Island;
+        let r0 = if island { p.crater * 1.5 + 8.0 } else { (0.45 * radius).max(p.crater * 1.8 + 8.0) };
         let length = (1.2 + 0.4 * unit(s, ki, kj, salt + 1)) * radius;
         let (mut x, mut z) = (wx + dx * r0, wz + dz * r0);
-        let roof = ROOF.0 + (ROOF.1 - ROOF.0) * unit(s, ki, kj, salt + 2);
+        // (an island's cone is steeper than the tube may fall: it starts deeper, and falls faster)
+        let (roof0, fall) = if island { (ROOF.1, 4.0) } else { (ROOF.0, 3.0) };
+        let roof = roof0 + (ROOF.1 - ROOF.0) * unit(s, ki, kj, salt + 2);
         let a = 2.5 + 2.0 * unit(s, ki, kj, salt + 3);
         let b = 2.0 + 1.0 * unit(s, ki, kj, salt + 4);
         let mut pts: Vec<[f64; 3]> = Vec::new();
@@ -87,21 +91,30 @@ fn make(world: &Arc<World>, wx: f64, wz: f64, p: &peaks::Peak) -> Vec<Tube> {
                 break;
             }
             let c = world.cached_column(ix, iz);
-            if c.to_sea < 14.0 || c.water > DRY || c.to_water < 6.0 || c.ground < 66.0 {
+            // (an island's tube runs on to just short of its shore, inland ones stop short of the sea)
+            let (sea, low) = if island { (6.0, 64.0) } else { (14.0, 66.0) };
+            if c.to_sea < sea || c.water > DRY || c.to_water < 6.0 || f64::from(c.ground) < low {
                 break;
             }
             // under a crater (another's, or its own if the path bends back), no tube
-            if c.peak == 2 && c.volcano.t < 0.4 {
+            if c.peak == 2 && c.volcano.t < 0.2 {
                 break;
             }
-            let axis = f64::from(c.ground) - roof - b;
+            // (the lowest ground over the tube's width, a flank falls across it too)
+            let w = a * 1.15 + 1.0;
+            let low = [(w, 0.0), (-w, 0.0), (0.0, w), (0.0, -w), (0.7 * w, 0.7 * w), (-0.7 * w, 0.7 * w), (0.7 * w, -0.7 * w), (-0.7 * w, -0.7 * w)]
+                .iter()
+                .map(|&(ox, oz)| world.cached_column((x + ox).floor() as i32, (z + oz).floor() as i32).ground)
+                .fold(c.ground, f32::min);
+            let ground = f64::from(low).floor();
+            let axis = ground - roof - b;
             let y = match pts.last() {
-                // never rising along the tube, and falling at most 3 blocks a step (a lava fall)
-                Some(l) => axis.min(l[2]).max(l[2] - 3.0),
+                // never rising along the tube, and falling at most `fall` blocks a step (a lava fall)
+                Some(l) => axis.min(l[2]).max(l[2] - fall),
                 None => axis,
             };
             // (where the flank falls faster than that, the roof would thin: the tube ends there)
-            if y + b > f64::from(c.ground) - 4.0 {
+            if y + b > ground - ROOF.0 {
                 break;
             }
             if y - 0.55 * b < FLOOR_MIN {
@@ -122,7 +135,7 @@ fn make(world: &Arc<World>, wx: f64, wz: f64, p: &peaks::Peak) -> Vec<Tube> {
             z += dz * STEP;
             travelled += STEP;
         }
-        if pts.len() < 8 {
+        if pts.len() < if island { 6 } else { 8 } {
             continue;
         }
         // skylights: one to three, on the middle of the run, where the roof is thinnest
