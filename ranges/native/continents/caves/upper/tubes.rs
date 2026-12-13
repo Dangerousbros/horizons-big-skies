@@ -14,8 +14,10 @@ use std::sync::{Arc, Mutex};
 const STEP: f64 = 3.0;
 /// The roof's depth under the ground (blocks): from, to.
 const ROOF: (f64, f64) = (6.0, 9.0);
-/// A skylight's drop onto its rubble cone (blocks).
+/// A skylight's drop onto its rubble cone (blocks), at the least.
 const DROP: f64 = 5.0;
+/// The room over a rubble cone's top, under the tube's roof (blocks).
+const HEADROOM: f64 = 2.5;
 
 #[derive(Clone, Debug)]
 pub struct Tube {
@@ -226,7 +228,8 @@ pub fn column(world: &Arc<World>, near: &Near, x: i32, z: i32, c: &super::super:
             if d < rr {
                 out.extend(Span::new(p[2], ground + 2.0, Mode::Cut, AIR, Kind::Tube));
             }
-            let cone = (ground - DROP - floor) - 1.3 * d;
+            // (its top under the tube's roof, with room to walk off it along the tube: the skylight a way in)
+            let cone = ((ground - DROP).min(p[2] + t.b - HEADROOM) - floor) - 1.3 * d;
             if cone > 0.0 && h < t.a {
                 out.extend(Span::new(floor, floor + cone, Mode::Fill, Mat::TubeRubble, Kind::Tube));
             }

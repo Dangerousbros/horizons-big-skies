@@ -378,3 +378,34 @@ fn falls_and_springs_census() {
         println!("  {s:?}");
     }
 }
+
+/// Every skylight is a way in: open from the sky down into its tube, its rubble cone under the tube's roof with room
+/// to walk off it along the tube.
+#[test]
+fn skylights_open_into_their_tubes() {
+    let world = continents::world(SEED);
+    let (mut open, mut all) = (0, 0);
+    let mut plugged = Vec::new();
+    for (vx, vz) in [(1057, 2601), (814, -9725), (-2163, -7690), (5137, 6896)] {
+        for t in tubes::tubes_near(&world, vx, vz) {
+            for &(i, _) in &t.skylights {
+                all += 1;
+                let p = t.pts[i];
+                let (x, z) = (p[0].floor() as i32, p[1].floor() as i32);
+                let g = world.cached_column(x, z).ground.ceil() as i32;
+                let air = |y: i32| upper::block(&world, x, y, z).is_some_and(|(b, _)| b == "minecraft:air");
+                // from the sky down to two blocks over the cone's top, all air, and the cone's top in the tube
+                let top = (p[2] - 0.55 * t.b).floor() as i32 - 1;
+                let cone = (top..g).rev().find(|&y| !air(y)).unwrap_or(top);
+                let roof = (p[2] + t.b).floor() as i32;
+                if cone + 2 <= roof {
+                    open += 1;
+                } else {
+                    plugged.push((x, z, g, cone, roof));
+                }
+            }
+        }
+    }
+    println!("skylights open into their tubes: {open} of {all}; plugged (x z ground cone-top roof): {plugged:?}");
+    assert!(all >= 4 && plugged.is_empty());
+}
