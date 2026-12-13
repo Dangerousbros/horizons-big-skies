@@ -472,9 +472,17 @@ pub fn cone(p: &Piece, x: f64, z: f64) -> (f64, f64, f64) {
     };
     v += behind.max(notch);
     // fading out to nothing at REACH, so the envelope has no seam there
-    let fade = ((d - (REACH - 10.0)) / 10.0).clamp(0.0, 1.0);
-    (v + 400.0 * fade * fade, d, along)
+    (v + reach_fade(d), d, along)
 }
+
+/// What `cone` adds over its last FADE blocks out to REACH, so the envelope rises to nothing there with no seam.
+pub fn reach_fade(d: f64) -> f64 {
+    let fade = ((d - (REACH - FADE)) / FADE).clamp(0.0, 1.0);
+    400.0 * fade * fade
+}
+
+/// The width (blocks) of the cone's fade out to REACH.
+pub const FADE: f64 = 10.0;
 
 /// Layered rock: the height a point's ground steps to (blocks above sea, about its own), the rock lying in beds, a hard bed
 /// over soft ones wearing back into a wall over a broad bench below it. The beds dip gently one way and warp a little

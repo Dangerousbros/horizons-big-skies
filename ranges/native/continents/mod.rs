@@ -238,6 +238,10 @@ const HOLD_FLAT: f64 = 2.5;
 const STRATA_DOWN: f64 = 0.95;
 /// The high country's lift: this share of the map's height over this many blocks over the sea.
 const UPLIFT: (f64, f64) = (0.3, 20.0);
+/// A valley's side up to the land, where its cone is still under it near REACH: its rise over the span (blocks a
+/// block on average, the steepest half again as steep), and the span's least and most (blocks), ending where the cone's
+/// fade begins. The land stands over the cone there in deep valleys of the high country.
+const SIDE: (f64, f64, f64) = (1.6, 4.0, 36.0);
 /// Tidal inlets: how far past a mouth's last piece its channel is cut on, how far out past its half width, and the
 /// floor it is cut to. Coves: the shore noise under which the cliffs are gone, and over which they stand in full.
 const INLET: (f64, f64, f64) = (48.0, 1.5, 61.0);
@@ -706,6 +710,8 @@ impl World {
         let hs = map(0.0, 0.0);
         // the plains (PLAINS): the ground eased down there, and how much of a plain this is (its detail damped)
         let eased = ops::bicubic(&tile.eased, N, mi, mj).min(hs);
+        // the land the streams' valleys are cut into, as `natural` lifts it below (UPLIFT), for their sides (SIDE)
+        let land = 63.0 + eased + UPLIFT.0 * (eased - UPLIFT.1).max(0.0);
         let plain = ops::bilinear(&tile.calm, N, mi, mj).clamp(0.0, 1.0);
         // (and how much of a glacial trough's floor: no strata there, tile::glacial_troughs)
         let trough_floor = ops::bilinear(&tile.trough, N, mi, mj).clamp(0.0, 1.0);
@@ -713,6 +719,7 @@ impl World {
         let sea = if hs < 0.0 { 0.0 } else { ops::bilinear(&tile.to_sea, N, mi, mj) };
         // the channels near: the lowest of their cones (and its channel's level and distance), and the water here
         let mut env = f64::INFINITY;
+        let (mut raw_env, mut nearest) = (f64::INFINITY, f64::INFINITY);
         let (mut env_level, mut env_d, mut env_half) = (63.0f64, f64::INFINITY, 0.0f64);
         let mut to_stream = f64::INFINITY;
         // how far the nearest channel at sea level is (its mouth: the coast's raggedness and cliffs keep clear of it)
@@ -766,6 +773,9 @@ impl World {
                     let ph = f64::from(p.half);
                     v += gorge * smooth(ph + 0.5, ph + 2.5, d) * (1.0 - smooth(ph + 12.0, ph + 30.0, d));
                 }
+                // (the cones without their fade, and the nearest channel, for the valleys' outer sides: SIDE)
+                raw_env = raw_env.min(v - tile::reach_fade(d));
+                nearest = nearest.min(d);
                 let ph = f64::from(p.half);
                 to_stream = to_stream.min(d - ph);
                 if eased < hs && d < tile::REACH {
@@ -817,6 +827,18 @@ impl World {
                     }
                 }
             }
+        }
+        // the valleys' outer side: where the land still stands over the cones as the channels' reach ends, it rises
+        // to the land no steeper than SIDE allows, from as far in as that needs, out from the nearest channel (after
+        // playtest of e2773ec: a deep valley in the uplifted high country, its side far under the land at the cones'
+        // reach, rose the rest in their fade, a wall of up to 70 blocks over 10 that the game's 4-block lattice drew
+        // as a face of 1-block pillars, each its own height, the full height of the cliff). Within the valleys,
+        // nearer a channel than that, the ground is as it was.
+        let gap = land - raw_env;
+        if gap > 0.0 && landform::on("sides") {
+            let edge = tile::REACH - tile::FADE;
+            let span = (gap / SIDE.0).clamp(SIDE.1, SIDE.2);
+            env = env.max(raw_env + gap * smooth(edge - span, edge, nearest));
         }
         // the ground: the map cut down to the channels' cones, softly away from the water
         // the shore ragged at a finer scale than the map holds: coves, points and islets (away from the streams,
