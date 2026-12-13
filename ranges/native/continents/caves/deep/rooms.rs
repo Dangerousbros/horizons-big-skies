@@ -14,14 +14,18 @@ use std::sync::Arc;
 /// Budding amethyst a crystal cave holds at most: twice an average vanilla geode's (`amethyst_geode`, measured by
 /// the engine probe: docs/caves.md *Counts*).
 pub const BUDDING_CAP: f64 = 2.0 * VANILLA_GEODE_BUDDING;
-/// An average vanilla geode's budding amethyst (the probe's count over vanilla geodes).
-pub const VANILLA_GEODE_BUDDING: f64 = 30.0;
+/// An average vanilla geode's budding amethyst: caves_probe's count over vanilla geodes (seed 20261112, 256 chunks
+/// decorated: 7 geodes, 8 to 51 each, mean 25.3).
+pub const VANILLA_GEODE_BUDDING: f64 = 25.3;
 /// Copper-family blocks a copper cave may hold at most (cut, chiseled, grates, bars, chain, bulbs, lanterns, rods),
 /// and lit bulbs.
 pub const COPPER_CAP: usize = 500;
-/// Vanilla's copper ore in a chunk of these worlds (`ore_copper`, measured by the engine probe: docs/caves.md
-/// *Counts*): a copper cave's ore is at most this over the chunks it spans.
-pub const VANILLA_COPPER_PER_CHUNK: f64 = 40.0;
+/// Vanilla's copper ore in a chunk of these worlds: caves_probe's mean over 256 decorated chunks (seed 20261112) is
+/// 126.9, and about 100 in the copper caves' own chunks with the deep caves off.
+pub const VANILLA_COPPER_PER_CHUNK: f64 = 126.9;
+/// A copper cave's own ore, at most this a chunk over the chunks it spans: under a third of the vanilla amount, so the
+/// chunks keep well within vanilla's spread (the probe: about 100 a chunk off, 130 on).
+pub const COPPER_ORE_PER_CHUNK: f64 = 40.0;
 pub const BULB_CAP: usize = 8;
 
 fn bounds(c: [f64; 3], r: [f64; 3], pad: f64) -> ([i32; 3], [i32; 3]) {

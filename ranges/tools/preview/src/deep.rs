@@ -310,6 +310,7 @@ fn decoration(
 }
 
 /// A volume from an engine dump (`fluid_probe ... volume`): lines "x y z name".
+/// (The probe leaves deepslate and stone out, and writes air: a block missing from the dump is rock.)
 fn dump_volume(path: &Path) -> Result<Volume, Box<dyn Error>> {
     let text = std::fs::read_to_string(path)?;
     let mut blocks: HashMap<[i32; 3], String> = HashMap::new();
@@ -328,7 +329,7 @@ fn dump_volume(path: &Path) -> Result<Volume, Box<dyn Error>> {
         return Err("empty dump".into());
     }
     let n = [hi[0] - lo[0] + 1, hi[1] - lo[1] + 1, hi[2] - lo[2] + 1];
-    Ok(Volume::from_blocks(lo, n, |p| Some(blocks.get(&p).cloned().unwrap_or_else(|| "minecraft:air".to_owned()))))
+    Ok(Volume::from_blocks(lo, n, |p| Some(blocks.get(&p).cloned().unwrap_or_else(|| "minecraft:deepslate".to_owned()))))
 }
 
 /// A view from a point, looking along yaw (degrees from +x toward +z) and pitch (degrees up).

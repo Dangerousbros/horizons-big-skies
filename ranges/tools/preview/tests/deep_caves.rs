@@ -157,8 +157,9 @@ fn copper_caves_keep_to_their_caps() {
             assert!(cu <= deep::rooms::COPPER_CAP, "{cu} copper blocks");
             assert!(bulbs <= deep::rooms::BULB_CAP, "{bulbs} bulbs");
             assert!(bulbs >= 2, "a gear hall with {bulbs} lit hubs");
-            let vanilla = deep::rooms::VANILLA_COPPER_PER_CHUNK * f64::from(chunks);
-            assert!(ore as f64 <= vanilla, "{ore} copper ore over {chunks} chunks, vanilla's {vanilla:.0}");
+            let cap = deep::rooms::COPPER_ORE_PER_CHUNK * f64::from(chunks);
+            assert!(ore as f64 <= cap, "{ore} copper ore over {chunks} chunks (cap {cap:.0})");
+            assert!(deep::rooms::COPPER_ORE_PER_CHUNK < deep::rooms::VANILLA_COPPER_PER_CHUNK);
             // never a block that crafts back to copper
             for b in blocks(s, true).values() {
                 let b = base(b);

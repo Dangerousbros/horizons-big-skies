@@ -1,6 +1,6 @@
 //! A headless check of the deep caves (docs/caves.md) in the game's own generator, with no window and no saves:
 //! 1. vanilla's own amounts, in a vanilla world: the budding amethyst in a geode, and the copper ore a chunk's
-//!    decoration places (rooms.rs `VANILLA_GEODE_BUDDING`, `VANILLA_COPPER_PER_CHUNK`);
+//!    decoration places (rooms.rs `VANILLA_GEODE_BUDDING`, `VANILLA_COPPER_PER_CHUNK`; set from its numbers);
 //! 2. the copper ore in chunks of copper caves, with the deep caves off and on (a child run of this probe with
 //!    RANGES_CAVES=deep: `caves::on` is read once a process);
 //! 3. the fluid ticks and post-processing marks the game holds after generation on the water the deep rivers write
