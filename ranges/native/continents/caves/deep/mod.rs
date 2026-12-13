@@ -40,8 +40,9 @@ pub const SEA_CLEAR: f32 = 48.0;
 /// How far a site keeps from a trial chamber's start (blocks, besides its own reach), and from an ancient city's.
 pub const TRIAL_CLEAR: f64 = 100.0;
 pub const CITY_CLEAR: f64 = 64.0 + 128.0;
-/// Water is kept this many blocks off any structure piece's box (it is rock there instead).
-pub const DRY_OF_STRUCTURES: i32 = 3;
+/// Water is kept this many blocks off any structure piece's box (it is rock there instead): a mineshaft's piece is not
+/// built where liquid touches the block round its box, so one block of rock between is enough, and this keeps two.
+pub const DRY_OF_STRUCTURES: i32 = 2;
 
 /// The deep tier's kinds (caves/mod.rs `Kind::Deep(n)`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

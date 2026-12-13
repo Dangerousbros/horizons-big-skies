@@ -296,6 +296,7 @@ fn main() -> Result<(), Error> {
     let mut w = cont.worker();
     let (mut water, mut ticks, mut marks, mut wrong, mut tick_any, mut mark_any) = (0usize, 0usize, 0usize, 0usize, 0usize, 0usize);
     let mut rivers = 0;
+    let (mut in_piece, mut by_piece) = (0usize, 0usize);
     for s in sites.iter().filter(|s| s.ty == Type::River).take(4) {
         let Plan::River(r) = &s.plan else { continue };
         rivers += 1;
@@ -311,6 +312,18 @@ fn main() -> Result<(), Error> {
             let region = decorated(&mut w, ChunkPos::new(cx, cz))?;
             let p = &region[4];
             let (x0, z0) = (cx * 16, cz * 16);
+            // the structure pieces about the chunk (the water is kept DRY_OF_STRUCTURES off them, and nothing is cut in them)
+            let mut pieces = Vec::new();
+            for (_, at, _, _) in p.structures() {
+                for st in w.structure_starts(at) {
+                    for piece in &st.pieces {
+                        pieces.push(piece.bounding_box());
+                    }
+                }
+            }
+            let off_pieces = |q: [i32; 3]| {
+                pieces.iter().map(|b| (0..3).map(|i| (b.min[i] - q[i]).max(q[i] - b.max[i]).max(0)).max().unwrap_or(0)).min().unwrap_or(i32::MAX)
+            };
             for t in p.terrain.fluid_ticks().pack(0) {
                 tick_any += 1;
                 if want.get(&[t.pos.x, t.pos.y, t.pos.z]).is_some_and(|b| b.starts_with("minecraft:water")) {
@@ -334,8 +347,14 @@ fn main() -> Result<(), Error> {
                 water += 1;
                 let got = state_of(p.terrain.block(x & 15, y, z & 15));
                 let want_state = if b.contains('[') { b.to_owned() } else { format!("{b}[level=0]") };
-                if got != want_state && !(got == "minecraft:deepslate" || got == "minecraft:calcite") {
+                if got != want_state {
                     wrong += 1;
+                    let d = off_pieces([x, y, z]);
+                    if d == 0 {
+                        in_piece += 1;
+                    } else if d <= deep::DRY_OF_STRUCTURES {
+                        by_piece += 1;
+                    }
                     if wrong <= 5 {
                         println!("  at {x} {y} {z}: {got}, planned {want_state}");
                     }
@@ -343,8 +362,9 @@ fn main() -> Result<(), Error> {
             }
         }
     }
-    println!("deep rivers ({rivers}, the chunks at their cascades): {water} planned water blocks; {wrong} not as planned; \
-              {ticks} fluid ticks and {marks} post-processing marks on them ({tick_any} fluid ticks, {mark_any} marks in those chunks in all)");
+    println!("deep rivers ({rivers}, the chunks at their cascades): {water} planned water blocks; {wrong} not as planned \
+              ({in_piece} inside a structure piece, {by_piece} within {} of one); \
+              {ticks} fluid ticks and {marks} post-processing marks on them ({tick_any} fluid ticks, {mark_any} marks in those chunks in all)", deep::DRY_OF_STRUCTURES);
 
     // 5. the volumes
     if let Ok(dir) = std::env::var("CAVES_DUMP") {

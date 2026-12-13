@@ -1713,7 +1713,19 @@ fn fill_caves(
     z0: i32,
 ) {
     use std::collections::HashMap;
-    let boxes: Vec<([i32; 3], [i32; 3])> = chunk.structures().into_iter().map(|(_, _, a, b)| (a, b)).collect();
+    // the pieces' own boxes (a start's box takes in all its pieces: a mineshaft's is some 150 blocks across, and the
+    // caves kept out of all of it), those that come within the caves' margins of the chunk
+    let near = |b: &crate::worldgen::structure::BoundingBox| {
+        let m = 8;
+        b.max[0] >= x0 - m && b.min[0] <= x0 + 15 + m && b.max[2] >= z0 - m && b.min[2] <= z0 + 15 + m
+    };
+    let boxes: Vec<([i32; 3], [i32; 3])> = chunk
+        .structure_starts
+        .iter()
+        .flat_map(|s| s.pieces.iter().map(|p| p.bounding_box()))
+        .filter(|b| near(b))
+        .map(|b| (b.min, b.max))
+        .collect();
     let (min_y, max_y) = (chunk.terrain.min_y(), chunk.terrain.min_y() + chunk.terrain.height() - 1);
     let chunk = RefCell::new(chunk);
     let mut cells: HashMap<crate::registry::BlockStateId, continents::caves::Cell> = HashMap::new();
