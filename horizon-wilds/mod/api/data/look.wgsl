@@ -446,9 +446,10 @@ fn past_map(p: vec3<f32>, mapped: bool, low: bool) -> bool {
                     // (how much it falls: a column of water standing several blocks, not a step one block high)
                     face_of = smoothstep(1.5, 4.0, ka.z);
                     column = vec2<f32>(cell);
-                    // (a fall's own: how far in a cave it is at this height, between its lip's and its foot's)
+                    // (a fall's own: its lip's at its lip, its foot's a block and a half under it and on down: down a
+                    // shaft into a cave the game lights it with the shaft's full sky light, the cave round it dark)
                     let caves = cave_of(cell);
-                    cave_now = mix(caves.x, caves.y, clamp((ka.x - water.map.z - p.y) / max(ka.z - 1.0, 1.0), 0.0, 1.0));
+                    cave_now = mix(caves.x, caves.y, smoothstep(0.0, 1.5, ka.x - water.map.z - p.y));
                     var low = 1.0e9;
                     for (var r = 0; r < 4; r++) {
                         let way = select(vec2<i32>(0, select(-1, 1, r == 3)), vec2<i32>(select(-1, 1, r == 1), 0), r < 2);
