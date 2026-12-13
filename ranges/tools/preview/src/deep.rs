@@ -609,8 +609,18 @@ fn why(world: &Arc<continents::World>, x: i32, z: i32, r: i32) {
     let mut count: std::collections::BTreeMap<String, u32> = std::collections::BTreeMap::new();
     for j in cell(z - r)..=cell(z + r) {
         for i in cell(x - r)..=cell(x + r) {
+            // the map about the cell first (its columns' cost is the map's, not the caves')
+            let (ox, oz) = (deep::origin(i), deep::origin(j));
+            for k in 0..9 {
+                let _ = world.cached_column((ox + deep::CELL * f64::from(k % 3) / 2.0) as i32, (oz + deep::CELL * f64::from(k / 3) / 2.0) as i32);
+            }
+            let t = std::time::Instant::now();
             let k = match deep::why(world, i, j) {
-                Ok(s) => format!("ok {}", s.ty.name()),
+                Ok(s) => {
+                    let ms = t.elapsed().as_secs_f64() * 1000.0;
+                    println!("  {} cell {i} {j}: {ms:.0} ms", s.ty.name());
+                    format!("ok {}", s.ty.name())
+                }
                 Err(e) => e,
             };
             *count.entry(k).or_default() += 1;
