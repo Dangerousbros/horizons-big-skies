@@ -4,6 +4,76 @@ Branch `claude/ranges-caves-upper`, cut from `claude/modpack-synergy` at e6ba224
 merged in. Phase 1 (sections 1–8 below) was the design. James approved it as *"Approve with your picks"*, and phase 2
 built it. Section 0 says what was built and where it differs from the design. Section 7 has the proof.
 
+## 0a. James's feedback on 50ff1db (build 18)
+
+**1. Volcanoes are no longer hollowed by vanilla's caves.**
+
+Across a volcano's cone and a margin, vanilla's noise caves are shut in the density, so the cone is solid rock
+apart from the lava tubes and skylights. This is `terrain.rs` together with `upper::volcano_solid`.
+- **Weight.** The weight is 1 on the cone and fades to 0 between 0.72 and 0.97 of its reach, so there is no wall where vanilla's caves come back.
+- **Cheese and spaghetti.** The cave cover is raised to the ground.
+- **Noodles.** They are floored by a new `solid` field.
+- **Throat.** The throat term shuts the switch.
+- **Cave biomes.** None are placed there: the band is plains, so no lush or dripstone caves, and the tubes' own palette is basalt and blackstone.
+- **Carver holes.** Anything vanilla's carvers still open under the cone's top is filled with stone (`solidify_cones`), outside structure boxes.
+- **Ores.** All ores are −2.8% with the caves on against off, and no ore class rose by more than 0.12 a chunk. They are thinned where rock is solid, not added.
+
+![before](caves-upper/engine/volcano-before.png)
+![after](caves-upper/engine/volcano.png)
+
+The section runs west to east at z 2481, through James's view at 1141 2481.
+- **Before:** the cone's top is a vanilla void.
+- **After:** the cone is solid stone.
+
+**2. Glacier faces.** The barcode came from this tier's `ice.rs`. It iced every face beside air under the map's ground with a random 40% packed and 6% blue ice, and that included open cliff faces. Now it ices only faces with rock overhead (in caves, not on cliffs). It lays smooth bands: ice, packed ice and blue ice in level courses that wander with a broad noise, in masses about 13 blocks across. Ranges' glacier surface (`glaciers.rs`) already used smooth noise and is unchanged.
+
+**3. The great ice caverns** (`upper/cavern.rs`). There are 9 within 8 km of the middle.
+- **Size and route.** Most run 380 blocks along a mountain's side under the cold country. They are 25–41 tall and 26–34 wide, with a vaulted roof and a bowl floor.
+- **Ice.** The walls and roof are sheathed in banded ice, packed ice and blue ice, with rock showing in patches.
+- **Pillars and icicles.** Great pillars, 5–10 across, flare at their foot and head. Icicles hang from the roof, up to half its height.
+- **Frozen falls, ledges, chasms.** Frozen falls pour down the walls, packed-ice ledges with snow run along them, and one or two chasms 9–16 deep are crossed by blue-ice bridges.
+- **Floor.** It is snow, drifted.
+- **Light without shaders.** Sea lanterns sit behind ice panes in the roof and floor and in the pillars' cores. Two to four crevasses let daylight in from the glacier.
+- **The way in.** A passage climbs from its upper end out to the hillside.
+
+![across](caves-upper/engine/cavern-across.png)
+![along](caves-upper/engine/cavern-along.png)
+![slice at the floor + 4](caves-upper/engine/cavern-slice.png)
+
+**4. Joins with vanilla's caves** (`upper/blend.rs`).
+- **At the fill.** Fins of rock left between our cuts and vanilla's (a block open on 4 of its 6 sides) are cut away, so the joins are widened and rounded. This is never done next to the tier's water or lava.
+- **At decoration.** Cave faces within 14 blocks past a tube's wall take basalt, smooth basalt and blackstone, and past a cavern's wall its ice. The share falls with distance, in broad noise patches, so the palette fades into vanilla's stone instead of stopping at a face.
+
+The cavern slice above shows vanilla tunnels meeting the cavern.
+
+**Proof (build 18, `--probe --server-tick --cave-probe`)**
+
+| Check | Result |
+|---|---|
+| features_probe | 24/24 |
+| Ticks, 4 places (volcano 1141 2481, cavern -380 -3658, karst 1957 1678, island 839 -9660) | 0 over 50 ms; worst 11.5 ms (cavern) |
+| Skylights | 18/18 open |
+| Sinkholes | 5/5 open |
+| Structures | the same on and off |
+| Ores, all | −2.8% |
+| Cave tests | 11 passed, 1 ignored (census) |
+
+`ice_caverns_are_destinations` lists the caverns.
+
+**Places for go.ps1**
+
+```
+volcano   = "1141 104 2481"    # the cone James saw, now solid
+cavern    = "-358 175 -3797"   # the way in to the ice cavern (walk down it)
+cavern-in = "-380 145 -3658"   # inside, mid-cavern
+```
+
+**Gaps**
+
+- The ice fix (2) has not been rendered at James's spot, 286 221 -1868. The code no longer touches faces open to the sky.
+- Pointed dripstone where stone shows in the cavern is not placed.
+- The go.ps1 heights are estimates from the map's floor. Use `/tp` with `~` if needed.
+
 ## 0. What was built (phase 2)
 
 **James's picks:**
