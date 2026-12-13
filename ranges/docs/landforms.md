@@ -231,6 +231,27 @@ Other changes:
 - Strata beds are thicker, 22–54 blocks (were 20–46), so walls are taller.
 - **Uplift.** Ground more than 20 blocks over the sea is raised a further 0.3 block per block above that
   (`UPLIFT`), so the uplands stand higher over the lowlands without lifting the coast or the cold lowland.
+- **Valley sides up to the land (`SIDE`, after the playtest of e2773ec).** A channel's cone reaches 60 blocks
+  (`tile::REACH`) and fades out over its last 10 (`tile::reach_fade`, 400 blocks over 10). In the uplifted high
+  country a deep valley's cone still stood up to 100 blocks under the land there, so the fade cut the rest as a wall
+  up to 8–30 blocks a block steep. The game's 4-block density lattice draws a face that steep as 1-block pillars,
+  each its own height, running the full height of the cliff: the "vertical jaggedness" James saw at 286 221 −1868.
+  - Now, where the land stands over the cones (`land`: the map lifted as `natural` is), the ground rises to it from
+    the lowest cone. The rise starts as far in as needed to average 1.6 blocks a block (`SIDE`), at least 4 and
+    at most 36 blocks before the fade. It is keyed to the distance to the nearest channel of all, so ground nearer a
+    channel than that is as it was. A first try ramped each channel's own cone, and filled broad valleys between two
+    streams by up to 90 blocks.
+  - Only raises, never lowers; nothing within 14 blocks of a channel moves. `RANGES_LANDFORMS=-sides` turns it off.
+  - Seed 20261112, 2000 × 2000 blocks: in the glacier country about (0, −2000), 3.6% of columns raised (1.9% by more
+    than 20); in the three other regions checked, under 0.1%.
+  - Lattice steps steeper than 5 blocks a block (a pillar face) around (0, −2000): 2,344 → 804, the steepest 27.5 → 8.5.
+    At James's cliff (345 −1870, r 64): 54 → 10, steepest 19 → 6.5. The rest are strata risers and other faces, as
+    steep as elsewhere in the world (6.8–8.8 at worst).
+  - Engine proof (stage build of the fix): features_probe 24/24; server tick at 345 −1870, 0 ticks over 50 ms (max
+    3.4 ms). Scene renders, before (`RANGES_LANDFORMS=-sides`) and after, in ranges-playtest-5\feedback as
+    `44before-glacier-cliff-*` and `44after-glacier-cliff-*` (james 340 −1862, 672 680 −1744, 136 136 −1444).
+    The full-height fluted walls are gone. Shorter fluted faces remain, a strata riser low on James's cliff and the
+    lower face at 672: their map steps are 6–8 blocks a block, as steep as other faces in the world.
 - Knolls in high country move the ground up to 22 blocks (was 16); the 14-block hummocks are 3.5–5.5 (were 2.5–5).
   Each now takes its own share of the room down to the channel (hummocks 0.75, knolls 0.5 of `DETAIL_DOWN`), not one
   share of their sum: the knolls' bigger reach had been flattening the small hummocks on low ground, which held seed
