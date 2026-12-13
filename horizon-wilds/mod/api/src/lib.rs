@@ -27,6 +27,7 @@ mod sprites;
 mod synth;
 mod volcano;
 mod cave;
+mod room;
 mod watch;
 mod water;
 mod wind;
@@ -436,6 +437,8 @@ struct State {
     seconds: f32,
     /// The block the water's patterns are measured from (render.rs `Frame::noise_anchor`).
     noise_anchor: Option<[i32; 2]>,
+    /// Deep in a cave, its biome's water colour (render.rs `Frame::cave_tint`).
+    cave_tint: [f32; 4],
     audio: Option<audio::Audio>,
     /// The game's Master times Ambient volume, read from its options now and then.
     game_volume: f32,
@@ -584,6 +587,7 @@ impl Default for State {
             breeze: wind::Breeze::default(),
             seconds: 0.0,
             noise_anchor: None,
+            cave_tint: [0.0; 4],
             audio: None,
             game_volume: 1.0,
             heard_at: 0.0,
@@ -1053,10 +1057,30 @@ impl State {
                 }
             }
         }
+        // how far under the land: the sky seen from the head over the land's tops round about (the scan's), as the
+        // water in a cave is lit (`cave::cave`): deep in a cave 1, however high its roof (the rays straight up reach
+        // only 48); by a skylight or a cave's mouth, less
+        let chunks = &self.chunks;
+        let land = |x: i32, z: i32| {
+            let info = chunks.get(&[x >> 4, z >> 4])?;
+            let top = info.sky_top[info.column(x, z)];
+            (top != scan::NO_Y).then(|| f32::from(top) + 1.0)
+        };
+        let under = cave::cave(&land, eye);
+        // the space round the head, for the echo: rays through the blocks loaded (room.rs)
+        let block_at = |p: [i32; 3]| world.loaded([p[0], p[2]]).then(|| class_at(p));
+        let room = room::measure(&block_at, &land, eye);
         let k = 0.2;
         let e = &mut self.env;
+        if e.room_size <= 0.0 {
+            (e.room_size, e.room_open, e.room_hard) = (room.size, room.open, room.hard);
+        }
+        e.room_size += (room.size - e.room_size) * 0.5;
+        e.room_open += (room.open - e.room_open) * 0.5;
+        e.room_hard += (room.hard - e.room_hard) * 0.5;
         e.canopy += (canopy / weight - e.canopy) * k;
-        e.enclosed += (roof / weight - e.enclosed) * k;
+        e.under += (under - e.under) * k;
+        e.enclosed += ((roof / weight).max(under) - e.enclosed) * k;
         e.trees += ((leaves / 1500.0).min(1.0) - e.trees) * k;
         e.water += ((water / 45.0).min(1.0) - e.water) * k;
         e.flowing += ((if water > 0.5 { (flowing / water).min(1.0) } else { 0.0 }) - e.flowing) * k;
@@ -1503,7 +1527,8 @@ impl Hooks for Wilds {
         // (a teleport, a new world: at once); the place's amounts glide to it
         if state.ticks % 10 == 1 || teleported || state.habitat_to.is_none() {
             let r = flight::ring(state.flight.height) as f64;
-            let y = ground.map_or(block[1], |g| g.max(block[1] - 256));
+            // (deep in a cave, the cave's own biome where the player is: not the land's over its roof)
+            let y = if state.env.under > 0.5 { block[1] } else { ground.map_or(block[1], |g| g.max(block[1] - 256)) };
             let mut samples = Vec::with_capacity(9);
             for k in 0..9 {
                 let (dx, dz, w) = if k == 0 {
@@ -1517,6 +1542,16 @@ impl Hooks for Wilds {
                     samples.push((b, w));
                 }
             }
+            // (deep in a cave, its biome's water colour, for the cave's water: render.rs `Frame::cave_tint`)
+            state.cave_tint = if state.env.under > 0.5
+                && let Some(b) = state.snapshot.as_ref().and_then(|w| w.biome(block))
+                && let Some(biomes) = host.client_biomes()
+            {
+                let rgb = biomes.colors(b, [block[0], block[2]]).water;
+                [(rgb >> 16 & 0xFF) as f32 / 255.0, (rgb >> 8 & 0xFF) as f32 / 255.0, (rgb & 0xFF) as f32 / 255.0, 1.0]
+            } else {
+                [0.0; 4]
+            };
             let at_once = teleported || state.habitat_to.is_none();
             if let Some(name) = state.biomes.vote(&samples, 0.5, at_once) {
                 let h = habitat::habitat(&name);
@@ -1859,6 +1894,7 @@ impl Hooks for Wilds {
             std::mem::swap(&mut frame.motes, &mut state.drawn);
             frame.seconds = state.seconds;
             frame.noise_anchor = state.noise_anchor;
+            frame.cave_tint = state.cave_tint;
             frame.wind = match &env.air {
                 Some(air) => [air.dir[0], air.dir[1], air.strength, air.gust],
                 None => [env.wind[0], env.wind[1], env.wind_speed, env.gust],

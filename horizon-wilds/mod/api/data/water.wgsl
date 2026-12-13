@@ -23,6 +23,8 @@ struct Water {
     // the far map (water.rs `FarMap`): xy its corner (x, z) from the camera; z blocks to a cell; w cells across (0:
     // none)
     far: vec4<f32>,
+    // rgb: deep in a cave, its biome's water colour (render.rs `Frame::cave_tint`); w: 1 then, else 0
+    cave: vec4<f32>,
 }
 @group(0) @binding(6) var<uniform> water: Water;
 // the water's tint (the biome's) and how light its bed is (0 mud to 1 sand), each column's (water.rs `c`)
@@ -95,7 +97,24 @@ fn cave_of(t: vec2<i32>) -> vec2<f32> {
 // map doesn't take for its water: `WaterMap::d`'s fourth over 1024, water.rs's `caves`); below -1000 where none.
 fn cave_pool_of(t: vec2<i32>) -> f32 {
     let pool = floor(max(load_d(t).w, 0.0) / 1024.0 + 0.0001);
-    return select(-1.0e4, pool - 128.0, pool > 0.5);
+    return select(-1.0e4, pool - 128.0, pool > 0.5 && pool < 511.5);
+}
+// The y (the world's) under which column `t` is under the land: its ground's top (`cave::pack_ground`), a cave's
+// pool's block, or the map's water's bed; far over everything where nothing is known of it.
+fn land_over(t: vec2<i32>) -> f32 {
+    let n = floor(max(load_d(t).w, 0.0) / 1024.0 + 0.0001);
+    if n > 511.5 {
+        return n - 640.0;
+    }
+    if n > 0.5 {
+        return n - 128.0;
+    }
+    let kind = load_b(t).w;
+    if abs(kind - STILL) < 0.5 || abs(kind - RUNNING) < 0.5 {
+        let a = load_a(t);
+        return a.x - a.z;
+    }
+    return 1.0e4;
 }
 // Its top's, between the columns' middles at `u`.
 fn cave_at(u: vec2<f32>) -> f32 {
@@ -166,18 +185,24 @@ fn rock_round(p: vec3<f32>, seen: vec3<f32>) -> f32 {
     return select(luma(seen) * 0.6, sum / max(n, 1.0), n > 0.5);
 }
 
-// Water in a cave: a cool blue-grey, its streaks and glints kept as the look has them over the game's water; flat
-// water as bright as the game's own light on it says (`cave_light_now`), a fall as the rock round it (the game lights
-// it with a shaft's full sky light, which stands out against the dark cave round it; and the rock read pixel by
-// pixel would speckle a pool's surface with the rock's grain).
+// Water in a cave: the game's own colour for it (the biome's: a crystal cave's lavender, a copper cave's verdigris),
+// darker and calmer, its hue kept and its saturation lowered (to 0.43 of the game's: still water, never the
+// cave's stone), its streaks and glints kept as the look has them over the game's water; flat water as bright as the
+// game's own light on it says (`cave_light_now`), a fall as the rock round it (the game lights it with a shaft's full
+// sky light, which stands out against the dark cave round it; and the rock read pixel by pixel would speckle a pool's
+// surface with the rock's grain).
 fn in_cave(c: vec3<f32>) -> vec3<f32> {
     if cave_now <= 0.004 {
         return c;
     }
     let rock = select(rock_round(cave_at_now, cave_seen_now), cave_light_now, cave_light_now >= 0.0);
     let pattern = clamp(luma(c) / max(luma(cave_seen_now), 0.004), 0.55, 1.5);
-    let grey = vec3<f32>(0.84, 0.9, 1.0) * rock * 1.1 * pattern;
-    return mix(c, grey, cave_now);
+    // (the game's colour, each channel brought toward its brightest: the hue as it was, the saturation 0.43 of it;
+    // then as bright as the light there)
+    let top = max(cave_seen_now.r, max(cave_seen_now.g, cave_seen_now.b));
+    let calm = top - (top - cave_seen_now) * 0.43;
+    let toned = calm / max(luma(calm), 0.004) * rock * 1.1 * pattern;
+    return mix(c, toned, cave_now);
 }
 
 fn smooth_d(u: vec2<f32>) -> vec4<f32> {

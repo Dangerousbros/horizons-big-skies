@@ -293,6 +293,9 @@ struct Mote {
     more: [f32; 2],
     /// How far in a cave it is (`cave::cave`), for what is lit as the water is: below 0 until it is looked at.
     dark: f32,
+    /// How far in out of the wind it is (`cave::cave` where it starts: 0 under the open sky, 1 in a cave, under the
+    /// land), for what the wind carries; below 0 until it is looked at. The wind it rides is the open's share.
+    sheltered: f32,
 }
 
 /// A mote as it is drawn this frame.
@@ -389,6 +392,18 @@ fn activity(kind: Kind, env: &Env) -> f32 {
     if env.waves && (on_water(kind) || kind == Kind::Surf) {
         return 0.0;
     }
+    // (what lives on the land's top, out of sight and out of the wind over a cave's roof: none deep in one; by a
+    // skylight or a cave's mouth, some)
+    let surface = 1.0 - env.under;
+    match kind {
+        Kind::Pollen | Kind::Fluff | Kind::Firefly | Kind::Butterfly | Kind::Gnat | Kind::Mist | Kind::Glint | Kind::Sand | Kind::Spindrift => {
+            surface * activity_open(kind, env)
+        }
+        _ => activity_open(kind, env),
+    }
+}
+
+fn activity_open(kind: Kind, env: &Env) -> f32 {
     match kind {
         Kind::Pollen => env.pollen(),
         Kind::Fluff => env.fluff(),
@@ -538,13 +553,19 @@ impl Motes {
             if m.dark < 0.0 {
                 m.dark = if lit_as_water(m.kind) { crate::cave::cave(&top, m.pos) } else { 0.0 };
             }
+            // (no wind in a cave: what the wind carries hangs there, or drifts its own way)
+            if m.sheltered < 0.0 {
+                m.sheltered = if lit_as_water(m.kind) { m.dark } else { crate::cave::cave(&top, m.pos) };
+            }
+            let open = 1.0 - m.sheltered;
+            let wind = [wind[0] * open, wind[1] * open];
             let s = m.seed as f32 * (1.0 / 4_294_967_296.0) * 100.0;
             // (with the wind in plants on, what the air carries rides the gusts where it is, as the leaves do)
             let mut ridden = false;
             if let Some(air) = &air
                 && let Some(carried) = carried(m.kind)
             {
-                let v = air.velocity_at(m.pos[0], m.pos[1], m.pos[2]);
+                let v = air.velocity_at(m.pos[0], m.pos[1], m.pos[2]).map(|v| v * open);
                 let (carry, rate, settle) = carried;
                 let near_ground = m.kind == Kind::Sand || m.kind == Kind::Spindrift;
                 let wander = 0.18 * (1.0 - air.strength);
@@ -814,7 +835,7 @@ impl Motes {
             off = [-off[0], -off[1]];
         }
         let (x, z) = (eye[0] + f64::from(off[0]), eye[2] + f64::from(off[1]));
-        let new = |kind, pos: [f64; 3], vel, home, life, size, seed, more| Mote { kind, pos, vel, home, age: 0.0, life, size, seed, more, dark: -1.0 };
+        let new = |kind, pos: [f64; 3], vel, home, life, size, seed, more| Mote { kind, pos, vel, home, age: 0.0, life, size, seed, more, dark: -1.0, sheltered: -1.0 };
         if kind == Kind::Dust {
             // anywhere in the still air round the camera
             let y = eye[1] + f64::from(rng.range(-3.0, 4.0));
@@ -1357,6 +1378,34 @@ mod tests {
         fn column(&self, _x: i32, _z: i32) -> Option<Column> {
             Some(Column { ground_top: 63, ground: self.0, water: self.1, flowing: false })
         }
+    }
+
+    /// James (the caves' playtest): the wind's motes blowing in a cave. Dust hanging in the air round the camera in
+    /// a strong wind: out on the land it goes with the wind; in a cave (the land's top 30 blocks over it) it hangs
+    /// there, drifting only its own way; and nothing that lives on the land's top is there at all.
+    #[test]
+    fn in_a_cave_the_wind_carries_nothing() {
+        let windy = Env { habitat: crate::habitat::habitat("minecraft:desert"), arid: 1.0, sun: 1.0, wind: [1.0, 0.0], wind_speed: 0.9, gust: 0.8, ..Env::default() };
+        let drift = |env: &Env, terrain: &dyn Terrain| {
+            let (motes, _) = run(env, terrain, 6.0);
+            let dust: Vec<f64> = motes.list.iter().filter(|m| m.kind == Kind::Dust).map(|m| m.pos[0] - m.home[0]).collect();
+            assert!(dust.len() > 5, "dust in the air: {}", dust.len());
+            // (downwind, east: a wander either way averages out)
+            dust.iter().sum::<f64>() / dust.len() as f64
+        };
+        let open = drift(&windy, &Lawn(class::SOLID, false));
+        // (the camera at 65.6, the land's top at 96 all round: a cave)
+        struct Roof;
+        impl Terrain for Roof {
+            fn column(&self, _x: i32, _z: i32) -> Option<Column> {
+                Some(Column { ground_top: 95, ground: class::SOLID, water: false, flowing: false })
+            }
+        }
+        let cave = Env { under: 1.0, enclosed: 1.0, ..windy };
+        let still = drift(&cave, &Roof);
+        assert!(open > 0.5 && still.abs() < 0.15 * open, "dust carried {open:.2} blocks downwind in the open, {still:.2} in a cave");
+        assert_eq!(activity(Kind::Sand, &cave), 0.0);
+        assert_eq!(activity(Kind::Pollen, &Env { under: 1.0, ..Env { habitat: crate::habitat::habitat("minecraft:plains"), sun: 1.0, ..Env::default() } }), 0.0);
     }
 
     fn run(env: &Env, terrain: &dyn Terrain, seconds: f32) -> (Motes, Vec<Drawn>) {

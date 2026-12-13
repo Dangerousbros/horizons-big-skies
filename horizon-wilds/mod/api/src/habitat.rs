@@ -28,6 +28,15 @@ pub enum Kind {
     LushCave,
     DripCave,
     DeepDark,
+    /// Ranges' deep caves (`ranges/docs/caves.md`), each with its own sound: a lake of moss and dripleaf under a
+    /// skylight or two, a hall of crystals, a forest of giant mushrooms, copper round a trial chamber, ice, and a river
+    /// running through its tunnel.
+    DeepLush,
+    Crystal,
+    MushroomCave,
+    Copper,
+    IceCave,
+    CaveRiver,
     Nether,
     End,
 }
@@ -105,6 +114,28 @@ pub fn habitat(name: &str) -> Habitat {
     }
     if has("deep_dark") {
         return Habitat::new(DeepDark, 0.4, 0.3);
+    }
+    // (Ranges' deep caves, by the words their biomes' names will have: before the vanilla caves', and before the
+    // mushroom fields' and the frozen lands'. Birds in the deep lush cave only, near its skylights: the land's top's
+    // creatures are faded out under it, `soundscape::scene`)
+    let cave = has("cave") || has("cavern") || has("underground") || has("grotto");
+    if has("deep_lush") || cave && has("lush") && !has("lush_caves") {
+        return Habitat::new(DeepLush, 0.6, 1.0).voices(0.35, 0.0, 0.0, 0.25, 0.0).air(0.25, 0.5, 0.0, 0.0);
+    }
+    if has("crystal") || has("amethyst") || has("geode") {
+        return Habitat::new(Crystal, 0.45, 0.4);
+    }
+    if cave && (has("mushroom") || has("fung") || has("mycel")) {
+        return Habitat::new(MushroomCave, 0.55, 0.9);
+    }
+    if has("copper") {
+        return Habitat::new(Copper, 0.45, 0.4);
+    }
+    if cave && (has("ice") || has("frozen") || has("glacier")) {
+        return Habitat::new(IceCave, 0.0, 0.5);
+    }
+    if cave && (has("river") || has("stream")) {
+        return Habitat::new(CaveRiver, 0.45, 1.0);
     }
     if has("lush_caves") {
         return Habitat::new(LushCave, 0.6, 0.9).voices(0.0, 0.0, 0.0, 0.25, 0.0).air(0.25, 0.5, 0.0, 0.0);
@@ -337,7 +368,7 @@ pub fn cover(kind: Kind, ground: Ground, roofed: bool) -> Cover {
         };
     }
     match (kind, ground) {
-        (Nether | End | DeepDark | DripCave | Ocean, _) => BARE,
+        (Nether | End | DeepDark | DripCave | Crystal | Copper | IceCave | CaveRiver | Ocean, _) => BARE,
         (_, G::Snow | G::Stone | G::Gravel) => BARE,
         (_, G::Moss) => Cover { density: 0.3, green: &[(GRASS, 1.0), (FERN, 0.4)], flowers: 0.0, patch: &[] },
         (_, G::Mycelium) => Cover {
@@ -435,7 +466,7 @@ pub fn cover(kind: Kind, ground: Ground, roofed: bool) -> Cover {
         (Peaks, G::Grass) => Cover { density: 0.12, green: &[(GRASS, 1.0)], flowers: 0.03, patch: &[AZURE_BLUET] },
         (Snowy, G::Grass) => Cover { density: 0.05, green: &[(GRASS, 1.0)], flowers: 0.0, patch: &[] },
         (Beach | River, G::Grass) => Cover { density: 0.22, green: &[(GRASS, 1.0)], flowers: 0.04, patch: &[DANDELION] },
-        (Mushroom | Badlands | Desert | LushCave, G::Grass) => Cover { density: 0.2, green: &[(GRASS, 1.0)], flowers: 0.0, patch: &[] },
+        (Mushroom | Badlands | Desert | LushCave | DeepLush | MushroomCave, G::Grass) => Cover { density: 0.2, green: &[(GRASS, 1.0)], flowers: 0.0, patch: &[] },
     }
 }
 
@@ -465,6 +496,22 @@ mod tests {
             ("minecraft:the_end", Kind::End),
             ("minecraft:end_highlands", Kind::End),
             ("minecraft:stony_shore", Kind::Beach),
+            ("minecraft:dripstone_caves", Kind::DripCave),
+            ("minecraft:deep_dark", Kind::DeepDark),
+            // (Ranges' deep caves: their biomes' ids (claude/ranges-caves 8c35193; the deep lush lake is vanilla's
+            // lush_caves), and other words their names might have; the surface's own kept apart)
+            ("ranges:crystal_caves", Kind::Crystal),
+            ("ranges:mushroom_caves", Kind::MushroomCave),
+            ("ranges:copper_caves", Kind::Copper),
+            ("ranges:ice_caves", Kind::IceCave),
+            ("ranges:deep_lush_caves", Kind::DeepLush),
+            ("ranges:amethyst_caverns", Kind::Crystal),
+            ("ranges:ice_caverns", Kind::IceCave),
+            ("ranges:cave_river", Kind::CaveRiver),
+            ("minecraft:mushroom_fields", Kind::Mushroom),
+            ("minecraft:frozen_river", Kind::Snowy),
+            ("minecraft:ice_spikes", Kind::Snowy),
+            ("minecraft:river", Kind::River),
         ] {
             assert_eq!(habitat(name).kind, kind, "{name}");
         }
@@ -475,7 +522,8 @@ mod tests {
         use Kind::*;
         let kinds = [
             Plains, Meadow, Forest, Birch, DarkForest, Taiga, Jungle, Swamp, Savanna, Desert, Badlands, Snowy, Peaks,
-            Beach, Ocean, River, Mushroom, Cherry, PaleGarden, LushCave, DripCave, DeepDark, Nether, End,
+            Beach, Ocean, River, Mushroom, Cherry, PaleGarden, LushCave, DripCave, DeepDark, DeepLush, Crystal, MushroomCave, Copper,
+            IceCave, CaveRiver, Nether, End,
         ];
         for kind in kinds {
             for g in 0..Ground::COUNT as u8 {

@@ -89,6 +89,14 @@ BEDS = [
     ("river_rush", "water/126014_430339-hq.ogg", 60.0, 125.0, 4.0),
     ("river_roar", "water/682204_10938187-hq.ogg", 0.3, 58.4, 8.0),
     ("falls_big", "water/656632_11673893-hq.ogg", 1.0, 75.0, 4.0),
+    # the caves (James: "each cave biome needs its own soundscape", 2026-12-13). Drips all round in a big karst cave
+    # (Ojo Guareña: 3-43 s, past its fades, within 1.4 dB); drips on wet leaves for a lush cave (its steadiest 40 s);
+    # soft drips for the giant mushrooms (the steadiest 50 s of a very quiet recording, within 0.5 dB); water running
+    # into an underground sinkhole, the rumble of its chamber under it, for a river through a cave (all 22 s of it)
+    ("cave_drips", "caves/609161_938246-hq.ogg", 3.0, 40.0, 4.0),
+    ("lush_drips", "caves/452297_612689-hq.ogg", 5.0, 40.0, 3.0),
+    ("soft_drips", "caves/459983_6253486-hq.ogg", 166.0, 50.0, 4.0),
+    ("cave_river", "caves/552485_9847211-hq.ogg", 0.0, 22.0, 3.0),
 ]
 
 # name, source, how, [fade s, default 0.008]: ("whole",) the file; ("peaks", n, before, after) its n loudest moments, cut
@@ -132,6 +140,13 @@ SHOTS = [
     ("chirp", "insects/328966_850678-hq.ogg", ("chunks", 4, 2.6), 0.2),
     ("katydid", "insects/637065_6922646-hq.ogg", ("whole",), 0.2),
     ("serengeti", "savanna/818986_676927-hq.ogg", ("whole",), 2.0),
+    # the caves': a crystal ringing (a wine glass struck, and one sung by a wet finger, swelling in), metal groaning
+    # (two creaks, each whole) and dripping on thin metal (single drops) round the copper
+    ("crystal_a", "caves/716907_13167176-hq.ogg", ("peaks", 1, 0.1, 3.4)),
+    ("crystal_b", "caves/447799_5923045-hq.ogg", ("peaks", 1, 1.2, 3.0), 0.4),
+    ("metal_creak_a", "caves/119468_1819253-hq.ogg", ("whole",), 0.02),
+    ("metal_creak_b", "caves/238289_1554038-hq.ogg", ("whole",), 0.02),
+    ("metal_drip", "caves/683778_14876768-hq.ogg", ("peaks", 6, 0.03, 0.5)),
 ]
 
 

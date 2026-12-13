@@ -57,6 +57,13 @@ pub fn pack_pool(cave: f32, y: i32) -> f32 {
     pack(cave, cave) + 1024.0 * (y + 128).max(1) as f32
 }
 
+/// A column of land with no cave's pool found under it, its cave `cave` and the y of its ground's top (`ground`: the
+/// y of the air over its top block): as `pack`'s, and over 1024 its ground (512 on, so as never to be a pool's y).
+/// Water far under it (a lake, a river deep in a cave) is the cave's.
+pub fn pack_ground(cave: f32, ground: i32) -> f32 {
+    pack(cave, cave) + 1024.0 * (512 + (ground + 128).clamp(0, 511)) as f32
+}
+
 /// `pack` or `pack_pool` undone: the top's and the foot's.
 pub fn unpack(v: f32) -> (f32, f32) {
     let v = v.max(0.0) - 1024.0 * (v.max(0.0) / 1024.0 + 0.0001).floor();
@@ -67,7 +74,13 @@ pub fn unpack(v: f32) -> (f32, f32) {
 /// `pack_pool`'s y, if it is one.
 pub fn pool(v: f32) -> Option<i32> {
     let n = (v.max(0.0) / 1024.0 + 0.0001).floor() as i32;
-    (n > 0).then_some(n - 128)
+    (n > 0 && n < 512).then_some(n - 128)
+}
+
+/// `pack_ground`'s ground, if it is one.
+pub fn ground(v: f32) -> Option<i32> {
+    let n = (v.max(0.0) / 1024.0 + 0.0001).floor() as i32;
+    (n >= 512).then_some(n - 512 - 128)
 }
 
 #[cfg(test)]
@@ -124,7 +137,10 @@ mod tests {
         assert_eq!(pack(0.0, 0.0), 0.0);
         assert_eq!(pool(pack(1.0, 1.0)), None);
         for y in [-64, 0, 62, 319] {
+            let v = pack_ground(0.8, y);
+            assert_eq!((pool(v), super::ground(v)), (None, Some(y)));
             let v = pack_pool(0.8, y);
+            assert_eq!(super::ground(v), None);
             assert_eq!(pool(v), Some(y));
             let (t, f) = unpack(v);
             assert!((t - 0.8).abs() < 0.02 && (f - 0.8).abs() < 0.02, "{y}: {t} {f}");
