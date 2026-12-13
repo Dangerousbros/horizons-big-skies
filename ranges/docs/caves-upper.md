@@ -32,6 +32,13 @@ The views below are of the cavern at -437 -3764, from the map's blocks:
 | ![pillars](caves-upper/inside/map-pillars.png) up into the pillar forest and icicles | ![grotto](caves-upper/inside/map-grotto.png) into a grotto |
 | ![narrows](caves-upper/inside/map-narrows.png) the narrows' curtains | |
 
+The same cavern from the engine's own blocks (build 21, a `cave_probe` dump), with vanilla's caves and all decoration:
+
+| | |
+|---|---|
+| ![hall](caves-upper/inside/engine-hall.png) hall | ![chamber](caves-upper/inside/engine-chamber.png) chamber |
+| ![bridge](caves-upper/inside/engine-bridge.png) the chamber's two bridges over the chasm | ![pillars](caves-upper/inside/engine-pillars.png) pillars and icicles |
+
 **Glacier face** (James's spot, 286 221 -1868: a cliff about 115 tall, at x 346 and z -1808, rendered from engine dumps).
 - **Before:** the 50ff1db rule laid over the engine's blocks.
 - **Caves off:** Ranges' surface alone.
@@ -40,6 +47,43 @@ The views below are of the cavern at -437 -3764, from the map's blocks:
 The old rule speckled every rock face beside air under the map's ground, with no test for open air. That made the barcode.
 
 My first fix (cc0a00b) still iced faces under the cliff's overhangs. Now the cold-cave ice also skips any air within 4 blocks of a column open to the sky. The cliff's vertical fluting is Ranges' own cliff, the same with the caves off, so it is not ice.
+
+| before (50ff1db's rule) | caves off | after (build 21) |
+|---|---|---|
+| ![before](caves-upper/inside/glacier-before.png) | ![off](caves-upper/inside/glacier-caves-off.png) | ![after](caves-upper/inside/glacier-after.png) |
+
+In the box round the face, Ranges' own glacier has 7,976 packed or blue ice blocks. The old rule added about 6,300 more. Now the caves add 420, all in roofed caves: the two short bands at the left of "after" are inside a cave mouth in the cliff.
+
+**Proof (build 21, from 2637c77, which merges synergy e2773ec; `--probe --server-tick --cave-probe`)**
+
+| Check | Result |
+|---|---|
+| features_probe | 24/24 |
+| Ticks over 50 ms | 0 |
+| Worst tick, ordinary run | 5.6 ms |
+| Worst tick at the great chamber (-399 -3672) | 6.4 ms |
+| Worst tick at the glacier face (316 -1840) | 5.6 ms |
+| Worst tick at the volcano (1141 2481) | 3.8 ms |
+| Skylights | 18/18 open |
+| Sinkholes | 5/5 open |
+| Structures | the same on and off |
+| Ores, all | −3.4% (thinned only; the largest rise is 0.06 a chunk) |
+| Fluid ticks | 478 on, 478 off |
+| Cave tests | 11 passed, 1 ignored |
+
+**Places for go.ps1**
+
+```
+cavern-way-in   = "-355 175 -3799"   # the passage down into the cavern
+cavern-chamber  = "-422 90 -3690"    # the great chamber's near end
+cavern-bridge   = "-388 77 -3684"    # the edge of the chamber's chasm, its bridges in front
+glacier-face    = "286 221 -1868"    # James's spot; face the cliff to the north-east
+```
+
+**Gaps**
+
+- The views are this tier's own ray-caster, not the game. Light levels follow vanilla's spread, but the game's smooth lighting and textures differ.
+- The full preview suite was not re-run this round. It was stopped to keep the machine free for the engine build. The cave tests pass.
 
 ## 0a. James's feedback on 50ff1db (build 18)
 
