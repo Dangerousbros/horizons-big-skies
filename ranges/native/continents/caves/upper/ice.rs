@@ -48,13 +48,8 @@ pub fn sheath(seed: u64, [x, y, z]: [i32; 3], depth: i32) -> Option<&'static str
     }
     // the bands: level layers, warped a little across the rock
     let band = (fy / 2.3 + 2.2 * perlin(seed ^ 0x1CE5, fx / 21.0, fz / 21.0)).sin();
-    Some(if band > 0.55 && depth > 8 {
-        "minecraft:blue_ice"
-    } else if band > -0.45 {
-        "minecraft:packed_ice"
-    } else {
-        "minecraft:ice"
-    })
+    // (packed ice and blue ice only: plain ice melts by the light of a torch)
+    Some(if band > 0.55 && depth > 8 { "minecraft:blue_ice" } else { "minecraft:packed_ice" })
 }
 
 pub fn decorate(
@@ -147,7 +142,8 @@ pub fn decorate(
                             }
                         }
                     }
-                    Cell::Water if look([x, y + 1, z]) == Cell::Air => plan.push(([x, y, z], "minecraft:ice")),
+                    // (a pool's skin frozen as packed ice, which doesn't melt)
+                    Cell::Water if look([x, y + 1, z]) == Cell::Air => plan.push(([x, y, z], "minecraft:packed_ice")),
                     _ => {}
                 }
             }
