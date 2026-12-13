@@ -64,17 +64,26 @@ fn main() -> Result<(), Error> {
         }
         return Ok(());
     }
+    if args.get(3).map(String::as_str) == Some("sblk") {
+        for (k, v) in structure_blocks(&continents(seed)?, seed, &state_of)? {
+            println!("SBLK {k} {v}");
+        }
+        return Ok(());
+    }
     if args.get(3).map(String::as_str) == Some("child") {
         let ore = copper_ore(&continents(seed)?, seed, &name_of)?;
         for (k, n) in ore {
             println!("ORE {k} {n}");
+        }
+        for (k, v) in hanging(&continents(seed)?, seed, &state_of)? {
+            println!("FAULT {k} {v}");
         }
         for s in 0..20 {
             for (k, v) in structures(&continents(seed + s)?, seed + s)? {
                 println!("STRUCT {k} {v}");
             }
             if s < 4 {
-                for (k, v) in structure_blocks(&continents(seed + s)?, seed + s)? {
+                for (k, v) in structure_blocks(&continents(seed + s)?, seed + s, &state_of)? {
                     println!("SBLK {k} {v}");
                 }
             }
@@ -89,11 +98,18 @@ fn main() -> Result<(), Error> {
     let vanilla = OverworldGenerator::for_world_with_settings(data.clone(), seed, "minecraft:normal", "minecraft:overworld", false, Some(&vanilla_stem))?;
     let mut w = vanilla.worker();
     let (mut chunks, mut copper, mut geodes) = (0usize, 0usize, Vec::new());
+    let mut vanilla_biomes: BTreeMap<String, usize> = BTreeMap::new();
     for gz in 0..16 {
         for gx in 0..16 {
             let c = ChunkPos::new(gx * 5 - 40, gz * 5 - 40);
             let region = decorated(&mut w, c)?;
             chunks += 1;
+            // the biomes a vanilla world chooses: never one of Ranges'
+            for y in (-64..320).step_by(4) {
+                for q in (0..16).step_by(4) {
+                    *vanilla_biomes.entry(region[4].biome_at(q, y, q).to_owned()).or_default() += 1;
+                }
+            }
             // everything here came of the centre's decoration (its neighbours are only generated)
             let mut budding = Vec::new();
             for p in &region {
@@ -119,6 +135,12 @@ fn main() -> Result<(), Error> {
     }
     let mean = geodes.iter().sum::<usize>() as f64 / geodes.len().max(1) as f64;
     println!("vanilla (seed {seed}, {chunks} chunks decorated, {:.0} s):", t.elapsed().as_secs_f64());
+    let ranges_in_vanilla: Vec<_> = vanilla_biomes.iter().filter(|(n, _)| n.starts_with("ranges:")).collect();
+    println!(
+        "  biomes in the vanilla world: {} kinds, Ranges' among them: {ranges_in_vanilla:?} (cave biomes seen: {:?})",
+        vanilla_biomes.len(),
+        vanilla_biomes.iter().filter(|(n, _)| n.contains("cave") || n.contains("deep_dark")).collect::<Vec<_>>()
+    );
     println!("  copper ore a chunk: {:.1}", copper as f64 / chunks as f64);
     println!("  geodes: {}; budding amethyst a geode: mean {mean:.1}, {:?}", geodes.len(), {
         let mut g = geodes.clone();
@@ -152,6 +174,27 @@ fn main() -> Result<(), Error> {
         t.lines().filter_map(|l| l.strip_prefix("STRUCT ")).filter_map(|l| l.split_once(' ')).map(|(k, v)| (k.to_owned(), v.to_owned())).collect()
     };
     let (off_ore, on_ore, off_struct, on_struct) = (ores(&text), ores(&text_on), structs(&text), structs(&text_on));
+    // what hangs in the air, caves off and on
+    {
+        let faults = |t: &str| -> BTreeMap<String, (usize, usize, String)> {
+            t.lines()
+                .filter_map(|l| l.strip_prefix("FAULT "))
+                .filter_map(|l| {
+                    let mut it = l.splitn(4, ' ');
+                    Some((it.next()?.to_owned(), (it.next()?.parse().ok()?, it.next()?.parse().ok()?, it.next().unwrap_or("").to_owned())))
+                })
+                .collect()
+        };
+        let (off, on) = (faults(&text), faults(&text_on));
+        let sum = |m: &BTreeMap<String, (usize, usize, String)>| m.values().fold((0, 0), |a, v| (a.0 + v.0, a.1 + v.1));
+        let ((fo, uo), (fn_, un)) = (sum(&off), sum(&on));
+        println!("hanging blocks in {} decorated chunks of the regions and hearts (y {} to {}), caves off / on: floating {fo} / {fn_}, unsupported {uo} / {un}", on.len(), deep::FLOOR - 6, deep::TOP);
+        for (k, v) in &on {
+            if v.0 + v.1 > 0 {
+                println!("  {k}: {} floating, {} unsupported: {}", v.0, v.1, v.2);
+            }
+        }
+    }
     // the structures' own blocks, decorated, caves off and on
     {
         let blocks = |t: &str| -> BTreeMap<String, String> {
@@ -190,6 +233,62 @@ fn main() -> Result<(), Error> {
         differ.len(), &differ[..differ.len().min(8)], t.elapsed().as_secs_f64());
 
     trial_chambers(&cont, seed)?;
+
+    // the nearest ice cavern's biome: the engine's against the upper tier's band
+    {
+        let map = rc::world(seed);
+        let mut w = cont.worker();
+        let mut near = rc::caves::upper::cavern::caverns_near(&map, 0, 0, 6000);
+        near.sort_by(|a, b| a.min[0].hypot(a.min[1]).total_cmp(&b.min[0].hypot(b.min[1])));
+        match near.first() {
+            None => println!("ice caverns: none within 6000 blocks"),
+            Some(cav) => {
+                let t = Instant::now();
+                let (mut owned, mut wrong, mut leak) = (0usize, 0usize, 0usize);
+                let mut seen: BTreeMap<String, usize> = BTreeMap::new();
+                let mut lines = String::new();
+                let (c0, c1) = (((cav.min[0] as i32) >> 4).max(((cav.max[0] as i32) >> 4) - 24), (cav.max[0] as i32) >> 4);
+                let (d0, d1) = (((cav.min[1] as i32) >> 4).max(((cav.max[1] as i32) >> 4) - 24), (cav.max[1] as i32) >> 4);
+                for qz in d0..=d1 {
+                    for qx in c0..=c1 {
+                        let p = w.generate_proto(ChunkPos::new(qx, qz))?;
+                        for lz in (0..16i32).step_by(4) {
+                            for lx in (0..16i32).step_by(4) {
+                                let (x, z) = (qx * 16 + lx, qz * 16 + lz);
+                                let c = map.cached_column(x, z);
+                                let band = rc::caves::upper::ice_cavern_band(&map, x, z, &c);
+                                for y in (-64..320).step_by(4) {
+                                    if y as f32 >= c.ground - rc::ecology::SURFACE_DEPTH {
+                                        break;
+                                    }
+                                    let name = p.biome_at(lx, y, lz).to_owned();
+                                    let inside = band.is_some_and(|(lo, hi)| y >= lo && y <= hi);
+                                    if inside {
+                                        owned += 1;
+                                        wrong += usize::from(name != "ranges:ice_caves");
+                                    } else if name == "ranges:ice_caves" {
+                                        leak += 1;
+                                    }
+                                    if y % 16 == 0 {
+                                        *seen.entry(name.clone()).or_default() += 1;
+                                        lines.push_str(&format!("{x} {z} {y} {name}\n"));
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                println!(
+                    "ice cavern at {:.0} {:.0}..{:.0} {:.0}: {owned} quarts in its band, {wrong} not ranges:ice_caves, {leak} ranges:ice_caves outside it ({:.0} s); seen {seen:?}",
+                    cav.min[0], cav.min[1], cav.max[0], cav.max[1], t.elapsed().as_secs_f64()
+                );
+                if let Ok(dir) = std::env::var("CAVES_DUMP") {
+                    std::fs::create_dir_all(&dir)?;
+                    std::fs::write(Path::new(&dir).join("ice-biome.txt"), lines)?;
+                }
+            }
+        }
+    }
 
     // 3. the rivers' water after generation
     let map = rc::world(seed);
@@ -313,9 +412,37 @@ fn main() -> Result<(), Error> {
             let (cx, cz) = ((r.c[0] as i32) >> 4, (r.c[1] as i32) >> 4);
             let n = half >> 4;
             let mut out = String::new();
+            let mut biomes = String::new();
+            let (mut owned, mut wrong, mut vanilla_in) = (0usize, 0usize, 0usize);
+            let mut seen: BTreeMap<String, usize> = BTreeMap::new();
             for qz in cz - n..=cz + n {
                 for qx in cx - n..=cx + n {
                     let p = w.generate_proto(ChunkPos::new(qx, qz))?;
+                    // the engine's biomes, a quart at a time (sampled at the quart's corner), against the regions' bands
+                    for y in [-16, -24, -32, -40, -48] {
+                        for lz in (0..16i32).step_by(4) {
+                            for lx in (0..16i32).step_by(4) {
+                                let (x, z) = (qx * 16 + lx, qz * 16 + lz);
+                                let name = p.biome_at(lx, y, lz).to_owned();
+                                biomes.push_str(&format!("{x} {z} {y} {name}\n"));
+                                *seen.entry(name.clone()).or_default() += 1;
+                                let c = map.cached_column(x, z);
+                                if let Some((s, lo, hi)) = region::biome_band(&map, x, z)
+                                    && y >= lo
+                                    && y <= hi
+                                    && (y as f32) < c.ground - rc::ecology::SURFACE_DEPTH
+                                {
+                                    owned += 1;
+                                    if name != rc::caves::biome::deep_biome(s).0 {
+                                        wrong += 1;
+                                        if matches!(name.as_str(), "minecraft:lush_caves" | "minecraft:dripstone_caves" | "minecraft:deep_dark") {
+                                            vanilla_in += 1;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                     for y in [-16, -24, -32, -40, -48] {
                         for lz in 0..16i32 {
                             for lx in 0..16 {
@@ -331,6 +458,11 @@ fn main() -> Result<(), Error> {
             }
             let file = dir.join(format!("{}-level.txt", style_name(style)));
             std::fs::write(&file, out)?;
+            std::fs::write(dir.join(format!("{}-biome.txt", style_name(style))), biomes)?;
+            println!(
+                "biomes about the {} region: {owned} quarts it owns, {wrong} not its biome ({vanilla_in} of them vanilla's lush, dripstone or deep dark caves); all seen: {seen:?}",
+                style_name(style)
+            );
             println!("mapped the {} region at {:.0} {:.0} (radius {:.0}) to {} ({:.0} s)", style_name(style), r.c[0], r.c[1], r.r, file.display(), t.elapsed().as_secs_f64());
         }
     }
@@ -539,7 +671,7 @@ fn trial_chambers(cont: &OverworldGenerator, seed: i64) -> Result<(), Error> {
 
 /// The blocks inside structures' pieces in the decorated chunks round the two nearest copper regions' trial chambers:
 /// a hash and a count a chunk, to compare caves off and on. Keys are "seed:cx,cz|structure names".
-fn structure_blocks(g: &OverworldGenerator, seed: i64) -> Result<Vec<(String, String)>, Error> {
+fn structure_blocks(g: &OverworldGenerator, seed: i64, state_of: &dyn Fn(BlockStateId) -> String) -> Result<Vec<(String, String)>, Error> {
     use std::hash::{DefaultHasher, Hash, Hasher};
     let map = rc::world(seed);
     let mut w = g.worker();
@@ -589,6 +721,8 @@ fn structure_blocks(g: &OverworldGenerator, seed: i64) -> Result<Vec<(String, St
                     let region = decorated(&mut w, pos)?;
                     let p = &region[4];
                     let (mut h, mut n) = (DefaultHasher::new(), 0usize);
+                    // (SBLK_DUMP=DIR: the blocks too, to DIR/<seed>_<x>_<z>_<caves>.txt, to see what differs)
+                    let mut dump = std::env::var("SBLK_DUMP").ok().map(|d| (d, String::new()));
                     for lx in 0..16i32 {
                         for lz in 0..16i32 {
                             for y in -64..320 {
@@ -596,9 +730,17 @@ fn structure_blocks(g: &OverworldGenerator, seed: i64) -> Result<Vec<(String, St
                                 if boxes.iter().any(|b| (b.min[0]..=b.max[0]).contains(&x) && (b.min[1]..=b.max[1]).contains(&y) && (b.min[2]..=b.max[2]).contains(&z)) {
                                     (lx, y, lz, format!("{:?}", p.terrain.block(lx, y, lz))).hash(&mut h);
                                     n += 1;
+                                    if let Some((_, text)) = &mut dump {
+                                        text.push_str(&format!("{x} {y} {z} {}\n", state_of(p.terrain.block(lx, y, lz))));
+                                    }
                                 }
                             }
                         }
+                    }
+                    if let Some((dir, text)) = dump {
+                        let caves = std::env::var("RANGES_CAVES").unwrap_or_else(|_| "on".into());
+                        std::fs::create_dir_all(&dir)?;
+                        std::fs::write(Path::new(&dir).join(format!("{seed}_{}_{}_{caves}.txt", pos.x, pos.z)), text)?;
                     }
                     out.push((format!("{seed}:{},{}|{}", pos.x, pos.z, names.join("+")), format!("{:x} {n}", h.finish())));
                     done += 1;
@@ -607,6 +749,33 @@ fn structure_blocks(g: &OverworldGenerator, seed: i64) -> Result<Vec<(String, St
                     }
                 }
             }
+        }
+    }
+    Ok(out)
+}
+
+/// What hangs in the air (continents::caves::deep::settle `faults`) in decorated chunks of each showcase region: three
+/// at its heart (or chamber) and six about its middle. Lines "kind:x,z floating unsupported what".
+fn hanging(g: &OverworldGenerator, seed: i64, state_of: &dyn Fn(BlockStateId) -> String) -> Result<Vec<(String, String)>, Error> {
+    use rc::caves::deep::settle;
+    let map = rc::world(seed);
+    let mut w = g.worker();
+    let mut out = Vec::new();
+    for (style, r) in showcase(&map) {
+        let (hx, hz) = r.heart.as_ref().map_or((r.c[0], r.c[1]), |h| (h.c[0], h.c[1]));
+        let mut at: Vec<(f64, f64)> = vec![(hx, hz), (hx + 24.0, hz), (hx, hz - 24.0)];
+        for k in 0..6 {
+            let a = f64::from(k) * std::f64::consts::TAU / 6.0 + 0.4;
+            at.push((r.c[0] + 0.6 * r.r * a.cos(), r.c[1] + 0.6 * r.r * a.sin()));
+        }
+        for (x, z) in at {
+            let (cx, cz) = ((x as i32) >> 4, (z as i32) >> 4);
+            let region = decorated(&mut w, ChunkPos::new(cx, cz))?;
+            let p = &region[4];
+            let (x0, z0) = (cx * 16, cz * 16);
+            let f = settle::faults([x0, deep::FLOOR - 6, z0], [x0 + 15, deep::TOP, z0 + 15], &|q| Some(state_of(p.terrain.block(q[0] - x0, q[1], q[2] - z0))));
+            let what = format!("{:?} {:?} at {:?} {:?}", f.floating, f.unsupported, f.where_floating.first(), f.where_unsupported.first()).replace(' ', "_");
+            out.push((format!("{}:{x0},{z0}", style_name(style)), format!("{} {} {what}", f.floating_blocks(), f.unsupported_blocks())));
         }
     }
     Ok(out)

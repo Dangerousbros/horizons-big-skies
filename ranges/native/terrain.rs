@@ -252,7 +252,10 @@ pub fn bundle(bundle: &str, mut base: BTreeMap<String, String>) -> BTreeMap<Stri
 // - biome/NAME.json: a biome ranges:NAME, a copy of a vanilla biome (`copy_of`: the same climate, colours, sounds,
 //   mobs, carvers and tags) with placed features added to its decoration steps (`prepend`, `append`, by step name);
 //   `chosen` says where a Continents world has it: "swap", wherever vanilla's picker chooses `copy_of` (the biome
-//   source's entries are renamed, `biome_source`), or "rule", where continents::ecology chooses it from the map.
+//   source's entries are renamed, `biome_source`), "rule", where continents::ecology chooses it from the map, or
+//   "cave", where the caves choose it (continents::caves::biome: their regions and caverns, in their own cells).
+//   `remove` takes placed features out of the copy, `swap` puts one in another's place, and `merge` sets keys over
+//   the copy's (its water colour).
 // A vanilla world never names any of them, so it stays vanilla.
 
 /// Vanilla's decoration steps (`GenerationStep.Decoration`), by the names biome files use.
@@ -279,6 +282,12 @@ struct BiomeDef {
     /// Placed features added before and after each step's own.
     prepend: Vec<(usize, Vec<String>)>,
     append: Vec<(usize, Vec<String>)>,
+    /// Placed features taken out of every step (the caves' biomes: a copy of the dripstone caves without its dripstone).
+    remove: Vec<String>,
+    /// Placed features swapped for others in their place (in place, so the steps keep vanilla's order).
+    swaps: Vec<(String, String)>,
+    /// Keys set over the copy's own, object into object (the caves' biomes: their water colour).
+    merge: Value,
 }
 
 impl BiomeDef {
@@ -300,18 +309,58 @@ impl BiomeDef {
             copy_of: v.get("copy_of")?.as_str()?.to_owned(),
             swap: match v.get("chosen")?.as_str()? {
                 "swap" => true,
-                "rule" => false,
+                "rule" | "cave" => false,
                 _ => return None,
             },
             prepend: steps("prepend")?,
             append: steps("append")?,
+            remove: match v.get("remove") {
+                None => Vec::new(),
+                Some(list) => list.as_array()?.iter().map(|n| n.as_str().map(str::to_owned)).collect::<Option<_>>()?,
+            },
+            merge: v.get("merge").cloned().unwrap_or(Value::Null),
+            swaps: match v.get("swap") {
+                None => Vec::new(),
+                Some(map) => map.as_object()?.iter().map(|(a, b)| b.as_str().map(|b| (a.clone(), b.to_owned()))).collect::<Option<_>>()?,
+            },
         })
     }
 
     /// The copy of `vanilla` (its JSON), with the features added.
     fn make(&self, vanilla: &str) -> Option<String> {
         let mut v: Value = serde_json::from_str(vanilla).ok()?;
+        fn merge(into: &mut Value, from: &Value) {
+            match (into, from) {
+                (Value::Object(a), Value::Object(b)) => {
+                    for (k, w) in b {
+                        merge(a.entry(k.clone()).or_insert(Value::Null), w);
+                    }
+                }
+                (slot, w) => *slot = w.clone(),
+            }
+        }
+        if !self.merge.is_null() {
+            merge(&mut v, &self.merge);
+        }
         let steps = v.get_mut("features")?.as_array_mut()?;
+        for step in steps.iter_mut() {
+            for (from, to) in &self.swaps {
+                match step {
+                    Value::Array(list) => list.iter_mut().filter(|n| n.as_str() == Some(from.as_str())).for_each(|n| *n = Value::from(to.as_str())),
+                    Value::String(n) if n == from => *step = Value::from(to.as_str()),
+                    _ => {}
+                }
+            }
+        }
+        if !self.remove.is_empty() {
+            for step in steps.iter_mut() {
+                if let Some(list) = step.as_array_mut() {
+                    list.retain(|n| n.as_str().is_none_or(|n| !self.remove.iter().any(|r| r == n)));
+                } else if step.as_str().is_some_and(|n| self.remove.iter().any(|r| r == n)) {
+                    *step = json!([]);
+                }
+            }
+        }
         for (i, _) in self.prepend.iter().chain(&self.append) {
             while steps.len() <= *i {
                 steps.push(json!([]));
@@ -361,17 +410,43 @@ pub fn own_biomes() -> impl Iterator<Item = (&'static str, f32)> {
         .filter(|(name, _)| {
             proof_on() && (name.starts_with("minecraft:") || biome_defs().iter().any(|d| !d.swap && d.name == *name))
         })
-        // and the caves' (continents::caves: the sulfur caves under the geothermal sites)
-        .chain(continents::caves::upper::cave_biomes().filter(|_| proof_on()))
+        // and the caves' (continents::caves::biome: the sulfur caves, the ice caverns, the deep regions)
+        .chain(continents::caves::biome::cave_biomes().filter(|_| proof_on()))
 }
 
 /// The temperature field's value at a column's block y below its surface biome: a cave biome's code where the caves
-/// choose one (`cave`: continents::caves::upper::cave_biome), else `value`.
-fn cave_code(c: &continents::Column, cave: Option<(f32, i32, i32)>, y: i32, value: f32) -> f32 {
-    match cave {
-        Some((code, lo, hi)) if y >= lo && y <= hi && (y as f32) < c.ground - continents::ecology::SURFACE_DEPTH => code,
+/// choose one (`bands`: continents::caves::biome), else `value`. Never where vanilla's own table gives the deep dark
+/// (its ancient cities, and the structures it turns away, stay as they are): the regions keep clear of it already
+/// (continents::caves::deep::region `dark_top`), this makes sure.
+fn cave_code(c: &continents::Column, bands: &continents::caves::biome::Bands, y: i32, value: f32) -> f32 {
+    match bands.code(c, y) {
+        Some(code) if !vanilla_deep_dark(c, y, value) => code,
         _ => value,
     }
+}
+
+/// Vanilla's multi-noise table (its biome names; Ranges' copies not swapped in), as the biome source last found it.
+static VANILLA_CLIMATE: std::sync::RwLock<Option<Arc<crate::worldgen::climate::ClimateIndex<bool>>>> = std::sync::RwLock::new(None);
+
+/// Keeps vanilla's table (each entry: whether it is the deep dark), for `vanilla_deep_dark`.
+pub fn keep_vanilla_climate(entries: &[(crate::worldgen::climate::ParameterPoint, String)]) {
+    let marked = entries.iter().map(|(p, n)| (*p, n == "minecraft:deep_dark")).collect();
+    if let Ok(index) = crate::worldgen::climate::ClimateIndex::new(marked)
+        && let Ok(mut kept) = VANILLA_CLIMATE.write()
+    {
+        *kept = Some(Arc::new(index));
+    }
+}
+
+/// Whether vanilla's table gives the deep dark at a column's block y, the temperature there being `temperature`
+/// (the climate as the router gives it: the map's fields, and the depth (ground - y) / 128 by the map's offset).
+fn vanilla_deep_dark(c: &continents::Column, y: i32, temperature: f32) -> bool {
+    let Ok(kept) = VANILLA_CLIMATE.read() else { return false };
+    let Some(index) = kept.as_ref() else { return false };
+    let offset = Field::Offset.column_value(*c, y);
+    let depth = offset + 1.5 - 3.0 * (y as f32 + 64.0) / 384.0;
+    let target = crate::worldgen::climate::TargetPoint::from_values([temperature, c.humidity, c.continentalness, c.erosion, depth, c.weirdness]);
+    index.searcher().find(target).is_ok_and(|dark| *dark)
 }
 
 /// Whether Ranges chooses its own biomes (continents::ecology). `RANGES_OWN_BIOMES=off` turns it off for the whole
@@ -2036,9 +2111,11 @@ impl DensitySampler for MapSampler {
             Field::Temperature if proof_on() => {
                 let c = world.cached_column(x, z);
                 let value = continents::ecology::temperature_field(world, x, z, &c, y);
-                // (the cave biome only in its band: y 0 up to 20 under the ground)
-                let cave = (y >= 0 && y as f32 <= c.ground - continents::ecology::SURFACE_DEPTH).then(|| continents::caves::upper::cave_biome(world, x, z, &c)).flatten();
-                cave_code(&c, cave, y, value)
+                // (the cave biomes only in their bands, under the surface biome's reach)
+                if y as f32 >= c.ground - continents::ecology::SURFACE_DEPTH {
+                    return Ok(value);
+                }
+                cave_code(&c, &continents::caves::biome::bands(world, x, z, &c), y, value)
             }
             field => field.column_value(world.cached_column(x, z), y),
         })
@@ -2085,10 +2162,14 @@ impl DensitySampler for MapSampler {
                     let c = world.cached_column(x, z);
                     let chosen = continents::ecology::surface(world, x, z, &c);
                     let low = volume.block(Axis::Y, 0).unwrap();
-                    let cave = (low as f32 <= c.ground - continents::ecology::SURFACE_DEPTH).then(|| continents::caves::upper::cave_biome(world, x, z, &c)).flatten();
+                    let bands = if low as f32 <= c.ground - continents::ecology::SURFACE_DEPTH {
+                        continents::caves::biome::bands(world, x, z, &c)
+                    } else {
+                        continents::caves::biome::Bands::default()
+                    };
                     for (iy, value) in out.iter_mut().enumerate() {
                         let y = volume.block(Axis::Y, iy).unwrap();
-                        *value = cave_code(&c, cave, y, continents::ecology::field_value(&c, chosen, y));
+                        *value = cave_code(&c, &bands, y, continents::ecology::field_value(&c, chosen, y));
                     }
                 }
                 field => {

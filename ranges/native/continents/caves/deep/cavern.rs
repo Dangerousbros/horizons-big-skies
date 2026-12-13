@@ -35,7 +35,7 @@ impl Thing {
             }
             Thing::Mush(m) => {
                 let r = m.caps.iter().map(|c| c.r).fold(m.stem, f64::max) + 1.0;
-                ([(m.x - r).floor() as i32, (m.x + r).ceil() as i32], [(m.z - r).floor() as i32, (m.z + r).ceil() as i32], [m.base - 1, m.top() + 2])
+                ([(m.x - r).floor() as i32, (m.x + r).ceil() as i32], [(m.z - r).floor() as i32, (m.z + r).ceil() as i32], [m.base - 1, m.crown() + 2])
             }
             Thing::Shard(s) => {
                 let b = s.tip();
@@ -174,8 +174,18 @@ struct Mush {
 }
 
 impl Mush {
-    fn top(&self) -> i32 {
-        self.caps.iter().map(|c| c.y).max().unwrap_or(self.base)
+    /// The highest block of the mushroom: a red dome rises about 0.6 of its radius over its cap's y.
+    fn crown(&self) -> i32 {
+        self.caps.iter().map(|c| if c.red { c.y + (0.6 * c.r).ceil() as i32 } else { c.y }).max().unwrap_or(self.base)
+    }
+
+    /// The stem's top (exclusive): into the shell of the highest red dome, so the dome sits on it, else the top plate.
+    fn stem_top(&self) -> i32 {
+        self.caps
+            .iter()
+            .map(|c| if c.red { (f64::from(c.y) + 0.6 * c.r - 0.7).floor() as i32 + 1 } else { c.y })
+            .max()
+            .unwrap_or(self.base)
     }
 
     fn at(&self, seed: u64, x: i32, y: i32, z: i32) -> Option<&'static str> {
@@ -211,7 +221,7 @@ impl Mush {
                 }
             }
         }
-        (y >= self.base && y < self.top() && rho <= self.stem).then_some("minecraft:mushroom_stem")
+        (y >= self.base && y < self.stem_top() && rho <= self.stem).then_some("minecraft:mushroom_stem")
     }
 }
 
