@@ -1,4 +1,4 @@
-//! The caves' check in the game's own generator (docs/caves-upper.md 7), seed 20261112, with no window and no saves:
+﻿//! The caves' check in the game's own generator (docs/caves-upper.md 7), seed 20261112, with no window and no saves:
 //! chunks generated and decorated (a 3x3 region each, the middle counted) on a grid over the land and where the upper
 //! tier's caves are (karst, the inland volcano's tubes, glacier caves, sea passages, halls), three ways:
 //! - **on**: a Continents world with the caves;
@@ -383,6 +383,65 @@ fn measure(data: &Arc<GeneratorData>, settings: &str, list: &[(&'static str, Chu
 
 /// A section of the real blocks along the line from `from` to `to` (x z), y0 to y1, as a PPM, 3 pixels a block (a
 /// column a block along the line).
+/// Every skylight of the tubes at the probe's volcanoes, in the engine's decorated blocks: open from the sky down to a
+/// rubble cone's top that lies 2 or more under the tube's roof (a way in), or plugged.
+fn skylights(data: &Arc<GeneratorData>, map: &Arc<rc::World>) -> Result<(), Error> {
+    use rc::caves::upper::tubes;
+    let registry = data.registry();
+    let g = OverworldGenerator::for_world_with_settings(data.clone(), SEED, "minecraft:normal", "minecraft:overworld", true, Some(&stem("ranges:continents")))?;
+    let mut worker = g.worker();
+    let name_of = |s| registry.state(s).map_or("", |b| b.name.as_str());
+    let (mut ok, mut all) = (0, 0);
+    for (vx, vz) in [(1057, 2601), (814, -9725), (-2163, -7690), (5137, 6896)] {
+        for t in tubes::tubes_near(map, vx, vz) {
+            for &(i, _) in &t.skylights {
+                all += 1;
+                let p = t.pts[i];
+                let (x, z) = (p[0].floor() as i32, p[1].floor() as i32);
+                let region = decorated(&g, &mut worker, ChunkPos::new(x >> 4, z >> 4))?;
+                let c = &region[4];
+                let block = |y: i32| name_of(c.terrain.block(x & 15, y, z & 15));
+                let floor = (p[2] - 0.55 * t.b).floor() as i32 - 1;
+                let roof = (p[2] + t.b).floor() as i32;
+                let ground = map.cached_column(x, z).ground.ceil() as i32;
+                // down from the sky: the first block that isn't open is the cone's top (or the floor)
+                let top = (floor..ground + 24).rev().find(|&y| !open(block(y))).unwrap_or(floor);
+                let way_in = top + 2 <= roof;
+                if way_in {
+                    ok += 1;
+                }
+                println!("  skylight {x} {z}: ground {ground}, roof {roof}, rubble top {top} ({}): {}", block(top),
+                    if way_in { "open into the tube" } else { "PLUGGED" });
+            }
+        }
+    }
+    println!("skylights open from the sky into their tubes: {ok} of {all}");
+    // the sinkholes: open from the sky down the throat to the rubble cone in the chamber
+    let (mut ok, mut all) = (0, 0);
+    for j in -16..16 {
+        for i in -16..16 {
+            let Some(s) = rc::caves::upper::karst::sink_in(map, i, j) else { continue };
+            all += 1;
+            let (x, z) = (s.x.floor() as i32, s.z.floor() as i32);
+            let region = decorated(&g, &mut worker, ChunkPos::new(x >> 4, z >> 4))?;
+            let c = &region[4];
+            let block = |y: i32| name_of(c.terrain.block(x & 15, y, z & 15));
+            let ground = map.cached_column(x, z).ground.ceil() as i32;
+            let floor = s.chamber.floor as i32;
+            let top = (floor - 1..ground + 24).rev().find(|&y| !open(block(y))).unwrap_or(floor);
+            // open down past the throat's foot into the chamber (within 8 of its floor)
+            let way_in = top <= floor + 8;
+            if way_in {
+                ok += 1;
+            }
+            println!("  sinkhole {x} {z}: ground {ground}, chamber floor {floor}, first solid {top} ({}): {}", block(top),
+                if way_in { "open into the chamber" } else { "PLUGGED" });
+        }
+    }
+    println!("sinkholes open from the sky into their chambers: {ok} of {all}");
+    Ok(())
+}
+
 fn section(data: &Arc<GeneratorData>, out: &Path, name: &str, from: (i32, i32), to: (i32, i32), (y0, y1): (i32, i32)) -> Result<(), Error> {
     let registry = data.registry();
     let g = OverworldGenerator::for_world_with_settings(data.clone(), SEED, "minecraft:normal", "minecraft:overworld", true, Some(&stem("ranges:continents")))?;
@@ -523,6 +582,7 @@ fn main() -> Result<(), Error> {
     println!("structures reaching the chunks: on {:?}\n                                off {:?}\n                                vanilla {:?}", on.structures, off.structures, vanilla.structures);
     println!("structures {} (on and off)", if on.structures == off.structures { "the same" } else { "DIFFER" });
     println!("ms a decorated region: on {:.1}, off {:.1}, vanilla {:.1}", on.ms / n as f64, off.ms / n as f64, vanilla.ms / n as f64);
+    skylights(&data, &map)?;
     if let Some(dir) = args.get(2) {
         let out = Path::new(dir);
         std::fs::create_dir_all(out)?;

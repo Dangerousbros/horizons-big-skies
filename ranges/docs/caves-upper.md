@@ -570,6 +570,19 @@ Coal under y 8 is the one ore row over ±3%: 0.81 to 0.75 a chunk.
 
 - **Openings** (40,430 dry columns): 242 open columns against 202 with caves off; 71 openings against 64 (+11%,
   inside the +20% target); large openings 2 and 2.
+- **Ways in, in the engine's decorated blocks** (build 14, `cave_probe`'s skylight check): **18 of 18 skylights**
+  at four volcanoes, inland and island, are open from the sky down into their tube, the rubble cone's top 2 or more
+  under the roof; **5 of 5 sinkholes** are open down into their chamber. Before the fix (review after merge 31ee379)
+  none of the skylights was: four faults, each fixed and committed:
+  - the rubble cone rose to 5 under the ground, above a tube's roof (6–9 under): it now stays 2.5 under the roof;
+  - Ranges' detail step filled them as vanilla trap shafts (`detail.rs` `plug_shafts`): the tier's entrances
+    (`caves::upper::entrance`) are now left alone, and no detail block is built in them;
+  - the engine's surface is interpolated from a 4-block lattice and on a steep cone stood up to 8 over the map's
+    ground, past the cut (ground + 2): the openings now cut to ground + 12 (`OVERCUT`; a cut takes only solid
+    blocks, so it stops at the sky);
+  - on a snowy peak the surface's snow block counted as ice, which cuts leave: a sinkhole's or skylight's cut now
+    takes it.
+  Openings after the fix: 70 against 64 with caves off (+9%); open columns 277 against 202.
 - **Falls and springs, in the engine:** flowing water 47 blocks on against 4 off, falling water 70 against 4 (the
   4 are vanilla's own). **Fluid ticks scheduled: 283 on, 283 off**, so the caves' water schedules none.
   Postprocessing marks: 33,892 on against 33,206 off (+2%). The tier marks nothing (no `pour` call is made); the

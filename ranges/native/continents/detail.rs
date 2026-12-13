@@ -131,6 +131,16 @@ pub fn plan(world: &Arc<World>, x0: i32, z0: i32, look: &mut dyn FnMut([i32; 3])
         };
         super::shores::build(world, x0, z0, &mut ground, &mut shore_block, &mut out);
     }
+    // none of it in a cave tier's way in from the sky (a skylight, a sinkhole's throat): a snow patch or a boulder
+    // would cap it
+    if super::caves::on("upper") {
+        let mut entrance: HashMap<(i32, i32), bool> = HashMap::new();
+        let tail: Vec<_> = out
+            .drain(shafts..)
+            .filter(|(p, _)| !*entrance.entry((p[0], p[2])).or_insert_with(|| super::caves::upper::entrance(world, p[0], p[2])))
+            .collect();
+        out.extend(tail);
+    }
     // none of it in a geothermal area or within GEO_CLEAR blocks of one (its kit is built there; geothermal.rs)
     if geo_near(world, x0, z0) && !super::geothermal::sites_near(world, x0 + 8, z0 + 8).is_empty() {
         let mut near: HashMap<(i32, i32), bool> = HashMap::new();
@@ -172,6 +182,10 @@ fn plug_shafts(
             }
             let c = world.cached_column(x, z);
             if c.water > super::DRY {
+                continue;
+            }
+            // (a cave tier's own way in, a skylight or a sinkhole's throat, stays open)
+            if super::caves::upper::entrance(world, x, z) {
                 continue;
             }
             // the ground about it (in the chunk: a shaft on its edge is judged by the side it has)
