@@ -300,6 +300,12 @@ fn game_water_seen(seen: vec3<f32>, tint: vec3<f32>) -> bool {
     return dot(normalize(seen + vec3<f32>(0.001)), normalize(tint + vec3<f32>(0.001))) > 0.94;
 }
 
+// The game's water in a cave: as `tint` (the map's), or as the cave's own biome's water where the player is
+// (`water.cave`: a crystal cave's lavender, a copper cave's verdigris).
+fn cave_water_seen(seen: vec3<f32>, tint: vec3<f32>) -> bool {
+    return game_water_seen(seen, tint) || (water.cave.w > 0.5 && game_water_seen(seen, water.cave.rgb));
+}
+
 // The game's water far off past the map at `p`, seen so low its slope can't be read from its neighbours: its top
 // 8/9 up a block; or, so far off the depth no longer holds a ninth of a block, at the sea's level.
 fn past_map(p: vec3<f32>, mapped: bool, low: bool) -> bool {
@@ -552,7 +558,7 @@ fn past_map(p: vec3<f32>, mapped: bool, low: bool) -> bool {
         // (its top, or a side of it where it runs down a step: read in its own column, a hair behind a side)
         let pool_cell = vec2<i32>(floor(u - select(vec2<f32>(0.0), facing.xz * 0.05, abs(facing.y) < 0.5)));
         let pool = cave_pool_of(pool_cell) - water.map.z;
-        if !drawn && mapped && look_on() && p.y > pool - 3.05 && p.y < pool + 1.02 && game_water_seen(seen, smooth_c(u).rgb) {
+        if !drawn && mapped && look_on() && p.y > pool - 3.05 && p.y < pool + 1.02 && cave_water_seen(seen, smooth_c(u).rgb) {
             cave_now = cave_of(pool_cell).x;
             color = seen;
             drawn = cave_now > 0.004;
@@ -573,7 +579,7 @@ fn past_map(p: vec3<f32>, mapped: bool, low: bool) -> bool {
             if dot(tint, tint) < 0.01 {
                 tint = water.tint.rgb;
             }
-            if shaped && p.y < roof - 1.0 && game_water_seen(seen, tint) {
+            if shaped && p.y < roof - 1.0 && cave_water_seen(seen, tint) {
                 cave_now = smoothstep(1.0, 2.5, roof - p.y);
                 color = seen;
                 drawn = cave_now > 0.004;

@@ -103,6 +103,7 @@ struct WaterUniform {
     look: [f32; 4],
     tint: [f32; 4],
     far: [f32; 4],
+    cave: [f32; 4],
 }
 
 /// What the game's thread gives the renderer's: the latest of everything to draw.
@@ -140,6 +141,10 @@ pub struct Frame {
     /// The block the water's patterns are measured from (a multiple of 1024 near the map), moved on only when no one
     /// sees them jump (lib.rs); none: the map's corner wrapped at 1024.
     pub noise_anchor: Option<[i32; 2]>,
+    /// Deep in a cave, its biome's water colour (rgb; w 1, else 0): the cave's water matched by it as well as by the
+    /// map's tint (which is the surface's), so a crystal cave's lavender lake or a copper cave's verdigris one is
+    /// toned as the cave's water.
+    pub cave_tint: [f32; 4],
 }
 
 pub static FRAME: Mutex<Frame> = Mutex::new(Frame {
@@ -163,6 +168,7 @@ pub static FRAME: Mutex<Frame> = Mutex::new(Frame {
     sea: CALM,
     breeze: NO_BREEZE,
     noise_anchor: None,
+    cave_tint: [0.0; 4],
 });
 
 pub const COMMON: &str = include_str!("../data/common.wgsl");
@@ -1009,6 +1015,7 @@ impl Gpu {
                     ],
                     None => [0.0, 0.0, crate::water::FAR_CELL as f32, 0.0],
                 },
+                cave: frame.cave_tint,
             };
             queue.write_buffer(&gpu.water_uniform, 0, bytemuck::bytes_of(&uniform));
         }
@@ -1546,6 +1553,7 @@ mod tests {
             sea: CALM,
             breeze: NO_BREEZE,
             noise_anchor: None,
+            cave_tint: [0.0; 4],
         }
     }
 
@@ -1580,7 +1588,7 @@ mod tests {
         assert_eq!(size_of::<Plant>(), 40);
         assert_eq!(size_of::<Mote>(), 48);
         assert_eq!(size_of::<Globals>(), 272);
-        assert_eq!(size_of::<WaterUniform>(), 128);
+        assert_eq!(size_of::<WaterUniform>(), 144);
         // (motes.wgsl's cells are the sheet's)
         assert!(MOTES.contains(&format!("const CELLS: f32 = {}.0;", crate::sprites::CELLS)));
         assert!(MOTES.contains(&format!("const SOFT_FROM: f32 = {}.0;", crate::sprites::SOFT_FROM)));

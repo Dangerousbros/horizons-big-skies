@@ -606,7 +606,9 @@ struct View {
 /// its roof and floor, its floor a step two blocks higher from x 24 on (the step's face running on under the river),
 /// its roof lower under the river from x 26 to 39; and a lake in the cave (x 6 to 17, z 10 to 29), its water's top at 21.9,
 /// forty blocks under the land.
-fn cave_scene_text() -> String {
+/// (`tint` the cave's water's colour, its biome's, as hex; the river's over the land the game's plain blue, save over
+/// the lake, where a column has one tint for all of it)
+fn cave_scene_text(tint: &str) -> String {
     const N: i32 = 48;
     let mut out = format!("scene 0 0 {N} 0 0 0 4 0\npalette 5\nminecraft:air\nminecraft:stone\nminecraft:water\nminecraft:grass_block\nminecraft:glowstone\n");
     for z in 0..N {
@@ -639,7 +641,8 @@ fn cave_scene_text() -> String {
                 }
             }
             let runs: Vec<String> = runs.iter().map(|(id, n)| if *n == 1 { id.to_string() } else { format!("{id}*{n}") }).collect();
-            out += &format!("3f76e4 {}\n", runs.join(" "));
+            let lake = (6..18).contains(&x) && (10..30).contains(&z);
+            out += &format!("{} {}\n", if river && !lake { "3f76e4" } else { tint }, runs.join(" "));
         }
     }
     out
@@ -658,7 +661,7 @@ fn a_cave_under_a_river_is_rock_and_its_lake_the_caves() {
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target").join("scenes");
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("cave-scene.txt");
-    std::fs::write(&path, cave_scene_text()).unwrap();
+    std::fs::write(&path, cave_scene_text("3f76e4")).unwrap();
     let mut saved = Saved::load(path.to_str().unwrap());
     saved.deep = true;
     let mut world = Scene::new([0.0; 3], [0.0, 0.0, 1.0]);
@@ -669,6 +672,7 @@ fn a_cave_under_a_river_is_rock_and_its_lake_the_caves() {
     let map = Arc::new(WaterMap::build(&Land { read: &read, saved: &saved }, centre, [0.3, 1.0]));
     assert!(map.wet && map.caved);
     let sea = Sea { wind: [0.3, 1.0, 0.25, 0.0], ..crate::render::CALM };
+    let mut lake = None;
     // (the step's face and the lower roof's from the cave's low side, under the river; the lake from above its shore)
     for (name, eye, look) in [("step", [16.5, 23.1, 36.5], [0.45f32, -0.1, -0.88]), ("lake", [27.5, 26.6, 21.5], [-0.9f32, -0.45, -0.1])] {
         let mut scene = Scene::new(eye, look);
@@ -703,8 +707,73 @@ fn a_cave_under_a_river_is_rock_and_its_lake_the_caves() {
         assert!(rock_changed * 1000 < rock, "cave {name}: the rock drawn over, {rock_changed} pixels (a fall's sheets where there is none)");
         if name == "lake" {
             assert!(water * 50 > w * h, "the lake is in view: {water} pixels");
-            assert!(sat_drawn < 0.6 * sat_bare, "the lake deep in the cave toned as the cave's: {sat_bare:.3} -> {sat_drawn:.3}");
+            // (darker and calmer than the game's, still water: about 0.43 of its saturation, never the stone's grey)
+            assert!(sat_drawn < 0.6 * sat_bare && sat_drawn > 0.3 * sat_bare, "the lake deep in the cave toned as the cave's water: {sat_bare:.3} -> {sat_drawn:.3}");
+            lake = Some((eye, look, bare.iter().copied().collect::<Vec<u8>>()));
         }
+    }
+    // each cave's water its own colour (the deep caves' biomes, claude/ranges-caves 8c35193; vanilla's for the lush
+    // caves): its hue kept, only its saturation and brightness lowered. The lake's pixels as the vanilla water's.
+    // (Hydrology, 2026-12-13: the toned lake read as stone at 0.16; kept water, about 0.25 to 0.3 of the game's 0.64)
+    let (eye, look, plain) = lake.unwrap();
+    let in_lake: Vec<bool> = plain.chunks(4).map(|p| i32::from(p[2]) > i32::from(p[0]) + 20 && p[2] > p[1]).collect();
+    let hue = |c: [f64; 3]| {
+        let (hi, lo) = (c[0].max(c[1]).max(c[2]), c[0].min(c[1]).min(c[2]));
+        let d = (hi - lo).max(1e-9);
+        let h = if hi == c[0] { ((c[1] - c[2]) / d).rem_euclid(6.0) } else if hi == c[1] { (c[2] - c[0]) / d + 2.0 } else { (c[0] - c[1]) / d + 4.0 };
+        (h * 60.0, (hi - lo) / hi.max(1e-9))
+    };
+    for (biome, tint) in [("crystal", "8f80e0"), ("mushroom", "6b5873"), ("copper", "3da890"), ("ice", "3938c9"), ("vanilla (lush caves)", "3f76e4")] {
+        std::fs::write(&path, cave_scene_text(tint)).unwrap();
+        let mut saved = Saved::load(path.to_str().unwrap());
+        saved.deep = true;
+        let mut world = Scene::new([0.0; 3], [0.0, 0.0, 1.0]);
+        saved.near_scene(&mut world);
+        let read = Read::new(&saved, &saved.classes, centre);
+        let map = Arc::new(WaterMap::build(&Land { read: &read, saved: &saved }, centre, [0.3, 1.0]));
+        let mut scene = Scene::new(eye, look);
+        scene.verts.clone_from(&world.verts);
+        // (the game's water drawn in the lake's colour: the harness's one tint, the eye's column's, is the river's)
+        scene.tint = saved.tint([10, 15]);
+        let mut on = waves_frame(&map, VERSION.fetch_add(1, std::sync::atomic::Ordering::Relaxed), 20.0, sea, Vec::new());
+        (on.look, on.sun) = (true, scene.sun);
+        // (the cave's own biome's water colour, as lib.rs gives it deep in a cave)
+        let rgb = u32::from_str_radix(tint, 16).unwrap();
+        on.cave_tint = [(rgb >> 16 & 0xFF) as f32 / 255.0, (rgb >> 8 & 0xFF) as f32 / 255.0, (rgb & 0xFF) as f32 / 255.0, 1.0];
+        let mut off = waves_frame(&map, VERSION.fetch_add(1, std::sync::atomic::Ordering::Relaxed), 20.0, sea, Vec::new());
+        (off.waves, off.look, off.sun) = (false, false, scene.sun);
+        let (drawn, bare) = (kit.draw(&scene, &on), kit.draw(&scene, &off));
+        let (sw, sh, sheet) = sheet(&[bare.clone(), drawn.clone()], 2);
+        save(&format!("cave-lake-{}.png", biome.split(' ').next().unwrap()), sw, sh, &sheet);
+        let mean = |img: &[u8]| {
+            let (mut sum, mut n) = ([0.0f64; 3], 0.0f64);
+            for (p, &l) in img.chunks(4).zip(&in_lake) {
+                if l {
+                    (0..3).for_each(|c| sum[c] += f64::from(p[c]));
+                    n += 1.0;
+                }
+            }
+            sum.map(|v| v / n.max(1.0))
+        };
+        // (the hue of the lake's mean colour; its saturation each pixel's, averaged)
+        let sat = |img: &[u8]| {
+            let (mut sum, mut n) = (0.0f64, 0.0f64);
+            for (p, &l) in img.chunks(4).zip(&in_lake) {
+                if l {
+                    sum += hue([f64::from(p[0]), f64::from(p[1]), f64::from(p[2])]).1;
+                    n += 1.0;
+                }
+            }
+            sum / n.max(1.0)
+        };
+        let (h0, h1) = (hue(mean(&bare)).0, hue(mean(&drawn)).0);
+        let (s0, s1) = (sat(&bare), sat(&drawn));
+        let turned = ((h1 - h0 + 540.0).rem_euclid(360.0) - 180.0).abs();
+        eprintln!("cave water, {biome}: the game's hue {h0:.0} sat {s0:.2}; drawn hue {h1:.0} sat {s1:.2} (turned {turned:.0} degrees)");
+        assert!(turned < 15.0, "{biome}: its colour kept (hue {h0:.0} -> {h1:.0})");
+        // (the tops toned to 0.43 of the game's saturation; the sides of a paler water left as the game's, as the
+        // block sides of its cave are the same colour (amethyst's, oxidised copper's): `look.wgsl`)
+        assert!(s1 > 0.3 * s0 && s1 < 0.8 * s0, "{biome}: calmer, still water ({s0:.2} -> {s1:.2})");
     }
 }
 

@@ -437,6 +437,8 @@ struct State {
     seconds: f32,
     /// The block the water's patterns are measured from (render.rs `Frame::noise_anchor`).
     noise_anchor: Option<[i32; 2]>,
+    /// Deep in a cave, its biome's water colour (render.rs `Frame::cave_tint`).
+    cave_tint: [f32; 4],
     audio: Option<audio::Audio>,
     /// The game's Master times Ambient volume, read from its options now and then.
     game_volume: f32,
@@ -585,6 +587,7 @@ impl Default for State {
             breeze: wind::Breeze::default(),
             seconds: 0.0,
             noise_anchor: None,
+            cave_tint: [0.0; 4],
             audio: None,
             game_volume: 1.0,
             heard_at: 0.0,
@@ -1539,6 +1542,16 @@ impl Hooks for Wilds {
                     samples.push((b, w));
                 }
             }
+            // (deep in a cave, its biome's water colour, for the cave's water: render.rs `Frame::cave_tint`)
+            state.cave_tint = if state.env.under > 0.5
+                && let Some(b) = state.snapshot.as_ref().and_then(|w| w.biome(block))
+                && let Some(biomes) = host.client_biomes()
+            {
+                let rgb = biomes.colors(b, [block[0], block[2]]).water;
+                [(rgb >> 16 & 0xFF) as f32 / 255.0, (rgb >> 8 & 0xFF) as f32 / 255.0, (rgb & 0xFF) as f32 / 255.0, 1.0]
+            } else {
+                [0.0; 4]
+            };
             let at_once = teleported || state.habitat_to.is_none();
             if let Some(name) = state.biomes.vote(&samples, 0.5, at_once) {
                 let h = habitat::habitat(&name);
@@ -1881,6 +1894,7 @@ impl Hooks for Wilds {
             std::mem::swap(&mut frame.motes, &mut state.drawn);
             frame.seconds = state.seconds;
             frame.noise_anchor = state.noise_anchor;
+            frame.cave_tint = state.cave_tint;
             frame.wind = match &env.air {
                 Some(air) => [air.dir[0], air.dir[1], air.strength, air.gust],
                 None => [env.wind[0], env.wind[1], env.wind_speed, env.gust],
