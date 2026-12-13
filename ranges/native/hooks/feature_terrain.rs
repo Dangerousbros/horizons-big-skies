@@ -15,6 +15,14 @@ fn ranges_feature_terrain(
         return ControlFlow::Break(Ok(false));
     }
     if !name.starts_with("ranges:") {
+        // no pools of potent sulfur (a gameplay block) in a Continents world's sulfur caves: their sulfur stone and
+        // spikes only (docs/caves-upper.md 3.7)
+        if name == "minecraft:sulfur_pool"
+            && let Ok(seed) = world.world_seed()
+            && crate::worldgen::ranges_terrain::is_continents(seed)
+        {
+            return ControlFlow::Break(Ok(false));
+        }
         // vanilla's springs and lava: none of its lava under the sky, few springs out of the cliffs (by the sky's height
         // about the spring: the WORLD_SURFACE_WG heightmap)
         if (name.contains("spring_") || name.contains("lake_lava"))
@@ -49,6 +57,40 @@ fn ranges_feature_terrain(
             };
             crate::worldgen::ranges_terrain::detail_plan(seed, position, &mut look)
         };
+        if let Some(plan) = plan {
+            let mut ids: std::collections::HashMap<&'static str, Option<crate::registry::BlockStateId>> =
+                std::collections::HashMap::new();
+            for (p, d) in plan {
+                let id = *ids.entry(d).or_insert_with(|| {
+                    let (n, props) = d.split_once('[').map_or((d, ""), |(n, r)| (n, r.trim_end_matches(']')));
+                    let properties: crate::chunk::BlockProperties = props
+                        .split(',')
+                        .filter_map(|kv| kv.split_once('='))
+                        .map(|(k, v)| (k.to_string(), v.to_string()))
+                        .collect();
+                    registry.resolve(&crate::chunk::BlockState { name: n.to_string(), properties }).ok()
+                });
+                if let Some(id) = id {
+                    let _ = world.set_block(p, id, 2);
+                }
+            }
+        }
+        return ControlFlow::Break(Ok(false));
+    }
+    // the caves' decoration (continents::caves): a no_op once a chunk; Ranges sets its blocks in the chunk here
+    if name == crate::worldgen::ranges_terrain::CAVES {
+        let decoration = world.decoration;
+        let registry = decoration.bindings.registry();
+        let plan = {
+            let mut look = |p: [i32; 3]| match world.block(p) {
+                Ok(id) => crate::worldgen::ranges_terrain::caves_cell(registry.state(id).map_or("", |s| s.name.as_str())),
+                Err(_) => horizon_core::ranges_continents::caves::Cell::Other,
+            };
+            crate::worldgen::ranges_terrain::caves_plan(seed, position, &mut look)
+        };
+        // (nothing set in a structure's box: as the fill, which keeps out of them too)
+        let starts = world.starts.clone();
+        let plan = plan.map(|v| v.into_iter().filter(|(p, _)| !starts.iter().any(|s| s.bounding_box.is_inside(*p))).collect::<Vec<_>>());
         if let Some(plan) = plan {
             let mut ids: std::collections::HashMap<&'static str, Option<crate::registry::BlockStateId>> =
                 std::collections::HashMap::new();

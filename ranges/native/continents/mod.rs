@@ -38,6 +38,7 @@ pub mod isles;
 pub mod shores;
 pub mod senses;
 pub mod peaks;
+pub mod caves;
 
 use std::{
     cell::RefCell,

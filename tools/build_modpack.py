@@ -83,6 +83,7 @@ PROBES = {
     "features_probe": HERE / "ranges" / "tools" / "probe" / "features_probe.rs",
     "water_probe": HERE / "ranges" / "tools" / "probe" / "water_probe.rs",
     "server_tick": HERE / "tools" / "modpack" / "probe" / "server_tick.rs",
+    "cave_probe": HERE / "ranges" / "tools" / "probe" / "cave_probe.rs",
 }
 PROBE_MODULES = [HERE / "ranges" / "tools" / "probe" / "vanilla_hash.rs"]
 
@@ -94,6 +95,8 @@ ap.add_argument("--server-tick", nargs="?", const=60, type=int, metavar="SECONDS
 ap.add_argument("--tick-at", action="append", default=[], metavar="X,Z",
                 help="with --server-tick: also run it (new) generating round block X,Z instead of spawn")
 ap.add_argument("--water-probe", action="store_true", help="also run Ranges' water_probe")
+ap.add_argument("--cave-probe", nargs="?", const="", metavar="DIR",
+                help="also run Ranges' cave_probe (caves on, off and vanilla; sections into DIR if given)")
 ap.add_argument("--test", action="store_true", help="also run the pack's tests (tools/modpack/tests) in the combined build")
 ap.add_argument("--frames", metavar="DIR", help="also draw Big Skies' pass offscreen into DIR (PNGs)")
 ap.add_argument("--install", metavar="DIR", help="copy the game into DIR/bin (DIR/pending while its game runs)")
@@ -515,7 +518,8 @@ def main():
             applied = True
             hashes = hashes_of(fresh)
         probes = [n for n, wanted in (("features_probe", args.probe), ("server_tick", args.server_tick),
-                                      ("water_probe", args.water_probe)) if wanted]
+                                      ("water_probe", args.water_probe),
+                                      ("cave_probe", args.cave_probe is not None)) if wanted]
         exes = {}
         take_lock()
         try:
@@ -586,6 +590,9 @@ def main():
                 run([exes["server_tick"], RESOURCES, "new", str(args.server_tick), at], cwd=scratch)
         if args.water_probe:
             run([exes["water_probe"], RESOURCES], cwd=scratch)
+        if args.cave_probe is not None:
+            out = [str(Path(args.cave_probe).resolve())] if args.cave_probe else []
+            run([exes["cave_probe"], RESOURCES, *out], cwd=scratch)
         if "skies_frames" in exes:
             run([exes["skies_frames"], Path(args.frames).resolve()], cwd=scratch)
         if args.install:
