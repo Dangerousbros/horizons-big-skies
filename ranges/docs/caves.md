@@ -586,14 +586,16 @@ The vanilla caves stay the connective tissue: the restyle only dresses and widen
 - `<kind>-level.png` (lush, crystal, mushroom, copper): the wide cutaway, the engine's blocks at y -16, -24, -32, -40 and -48 across each region.
 - `river-*` and `dark-*` are from phase 2, and still current.
 
-**Places to visit** (go.ps1 form: x y z yaw pitch, seed 20261112):
-- Lush heart: `888 -42 364 0 0`
-- Lush tunnel: `801 -27 277 0 0`
-- Crystal heart: `-117 -40 -825 0 0`
-- Crystal tunnel: `-99 -37 -809 0 0`
-- Mushroom heart: `-1394 -40 -1253 0 0`
-- Copper, by the trial chamber at 232,120: `260 -21 106 165 5`
-- Deep river: `5262 -32 -5344 -135 -5`
+**Places to visit** (go.ps1 form: x y z yaw pitch, seed 20261112). Re-derived after phase 4's exact deep-dark rule
+moved the hearts. Each was taken from the engine's decorated chunks: air at feet and head, a full floor block, and
+inside its region's biome.
+- Lush heart: `852 -46 368 -135 0`
+- Lush tunnel: `918 -42 327 45 0`
+- Crystal heart: `-1202 -49 1800 -45 0`
+- Crystal tunnel: `-1172 -43 1781 90 0`
+- Mushroom heart: `1808 -49 -1273 45 0`
+- Copper, in the region's caves east of the trial chamber at 232,120: `306 -39 121 0 0` (in the chamber: `259 -21 110 180 0`)
+- Deep river: `5262 -34 -5340 -135 0`
 
 ### Gaps
 
