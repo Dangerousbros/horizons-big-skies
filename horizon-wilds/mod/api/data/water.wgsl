@@ -114,6 +114,9 @@ var<private> cave_now: f32 = 0.0;
 var<private> cave_seen_now: vec3<f32> = vec3<f32>(0.0);
 // (and where it is, from the camera: for the rock round it, `rock_round`)
 var<private> cave_at_now: vec3<f32> = vec3<f32>(0.0);
+// How bright it is to be in a cave, where the game's own light on it says (flat water, which the game lights with the
+// light there); below 0 by the rock round it (a fall down a shaft, which the game lights with the shaft's sky light).
+var<private> cave_light_now: f32 = -1.0;
 // The day's light as the water here has it: none of it in a cave, where the light is the picture's.
 fn day_here() -> f32 {
     return clamp(water.more.z, 0.0, 1.0) * (1.0 - cave_now);
@@ -163,14 +166,15 @@ fn rock_round(p: vec3<f32>, seen: vec3<f32>) -> f32 {
     return select(luma(seen) * 0.6, sum / max(n, 1.0), n > 0.5);
 }
 
-// Water in a cave: as bright as the rock round it (the light there, however the game lights the water: a shaft's
-// full sky light on a fall stands out against the dark cave round it), a cool blue-grey, its streaks and glints kept
-// as the look has them over the game's water.
+// Water in a cave: a cool blue-grey, its streaks and glints kept as the look has them over the game's water; flat
+// water as bright as the game's own light on it says (`cave_light_now`), a fall as the rock round it (the game lights
+// it with a shaft's full sky light, which stands out against the dark cave round it; and the rock read pixel by
+// pixel would speckle a pool's surface with the rock's grain).
 fn in_cave(c: vec3<f32>) -> vec3<f32> {
     if cave_now <= 0.004 {
         return c;
     }
-    let rock = rock_round(cave_at_now, cave_seen_now);
+    let rock = select(rock_round(cave_at_now, cave_seen_now), cave_light_now, cave_light_now >= 0.0);
     let pattern = clamp(luma(c) / max(luma(cave_seen_now), 0.004), 0.55, 1.5);
     let grey = vec3<f32>(0.84, 0.9, 1.0) * rock * 1.1 * pattern;
     return mix(c, grey, cave_now);

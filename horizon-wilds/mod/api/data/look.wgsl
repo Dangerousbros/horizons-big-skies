@@ -322,6 +322,7 @@ fn past_map(p: vec3<f32>, mapped: bool, low: bool) -> bool {
     let seen = picture(uv);
     cave_seen_now = seen;
     cave_at_now = p;
+    cave_light_now = luma(seen) * 1.2;
     let dir = way_at(uv);
     let haze = mist(dir, select(length(p), 1000.0, sky));
     var facing = normalize(cross(dy, dx));
@@ -450,6 +451,7 @@ fn past_map(p: vec3<f32>, mapped: bool, low: bool) -> bool {
                     // shaft into a cave the game lights it with the shaft's full sky light, the cave round it dark)
                     let caves = cave_of(cell);
                     cave_now = mix(caves.x, caves.y, smoothstep(0.0, 1.5, ka.x - water.map.z - p.y));
+                    cave_light_now = -1.0;
                     var low = 1.0e9;
                     for (var r = 0; r < 4; r++) {
                         let way = select(vec2<i32>(0, select(-1, 1, r == 3)), vec2<i32>(select(-1, 1, r == 1), 0), r < 2);

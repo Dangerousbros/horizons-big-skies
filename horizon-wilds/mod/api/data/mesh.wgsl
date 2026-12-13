@@ -122,6 +122,7 @@ struct Stage {
     cave_now = cave_at(in.u);
     cave_seen_now = base;
     cave_at_now = in.at;
+    cave_light_now = luma(base) * 1.2;
     var color: vec3<f32>;
     var n = vec3<f32>(0.0, 1.0, 0.0);
     if !land {
@@ -201,5 +202,7 @@ struct Stage {
         let ch = churned(in.u + water.sea.xy, in.u, smooth_d(in.u).x, footprint);
         color = mix(color, foam_light(base) * ch.y, ch.x);
     }
-    return vec4<f32>(in_cave(color), 1.0);
+    // (in a cave, its water toned as the cave's; never the land it lies over by the water, which it draws as the
+    // picture has it: toned, its quads would show)
+    return vec4<f32>(select(in_cave(color), color, land), 1.0);
 }
