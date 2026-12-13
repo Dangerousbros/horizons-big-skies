@@ -134,8 +134,31 @@ pub fn region(world: &Arc<World>, i: i64, j: i64) -> Option<Arc<Region>> {
 }
 
 /// Whether vanilla's deep dark lies under a column within the deep tier.
-fn deep_dark_under(c: &super::super::super::Column) -> bool {
-    (FLOOR + 6..=TOP).step_by(8).any(|y| vanilla_under(c, f64::from(y)) == Some(Under::DeepDark))
+/// The region's biome band reaches up to here (the deep tier's line) and down to the bottom of the world, but for
+/// where the deep dark may lie.
+pub const BAND_HI: i32 = TOP + 2;
+pub const BAND_LO: i32 = -64;
+/// Blocks kept between the deep dark and a region's cells, above it and beside it (its sculk spreads a few blocks).
+pub const DARK_MARGIN: i32 = 6;
+/// A column is a region's only where it may own at least this tall a band.
+const MIN_BAND: i32 = 14;
+
+/// The highest y at which the engine may find the deep dark under a column (or far under the world where it can't).
+/// Vanilla's surface biomes (depth 1) give way to the deep dark (depth 1.1, erosion up to -0.375) at about depth 1.05:
+/// this errs wide of it, at depth 1.0 and erosion up to -0.345.
+pub fn dark_top(c: &super::super::super::Column) -> i32 {
+    if f64::from(c.erosion) <= -0.375 + 0.03 { (f64::from(c.ground) - 128.0).floor() as i32 } else { BAND_LO - 64 }
+}
+
+/// The lowest y a region may own under column x z: clear of the deep dark under it and under the columns round it.
+/// Below, the cells stay vanilla's, so the deep dark and its ancient cities are as vanilla makes them.
+pub fn owned_floor(world: &Arc<World>, x: i32, z: i32) -> i32 {
+    let m = 2 * DARK_MARGIN;
+    [(0, 0), (m, 0), (-m, 0), (0, m), (0, -m)]
+        .iter()
+        .map(|(dx, dz)| dark_top(&world.cached_column(x + dx, z + dz)))
+        .max()
+        .map_or(BAND_LO, |t| (t + DARK_MARGIN + 1).max(BAND_LO))
 }
 
 fn choose(world: &Arc<World>, i: i64, j: i64) -> Option<Region> {
@@ -148,7 +171,7 @@ fn choose(world: &Arc<World>, i: i64, j: i64) -> Option<Region> {
     let (at, c) = (0..4u64).find_map(|t| {
         let at = [ox + REGION * (0.15 + 0.7 * unit(seed, i, j, 0x5E62 + 2 * t)), oz + REGION * (0.15 + 0.7 * unit(seed, i, j, 0x5E63 + 2 * t))];
         let c = world.cached_column(at[0] as i32, at[1] as i32);
-        (c.to_sea >= 120.0 && c.ground >= 40.0 && !deep_dark_under(&c)).then_some((at, c))
+        (c.to_sea >= 120.0 && c.ground >= 40.0 && owned_floor(world, at[0] as i32, at[1] as i32) <= FLOOR).then_some((at, c))
     })?;
     let mut rng = ops::Rng::new(ops::mix(&[seed, i as u64, j as u64, 0x5E64]));
     let g = f64::from(c.ground);
@@ -180,7 +203,9 @@ fn choose(world: &Arc<World>, i: i64, j: i64) -> Option<Region> {
             let (t, d) = (rng.uniform(0.0, std::f64::consts::TAU), rng.uniform(30.0, 100.0));
             [at[0] + d * t.cos(), at[1] + d * t.sin()]
         };
-        if let Some(cav) = cavern::plan(world, style, &mut rng, p) {
+        if let Some(cav) = cavern::plan(world, style, &mut rng, p)
+            && heart_clear(world, &cav)
+        {
             heart = Some(Arc::new(cav));
             break;
         }
@@ -200,7 +225,7 @@ fn chamber_refused(c: &super::super::super::Column) -> bool {
 
 fn copper_region(world: &Arc<World>, s: [f64; 2]) -> Option<Region> {
     let c = world.cached_column(s[0] as i32, s[1] as i32);
-    if c.to_sea < SEA_CLEAR || deep_dark_under(&c) {
+    if c.to_sea < SEA_CLEAR {
         return None;
     }
     // the start piece sits at the chunk's corner, the centre column eight blocks in
@@ -261,17 +286,42 @@ pub fn strongest(regions: &[Arc<Region>], x: f64, z: f64) -> Option<(usize, f64)
     best
 }
 
-/// Whether a region of a kind restyles the caves under column x z: never where vanilla's deep dark lies, nor (but for
-/// a lush region) where vanilla's lush caves lie.
-pub fn suits(world: &Arc<World>, style: Style, x: i32, z: i32) -> bool {
-    let c = world.cached_column(x, z);
-    !deep_dark_under(&c) && (style == Style::Lush || !(-40..=TOP).step_by(10).any(|y| vanilla_under(&c, f64::from(y)) == Some(Under::Lush)))
+/// The lowest y a region owns under column x z, if it may own the column at all: from clear of the deep dark up to
+/// the tier's line. The region's cells are its biome (caves::biome), so vanilla's lush and dripstone caves never lie
+/// in them.
+pub fn suits(world: &Arc<World>, x: i32, z: i32) -> Option<i32> {
+    let lo = owned_floor(world, x, z);
+    (lo <= BAND_HI - MIN_BAND).then_some(lo)
+}
+
+/// Whether a heart lies wholly in cells a region may own: its floor clear of the deep dark everywhere under it.
+fn heart_clear(world: &Arc<World>, cav: &Cavern) -> bool {
+    let (a, b) = cav.bounds();
+    (a[2]..=b[2]).step_by(12).chain([b[2]]).all(|z| (a[0]..=b[0]).step_by(12).chain([b[0]]).all(|x| owned_floor(world, x, z) <= a[1]))
+}
+
+/// The region's biome band under column x z: its kind and the y it owns from and to. (The regions about a chunk are
+/// kept between calls: the biome source asks column by column.)
+pub fn biome_band(world: &Arc<World>, x: i32, z: i32) -> Option<(Style, i32, i32)> {
+    thread_local! {
+        static NEAR: RefCell<(u64, i32, i32, Vec<Arc<Region>>)> = const { RefCell::new((u64::MAX, 0, 0, Vec::new())) };
+    }
+    let key = (world.seed(), x >> 4, z >> 4);
+    let style = NEAR.with_borrow_mut(|near| {
+        if (near.0, near.1, near.2) != key {
+            let (x0, z0) = (key.1 * 16, key.2 * 16);
+            *near = (key.0, key.1, key.2, regions_in(world, x0, z0, x0 + 15, z0 + 15));
+        }
+        strongest(&near.3, f64::from(x) + 0.5, f64::from(z) + 0.5).map(|(k, _)| near.3[k].style)
+    })?;
+    let lo = suits(world, x, z)?;
+    Some((style, lo, BAND_HI))
 }
 
 /// The region kind and its strength under column x z, where it restyles the caves (the frames, Wilds).
 pub fn at(world: &Arc<World>, x: i32, z: i32) -> Option<(Style, f64)> {
     let rs = regions_in(world, x, z, x, z);
-    strongest(&rs, f64::from(x) + 0.5, f64::from(z) + 0.5).map(|(k, w)| (rs[k].style, w)).filter(|(s, _)| suits(world, *s, x, z))
+    strongest(&rs, f64::from(x) + 0.5, f64::from(z) + 0.5).map(|(k, w)| (rs[k].style, w)).filter(|_| suits(world, x, z).is_some())
 }
 
 // ---- the restyling ---------------------------------------------------------------------------------------------------
@@ -364,16 +414,14 @@ pub fn restyle(world: &Arc<World>, chunk: &mut Chunk) {
         return;
     }
     // each column's region and strength
-    let mut cols: Vec<Option<(usize, f64)>> = vec![None; 256];
+    let mut cols: Vec<Option<(usize, f64, i32)>> = vec![None; 256];
     let mut any = false;
     for z in 0..16 {
         for x in 0..16 {
             let (wx, wz) = (x0 + x, z0 + z);
             let Some((k, w)) = strongest(&regions, f64::from(wx) + 0.5, f64::from(wz) + 0.5) else { continue };
-            if !suits(world, regions[k].style, wx, wz) {
-                continue;
-            }
-            cols[(z * 16 + x) as usize] = Some((k, w));
+            let Some(lo) = suits(world, wx, wz) else { continue };
+            cols[(z * 16 + x) as usize] = Some((k, w, lo));
             any = true;
         }
     }
@@ -407,8 +455,11 @@ pub fn restyle(world: &Arc<World>, chunk: &mut Chunk) {
     let mut pen = Pen { chunk, vol: Vol { cell, guard }, copper: 0 };
     // the strength at a block: its column's, tapering out under the band
     let strength = |x: i32, y: i32, z: i32| -> Option<(usize, f64)> {
-        let (k, w) = cols[(z * 16 + x) as usize]?;
-        let taper = smooth(f64::from(TOP - y) / 8.0) * smooth(f64::from(y - LO) / 3.0);
+        let (k, w, lo) = cols[(z * 16 + x) as usize]?;
+        if y < lo {
+            return None;
+        }
+        let taper = smooth(f64::from(TOP - y) / 8.0) * smooth(f64::from(y - LO.max(lo)) / 3.0);
         Some((k, w * taper))
     };
     widen(&mut pen, seed, x0, z0, &strength);
@@ -441,6 +492,10 @@ pub fn restyle(world: &Arc<World>, chunk: &mut Chunk) {
     }
 }
 
+/// By a chunk's sides the widening keeps this far from a fluid in the chunk, and keeps out at and under SIDE_LAVA.
+const SIDE_DRY: u8 = 6;
+const SIDE_LAVA: i32 = -50;
+
 /// Widens the caves: solid ground within a block to three (more at the middle) of the caves' air becomes air, where no
 /// fluid lies within two blocks and nothing is kept clear.
 fn widen(pen: &mut Pen, seed: u64, x0: i32, z0: i32, strength: &dyn Fn(i32, i32, i32) -> Option<(usize, f64)>) {
@@ -468,7 +523,7 @@ fn widen(pen: &mut Pen, seed: u64, x0: i32, z0: i32, strength: &dyn Fn(i32, i32,
             }
         }
     }
-    for (q, dist, cap) in [(&mut qa, &mut to_air, 3u8), (&mut qw, &mut to_wet, 2u8)] {
+    for (q, dist, cap) in [(&mut qa, &mut to_air, 3u8), (&mut qw, &mut to_wet, SIDE_DRY)] {
         while let Some((x, y, z)) = q.pop_front() {
             let d = dist[idx(x, y, z)];
             if d >= cap {
@@ -493,6 +548,12 @@ fn widen(pen: &mut Pen, seed: u64, x0: i32, z0: i32, strength: &dyn Fn(i32, i32,
                 let i = idx(x, y, z);
                 let d = to_air[i];
                 if pen.vol.cell[i] != Cell::Solid || d == 0 || d > 3 || to_wet[i] <= 2 || pen.vol.guard[i] {
+                    continue;
+                }
+                // by the chunk's sides the next chunk's fluids are out of sight: further from this chunk's (an aquifer's
+                // pocket runs on across the side), and never in the lava's depths
+                let side = x < 2 || x > 13 || z < 2 || z > 13;
+                if side && (to_wet[i] <= SIDE_DRY || y <= SIDE_LAVA) {
                     continue;
                 }
                 let Some((_, w)) = strength(x, y, z) else { continue };

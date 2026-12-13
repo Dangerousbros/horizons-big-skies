@@ -9,6 +9,7 @@
 //! occupies (`sites_near`), the preview's view of a block (`block`), and what Horizon Wilds hears and sees (`sense`).
 //! Each tier's own code lives in its own files.
 
+pub mod biome;
 pub mod deep;
 pub mod upper;
 

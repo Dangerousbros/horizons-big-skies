@@ -18,6 +18,7 @@ pub mod cavern;
 pub mod region;
 pub mod river;
 pub mod rooms;
+pub mod settle;
 pub mod variants;
 
 use super::super::{World, ops};
@@ -546,6 +547,33 @@ pub(crate) fn ground_suits(world: &Arc<World>, ty: Type, [x, z]: [f64; 2], r: f6
 
 /// The deep tier's blocks in a chunk as it is generated.
 pub fn fill(world: &Arc<World>, chunk: &mut Chunk) {
+    // every block the tier writes is noted, so the settling after can clear what it left hanging
+    let mut written: HashMap<[i32; 3], &'static str> = HashMap::new();
+    {
+        let set = &mut *chunk.set;
+        let mut note = |p: [i32; 3], b: &'static str| {
+            written.insert(p, b);
+            set(p, b);
+        };
+        let mut inner = Chunk {
+            x0: chunk.x0,
+            z0: chunk.z0,
+            min_y: chunk.min_y,
+            max_y: chunk.max_y,
+            look: &mut *chunk.look,
+            set: &mut note,
+            pour: &mut *chunk.pour,
+            boxes: chunk.boxes,
+        };
+        fill_unsettled(world, &mut inner);
+    }
+    // (RANGES_SETTLE=off leaves it unsettled: the faults' baseline, for the probe and the tests)
+    if std::env::var("RANGES_SETTLE").map_or(true, |v| v.trim() != "off") {
+        settle::settle(chunk, &written, (chunk.min_y + 1).max(FLOOR - 6), TOP);
+    }
+}
+
+fn fill_unsettled(world: &Arc<World>, chunk: &mut Chunk) {
     let (x0, z0) = (chunk.x0, chunk.z0);
     // the regions' restyling of vanilla's caves first, then the hearts and the sites over it
     region::restyle(world, chunk);

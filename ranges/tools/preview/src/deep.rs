@@ -593,7 +593,7 @@ fn map(world: &Arc<continents::World>, x0: i32, z0: i32, size: i32, out: &Path) 
                 continue;
             }
             if let Some((k, w)) = deep::region::strongest(&regions, x, z)
-                && deep::region::suits(world, regions[k].style, x as i32, z as i32)
+                && deep::region::suits(world, x as i32, z as i32).is_some()
             {
                 let c = kind_colour(regions[k].style.ty());
                 let a = 0.55 * w;

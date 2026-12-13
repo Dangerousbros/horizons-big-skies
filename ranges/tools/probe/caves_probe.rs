@@ -69,6 +69,9 @@ fn main() -> Result<(), Error> {
         for (k, n) in ore {
             println!("ORE {k} {n}");
         }
+        for (k, v) in hanging(&continents(seed)?, seed, &state_of)? {
+            println!("FAULT {k} {v}");
+        }
         for s in 0..20 {
             for (k, v) in structures(&continents(seed + s)?, seed + s)? {
                 println!("STRUCT {k} {v}");
@@ -152,6 +155,27 @@ fn main() -> Result<(), Error> {
         t.lines().filter_map(|l| l.strip_prefix("STRUCT ")).filter_map(|l| l.split_once(' ')).map(|(k, v)| (k.to_owned(), v.to_owned())).collect()
     };
     let (off_ore, on_ore, off_struct, on_struct) = (ores(&text), ores(&text_on), structs(&text), structs(&text_on));
+    // what hangs in the air, caves off and on
+    {
+        let faults = |t: &str| -> BTreeMap<String, (usize, usize, String)> {
+            t.lines()
+                .filter_map(|l| l.strip_prefix("FAULT "))
+                .filter_map(|l| {
+                    let mut it = l.splitn(4, ' ');
+                    Some((it.next()?.to_owned(), (it.next()?.parse().ok()?, it.next()?.parse().ok()?, it.next().unwrap_or("").to_owned())))
+                })
+                .collect()
+        };
+        let (off, on) = (faults(&text), faults(&text_on));
+        let sum = |m: &BTreeMap<String, (usize, usize, String)>| m.values().fold((0, 0), |a, v| (a.0 + v.0, a.1 + v.1));
+        let ((fo, uo), (fn_, un)) = (sum(&off), sum(&on));
+        println!("hanging blocks in {} decorated chunks of the regions and hearts (y {} to {}), caves off / on: floating {fo} / {fn_}, unsupported {uo} / {un}", on.len(), deep::FLOOR - 6, deep::TOP);
+        for (k, v) in &on {
+            if v.0 + v.1 > 0 {
+                println!("  {k}: {} floating, {} unsupported: {}", v.0, v.1, v.2);
+            }
+        }
+    }
     // the structures' own blocks, decorated, caves off and on
     {
         let blocks = |t: &str| -> BTreeMap<String, String> {
@@ -313,9 +337,37 @@ fn main() -> Result<(), Error> {
             let (cx, cz) = ((r.c[0] as i32) >> 4, (r.c[1] as i32) >> 4);
             let n = half >> 4;
             let mut out = String::new();
+            let mut biomes = String::new();
+            let (mut owned, mut wrong, mut vanilla_in) = (0usize, 0usize, 0usize);
+            let mut seen: BTreeMap<String, usize> = BTreeMap::new();
             for qz in cz - n..=cz + n {
                 for qx in cx - n..=cx + n {
                     let p = w.generate_proto(ChunkPos::new(qx, qz))?;
+                    // the engine's biomes, a quart at a time (sampled at the quart's corner), against the regions' bands
+                    for y in [-16, -24, -32, -40, -48] {
+                        for lz in (0..16i32).step_by(4) {
+                            for lx in (0..16i32).step_by(4) {
+                                let (x, z) = (qx * 16 + lx, qz * 16 + lz);
+                                let name = p.biome_at(lx, y, lz).to_owned();
+                                biomes.push_str(&format!("{x} {z} {y} {name}\n"));
+                                *seen.entry(name.clone()).or_default() += 1;
+                                let c = map.cached_column(x, z);
+                                if let Some((s, lo, hi)) = region::biome_band(&map, x, z)
+                                    && y >= lo
+                                    && y <= hi
+                                    && (y as f32) < c.ground - rc::ecology::SURFACE_DEPTH
+                                {
+                                    owned += 1;
+                                    if name != rc::caves::biome::deep_biome(s).0 {
+                                        wrong += 1;
+                                        if matches!(name.as_str(), "minecraft:lush_caves" | "minecraft:dripstone_caves" | "minecraft:deep_dark") {
+                                            vanilla_in += 1;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                     for y in [-16, -24, -32, -40, -48] {
                         for lz in 0..16i32 {
                             for lx in 0..16 {
@@ -331,6 +383,11 @@ fn main() -> Result<(), Error> {
             }
             let file = dir.join(format!("{}-level.txt", style_name(style)));
             std::fs::write(&file, out)?;
+            std::fs::write(dir.join(format!("{}-biome.txt", style_name(style))), biomes)?;
+            println!(
+                "biomes about the {} region: {owned} quarts it owns, {wrong} not its biome ({vanilla_in} of them vanilla's lush, dripstone or deep dark caves); all seen: {seen:?}",
+                style_name(style)
+            );
             println!("mapped the {} region at {:.0} {:.0} (radius {:.0}) to {} ({:.0} s)", style_name(style), r.c[0], r.c[1], r.r, file.display(), t.elapsed().as_secs_f64());
         }
     }
@@ -607,6 +664,33 @@ fn structure_blocks(g: &OverworldGenerator, seed: i64) -> Result<Vec<(String, St
                     }
                 }
             }
+        }
+    }
+    Ok(out)
+}
+
+/// What hangs in the air (continents::caves::deep::settle `faults`) in decorated chunks of each showcase region: three
+/// at its heart (or chamber) and six about its middle. Lines "kind:x,z floating unsupported what".
+fn hanging(g: &OverworldGenerator, seed: i64, state_of: &dyn Fn(BlockStateId) -> String) -> Result<Vec<(String, String)>, Error> {
+    use rc::caves::deep::settle;
+    let map = rc::world(seed);
+    let mut w = g.worker();
+    let mut out = Vec::new();
+    for (style, r) in showcase(&map) {
+        let (hx, hz) = r.heart.as_ref().map_or((r.c[0], r.c[1]), |h| (h.c[0], h.c[1]));
+        let mut at: Vec<(f64, f64)> = vec![(hx, hz), (hx + 24.0, hz), (hx, hz - 24.0)];
+        for k in 0..6 {
+            let a = f64::from(k) * std::f64::consts::TAU / 6.0 + 0.4;
+            at.push((r.c[0] + 0.6 * r.r * a.cos(), r.c[1] + 0.6 * r.r * a.sin()));
+        }
+        for (x, z) in at {
+            let (cx, cz) = ((x as i32) >> 4, (z as i32) >> 4);
+            let region = decorated(&mut w, ChunkPos::new(cx, cz))?;
+            let p = &region[4];
+            let (x0, z0) = (cx * 16, cz * 16);
+            let f = settle::faults([x0, deep::FLOOR - 6, z0], [x0 + 15, deep::TOP, z0 + 15], &|q| Some(state_of(p.terrain.block(q[0] - x0, q[1], q[2] - z0))));
+            let what = format!("{:?} {:?} at {:?} {:?}", f.floating, f.unsupported, f.where_floating.first(), f.where_unsupported.first()).replace(' ', "_");
+            out.push((format!("{}:{x0},{z0}", style_name(style)), format!("{} {} {what}", f.floating_blocks(), f.unsupported_blocks())));
         }
     }
     Ok(out)

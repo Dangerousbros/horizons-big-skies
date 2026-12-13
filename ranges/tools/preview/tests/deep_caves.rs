@@ -137,8 +137,14 @@ fn deep_sites_are_the_same_every_time() {
             m
         };
         let _ = want;
-        assert_eq!(got.len(), set_only.len(), "{} at {:?}: the fill set {} blocks, the plan {}", s.ty.name(), s.min, got.len(), set_only.len());
-        assert!(set_only.iter().all(|(p, b)| got.get(p) == Some(b)), "{} at {:?}: the fill and the plan differ", s.ty.name(), s.min);
+        let extra: Vec<_> = got.iter().filter(|(p, b)| !set_only.contains_key(*p) && !matches!(**b, "minecraft:cave_air" | "minecraft:water")).take(8).collect();
+        assert!(extra.is_empty(), "{} at {:?}: the fill set blocks the plan doesn't: {extra:?}", s.ty.name(), s.min);
+        // (the settling may clear what the plan leaves hanging, to air or water: deep::settle)
+        let settled = |b: Option<&&str>| b.is_some_and(|b| matches!(*b, "minecraft:cave_air" | "minecraft:water"));
+        let cleared = set_only.iter().filter(|(p, b)| got.get(*p) != Some(*b) && settled(got.get(*p))).count();
+        let differ: Vec<_> = set_only.iter().filter(|(p, b)| got.get(*p) != Some(*b) && !settled(got.get(*p))).map(|(p, b)| (p, b, got.get(p))).take(12).collect();
+        assert!(differ.is_empty(), "{} at {:?}: the fill and the plan differ: {differ:?}", s.ty.name(), s.min);
+        assert!(cleared * 50 <= set_only.len(), "{} at {:?}: the settling cleared {cleared} of {}", s.ty.name(), s.min, set_only.len());
     }
 }
 
