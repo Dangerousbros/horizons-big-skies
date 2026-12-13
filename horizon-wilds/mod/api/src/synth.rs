@@ -58,6 +58,8 @@ pub struct Scene {
     pub dusk: f32,
     /// Which birds sing here.
     pub birdsong: Birdsong,
+    /// What cave it is, for a cave's own sound (by the biome where the player is): heard as much as `enclosed`.
+    pub cave: Cave,
     /// The listener's right-hand side in the world (x, z), a unit vector: sounds keep their place as the head turns.
     pub right: [f32; 2],
 
@@ -103,6 +105,62 @@ pub struct Scene {
     pub aloft: f32,
     pub airspeed: f32,
 }
+
+/// What a cave sounds like: its air (the room tone, deeper the bigger and emptier), its drips (how high they ring,
+/// how often, how much they echo), and its own sounds besides (mud bubbling, the ice cracking, a groan in the rock).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Cave {
+    /// A cave with no biome of its own.
+    #[default]
+    Plain = 0,
+    /// Dripstone: drips everywhere.
+    Drip = 1,
+    /// Lush caves, vanilla's and Ranges' deep lush lake: soft, quick drips on leaves, the air muffled.
+    Lush = 2,
+    /// The deep dark: near silence, the air low and vast, a drip now and then echoing a long way.
+    Dark = 3,
+    /// Ranges' crystal halls: drips ringing high off the crystals, long echoes.
+    Crystal = 4,
+    /// Ranges' giant mushrooms: low, soft drips, mud bubbling.
+    Mushroom = 5,
+    /// Ranges' copper round a trial chamber: the air a little lower, a groan in the rock now and then.
+    Copper = 6,
+    /// Ranges' ice caverns: the ice creaking and cracking, high cold drips.
+    Ice = 7,
+    /// Ranges' cave rivers: the river's own water (the block scan's) over a quieter air.
+    River = 8,
+}
+
+const CAVES: usize = 9;
+
+/// A cave's sound (`Cave`): its air's loudness and pitch; its drips' pitch, how much rarer (over 1) or more often
+/// (under 1), and their echo; mud bubbling; a groan in the rock.
+#[derive(Clone, Copy)]
+struct CaveMix {
+    air: f32,
+    air_pitch: f32,
+    drip_pitch: f32,
+    drip_every: f32,
+    drip_send: f32,
+    mud: f32,
+    groan: f32,
+}
+
+const fn mix(air: f32, air_pitch: f32, drip_pitch: f32, drip_every: f32, drip_send: f32, mud: f32, groan: f32) -> CaveMix {
+    CaveMix { air, air_pitch, drip_pitch, drip_every, drip_send, mud, groan }
+}
+
+const CAVE_MIX: [CaveMix; CAVES] = [
+    mix(1.0, 1.0, 1.0, 1.0, 0.6, 0.0, 0.0),
+    mix(1.0, 1.0, 1.0, 0.75, 0.6, 0.0, 0.0),
+    mix(0.75, 1.0, 1.12, 0.7, 0.4, 0.0, 0.0),
+    mix(0.55, 0.72, 0.85, 2.5, 0.9, 0.0, 0.0),
+    mix(0.9, 1.08, 1.6, 0.9, 0.95, 0.0, 0.0),
+    mix(0.8, 0.92, 0.78, 0.8, 0.5, 0.35, 0.0),
+    mix(1.0, 0.85, 0.95, 1.3, 0.6, 0.0, 1.0),
+    mix(0.9, 1.05, 1.2, 1.4, 0.7, 0.0, 0.0),
+    mix(0.6, 1.0, 1.0, 1.6, 0.6, 0.0, 0.0),
+];
 
 /// The cast of birds a place has.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -408,9 +466,11 @@ struct Call {
     half: f32,
     gain: f32,
     send: f32,
+    /// Its takes' pitch (1 as recorded; each take a little either way of it).
+    pitch: f32,
 }
 
-const CALLS: usize = 21;
+const CALLS: usize = 22;
 
 struct Sampled {
     dice: Dice,
@@ -424,6 +484,8 @@ struct Sampled {
     ready: f32,
     /// Each bird cast's share (`Birdsong`'s order), following the place over a couple of seconds.
     cast: [f32; 7],
+    /// Each cave's share of the cave's sound now, gliding to the one the listener is in.
+    caves: [f32; CAVES],
     /// Seconds to each call's next.
     wait: [f32; CALLS],
     geyser: Onset,
@@ -434,7 +496,8 @@ struct Sampled {
 impl Sampled {
     fn new() -> Self {
         let mut dice = Dice(0x2545_F491);
-        let wait = std::array::from_fn(|_| dice.range(0.5, 2.5));
+        // (the last, the copper's groan, added after the rest: its first wait not drawn, so the others' are as ever)
+        let wait = std::array::from_fn(|k| if k + 1 < CALLS { dice.range(0.5, 2.5) } else { 2.0 });
         Self {
             dice,
             found: false,
@@ -444,6 +507,7 @@ impl Sampled {
             shots: Shots::default(),
             ready: 0.0,
             cast: [0.0; 7],
+            caves: { let mut c = [0.0; CAVES]; c[Cave::Plain as usize] = 1.0; c },
             wait,
             geyser: Onset::default(),
             bursts: 0,
@@ -487,6 +551,20 @@ impl Sampled {
             *w += (f32::from(u8::from(i == cast_now)) - *w) * follow;
         }
         let [woods, open_country, northern, jungle, coast, desert, savanna] = self.cast;
+        for (i, w) in self.caves.iter_mut().enumerate() {
+            *w += (f32::from(u8::from(i == now.cave as usize)) - *w) * follow;
+        }
+        let total = self.caves.iter().sum::<f32>().max(1e-3);
+        let blend = |f: fn(&CaveMix) -> f32| self.caves.iter().zip(&CAVE_MIX).map(|(w, m)| w * f(m)).sum::<f32>() / total;
+        let cave = CaveMix {
+            air: blend(|m| m.air),
+            air_pitch: blend(|m| m.air_pitch),
+            drip_pitch: blend(|m| m.drip_pitch),
+            drip_every: blend(|m| m.drip_every),
+            drip_send: blend(|m| m.drip_send),
+            mud: blend(|m| m.mud),
+            groan: blend(|m| m.groan),
+        };
         // (the dry country's own insects are one-shots: no chorus bed there)
         let dry = desert + savanna;
 
@@ -515,7 +593,7 @@ impl Sampled {
         plays[GUSTS] = around(tame * leaves * gust * gust * gain::GUSTS);
         plays[BLIZZARD] = Play { pitch: 0.96 + 0.08 * gust, ..around(now.blizzard * gain::BLIZZARD * (0.25 + 0.75 * open)) };
         // a cave's own air, the more of it the deeper in
-        plays[CAVE] = Play { send: 0.3, ..around(now.enclosed * gain::CAVE) };
+        plays[CAVE] = Play { send: 0.3, pitch: cave.air_pitch, ..around(now.enclosed * gain::CAVE * cave.air) };
         // water: the block scan's brook (a mountain stream on high open ground), the streams by their width, falls
         // near, far and big, a shore lapping (`water_beds`)
         let water_open = 0.35 + 0.65 * open;
@@ -542,7 +620,9 @@ impl Sampled {
         let hot = now.springs * (0.5 + 0.5 * open);
         plays[SPRING_HISS] = from(hot * gain::SPRING_HISS, now.springs_pan, now.springs);
         plays[SPRING_BUBBLES] = from(hot * gain::SPRING_BUBBLES, now.springs_pan, now.springs);
-        plays[MUD] = from(hot * gain::MUD, now.springs_pan, now.springs);
+        // (and in a cave of giant mushrooms, all round, softly)
+        let mud_cave = now.enclosed * cave.mud;
+        plays[MUD] = if mud_cave > hot { around(mud_cave * gain::MUD) } else { from(hot * gain::MUD, now.springs_pan, now.springs) };
         plays[GEYSER] = from(now.geyser * gain::GEYSER * (0.45 + 0.55 * open), now.geyser_pan, now.geyser.max(0.3));
         plays[ICE] = around(now.creak * gain::ICE);
         // insects: crickets keep time by the warmth (a warm night's chirp is quicker, and a little higher); the
@@ -587,7 +667,7 @@ impl Sampled {
 
         // ---- the one-shots: the place's calls, owls, drips in a cave, the ice cracking and calving
         let woods_echo = (0.1 + 0.25 * now.leaves).min(0.35);
-        let call = |pool, level, every, gain| Call { pool, level, every, far: (8.0, 50.0), half: 20.0, gain, send: woods_echo };
+        let call = |pool, level, every, gain| Call { pool, level, every, far: (8.0, 50.0), half: 20.0, gain, send: woods_echo, pitch: 1.0 };
         let calls: [Call; CALLS] = [
             call(WOODPECKER, birds * woods, (14.0, 40.0), gain::CALLS),
             call(CROW, birds * northern, (7.0, 22.0), gain::CROWS),
@@ -596,9 +676,16 @@ impl Sampled {
             // (ducks on still water inland)
             call(DUCK, birds * now.shore * (1.0 - coast), (10.0, 30.0), gain::CALLS),
             Call { far: (14.0, 50.0), ..call(OWL, now.owls * open, (12.0, 40.0), gain::OWLS) },
-            Call { far: (3.0, 18.0), half: 10.0, send: 0.6, ..call(DRIP, now.drips, (0.8, 4.0), gain::DRIPS) },
-            Call { far: (5.0, 40.0), half: 25.0, send: 0.3, ..call(CRACK, now.creak, (5.0, 18.0), gain::CRACK) },
-            Call { far: (80.0, 300.0), half: 150.0, send: 0.4, ..call(CALVING, now.creak, (25.0, 70.0), gain::CALVING) },
+            Call {
+                far: (3.0, 18.0),
+                half: 10.0,
+                send: cave.drip_send,
+                pitch: cave.drip_pitch,
+                ..call(DRIP, now.drips, (0.8 * cave.drip_every, 4.0 * cave.drip_every), gain::DRIPS)
+            },
+            Call { far: (5.0, 40.0), half: 25.0, send: 0.3 + 0.4 * now.enclosed, ..call(CRACK, now.creak, (5.0, 18.0), gain::CRACK) },
+            // (a glacier calving is out in the open)
+            Call { far: (80.0, 300.0), half: 150.0, send: 0.4, ..call(CALVING, now.creak * open, (25.0, 70.0), gain::CALVING) },
             // open country's larks and sparrows, here and there
             call(LARK, birds * open_country, (3.0, 12.0), gain::LARKS),
             // the desert: a hawk or a crow far off, rarely; a few birds at first light
@@ -617,6 +704,8 @@ impl Sampled {
             Call { far: (4.0, 25.0), half: 12.0, send: 0.0, ..call(CHIRP, now.crickets * dry * open, (4.0, 14.0), gain::CHIRPS) },
             Call { far: (5.0, 30.0), half: 15.0, send: 0.0, ..call(KATYDID, now.crickets * savanna * open, (20.0, 60.0), gain::KATYDID) },
             Call { far: (30.0, 60.0), half: 40.0, send: 0.0, ..call(SERENGETI, now.crickets * savanna * open, (90.0, 240.0), gain::SERENGETI) },
+            // (a groan in the rock round copper: the ice's cracks, an octave and more down, far off and echoing)
+            Call { far: (12.0, 40.0), half: 25.0, send: 0.8, pitch: 0.45, ..call(CRACK, now.enclosed * cave.groan, (14.0, 45.0), gain::CRACK * 0.6) },
         ];
         for (k, c) in calls.iter().enumerate() {
             if c.level < 0.01 {
@@ -634,7 +723,7 @@ impl Sampled {
             let reach = 1.0 / (1.0 + (distance / c.half).powi(2));
             let fire = Fire {
                 clip,
-                pitch: self.dice.range(0.93, 1.07),
+                pitch: self.dice.range(0.93, 1.07) * c.pitch,
                 // (plus or minus 3 dB)
                 gain: c.gain * c.level.min(1.0) * reach.sqrt() * self.dice.range(0.71, 1.41) * fade_in * below,
                 place: Place::World([angle.cos(), angle.sin()]),
@@ -846,6 +935,7 @@ impl Synth {
         n.gust += (scene.gust - n.gust) * quick;
         n.geyser += (scene.geyser - n.geyser) * quick;
         n.birdsong = scene.birdsong;
+        n.cave = scene.cave;
         n.right = scene.right;
     }
 

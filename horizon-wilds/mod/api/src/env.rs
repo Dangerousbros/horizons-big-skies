@@ -30,6 +30,10 @@ pub struct Env {
     /// How much of the sky overhead is leaves, and how much is rock (a cave, a house).
     pub canopy: f32,
     pub enclosed: f32,
+    /// How far under the land the player is: 0 under the open sky, or by a skylight or a cave's mouth; 1 deep in a
+    /// cave (`cave::cave` at the head, over the land's tops round about). The land's top's sounds and motes fade
+    /// out with it.
+    pub under: f32,
     /// Leaves within earshot, 0 to 1.
     pub trees: f32,
     /// Open water within earshot, 0 to 1; how much of it runs; water falling.
@@ -153,6 +157,7 @@ impl Default for Env {
             gust: 0.5,
             canopy: 0.0,
             enclosed: 0.0,
+            under: 0.0,
             trees: 0.0,
             water: 0.0,
             flowing: 0.0,
@@ -364,7 +369,13 @@ impl Env {
     /// Water dripping in a cave.
     pub fn drips(&self) -> f32 {
         let wet = match self.habitat.kind {
-            Kind::DripCave | Kind::LushCave => 1.0,
+            Kind::DripCave | Kind::LushCave | Kind::DeepLush => 1.0,
+            Kind::MushroomCave => 0.9,
+            Kind::CaveRiver => 0.8,
+            Kind::Crystal => 0.7,
+            Kind::Copper => 0.6,
+            Kind::IceCave => 0.5,
+            Kind::DeepDark => 0.4,
             _ => 0.35 + 0.65 * self.wetness,
         };
         self.enclosed * self.enclosed * wet * self.above_water()

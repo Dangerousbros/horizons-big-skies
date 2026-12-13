@@ -1053,10 +1053,21 @@ impl State {
                 }
             }
         }
+        // how far under the land: the sky seen from the head over the land's tops round about (the scan's), as the
+        // water in a cave is lit (`cave::cave`): deep in a cave 1, however high its roof (the rays straight up reach
+        // only 48); by a skylight or a cave's mouth, less
+        let chunks = &self.chunks;
+        let land = |x: i32, z: i32| {
+            let info = chunks.get(&[x >> 4, z >> 4])?;
+            let top = info.sky_top[info.column(x, z)];
+            (top != scan::NO_Y).then(|| f32::from(top) + 1.0)
+        };
+        let under = cave::cave(&land, eye);
         let k = 0.2;
         let e = &mut self.env;
         e.canopy += (canopy / weight - e.canopy) * k;
-        e.enclosed += (roof / weight - e.enclosed) * k;
+        e.under += (under - e.under) * k;
+        e.enclosed += ((roof / weight).max(under) - e.enclosed) * k;
         e.trees += ((leaves / 1500.0).min(1.0) - e.trees) * k;
         e.water += ((water / 45.0).min(1.0) - e.water) * k;
         e.flowing += ((if water > 0.5 { (flowing / water).min(1.0) } else { 0.0 }) - e.flowing) * k;
@@ -1503,7 +1514,8 @@ impl Hooks for Wilds {
         // (a teleport, a new world: at once); the place's amounts glide to it
         if state.ticks % 10 == 1 || teleported || state.habitat_to.is_none() {
             let r = flight::ring(state.flight.height) as f64;
-            let y = ground.map_or(block[1], |g| g.max(block[1] - 256));
+            // (deep in a cave, the cave's own biome where the player is: not the land's over its roof)
+            let y = if state.env.under > 0.5 { block[1] } else { ground.map_or(block[1], |g| g.max(block[1] - 256)) };
             let mut samples = Vec::with_capacity(9);
             for k in 0..9 {
                 let (dx, dz, w) = if k == 0 {

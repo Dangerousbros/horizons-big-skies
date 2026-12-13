@@ -485,6 +485,10 @@ impl Breeze {
                     continue;
                 }
                 for &(at, state, foliage) in &info.wind_leaves {
+                    // (none from leaves under the land: an azalea's in a lush cave, out of the wind)
+                    if terrain.column(at[0], at[2]).is_some_and(|c| c.ground_top > at[1] + 1) {
+                        continue;
+                    }
                     let (leaf, fixed) = self.table.get(state as usize).copied().unwrap_or((0, 0));
                     if leaf != Leaf::None as u8 {
                         self.sources.push(Source { at, leaf, tint: if fixed != 0 { fixed } else { foliage } });
