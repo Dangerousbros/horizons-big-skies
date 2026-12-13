@@ -235,11 +235,15 @@ impl Geode {
         let target = [self.pool.0[0], y - 2.0, self.pool.0[1]];
         // the first place back from the far wall, a little aside if need be, whose sight of the pool no spire crosses
         let clear = |e: [f64; 3]| {
-            let d = (target[0] - e[0]).hypot(target[2] - e[2]);
-            (0..d.ceil() as i32).all(|k| {
-                let t = f64::from(k) / d.max(1.0);
-                let p = [e[0] + (target[0] - e[0]) * t, e[1] + (target[1] - e[1]) * t, e[2] + (target[2] - e[2]) * t];
-                self.spire(p).is_none() && self.spire([p[0], p[1] + 1.0, p[2]]).is_none()
+            // a fan of sight: to the pool's middle, and to either side of it
+            [-9.0, 0.0, 9.0].iter().all(|&side| {
+                let t0 = [target[0] - side * uz, target[1], target[2] + side * ux];
+                let d = (t0[0] - e[0]).hypot(t0[2] - e[2]);
+                (0..d.ceil() as i32).all(|k| {
+                    let t = f64::from(k) / d.max(1.0);
+                    let p = [e[0] + (t0[0] - e[0]) * t, e[1] + (t0[1] - e[1]) * t, e[2] + (t0[2] - e[2]) * t];
+                    self.spire(p).is_none() && self.spire([p[0], p[1] + 1.5, p[2]]).is_none()
+                })
             })
         };
         let mut eye = [self.c[0] - 0.55 * self.r[0] * ux, y, self.c[2] - 0.55 * self.r[2] * uz];

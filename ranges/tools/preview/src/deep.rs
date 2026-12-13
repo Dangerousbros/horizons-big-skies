@@ -709,6 +709,18 @@ fn site_frames(world: &Arc<continents::World>, x: i32, z: i32, kind: Option<&str
         println!("showpiece eye {:.0} {:.0} {:.0} yaw {yaw:.0} pitch {pitch:.0}", e[0].floor(), e[1].floor(), e[2].floor());
         render_view(&v, e, yaw, pitch, 11, Path::new(&format!("{prefix}_aim_shape.png")))?;
         render_view(&v, e, yaw, pitch, 0, Path::new(&format!("{prefix}_aim.png")))?;
+        // and a section across the sight, where it first meets a solid block (the wheels' own plane)
+        let (dx, dz) = (yaw.to_radians().cos(), yaw.to_radians().sin());
+        let hit = (1..120).map(f64::from).find(|t| {
+            let p = [(e[0] + dx * t).floor() as i32, e[1].floor() as i32, (e[2] + dz * t).floor() as i32];
+            !matches!(v.get(p), Vox::Air)
+        });
+        if let Some(t) = hit {
+            let c = [e[0] + dx * t, e[2] + dz * t];
+            let a = [(c[0] + dz * 40.0) as i32, (c[1] - dx * 40.0) as i32];
+            let b = [(c[0] - dz * 40.0) as i32, (c[1] + dx * 40.0) as i32];
+            slice(world, a, b, -64, 0, Path::new(&format!("{prefix}_aim_section.png")))?;
+        }
     }
     for (k, yaw) in [0, 90, 180, 270].into_iter().enumerate() {
         let e = [f64::from(bx) + 0.5, f64::from(eye) + 1.6, f64::from(bz) + 0.5];

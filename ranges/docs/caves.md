@@ -443,84 +443,102 @@ The tier hooks into the shared `continents/caves/mod.rs`, which belongs to the u
 ### What is in the world
 
 - **Sites.**
-  - There is at most one site in each 1024-block cell, with a 0.62 share and up to 5 tries for a spot.
+  - There is at most one site in each 512-block cell, with a 0.75 share and up to 5 tries for a spot.
   - A site is refused if it would sit:
     - within 160 blocks of the sea;
     - under ground lower than y 40;
     - over a cell edge;
     - in reach of a trial chamber or an ancient city.
-  - Over a 16 km tile there are 29 to 33 sites (seeds 20261112, 7 and 424242), about one every 8 km², or roughly 3 km apart.
+  - Over a 16 km tile there are 102 to 108 sites (seeds 20261112, 7 and 424242). That is about 0.39 a km² of tile, or about one a km² of land, since land is roughly 40% of a tile.
+  - Most cells without a site are sea: in the 20261112 tile, 553 of 1,089 cells are turned down for the sea and 392 by the share. The rest of the refusals are about 30 for structures (trial chambers come every 544 blocks or so) and 20 for the ground.
 
   | Type | 20261112 | 7 | 424242 |
   |---|---|---|---|
-  | River | 8 | 10 | 8 |
-  | Crystal | 4 | 5 | 5 |
-  | Mushroom | 8 | 2 | 6 |
-  | Copper | 5 | 8 | 10 |
-  | Lush | 2 | 0 | 0 |
-  | Deep dark | 4 | 4 | 4 |
+  | River | 13 | 24 | 25 |
+  | Crystal | 24 | 19 | 24 |
+  | Mushroom | 31 | 20 | 16 |
+  | Copper | 20 | 22 | 24 |
+  | Lush | 4 | 5 | 4 |
+  | Deep dark | 16 | 12 | 11 |
 
-  Lush caves appear only where vanilla's own lush caves biome lies under the site, so they are rare.
+  Lush caves appear only where vanilla's own lush caves biome lies under the site, so they stay the rarest.
 - **Rivers.**
-  - Each river is a tunnel 230–350 blocks long, falling 10–27 blocks in total through cascades.
+  - Each river is a tunnel 220–700 blocks long, falling 10–27 blocks in total through cascades.
+  - A course never comes back within two tunnels' width of itself. Two stretches at different levels side by side would open one's water onto the other's air.
   - The water is still water, settled by vanilla's own fluid rules. A test walks every cascade and checks it against those rules.
   - The current is a y-band:
     - **The push.** The player and boats are pushed along the channel by `glue.rs` "ranges rivers".
     - **The drawn flow.** It comes from `flow.rs`'s `deep` grid below `DEEP_Y` (y -9).
     - **No mixing.** The surface current never acts on cave water, and the cave current never acts on the surface river above it.
-- **Copper.** A gear hall of copper gear trains on near-upright walls, with 2–8 copper-bulb hubs and passages of old works.
-  - There are no full copper blocks and no raw copper, golems or copper chests.
-  - At most 500 copper blocks and 8 bulbs per site.
-  - The cave's own copper ore is at most 40 a chunk.
-- **Crystal.** A giant geode with amethyst, tinted glass, spires and a pool.
-  - It holds 36–49 budding amethyst. The cap is 50.6: twice vanilla's mean of 25.3, which the probe measured.
+- **Copper.** A gear hall 40–60 blocks long and 20–26 high, with near-upright walls, plus 1–3 further rooms and passages of old works.
+  - **The gear train.** Two or three meshed wheels, radius 5.5–8.5, stand in the hall's last air before its long wall, clear of the floor.
+    - Each has a rim and broad teeth of bright waxed cut copper, weathered spokes, a chiseled ring and a hub of nine lit copper bulbs.
+    - Behind each wheel the wall is a dark well of polished deepslate and deepslate tiles, so the wheel's outline reads against it.
+    - A fourth wheel stands on edge in the floor.
+  - **Light.**
+    - The bulbs in the hubs.
+    - A row of copper lanterns on chains, four blocks out from the train and hanging to just over the wheels.
+    - A loose grid of lanterns in every room.
+    - The floor's dark share is measured when the site is planned, and the grid is thinned if it falls under 40%. Measured: 52–82% of each copper cave's floor stays at block light 0.
+  - **Caps.** At most 1,200 copper-family blocks (measured: 466–803) and 60 lit bulbs (measured: 26–44).
+    - There are no full copper blocks and no raw copper, golems or copper chests.
+    - The cave's own copper ore is at most 40 a chunk.
+- **Crystal.** A giant geode with amethyst, calcite and smooth basalt, and a still pool.
+  - **Spires.** Five to nine slender spires lean in from the walls, radius 1.3–2.1 at the foot, so the chamber's volume reads. About 40% are wholly tinted glass, dark against the violet walls; the rest are amethyst with a glass tip.
+  - **Light.** Clusters and buds grow on about a third of the hollow's inner faces, so the cave lights itself violet. Clusters and buds do not count as budding amethyst.
+  - **Budding amethyst.** 28–50 a cave. The cap is 50.6: twice vanilla's mean of 25.3, which the probe measured.
 - **Mushroom.** A grove of giant mushrooms with shroomlight and spore blossoms.
-  - The glow is calibrated when the cave is planned, so at least half its floor stays at block light 0 and monsters still spawn.
-- **Lush and deep dark.** Variants of vanilla's caves: a lush garden with pools and drip lines, and a sculk rift with a crevasse and a pillared hall.
+  - The glow is calibrated when the cave is planned, so at least half its floor stays at block light 0 (measured: 50–86%).
+- **Lush.** A garden with pools and drip lines, a variant of vanilla's lush caves.
+  - Our own cave vines hang from 2.5% of the vault, 2–5 blocks long.
+  - About half the vault carries glow lichen in patches. The lichen shows the vault and halves the vines vanilla's own lush caves decoration hangs there: that decoration runs after ours, and its search upward stops at lichen.
+- **Deep dark.** A sculk rift with a crevasse and a pillared hall, a variant of vanilla's deep dark.
   - There are no shriekers and no catalysts.
 - **Not used:** chests, spawners, pale moss, potent sulfur and any change to the deepslate line.
 
 ### Proof
 
-Every result below comes from the final build (the branch as committed), and the frames are rendered from its dumps.
+Every result below comes from the final build, the branch as committed. The frames are rendered from its plan and its own dumps.
 
 | Check | Result |
 |---|---|
 | `features_probe` | **24/24**: vanilla's chunks are the same in two generators, and also after Continents |
-| `server_tick` at spawn (`new`) | 786 ticks in 40 s, **0 over 50 ms** |
-| `--tick-at` copper -1670,-500 | 793 ticks, 0 over 50 ms |
-| `--tick-at` mushroom -2640,-770 | 790 ticks, 0 over 50 ms |
-| `--tick-at` river -660,-810 / 2600,-1384 | 764 / 789 ticks, 0 over 50 ms |
-| `--tick-at` crystal / dark -5400,492 | 792 ticks, 0 over 50 ms |
-| `--tick-at` lush 3790,-5600 | 790 ticks, 0 over 50 ms |
+| `server_tick` at spawn (`new`) | 725 ticks in 40 s, **0 over 50 ms** |
+| `--tick-at` copper -2216,-165 | 759 ticks, 0 over 50 ms |
+| `--tick-at` crystal -4300,-3924 | 757 ticks, 0 over 50 ms |
 | Structures (`caves_probe`, 20 seeds) | **360 chunks about deep sites: the same structures with the deep caves off and on** |
-| Fluid ticks (`caves_probe`) | **0 fluid ticks** on 3,639 planned river water blocks (4 rivers, the chunks at their cascades) |
-| Copper ore (`caves_probe`, 24 chunks of 3 copper caves) | 2,402 with the deep caves off, 3,114 on: about 100 → 130 a chunk. Vanilla's mean is 126.9 a chunk |
+| Fluid ticks (`caves_probe`) | **0 fluid ticks** on 3,701 planned river water blocks (4 rivers, the chunks at their cascades) |
+| Copper ore (`caves_probe`, 24 chunks of 3 copper caves) | 2,381 with the deep caves off, 3,086 on: about 99 → 129 a chunk. Vanilla's mean is 126.9 a chunk |
 | Budding amethyst, vanilla (`caves_probe`) | 7 geodes in 256 chunks: 8 to 51 each, mean 25.3 |
-| `deep_caves` tests (7) | Pass, over 3 seeds: bounds, plan = fill, copper caps, budding cap, rivers settled, sea and structure clearance, dark mushroom floors |
+| `deep_caves` tests (7) | Pass, over 3 seeds and 300 or more sites: bounds, plan = fill, copper caps and dark floors, budding cap, rivers settled, sea and structure clearance, dark mushroom floors |
 | Preview suite | All pass except the two known stale goldens: `tile_golden` and `ecology palette_meets_the_brief` |
 
+The earlier ticks at the other four types are in the previous version of this section (commit 872c753), at 764–793 ticks with none over 50 ms. This round changes the sites but not the work per chunk.
+
 More detail on two of the results:
-- **Post-processing marks on cave water.** The probe also found 209 post-processing marks on the cave water, placed by the engine's generation. When the chunk becomes full, each mark runs one fluid tick. Since the water is settled by vanilla's rules, those ticks change nothing.
-- **Water replaced by decoration.** 33 of the planned water blocks are waterlogged glow lichen or sculk vein, which vanilla's decoration placed later.
+- **Post-processing marks on cave water.** The engine's generation leaves 8 post-processing marks on the cave water. When the chunk becomes full, each mark runs one fluid tick. Since the water is settled by vanilla's rules, those ticks change nothing.
+- **Water replaced by decoration.** 4 of the planned water blocks are waterlogged glow lichen or sculk vein, placed later by vanilla's decoration.
 
 **Frames** are in `docs/caves/`:
 - `sites-map.png`: the sites over the relief.
-- For each type: `<type>-section.png` (a side slice), `<type>-level.png` (a slice at one height) and `<type>-views.png` (four views lit at ambient 11 to show the shape).
-- `engine-views.png`: six frames from the engine's own blocks, written out by `caves_probe` with `CAVES_DUMP` set, with vanilla's caves, ores and decoration round ours. The order is copper, mushroom, river, crystal, lush and deep dark. They are lit honestly, by block light alone, so the copper, river and crystal frames are mostly dark.
+- `copper-gears.png`: the gear train, looked at straight from across the hall. Left: lit at ambient 11, to show the shape. Right: lit honestly, by its own light alone.
+- `copper-section.png`: a slice through the wheels' own plane, showing rims, teeth, spokes and hubs, meshed.
+- `crystal-pool.png`: across the open chamber to the pool, lit the same two ways.
+- For each type: `<type>-views.png` (four views lit at ambient 11 to show the shape), `<type>-section.png` and `<type>-level.png`.
+- `engine-views.png`: six frames from the engine's own blocks, written out by `caves_probe` with `CAVES_DUMP` set, with vanilla's caves, ores and decoration round ours. The order is copper (aimed at the train), mushroom, river, crystal (across the pool), lush and deep dark. They are lit honestly, by block light alone.
 
 The tools:
-- `ranges-preview deep census|why|map|section|level|site|view|view-dump`.
+- `ranges-preview deep census|why|map|section|level|site|view|view-dump`. `site` adds the aimed showpiece frames and section for copper and crystal.
 - `caves_probe`, run by `tools/build_modpack.py --caves-probe`.
 
 ### Gaps
 
-- **Nothing was checked in the game.** Not checked: how the drawn flow and the push feel, how the sounds and particles land, and how monsters spawn in the mushroom caves.
+- **Nothing was checked in the game.** Not checked: how the drawn flow and the push feel, the sounds and particles, monster spawns in the dark floors, and how the honest-light frames compare with the game's own brightness setting.
 - **Dedicated servers.** The river current is computed on the client, from the map. A client joined to a dedicated server reads the map read-only and never plans a site, so it gets no deep current or drawn flow there. Single player and LAN hosts are fine.
-- **Planning time.** A site takes 1–60 ms to plan; a crystal cave takes 150–280 ms, mostly in counting its budding amethyst. This happens once per site on the generation threads and is cached. No tick went over 50 ms, but it is not free.
-- **Lush caves are rare.** They need vanilla's lush caves biome under the site.
-- **The lush garden may be too dense with vines.** This was judged only from the off-game frames.
-- **Copper ore.** A copper cave's chunks end up about 30 ore a chunk above their vanilla count (about 100 → 130). That is still near vanilla's mean of 126.9, but it is higher than those chunks alone would hold.
+- **Planning time.** A site takes 1–60 ms to plan; a crystal cave takes 150–280 ms, mostly in counting its budding amethyst. Copper caves now also flood their light once or a few times. Planning happens once per site on the generation threads and is cached. With three times the sites there is more of it, but no tick went over 50 ms.
+- **Vanilla's own vines.** The lush garden still has vanilla's own cave vines. Its engine dump holds 395 vine tips over the whole region, most of them vanilla's, including vanilla's lush caves round the hall. The lichen halves them under our vault but cannot stop them.
+- **Copper ore.** A copper cave's chunks end up about 30 ore a chunk above their vanilla count (about 99 → 129). That is still near vanilla's mean of 126.9, but it is higher than those chunks alone would hold.
+- **Copper blocks.** The gears add up to 800 cut copper and copper-family blocks a site. Players can mine them. None crafts back to copper ingots by vanilla's recipes as I know them; that was not checked against the game's recipe data.
 - **Merge conflict.** `tools/build_modpack.py` gains `caves_probe` here and `cave_probe` on `claude/ranges-caves-upper` (591d074). Both edit the same lines, so merging the two branches will conflict; keep both probes.
 
 ### Wilds
