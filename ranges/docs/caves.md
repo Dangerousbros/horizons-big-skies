@@ -513,7 +513,17 @@ Every result below comes from the final build, the branch as committed. The fram
 | `deep_caves` tests (7) | Pass, over 3 seeds and 300 or more sites: bounds, plan = fill, copper caps and dark floors, budding cap, rivers settled, sea and structure clearance, dark mushroom floors |
 | Preview suite | All pass except the two known stale goldens: `tile_golden` and `ecology palette_meets_the_brief` |
 
-The earlier ticks at the other four types are in the previous version of this section (commit 872c753), at 764–793 ticks with none over 50 ms. This round changes the sites but not the work per chunk.
+Ticks at the other four types, re-run at the new site rate on this build (commit 65183dc). Each site ran twice: with the deep caves on, then off (`RANGES_CAVES=upper`, which keeps the upper tier). The worst tick is the server thread's longest tick in 40 s. Worldgen is the time to generate the 2,401 chunks round the site.
+
+| Site | Deep caves | Ticks | Worst tick | Over 50 ms | Worldgen |
+|---|---|---|---|---|---|
+| Spawn (`new`) | on / off | 736 / 794 | 3.8 / 2.5 ms | 0 / 0 | 5.47 / 3.16 s |
+| River -1888,-661 | on / off | 763 / 793 | 2.8 / 2.9 ms | 0 / 0 | 5.03 / 3.29 s |
+| Mushroom 1910,751 | on / off | 764 / 794 | 2.9 / 3.0 ms | 0 / 0 | 3.01 / 3.03 s |
+| Lush 3712,-5312 | on / off | 790 / 794 | 3.1 / 3.0 ms | 0 / 0 | 3.10 / 2.91 s |
+| Deep dark 162,-1687 | on / off | 794 / 792 | 3.2 / 2.5 ms | 0 / 0 | 3.81 / 3.74 s |
+
+The deep caves never bring a tick near 50 ms; the worst is 3.8 ms. They cost worldgen up to about 2 s more over those 2,401 chunks, at spawn and at the river, where the first of the sites round the player are planned. The runs are noisy: the caves-off `[off]` baseline itself took 4.12 s in the first run and 2.97 s in the second.
 
 More detail on two of the results:
 - **Post-processing marks on cave water.** The engine's generation leaves 8 post-processing marks on the cave water. When the chunk becomes full, each mark runs one fluid tick. Since the water is settled by vanilla's rules, those ticks change nothing.
