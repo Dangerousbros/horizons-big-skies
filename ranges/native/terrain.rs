@@ -1713,7 +1713,7 @@ fn fill_caves(
     z0: i32,
 ) {
     use std::collections::HashMap;
-    // the structures' whole boxes, which no cave cuts into; and for the deep rivers only the pieces' own boxes (a
+    // the structures' whole boxes, which no cave cuts into; and for the deep rivers' water only the pieces' own boxes (a
     // start's box takes in all its pieces: a mineshaft's is some 150 blocks across, and a river under it lost all its
     // water there), those that come within the caves' margins of the chunk
     let boxes: Vec<([i32; 3], [i32; 3])> = chunk.structures().into_iter().map(|(_, _, a, b)| (a, b)).collect();

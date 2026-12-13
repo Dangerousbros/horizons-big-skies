@@ -552,9 +552,10 @@ thread_local! {
     static PIECES: std::cell::RefCell<Option<Vec<([i32; 3], [i32; 3])>>> = const { std::cell::RefCell::new(None) };
 }
 
-/// Runs `f` with the structure pieces' own boxes about the chunk given: the deep rivers keep off those (and their water
-/// DRY_OF_STRUCTURES off them), where all else keeps off the chunk's `boxes`, the structures' whole boxes. Without it
-/// (the preview's tests) the rivers keep off `boxes` too.
+/// Runs `f` with the structure pieces' own boxes about the chunk given: the deep rivers' water keeps off those (and
+/// is turned to rock DRY_OF_STRUCTURES off them), where all else keeps off the chunk's `boxes`, the structures' whole
+/// boxes: a mineshaft's posts, planks and rails take their shape from the rock about its pieces. Without it (the
+/// preview's tests) the rivers' water keeps off `boxes` too.
 pub fn with_pieces<T>(pieces: Vec<([i32; 3], [i32; 3])>, f: impl FnOnce() -> T) -> T {
     PIECES.with_borrow_mut(|p| *p = Some(pieces));
     let out = f();
@@ -634,12 +635,15 @@ fn fill_unsettled(world: &Arc<World>, chunk: &mut Chunk) {
                 out.clear();
                 column(x, z, &mut out);
                 for &(y, put) in &out {
-                    let kept_off = if *river { in_piece([x, y, z]) } else { chunk.in_structure([x, y, z]) };
+                    // a river's water keeps off the pieces only; all else, its air and bed too, off the whole boxes,
+                    // for a mineshaft's posts, planks and rails take their shape from the rock just outside its pieces
+                    let water = put.block().starts_with("minecraft:water");
+                    let kept_off = if *river && water { in_piece([x, y, z]) } else { chunk.in_structure([x, y, z]) };
                     if y < chunk.min_y + 1 || y > chunk.max_y || y > TOP || kept_off {
                         continue;
                     }
                     let mut put = put;
-                    if put.block().starts_with("minecraft:water") && near_structure([x, y, z], *river) {
+                    if water && near_structure([x, y, z], *river) {
                         put = Put::Set("minecraft:deepslate");
                     }
                     match put {

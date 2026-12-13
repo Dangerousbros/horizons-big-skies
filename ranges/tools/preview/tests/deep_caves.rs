@@ -235,9 +235,9 @@ fn deep_sites_keep_clear_of_the_sea_and_structures() {
 #[ignore]
 fn river_plan_dump() {
     let Ok(file) = std::env::var("RIVER_PLAN") else { return };
-    let (_, sites) = sites(20261112);
+    let (_, sites) = sites(std::env::var("SEED").ok().and_then(|s| s.parse().ok()).unwrap_or(20261112));
     let mut out = String::new();
-    for s in sites.iter().filter(|s| s.ty == Type::River).take(4) {
+    for s in sites.iter().filter(|s| s.ty == Type::River).take(40) {
         let mut puts = Vec::new();
         for z in s.min[2]..=s.max[2] {
             for x in s.min[0]..=s.max[0] {
@@ -268,7 +268,11 @@ fn river_plan_dump() {
 fn river_chunk_fill() {
     let Ok(at) = std::env::var("RIVER_CHUNK") else { return };
     let (cx, cz) = at.split_once(',').map(|(a, b)| (a.parse::<i32>().unwrap(), b.parse::<i32>().unwrap())).unwrap();
-    let world = continents::world(20261112);
+    let seed = std::env::var("SEED").ok().and_then(|s| s.parse().ok()).unwrap_or(20261112);
+    let world = continents::world(seed);
+    for r in deep::region::regions_in(&world, cx * 16, cz * 16, cx * 16 + 15, cz * 16 + 15) {
+        println!("region {:?} at {:?} r {:.0}", r.style, r.c, r.r);
+    }
     let found = deep::sites_in(&world, cx * 16, cz * 16, cx * 16 + 15, cz * 16 + 15);
     println!("sites at the chunk: {:?}", found.iter().map(|s| (s.ty.name(), s.min, s.max)).collect::<Vec<_>>());
     let mut got: HashMap<&'static str, usize> = HashMap::new();
