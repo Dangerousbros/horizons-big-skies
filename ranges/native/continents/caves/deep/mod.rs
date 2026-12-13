@@ -548,6 +548,20 @@ pub(crate) fn ground_suits(world: &Arc<World>, ty: Type, [x, z]: [f64; 2], r: f6
 
 // ---- the fill, the decoration, and what the tier tells others ------------------------------------------------------
 
+thread_local! {
+    static PIECES: std::cell::RefCell<Option<Vec<([i32; 3], [i32; 3])>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Runs `f` with the structure pieces' own boxes about the chunk given: the deep rivers keep off those (and their water
+/// DRY_OF_STRUCTURES off them), where all else keeps off the chunk's `boxes`, the structures' whole boxes. Without it
+/// (the preview's tests) the rivers keep off `boxes` too.
+pub fn with_pieces<T>(pieces: Vec<([i32; 3], [i32; 3])>, f: impl FnOnce() -> T) -> T {
+    PIECES.with_borrow_mut(|p| *p = Some(pieces));
+    let out = f();
+    PIECES.with_borrow_mut(|p| *p = None);
+    out
+}
+
 /// The deep tier's blocks in a chunk as it is generated.
 pub fn fill(world: &Arc<World>, chunk: &mut Chunk) {
     // every block the tier writes is noted, so the settling after can clear what it left hanging
@@ -592,17 +606,17 @@ fn fill_unsettled(world: &Arc<World>, chunk: &mut Chunk) {
     if sites.is_empty() && hearts.is_empty() {
         return;
     }
-    // structure pieces' boxes grown by DRY_OF_STRUCTURES, for the water
-    let wet_boxes: Vec<([i32; 3], [i32; 3])> = chunk
-        .boxes
-        .iter()
-        .map(|(a, b)| {
-            let d = DRY_OF_STRUCTURES;
-            ([a[0] - d, a[1] - d, a[2] - d], [b[0] + d, b[1] + d, b[2] + d])
-        })
-        .collect();
-    let near_structure = |[x, y, z]: [i32; 3]| {
-        wet_boxes.iter().any(|(a, b)| x >= a[0] && x <= b[0] && y >= a[1] && y <= b[1] && z >= a[2] && z <= b[2])
+    // the rivers' structure boxes (the pieces', where given: `with_pieces`), and those grown by DRY_OF_STRUCTURES for
+    // their water; the rest keep off the structures' whole boxes
+    let pieces: Vec<([i32; 3], [i32; 3])> = PIECES.with_borrow(|p| p.clone()).unwrap_or_else(|| chunk.boxes.to_vec());
+    let in_piece = |[x, y, z]: [i32; 3]| pieces.iter().any(|(a, b)| x >= a[0] && x <= b[0] && y >= a[1] && y <= b[1] && z >= a[2] && z <= b[2]);
+    let grow = |list: &[([i32; 3], [i32; 3])]| -> Vec<([i32; 3], [i32; 3])> {
+        let d = DRY_OF_STRUCTURES;
+        list.iter().map(|(a, b)| ([a[0] - d, a[1] - d, a[2] - d], [b[0] + d, b[1] + d, b[2] + d])).collect()
+    };
+    let (wet_pieces, wet_boxes) = (grow(&pieces), grow(chunk.boxes));
+    let near_structure = |[x, y, z]: [i32; 3], river: bool| {
+        (if river { &wet_pieces } else { &wet_boxes }).iter().any(|(a, b)| x >= a[0] && x <= b[0] && y >= a[1] && y <= b[1] && z >= a[2] && z <= b[2])
     };
     let mut out = Vec::new();
     let columns = hearts
@@ -611,19 +625,21 @@ fn fill_unsettled(world: &Arc<World>, chunk: &mut Chunk) {
             let (a, b) = h.bounds();
             (a, b, Box::new(move |x, z, out: &mut Vec<(i32, Put)>| h.column(x, z, out)) as Box<dyn Fn(i32, i32, &mut Vec<(i32, Put)>) + '_>)
         })
-        .chain(sites.iter().map(|s| (s.min, s.max, Box::new(move |x, z, out: &mut Vec<(i32, Put)>| s.column(x, z, out)) as Box<dyn Fn(i32, i32, &mut Vec<(i32, Put)>) + '_>)))
+        .map(|(a, b, c)| (a, b, false, c))
+        .chain(sites.iter().map(|s| (s.min, s.max, s.ty == Type::River, Box::new(move |x, z, out: &mut Vec<(i32, Put)>| s.column(x, z, out)) as Box<dyn Fn(i32, i32, &mut Vec<(i32, Put)>) + '_>)))
         .collect::<Vec<_>>();
-    for (min, max, column) in &columns {
+    for (min, max, river, column) in &columns {
         for z in z0.max(min[2])..=(z0 + 15).min(max[2]) {
             for x in x0.max(min[0])..=(x0 + 15).min(max[0]) {
                 out.clear();
                 column(x, z, &mut out);
                 for &(y, put) in &out {
-                    if y < chunk.min_y + 1 || y > chunk.max_y || y > TOP || chunk.in_structure([x, y, z]) {
+                    let kept_off = if *river { in_piece([x, y, z]) } else { chunk.in_structure([x, y, z]) };
+                    if y < chunk.min_y + 1 || y > chunk.max_y || y > TOP || kept_off {
                         continue;
                     }
                     let mut put = put;
-                    if put.block().starts_with("minecraft:water") && near_structure([x, y, z]) {
+                    if put.block().starts_with("minecraft:water") && near_structure([x, y, z], *river) {
                         put = Put::Set("minecraft:deepslate");
                     }
                     match put {

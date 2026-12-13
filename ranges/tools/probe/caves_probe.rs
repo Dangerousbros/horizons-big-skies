@@ -205,7 +205,7 @@ fn main() -> Result<(), Error> {
         let differ: Vec<&String> = on.iter().filter(|(k, v)| off.get(*k) != Some(*v)).map(|(k, _)| k).collect();
         let names: std::collections::BTreeSet<&str> = on.keys().filter_map(|k| k.split('|').nth(1)).collect();
         println!(
-            "structures' own blocks (decorated chunks round two trial chambers and the starts in them, 4 seeds): {} chunks, {n} blocks inside their pieces, {} chunks differ caves off and on {differ:?}; structures {names:?}",
+            "structures' own blocks (decorated chunks round two trial chambers and three river crossings of a structure, and the starts in them, 4 seeds): {} chunks, {n} blocks inside their pieces, {} chunks differ caves off and on {differ:?}; structures {names:?}",
             on.len(),
             differ.len()
         );
@@ -704,6 +704,23 @@ fn structure_blocks(g: &OverworldGenerator, seed: i64, state_of: &dyn Fn(BlockSt
             chambers.push(pos);
             if chambers.len() == 2 {
                 break;
+            }
+        }
+    }
+    // and round the deep rivers where they come by a structure (the rivers keep off its pieces only, not its whole box)
+    let mut by_rivers = 0;
+    'rivers: for site in deep::sites_in(&map, -8192, -8192, 8192, 8192).iter().filter(|s| s.ty == Type::River) {
+        for cz in site.min[2] >> 4..=site.max[2] >> 4 {
+            for cx in site.min[0] >> 4..=site.max[0] >> 4 {
+                let pos = ChunkPos::new(cx, cz);
+                if !w.generate_proto(pos)?.structures().is_empty() {
+                    chambers.push(pos);
+                    by_rivers += 1;
+                    if by_rivers == 3 {
+                        break 'rivers;
+                    }
+                    continue 'rivers;
+                }
             }
         }
     }

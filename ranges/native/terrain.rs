@@ -1713,13 +1713,15 @@ fn fill_caves(
     z0: i32,
 ) {
     use std::collections::HashMap;
-    // the pieces' own boxes (a start's box takes in all its pieces: a mineshaft's is some 150 blocks across, and the
-    // caves kept out of all of it), those that come within the caves' margins of the chunk
+    // the structures' whole boxes, which no cave cuts into; and for the deep rivers only the pieces' own boxes (a
+    // start's box takes in all its pieces: a mineshaft's is some 150 blocks across, and a river under it lost all its
+    // water there), those that come within the caves' margins of the chunk
+    let boxes: Vec<([i32; 3], [i32; 3])> = chunk.structures().into_iter().map(|(_, _, a, b)| (a, b)).collect();
     let near = |b: &crate::worldgen::structure::BoundingBox| {
         let m = 8;
         b.max[0] >= x0 - m && b.min[0] <= x0 + 15 + m && b.max[2] >= z0 - m && b.min[2] <= z0 + 15 + m
     };
-    let boxes: Vec<([i32; 3], [i32; 3])> = chunk
+    let pieces: Vec<([i32; 3], [i32; 3])> = chunk
         .structure_starts
         .iter()
         .flat_map(|s| s.pieces.iter().map(|p| p.bounding_box()))
@@ -1762,7 +1764,7 @@ fn fill_caves(
         pour: &mut pour,
         boxes: &boxes,
     };
-    continents::caves::fill_chunk(world, &mut c);
+    continents::caves::deep::with_pieces(pieces, || continents::caves::fill_chunk(world, &mut c));
 }
 
 fn bed_block(bed: u8) -> Option<&'static str> {
