@@ -138,7 +138,8 @@ pub struct Read {
 const COVER_DEPTH: i32 = 24;
 
 /// The water under the top of column `x z` (read as `read`, not water), if any: straight under a block lying on it (a
-/// lily pad), or under an overhang with air between; its top, bed and whether it runs.
+/// lily pad), or under an overhang with air between; its top, bed and whether it runs. Water sealed in the rock with
+/// no air over it (a spring's source in a cave's roof) is looked past, to the water under air below it.
 pub fn covered_at<W: crate::scan::World + ?Sized>(world: &W, classes: &[u8], [x, z]: [i32; 2], read: &crate::scan::ColumnRead) -> Option<crate::motes::Covered> {
     use crate::scan::class::*;
     let class_at = |y: i32| classes.get(world.block([x, y, z]) as usize).copied().unwrap_or(SOLID);
@@ -153,7 +154,12 @@ pub fn covered_at<W: crate::scan::World + ?Sized>(world: &W, classes: &[u8], [x,
         let c = class_at(y);
         if is_water(c) {
             if !open && y != read.ground_top - 1 {
-                return None;
+                // (sealed in the rock: past it)
+                while y >= bottom && is_water(class_at(y)) {
+                    y -= 1;
+                }
+                open = false;
+                continue;
             }
             let mut below = y - 1;
             while below >= bottom && is_water(class_at(below)) {
@@ -1113,6 +1119,36 @@ mod tests {
         fn bottom(&self) -> i32 {
             0
         }
+    }
+
+    /// James's cave spring (1957 1680): a source sealed in the cave's roof, and under the rock below it, with air over
+    /// it, the stream it feeds. The stream is the column's water under cover, not nothing.
+    #[test]
+    fn the_water_under_a_spring_sealed_in_the_rock_is_found() {
+        struct Spring;
+        impl crate::scan::World for Spring {
+            fn block(&self, [_x, y, _z]: [i32; 3]) -> u32 {
+                match y {
+                    62 | 63 | 73 => 2,
+                    64..=66 | 76.. => 0,
+                    _ => 1,
+                }
+            }
+            fn biome(&self, _: [i32; 3]) -> Option<u16> {
+                None
+            }
+            fn top(&self, _: [i32; 2]) -> i32 {
+                90
+            }
+            fn bottom(&self) -> i32 {
+                0
+            }
+        }
+        let classes = [class::AIR, class::GROUND + crate::habitat::Ground::Stone as u8, class::WATER];
+        let read = crate::scan::column_at(&Spring, &classes, [0, 0]).expect("a loaded column");
+        assert!(!read.water && read.ground_top == 75, "{read:?}");
+        let under = covered_at(&Spring, &classes, [0, 0], &read).expect("the stream under the rock");
+        assert_eq!((under.top, under.bed), (63, Some(61)));
     }
 
     /// Under a hollow ledge, in among its pillars twenty blocks and more from the open sea, the water is the sea's,

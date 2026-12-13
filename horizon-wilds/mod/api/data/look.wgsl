@@ -547,9 +547,11 @@ fn past_map(p: vec3<f32>, mapped: bool, low: bool) -> bool {
         }
         // a pool or a stream in a cave under the land (not the map's water): the game's own, toned as the cave's water
         // is (`in_cave`)
-        let pool = cave_pool_of(vec2<i32>(floor(u))) - water.map.z;
-        if !drawn && mapped && look_on() && facing.y > 0.5 && p.y > pool - 0.05 && p.y < pool + 1.02 && game_water_seen(seen, smooth_c(u).rgb) {
-            cave_now = cave_of(vec2<i32>(floor(u))).x;
+        // (its top, or a side of it where it runs down a step: read in its own column, a hair behind a side)
+        let pool_cell = vec2<i32>(floor(u - select(vec2<f32>(0.0), facing.xz * 0.05, abs(facing.y) < 0.5)));
+        let pool = cave_pool_of(pool_cell) - water.map.z;
+        if !drawn && mapped && look_on() && p.y > pool - 3.05 && p.y < pool + 1.02 && game_water_seen(seen, smooth_c(u).rgb) {
+            cave_now = cave_of(pool_cell).x;
             color = seen;
             drawn = cave_now > 0.004;
         }
