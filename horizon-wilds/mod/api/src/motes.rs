@@ -291,6 +291,8 @@ struct Mote {
     /// Two numbers of the kind's own: for surf the way inland (x, z); for an eddy its turn rate and its turn so far;
     /// for steam its spin rate and its column's strength; for the swell the way it rolls (x, z).
     more: [f32; 2],
+    /// How far in a cave it is (`cave::cave`), for what is lit as the water is: below 0 until it is looked at.
+    dark: f32,
 }
 
 /// A mote as it is drawn this frame.
@@ -528,9 +530,14 @@ impl Motes {
         let wind = [env.wind[0] * env.wind_speed, env.wind[1] * env.wind_speed];
         let gust = 0.6 + 0.8 * env.gust;
         let air = env.air;
+        let top = |x: i32, z: i32| terrain.column(x, z).map(|c| c.ground_top as f32 + 1.0);
         // move and age them
         self.list.retain_mut(|m| {
             m.age += dt;
+            // (what is lit as the water is, in a cave lit by the light there: looked at once, where it starts)
+            if m.dark < 0.0 {
+                m.dark = if lit_as_water(m.kind) { crate::cave::cave(&top, m.pos) } else { 0.0 };
+            }
             let s = m.seed as f32 * (1.0 / 4_294_967_296.0) * 100.0;
             // (with the wind in plants on, what the air carries rides the gusts where it is, as the leaves do)
             let mut ridden = false;
@@ -807,7 +814,7 @@ impl Motes {
             off = [-off[0], -off[1]];
         }
         let (x, z) = (eye[0] + f64::from(off[0]), eye[2] + f64::from(off[1]));
-        let new = |kind, pos: [f64; 3], vel, home, life, size, seed, more| Mote { kind, pos, vel, home, age: 0.0, life, size, seed, more };
+        let new = |kind, pos: [f64; 3], vel, home, life, size, seed, more| Mote { kind, pos, vel, home, age: 0.0, life, size, seed, more, dark: -1.0 };
         if kind == Kind::Dust {
             // anywhere in the still air round the camera
             let y = eye[1] + f64::from(rng.range(-3.0, 4.0));
@@ -1084,7 +1091,11 @@ impl Motes {
         out.clear();
         let time = self.time;
         let dense = env.steam_density();
+        // (each mote's drawn, lit as the water is, in a cave if it is: `in_cave`)
+        let (mut from, mut dark) = (0, 0.0);
         for m in &self.list {
+            in_cave(&mut out[from..], dark);
+            (from, dark) = (out.len(), m.dark);
             let s = m.seed as f32 * (1.0 / 4_294_967_296.0);
             let d = [(m.pos[0] - eye[0]) as f32, (m.pos[1] - eye[1]) as f32, (m.pos[2] - eye[2]) as f32];
             let dist = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
@@ -1302,6 +1313,24 @@ impl Motes {
                 }
             }
         }
+        in_cave(&mut out[from..], dark);
+    }
+}
+
+/// Whether a kind is lit as the water is (foam, spray, mist, steam): in a cave by the light there, not the sky's.
+fn lit_as_water(kind: Kind) -> bool {
+    use Kind::*;
+    matches!(kind, Mist | Spindrift | Steam | Foam | WhiteWater | Surf | Eddy | Rapids | Swell | Whitecap | Haze)
+}
+
+/// A mote's drawn, `dark` in a cave (`cave::cave`): what of it is lit by the sky's light (as foam, as vapour) told
+/// so, by the fraction of its light (`light`), up to 0.4 of one, which motes.wgsl reads back.
+fn in_cave(drawn: &mut [Drawn], dark: f32) {
+    if dark <= 0.0 {
+        return;
+    }
+    for d in drawn.iter_mut().filter(|d| d.glow == light::FOAM || d.glow == light::VAPOUR) {
+        d.glow += 0.4 * dark.min(1.0);
     }
 }
 

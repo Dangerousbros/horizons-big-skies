@@ -138,7 +138,8 @@ pub struct Read {
 const COVER_DEPTH: i32 = 24;
 
 /// The water under the top of column `x z` (read as `read`, not water), if any: straight under a block lying on it (a
-/// lily pad), or under an overhang with air between; its top, bed and whether it runs.
+/// lily pad), or under an overhang with air between; its top, bed and whether it runs. Water sealed in the rock with
+/// no air over it (a spring's source in a cave's roof) is looked past, to the water under air below it.
 pub fn covered_at<W: crate::scan::World + ?Sized>(world: &W, classes: &[u8], [x, z]: [i32; 2], read: &crate::scan::ColumnRead) -> Option<crate::motes::Covered> {
     use crate::scan::class::*;
     let class_at = |y: i32| classes.get(world.block([x, y, z]) as usize).copied().unwrap_or(SOLID);
@@ -153,7 +154,12 @@ pub fn covered_at<W: crate::scan::World + ?Sized>(world: &W, classes: &[u8], [x,
         let c = class_at(y);
         if is_water(c) {
             if !open && y != read.ground_top - 1 {
-                return None;
+                // (sealed in the rock: past it)
+                while y >= bottom && is_water(class_at(y)) {
+                    y -= 1;
+                }
+                open = false;
+                continue;
             }
             let mut below = y - 1;
             while below >= bottom && is_water(class_at(below)) {
@@ -235,6 +241,62 @@ impl Terrain for Read {
 
 /// What the surface of a source's water is above the block it fills (vanilla's 8/9).
 pub const SURFACE: f32 = 8.0 / 9.0;
+
+/// How far in under the land each column's water is (`cave::cave`, packed into `d`'s fourth, `cave::pack`): at its
+/// surface, and at its foot where it stands a block and a half over what is beside it (a fall's face, look.wgsl,
+/// between the two: the game's falling water down a shaft, whether or not it lands in water the map has). Land takes
+/// the most of the water beside it, so the shaders, reading it between the columns' middles, never fade a cave's pool
+/// toward the open sky at its edge; unless it has water of its own under it in a cave (a pool or a stream under the
+/// rock, not the map's water: `covered_at`), which takes its own, and its block's y with it (`cave::pack_pool`), so
+/// the shaders can tone the game's own water there as the cave's.
+fn caves(d: &mut [[f32; 4]], terrain: &dyn Terrain, water: &[bool], surface: &[f32], a: &[[f32; 4]], under: &[Option<crate::motes::Covered>], block: &dyn Fn(usize, usize) -> [i32; 2]) {
+    let top = |x: i32, z: i32| terrain.column(x, z).map(|c| c.ground_top as f32 + 1.0);
+    let mut cave = vec![0.0f32; SIDE * SIDE];
+    for k in (0..SIDE * SIDE).filter(|k| water[*k] && surface[*k].is_finite()) {
+        let [x, z] = block(k % SIDE, k / SIDE);
+        let at = |y: f32| [f64::from(x) + 0.5, f64::from(y), f64::from(z) + 0.5];
+        let here = crate::cave::cave(&top, at(surface[k]));
+        // (its foot, where it stands a block and a half or more over what is beside it, a face of it showing: where
+        // that face ends, on what is lowest beside it or a block over its bed)
+        let (i, j) = ((k % SIDE) as i32, (k / SIDE) as i32);
+        let lowest = [(1, 0), (-1, 0), (0, 1), (0, -1)]
+            .iter()
+            .filter_map(|(di, dj)| {
+                let (ni, nj) = (i + di, j + dj);
+                if !(0..SIDE as i32).contains(&ni) || !(0..SIDE as i32).contains(&nj) {
+                    return None;
+                }
+                let n = nj as usize * SIDE + ni as usize;
+                if water[n] { Some(surface[n]) } else { top(x + di, z + dj) }
+            })
+            .fold(f32::INFINITY, f32::min);
+        let foot = if lowest < surface[k] - 1.5 { crate::cave::cave(&top, at(lowest.max(surface[k] - a[k][2] + 1.0))) } else { here };
+        cave[k] = here;
+        d[k][3] = crate::cave::pack(here, foot);
+    }
+    for k in (0..SIDE * SIDE).filter(|k| !water[*k]) {
+        if let Some(pool) = under[k] {
+            let [x, z] = block(k % SIDE, k / SIDE);
+            let here = crate::cave::cave(&top, [f64::from(x) + 0.5, f64::from(pool.top as f32 + SURFACE), f64::from(z) + 0.5]);
+            if here > 0.0 {
+                d[k][3] = crate::cave::pack_pool(here, pool.top);
+                continue;
+            }
+        }
+        let (i, j) = ((k % SIDE) as i32, (k / SIDE) as i32);
+        let mut most = 0.0f32;
+        for (di, dj) in [(-1, -1), (0, -1), (1, -1), (-1, 0), (1, 0), (-1, 1), (0, 1), (1, 1)] {
+            let (ni, nj) = (i + di, j + dj);
+            if (0..SIDE as i32).contains(&ni) && (0..SIDE as i32).contains(&nj) {
+                let n = nj as usize * SIDE + ni as usize;
+                if water[n] {
+                    most = most.max(cave[n]);
+                }
+            }
+        }
+        d[k][3] = crate::cave::pack(most, most);
+    }
+}
 
 /// The falls on a map (`WaterMap::d` and `falls`), from its columns: which hold water (`water`), the game's running
 /// water (`flowing`), their water's surface and their entries `a` (the depth third).
@@ -639,7 +701,8 @@ impl WaterMap {
                 tints[k] = [tint[0], tint[1], tint[2], 0.45];
             }
         }
-        let (d, falls) = falls_of(origin, &water, &flowing, &surface, &a);
+        let (mut d, falls) = falls_of(origin, &water, &flowing, &surface, &a);
+        caves(&mut d, terrain, &water, &surface, &a, &under, &block);
         let mut map = Self { origin, a, b, c: tints, d, falls, wet, tint, sea: commonest, finds: Vec::new() };
         map.finds = crate::beach::finds(&map, terrain);
         map
@@ -1056,6 +1119,36 @@ mod tests {
         fn bottom(&self) -> i32 {
             0
         }
+    }
+
+    /// James's cave spring (1957 1680): a source sealed in the cave's roof, and under the rock below it, with air over
+    /// it, the stream it feeds. The stream is the column's water under cover, not nothing.
+    #[test]
+    fn the_water_under_a_spring_sealed_in_the_rock_is_found() {
+        struct Spring;
+        impl crate::scan::World for Spring {
+            fn block(&self, [_x, y, _z]: [i32; 3]) -> u32 {
+                match y {
+                    62 | 63 | 73 => 2,
+                    64..=66 | 76.. => 0,
+                    _ => 1,
+                }
+            }
+            fn biome(&self, _: [i32; 3]) -> Option<u16> {
+                None
+            }
+            fn top(&self, _: [i32; 2]) -> i32 {
+                90
+            }
+            fn bottom(&self) -> i32 {
+                0
+            }
+        }
+        let classes = [class::AIR, class::GROUND + crate::habitat::Ground::Stone as u8, class::WATER];
+        let read = crate::scan::column_at(&Spring, &classes, [0, 0]).expect("a loaded column");
+        assert!(!read.water && read.ground_top == 75, "{read:?}");
+        let under = covered_at(&Spring, &classes, [0, 0], &read).expect("the stream under the rock");
+        assert_eq!((under.top, under.bed), (63, Some(61)));
     }
 
     /// Under a hollow ledge, in among its pillars twenty blocks and more from the open sea, the water is the sea's,
@@ -1503,6 +1596,44 @@ mod tests {
         assert_eq!(map.falls.len(), 1);
         let f = map.falls[0];
         assert!((f.foot[0] - 0.5).abs() < 0.01 && (f.foot[1] - (63.0 + SURFACE)).abs() < 0.01 && f.width == 1.0, "{f:?}");
+        // (all of it under the open sky: lit as now, `caves`)
+        assert!(map.d.iter().all(|d| d[3] == 0.0), "under the sky");
+    }
+
+    /// James's cave fall (1957 1679, the caves' playtest): the game's falling water ten blocks down a shaft three wide
+    /// into a cave, its pool running off under the rock (not on the map). Its lip is under the sky; its foot, a block
+    /// over its bed, in a cave (the shaders shade its face between the two); the land beside it as its water's top.
+    #[test]
+    fn water_down_a_shaft_is_in_a_cave_at_its_foot() {
+        struct Shaft;
+        impl Terrain for Shaft {
+            fn column(&self, x: i32, z: i32) -> Option<Column> {
+                let land = |top| Some(Column { ground_top: top, ground: class::GROUND, water: false, flowing: false });
+                match (x, z) {
+                    (0, 0) => Some(Column { ground_top: 73, ground: class::FLOWING, water: true, flowing: true }),
+                    (-1..=1, -3..=0) => land(62),
+                    _ => land(75),
+                }
+            }
+            fn bed(&self, _x: i32, _z: i32) -> Option<i32> {
+                Some(62)
+            }
+            // (its water running off under the rock, a block down)
+            fn covered(&self, x: i32, z: i32) -> Option<crate::motes::Covered> {
+                ((0..=1).contains(&x) && (1..=4).contains(&z)).then_some(crate::motes::Covered { top: 61, bed: Some(60), bed_light: 0.4, flowing: true })
+            }
+        }
+        let map = WaterMap::build(&Shaft, [0, 0], [0.0, 0.0]);
+        let cave = |x: i32, z: i32| crate::cave::unpack(map.d[((z - map.origin[1]) as usize) * SIDE + (x - map.origin[0]) as usize][3]);
+        let (lip, foot) = cave(0, 0);
+        assert!(lip < 0.05 && foot > 0.95, "{lip} {foot}");
+        assert_eq!(cave(0, -1).0, lip);
+        assert_eq!(cave(9, 9), (0.0, 0.0), "away from the water");
+        // the water under the rock: in a cave, at its own level
+        let v = |x: i32, z: i32| map.d[((z - map.origin[1]) as usize) * SIDE + (x - map.origin[0]) as usize][3];
+        assert_eq!(crate::cave::pool(v(1, 3)), Some(61));
+        assert_eq!(cave(1, 3), (1.0, 1.0));
+        assert_eq!(crate::cave::pool(v(0, 0)), None);
     }
 
 }
