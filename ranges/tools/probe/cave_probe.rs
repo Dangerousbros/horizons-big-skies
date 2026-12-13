@@ -34,6 +34,16 @@ struct Tally {
     openings: usize,
     large: usize,
     structures: BTreeMap<String, usize>,
+    /// flowing water (level 1 to 7) and falling water (level 8 and over), anywhere in the chunk
+    flowing: usize,
+    falling: usize,
+    /// still water underground beside air at its height in the chunk, or over air: it would move if updated
+    unsettled: usize,
+    /// fluid ticks scheduled in the chunk, and blocks marked for postprocessing (each a tick once it is live)
+    fluid_ticks: usize,
+    marks: usize,
+    /// blocks inside the structures' boxes (in the chunk): (not air, air)
+    boxed: (usize, usize),
     /// chunks by class: (class, count)
     classes: BTreeMap<String, usize>,
 }
@@ -43,7 +53,8 @@ impl Tally {
         json!({"chunks": self.chunks, "ms": self.ms, "ores": self.ores, "cave_air": self.cave_air,
             "cave_water": self.cave_water, "cave_lava": self.cave_lava, "dry_columns": self.dry_columns,
             "open_columns": self.open_columns, "openings": self.openings, "large": self.large,
-            "structures": self.structures, "classes": self.classes})
+            "structures": self.structures, "classes": self.classes, "flowing": self.flowing, "falling": self.falling,
+            "unsettled": self.unsettled, "fluid_ticks": self.fluid_ticks, "marks": self.marks, "boxed": [self.boxed.0, self.boxed.1]})
     }
     fn from_json(v: &Value) -> Tally {
         let n = |k: &str| v[k].as_u64().unwrap_or(0) as usize;
@@ -60,6 +71,12 @@ impl Tally {
             large: n("large"),
             structures: v["structures"].as_object().map(|o| o.iter().map(|(k, c)| (k.clone(), c.as_u64().unwrap() as usize)).collect()).unwrap_or_default(),
             classes: BTreeMap::new(),
+            flowing: n("flowing"),
+            falling: n("falling"),
+            unsettled: n("unsettled"),
+            fluid_ticks: n("fluid_ticks"),
+            marks: n("marks"),
+            boxed: (v["boxed"][0].as_u64().unwrap_or(0) as usize, v["boxed"][1].as_u64().unwrap_or(0) as usize),
         }
     }
 }
@@ -135,6 +152,12 @@ fn chunks(map: &Arc<rc::World>) -> Vec<(&'static str, ChunkPos)> {
             push("skylight", t.pts[i][0] as i32, t.pts[i][1] as i32, &mut out);
         }
     }
+    // an island's tubes
+    for t in tubes::tubes_near(map, 814, -9725) {
+        for p in t.pts.iter().step_by(5) {
+            push("island tube", p[0] as i32, p[1] as i32, &mut out);
+        }
+    }
     // glacier caves
     let mut n = 0;
     'ice: for z in (-4000..4000).step_by(24) {
@@ -164,6 +187,27 @@ fn chunks(map: &Arc<rc::World>) -> Vec<(&'static str, ChunkPos)> {
         }
     }
     out
+}
+
+/// Chunks that hold a structure's start, on the Continents world (the same whether the caves are on or off: starts don't
+/// read the caves): up to 3 of each kind, searched over 128 x 128 chunks about the middle.
+fn structure_chunks(data: &Arc<GeneratorData>) -> Result<Vec<(&'static str, ChunkPos)>, Error> {
+    let g = OverworldGenerator::for_world_with_settings(data.clone(), SEED, "minecraft:normal", "minecraft:overworld", false, Some(&stem("ranges:continents")))?;
+    let mut worker = g.worker();
+    let mut kinds: BTreeMap<String, usize> = BTreeMap::new();
+    let mut out = Vec::new();
+    for cz in -64..64 {
+        for cx in -64..64 {
+            for start in worker.structure_starts(ChunkPos::new(cx, cz)) {
+                let k = kinds.entry(start.name.clone()).or_default();
+                if *k < 3 && out.len() < 16 {
+                    *k += 1;
+                    out.push(("structure", start.chunk));
+                }
+            }
+        }
+    }
+    Ok(out)
 }
 
 fn stem(settings: &str) -> Value {
@@ -198,10 +242,20 @@ fn measure(data: &Arc<GeneratorData>, settings: &str, list: &[(&'static str, Chu
         t.chunks += 1;
         *t.classes.entry(class.to_string()).or_default() += 1;
         let c = &region[4];
-        for (name, ..) in c.structures() {
-            *t.structures.entry(name.to_string()).or_default() += 1;
-        }
         let (x0, z0) = (centre.x * 16, centre.z * 16);
+        for (name, _, min, max) in c.structures() {
+            *t.structures.entry(name.to_string()).or_default() += 1;
+            for y in min[1].max(-64)..=max[1].min(319) {
+                for z in min[2].max(z0)..=max[2].min(z0 + 15) {
+                    for x in min[0].max(x0)..=max[0].min(x0 + 15) {
+                        if open(name_of(c.terrain.block(x & 15, y, z & 15))) { t.boxed.1 += 1 } else { t.boxed.0 += 1 }
+                    }
+                }
+            }
+        }
+        t.fluid_ticks += c.terrain.fluid_ticks().pack(0).len();
+        t.marks += c.terrain.postprocessing().iter().map(|s| s.len()).sum::<usize>();
+        let level_of = |id| registry.state(id).and_then(|b| b.properties.get("level").and_then(|l| l.parse::<u8>().ok()));
         let mut opened = [[false; 16]; 16];
         for lz in 0..16 {
             for lx in 0..16 {
@@ -214,7 +268,25 @@ fn measure(data: &Arc<GeneratorData>, settings: &str, list: &[(&'static str, Chu
                 let col = map.cached_column(x, z);
                 let ground = if continents { col.ground.ceil() as i32 - 1 } else { c.surface_height(lx, lz) - 1 };
                 for y in -63..=top {
-                    let n = name_of(c.terrain.block(lx, y, lz));
+                    let id = c.terrain.block(lx, y, lz);
+                    let n = name_of(id);
+                    if n == "minecraft:water" {
+                        match level_of(id) {
+                            Some(1..=7) => t.flowing += 1,
+                            Some(8..) => t.falling += 1,
+                            _ => {
+                                if y >= 8 && y < ground - 4 {
+                                    let air = |dx: i32, dy: i32, dz: i32| {
+                                        let (ax, az) = (lx + dx, lz + dz);
+                                        (0..16).contains(&ax) && (0..16).contains(&az) && open(name_of(c.terrain.block(ax, y + dy, az)))
+                                    };
+                                    if air(1, 0, 0) || air(-1, 0, 0) || air(0, 0, 1) || air(0, 0, -1) || air(0, -1, 0) {
+                                        t.unsettled += 1;
+                                    }
+                                }
+                            }
+                        }
+                    }
                     if ore(n) {
                         let e = t.ores.entry(n.trim_start_matches("minecraft:").to_string()).or_default();
                         if y >= 8 { e.0 += 1 } else { e.1 += 1 }
@@ -266,69 +338,76 @@ fn measure(data: &Arc<GeneratorData>, settings: &str, list: &[(&'static str, Chu
     Ok(t)
 }
 
-/// A section of the real blocks along x (z fixed) from x0 to x1, y0 to y1, as a PPM, 3 pixels a block.
-fn section(data: &Arc<GeneratorData>, out: &Path, name: &str, (x0, x1, z): (i32, i32, i32), (y0, y1): (i32, i32)) -> Result<(), Error> {
+/// A section of the real blocks along the line from `from` to `to` (x z), y0 to y1, as a PPM, 3 pixels a block (a
+/// column a block along the line).
+fn section(data: &Arc<GeneratorData>, out: &Path, name: &str, from: (i32, i32), to: (i32, i32), (y0, y1): (i32, i32)) -> Result<(), Error> {
     let registry = data.registry();
     let g = OverworldGenerator::for_world_with_settings(data.clone(), SEED, "minecraft:normal", "minecraft:overworld", false, Some(&stem("ranges:continents")))?;
     let mut worker = g.worker();
     let name_of = |s| registry.state(s).map_or("", |b| b.name.as_str());
-    let (w, h, s) = ((x1 - x0) as usize, (y1 - y0) as usize, 3usize);
+    let len = f64::from(to.0 - from.0).hypot(f64::from(to.1 - from.1)).round().max(1.0) as usize;
+    let (w, h, s) = (len, (y1 - y0) as usize, 3usize);
     let mut img = vec![0u8; w * h * s * s * 3];
-    let mut cx = x0 >> 4;
-    while cx * 16 < x1 {
-        let region = decorated(&g, &mut worker, ChunkPos::new(cx, z >> 4))?;
-        let c = &region[4];
-        for lx in 0..16 {
-            let x = cx * 16 + lx;
-            if x < x0 || x >= x1 {
-                continue;
+    let mut regions: BTreeMap<(i32, i32), [ProtoChunk; 9]> = BTreeMap::new();
+    for i in 0..len {
+        let f = i as f64 / len as f64;
+        let x = (f64::from(from.0) + f * f64::from(to.0 - from.0)).round() as i32;
+        let z = (f64::from(from.1) + f * f64::from(to.1 - from.1)).round() as i32;
+        let key = (x >> 4, z >> 4);
+        if !regions.contains_key(&key) {
+            let r = decorated(&g, &mut worker, ChunkPos::new(key.0, key.1))?;
+            regions.insert(key, r);
+        }
+        let c = &regions[&key][4];
+        let mut sky = true;
+        for y in (y0..y1).rev() {
+            let n = name_of(c.terrain.block(x & 15, y, z & 15)).trim_start_matches("minecraft:");
+            let air = n == "air" || n == "cave_air";
+            if !air && !n.contains("leaves") && !n.contains("log") && !n.contains("grass") {
+                sky = false;
             }
-            let mut sky = true;
-            for y in (y0..y1).rev() {
-                let n = name_of(c.terrain.block(lx, y, z & 15)).trim_start_matches("minecraft:");
-                let air = n == "air" || n == "cave_air";
-                if !air && !n.contains("leaves") && !n.contains("log") && !n.contains("grass") {
-                    sky = false;
-                }
-                let colour: [u8; 3] = match n {
-                    _ if air && sky => [196, 222, 240],
-                    _ if air => [255, 250, 225],
-                    "water" => [51, 110, 190],
-                    "lava" => [255, 120, 20],
-                    "magma_block" => [200, 70, 20],
-                    "basalt" | "smooth_basalt" => [70, 70, 76],
-                    "blackstone" => [40, 36, 44],
-                    "packed_ice" | "ice" => [150, 190, 235],
-                    "blue_ice" => [90, 140, 230],
-                    "snow_block" | "snow" | "powder_snow" => [245, 248, 250],
-                    "calcite" => [230, 230, 220],
-                    "dripstone_block" | "pointed_dripstone" => [160, 120, 90],
-                    "deepslate" | "tuff" => [72, 72, 82],
-                    "gravel" | "cobblestone" | "mossy_cobblestone" => [140, 135, 128],
-                    "sand" => [220, 205, 150],
-                    "grass_block" | "moss_block" => [90, 150, 60],
-                    "dirt" | "coarse_dirt" | "rooted_dirt" | "podzol" => [130, 97, 70],
-                    n if ore(n) => [220, 40, 60],
-                    n if n.contains("leaves") || n.contains("grass") || n.contains("fern") => [60, 120, 50],
-                    n if n.contains("log") => [100, 80, 50],
-                    _ => [150, 150, 150],
-                };
-                let (px, py) = ((x - x0) as usize, (y1 - 1 - y) as usize);
-                for dy in 0..s {
-                    for dx in 0..s {
-                        let o = ((py * s + dy) * w * s + px * s + dx) * 3;
-                        img[o..o + 3].copy_from_slice(&colour);
-                    }
+            let colour = engine_colour(n, air, sky);
+            let (px, py) = (i, (y1 - 1 - y) as usize);
+            for dy in 0..s {
+                for dx in 0..s {
+                    let o = ((py * s + dy) * w * s + px * s + dx) * 3;
+                    img[o..o + 3].copy_from_slice(&colour);
                 }
             }
         }
-        cx += 1;
     }
     let mut file = format!("P6\n{} {}\n255\n", w * s, h * s).into_bytes();
     file.extend(img);
     std::fs::write(out.join(format!("{name}.ppm")), file)?;
-    println!("section {name}: x {x0}..{x1} at z {z}, y {y0}..{y1}");
+    println!("section {name}: {} {} to {} {}, y {y0}..{y1}", from.0, from.1, to.0, to.1);
     Ok(())
+}
+
+/// The sections' colours (docs/caves-upper.md 7 has the key).
+fn engine_colour(n: &str, air: bool, sky: bool) -> [u8; 3] {
+    match n {
+        _ if air && sky => [196, 222, 240],
+        _ if air => [255, 250, 225],
+        "water" => [51, 110, 190],
+        "lava" => [255, 120, 20],
+        "magma_block" => [200, 70, 20],
+        "basalt" | "smooth_basalt" => [70, 70, 76],
+        "blackstone" => [40, 36, 44],
+        "packed_ice" | "ice" => [150, 190, 235],
+        "blue_ice" => [90, 140, 230],
+        "snow_block" | "snow" | "powder_snow" => [245, 248, 250],
+        "calcite" => [230, 230, 220],
+        "dripstone_block" | "pointed_dripstone" => [160, 120, 90],
+        "deepslate" | "tuff" => [72, 72, 82],
+        "gravel" | "cobblestone" | "mossy_cobblestone" => [140, 135, 128],
+        "sand" => [220, 205, 150],
+        "grass_block" | "moss_block" => [90, 150, 60],
+        "dirt" | "coarse_dirt" | "rooted_dirt" | "podzol" => [130, 97, 70],
+        n if ore(n) => [220, 40, 60],
+        n if n.contains("leaves") || n.contains("grass") || n.contains("fern") => [60, 120, 50],
+        n if n.contains("log") => [100, 80, 50],
+        _ => [150, 150, 150],
+    }
 }
 
 fn per(n: usize, chunks: usize) -> f64 {
@@ -341,7 +420,8 @@ fn main() -> Result<(), Error> {
     let registry = vanilla_hash_registry(resources)?;
     let data: Arc<GeneratorData> = GeneratorData::load(&resources.join("worldgen"), registry)?;
     let map = rc::world(SEED);
-    let list = chunks(&map);
+    let mut list = chunks(&map);
+    list.extend(structure_chunks(&data)?);
     if std::env::var("CAVE_PROBE_CHILD").is_ok() {
         let t = measure(&data, "ranges:continents", &list, true)?;
         println!("RESULT {}", t.to_json());
@@ -385,6 +465,11 @@ fn main() -> Result<(), Error> {
     row("cave lava y>=8", vanilla.cave_lava, off.cave_lava, on.cave_lava);
     println!("\nopenings (dry columns {} on, {} off): open columns {} on / {} off; openings {} / {}; large {} / {}",
         on.dry_columns, off.dry_columns, on.open_columns, off.open_columns, on.openings, off.openings, on.large, off.large);
+    println!("\nwater, whole chunks: flowing {} on / {} off; falling {} / {}; still water underground by air {} / {}",
+        on.flowing, off.flowing, on.falling, off.falling, on.unsettled, off.unsettled);
+    println!("fluid ticks scheduled {} on / {} off; postprocessing marks {} / {}", on.fluid_ticks, off.fluid_ticks, on.marks, off.marks);
+    println!("blocks in the structures' boxes: on {} solid {} open; off {} solid {} open; {}", on.boxed.0, on.boxed.1, off.boxed.0, off.boxed.1,
+        if on.boxed == off.boxed { "the same" } else { "DIFFER" });
     println!("structures reaching the chunks: on {:?}\n                                off {:?}\n                                vanilla {:?}", on.structures, off.structures, vanilla.structures);
     println!("structures {} (on and off)", if on.structures == off.structures { "the same" } else { "DIFFER" });
     println!("ms a decorated region: on {:.1}, off {:.1}, vanilla {:.1}", on.ms / n as f64, off.ms / n as f64, vanilla.ms / n as f64);
@@ -395,30 +480,58 @@ fn main() -> Result<(), Error> {
         if let Some(t) = tubes::tubes_near(&map, 1057, 2601).first() {
             let (i, _) = t.skylights[0];
             let p = t.pts[i];
-            section(&data, out, "tube", (p[0] as i32 - 40, p[0] as i32 + 40, p[1] as i32), (p[2] as i32 - 16, p[2] as i32 + 30))?;
+            section(&data, out, "tube", (p[0] as i32 - 40, p[1] as i32), (p[0] as i32 + 40, p[1] as i32), (p[2] as i32 - 16, p[2] as i32 + 30))?;
         }
         if let Some(s) = (-16..16).flat_map(|j| (-16..16).map(move |i| (i, j))).find_map(|(i, j)| karst::sink_in(&map, i, j)) {
-            section(&data, out, "sinkhole", (s.x as i32 - 40, s.x as i32 + 40, s.z as i32), (s.chamber.floor as i32 - 30, s.ground as i32 + 12))?;
+            section(&data, out, "sinkhole", (s.x as i32 - 40, s.z as i32), (s.x as i32 + 40, s.z as i32), (s.chamber.floor as i32 - 30, s.ground as i32 + 12))?;
         }
-        if let Some((_, p)) = list.iter().find(|(c, _)| *c == "glacier") {
-            let (x, z) = (p.x * 16 + 8, p.z * 16 + 8);
-            let g = map.cached_column(x, z).ground as i32;
-            section(&data, out, "glacier", (x - 40, x + 40, z), (g - 30, g + 24))?;
+        // the glacier tunnel: along it from its lower end up the glacier, and across it (the longest found)
+        if let Some((sx, sz, ax, az)) = glacier_run(&map) {
+            let g = map.cached_column(sx, sz).ground as i32;
+            let (ux, uz) = (sx - (ax * 90.0) as i32, sz - (az * 90.0) as i32);
+            section(&data, out, "glacier", (sx + (ax * 20.0) as i32, sz + (az * 20.0) as i32), (ux, uz), (g - 12, g + 34))?;
+            let (mx, mz) = (sx - (ax * 30.0) as i32, sz - (az * 30.0) as i32);
+            let gm = map.cached_column(mx, mz).ground as i32;
+            section(&data, out, "glacier-across", (mx - (az * 30.0) as i32, mz + (ax * 30.0) as i32), (mx + (az * 30.0) as i32, mz - (ax * 30.0) as i32), (gm - 12, gm + 28))?;
         }
         if let Some(h) = (-30..30).flat_map(|j| (-30..30).map(move |i| (i, j))).find_map(|(i, j)| halls::hall_in(&map, i, j)) {
-            section(&data, out, "hall", (h.x as i32 - 48, h.x as i32 + 48, h.z as i32), (h.floor as i32 - 10, h.floor as i32 + h.h as i32 + 40))?;
+            section(&data, out, "hall", (h.x as i32 - 48, h.z as i32), (h.x as i32 + 48, h.z as i32), (h.floor as i32 - 10, h.floor as i32 + h.h as i32 + 40))?;
         }
-        if let Some((_, p)) = list.iter().find(|(c, _)| *c == "sea") {
-            let (x, z) = (p.x * 16 + 8, p.z * 16 + 8);
-            section(&data, out, "sea", (x - 40, x + 40, z), (40, 100))?;
+        // a sea passage: along it, from the sea in to its end
+        if let Some(pts) = rc::caves::upper::sea::passages_near(&map, 0, 0, 4000).into_iter().max_by_key(|p| p.len()) {
+            let (a, b) = (pts[0], pts[pts.len() - 1]);
+            let (dx, dz) = ((b[0] - a[0]).signum() as i32 * 8, (b[1] - a[1]).signum() as i32 * 8);
+            section(&data, out, "sea", (a[0] as i32 - dx, a[1] as i32 - dz), (b[0] as i32 + dx, b[1] as i32 + dz), (40, 100))?;
         }
         if let Some((_, p)) = list.iter().find(|(c, _)| *c == "karst") {
             let (x, z) = (p.x * 16 + 8, p.z * 16 + 8);
             let g = map.cached_column(x, z).ground as i32;
-            section(&data, out, "karst", (x - 64, x + 64, z), (8, g + 10))?;
+            section(&data, out, "karst", (x - 64, z), (x + 64, z), (8, g + 10))?;
         }
     }
     Ok(())
+}
+
+/// The longest glacier tunnel found (on a 24-block grid): its lower end (x z) and the way the ice flows (unit x z).
+fn glacier_run(map: &Arc<rc::World>) -> Option<(i32, i32, f64, f64)> {
+    use rc::caves::upper::ice;
+    let on = |x: f64, z: f64| ice::tunnel(map, x as i32, z as i32).is_some();
+    let mut best: Option<(i32, i32, i32, f64, f64)> = None;
+    for z in (-4000..4000).step_by(24) {
+        for x in (-4000..4000).step_by(24) {
+            if ice::tunnel(map, x, z).is_none() {
+                continue;
+            }
+            let c = map.cached_column(x, z);
+            let (ax, az) = (f64::from(c.aspect.cos()), f64::from(c.aspect.sin()));
+            let down = (1..200).take_while(|&k| on(x as f64 + ax * k as f64, z as f64 + az * k as f64)).count() as i32;
+            let up = (1..200).take_while(|&k| on(x as f64 - ax * k as f64, z as f64 - az * k as f64)).count() as i32;
+            if best.is_none_or(|b| up + down > b.0) {
+                best = Some((up + down, x + (ax * f64::from(down)) as i32, z + (az * f64::from(down)) as i32, ax, az));
+            }
+        }
+    }
+    best.map(|(_, x, z, ax, az)| (x, z, ax, az))
 }
 
 fn vanilla_hash_registry(resources: &Path) -> Result<&'static horizon_world::registry::BlockRegistry, Error> {
