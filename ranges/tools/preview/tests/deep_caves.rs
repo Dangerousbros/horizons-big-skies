@@ -72,7 +72,8 @@ fn deep_sites_are_found_and_kept_in_their_bounds() {
         }
     }
     println!("{kinds:?}");
-    for t in Type::ALL {
+    // the grid keeps the rivers and the deep dark's rifts (the other kinds are regions: tests/deep_regions.rs)
+    for t in [Type::River, Type::Dark] {
         assert!(kinds.get(&t).copied().unwrap_or(0) > 0, "no {} site over {} tiles", t.name(), SEEDS.len());
     }
 }
@@ -139,62 +140,6 @@ fn deep_sites_are_the_same_every_time() {
         assert_eq!(got.len(), set_only.len(), "{} at {:?}: the fill set {} blocks, the plan {}", s.ty.name(), s.min, got.len(), set_only.len());
         assert!(set_only.iter().all(|(p, b)| got.get(p) == Some(b)), "{} at {:?}: the fill and the plan differ", s.ty.name(), s.min);
     }
-}
-
-/// The copper works keep to their caps: copper-family blocks, lit bulbs, and copper ore no more than the vanilla
-/// copper over the same ground.
-#[test]
-fn copper_caves_keep_to_their_caps() {
-    let mut n = 0;
-    for seed in SEEDS {
-        let (_, sites) = sites(seed);
-        for s in &sites {
-            let Plan::Copper(w) = &s.plan else { continue };
-            n += 1;
-            let (cu, bulbs, ore) = w.counts(s.min, s.max);
-            let dark = w.dark(s.min, s.max);
-            println!("seed {seed} copper at {:?}: {:.0}% of its floor dark", s.min, dark * 100.0);
-            assert!(dark >= deep::rooms::WORKS_DARK_FLOOR, "a copper cave with {:.0}% of its floor dark", dark * 100.0);
-            let chunks = ((s.max[0] - s.min[0]) / 16 + 1) * ((s.max[2] - s.min[2]) / 16 + 1);
-            println!("seed {seed} copper at {:?}: {cu} copper blocks, {bulbs} bulbs, {ore} ore over {chunks} chunks", s.min);
-            assert!(cu <= deep::rooms::COPPER_CAP, "{cu} copper blocks");
-            assert!(bulbs <= deep::rooms::BULB_CAP, "{bulbs} bulbs");
-            assert!(bulbs >= 2, "a gear hall with {bulbs} lit hubs");
-            let cap = deep::rooms::COPPER_ORE_PER_CHUNK * f64::from(chunks);
-            assert!(ore as f64 <= cap, "{ore} copper ore over {chunks} chunks (cap {cap:.0})");
-            assert!(deep::rooms::COPPER_ORE_PER_CHUNK < deep::rooms::VANILLA_COPPER_PER_CHUNK);
-            // never a block that crafts back to copper
-            for b in blocks(s, true).values() {
-                let b = base(b);
-                assert!(!b.ends_with("copper_block") && b != "copper_block" && !b.starts_with("raw_copper"), "{b} in a copper cave");
-                assert!(!b.contains("copper_golem") && !b.contains("copper_chest"), "{b} in a copper cave");
-            }
-        }
-    }
-    assert!(n > 0, "no copper caves");
-}
-
-/// A crystal cave's budding amethyst is at most twice a vanilla geode's.
-#[test]
-fn crystal_caves_keep_their_budding_amethyst_down() {
-    let mut n = 0;
-    for seed in SEEDS {
-        let (_, sites) = sites(seed);
-        for s in &sites {
-            if s.ty != Type::Crystal {
-                continue;
-            }
-            n += 1;
-            let b = blocks(s, false);
-            let budding = b.values().filter(|b| base(b) == "budding_amethyst").count();
-            let amethyst = b.values().filter(|b| base(b) == "amethyst_block").count();
-            let glass = b.values().filter(|b| base(b) == "tinted_glass").count();
-            println!("seed {seed} crystal at {:?}: {budding} budding, {amethyst} amethyst, {glass} tinted glass", s.min);
-            assert!(budding as f64 <= deep::rooms::BUDDING_CAP, "{budding} budding amethyst");
-            assert!(amethyst > 200 && glass > 0, "a thin geode");
-        }
-    }
-    assert!(n > 0, "no crystal caves");
 }
 
 /// What a river writes stays put once written (vanilla's fluid rules, simplified): a still source has no air beside
@@ -277,58 +222,4 @@ fn deep_sites_keep_clear_of_the_sea_and_structures() {
             }
         }
     }
-}
-
-/// A mushroom cave stays a cave: much of its floor is dark (vanilla's monsters spawn at block light 0), its light
-/// spread from every shroomlight through the cave's own air (vanilla's caves crossing it may carry a little further).
-#[test]
-fn mushroom_caves_keep_dark_floors() {
-    let mut n = 0;
-    for seed in SEEDS {
-        let (_, sites) = sites(seed);
-        for s in &sites {
-            if s.ty != Type::Mushroom {
-                continue;
-            }
-            n += 1;
-            let b = blocks(s, false);
-            // block light: 15 at each shroomlight, a level less each block through the cave's air and water
-            let mut light: HashMap<[i32; 3], u8> = HashMap::new();
-            let mut queue = std::collections::VecDeque::new();
-            for (&p, &blk) in &b {
-                if base(blk) == "shroomlight" {
-                    light.insert(p, 15);
-                    queue.push_back(p);
-                }
-            }
-            let lights = queue.len();
-            while let Some(p) = queue.pop_front() {
-                let l = light[&p];
-                if l <= 1 {
-                    continue;
-                }
-                for d in [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]] {
-                    let q = [p[0] + d[0], p[1] + d[1], p[2] + d[2]];
-                    if b.get(&q).is_some_and(|x| matches!(base(x), "air" | "water")) && light.get(&q).copied().unwrap_or(0) < l - 1 {
-                        light.insert(q, l - 1);
-                        queue.push_back(q);
-                    }
-                }
-            }
-            let (mut floors, mut dark) = (0, 0);
-            for (&p, &blk) in &b {
-                if base(blk) != "air" || b.get(&[p[0], p[1] - 1, p[2]]).is_none_or(|u| matches!(base(u), "air" | "water")) {
-                    continue;
-                }
-                floors += 1;
-                if light.get(&p).copied().unwrap_or(0) == 0 {
-                    dark += 1;
-                }
-            }
-            let share = f64::from(dark) / f64::from(floors.max(1));
-            println!("seed {seed} mushroom at {:?}: {} shroomlights, {floors} floor blocks, {:.0}% dark", s.min, lights, share * 100.0);
-            assert!(share >= deep::rooms::DARK_FLOOR - 0.02, "a mushroom cave with {:.0}% of its floor dark", share * 100.0);
-        }
-    }
-    assert!(n > 0);
 }

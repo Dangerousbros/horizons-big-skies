@@ -7,8 +7,11 @@
 //!    (none wanted: the rivers are written settled);
 //! 4. the structures starting in or reaching the chunks about deep sites, caves off and on, over 20 seeds (the same
 //!    wanted);
-//! 5. with CAVES_DUMP=DIR, a volume of blocks about a site of each kind, generated and decorated, written to
-//!    DIR/<kind>.txt as lines "x y z name" (deepslate and stone left out), for `ranges-preview deep view-dump`.
+//! 5. with CAVES_DUMP=DIR, a volume of blocks about a river and about the heart of a region of each kind (a copper
+//!    region's trial chamber), generated and decorated, written to DIR/<kind>.txt as lines "x y z name" (deepslate
+//!    and stone left out), for `ranges-preview deep view-dump`; and a wide map of each region (DIR/<kind>-level.txt,
+//!    lines "x z y name" at a few heights), for the cutaways;
+//! 6. the time a chunk takes to generate about the regions' middles, deep caves off and on.
 //!
 //! caves_probe <client resource dir> [seed]
 //!
@@ -18,10 +21,11 @@ use horizon_world::{
     registry::BlockStateId,
     worldgen::generator::{GeneratorData, GeneratorWorker, OverworldGenerator, ProtoChunk},
 };
+use rc::caves::deep::region::{self, Region, Style};
 use rc::caves::deep::{self, Deep, Plan, Put, Type};
 use serde_json::json;
 use std::{
-    collections::{BTreeMap, HashMap, HashSet},
+    collections::{BTreeMap, HashMap},
     path::Path,
     sync::Arc,
     time::Instant,
@@ -46,10 +50,20 @@ fn main() -> Result<(), Error> {
     let continents = |seed: i64| {
         let stem = json!({"type": "minecraft:overworld", "generator": {"type": "minecraft:noise",
             "settings": "ranges:continents", "biome_source": {"type": "minecraft:multi_noise", "preset": "minecraft:overworld"}}});
-        OverworldGenerator::for_world_with_settings(data.clone(), seed, "minecraft:normal", "minecraft:overworld", false, Some(&stem))
+        OverworldGenerator::for_world_with_settings(data.clone(), seed, "minecraft:normal", "minecraft:overworld", true, Some(&stem))
     };
 
-    // the child: caves off; the copper ore about the copper caves, and the structures about the sites, as lines
+    // the child: caves off; the ores about the regions, and the structures about the sites and regions, as lines
+    if args.get(3).map(String::as_str) == Some("time") {
+        println!("TIME {}", chunk_time(&continents(seed)?, seed)?);
+        return Ok(());
+    }
+    if args.get(3).map(String::as_str) == Some("starts") {
+        for s in [seed, 7, 424242] {
+            trial_chambers(&continents(s)?, s)?;
+        }
+        return Ok(());
+    }
     if args.get(3).map(String::as_str) == Some("child") {
         let ore = copper_ore(&continents(seed)?, seed, &name_of)?;
         for (k, n) in ore {
@@ -58,6 +72,11 @@ fn main() -> Result<(), Error> {
         for s in 0..20 {
             for (k, v) in structures(&continents(seed + s)?, seed + s)? {
                 println!("STRUCT {k} {v}");
+            }
+            if s < 4 {
+                for (k, v) in structure_blocks(&continents(seed + s)?, seed + s)? {
+                    println!("SBLK {k} {v}");
+                }
             }
         }
         return Ok(());
@@ -118,14 +137,38 @@ fn main() -> Result<(), Error> {
     if !child.status.success() {
         return Err(format!("the child run failed: {}", String::from_utf8_lossy(&child.stderr)).into());
     }
-    let text = String::from_utf8_lossy(&child.stdout);
-    let off_ore: BTreeMap<String, usize> =
-        text.lines().filter_map(|l| l.strip_prefix("ORE ")).filter_map(|l| l.rsplit_once(' ')).map(|(k, n)| (k.to_owned(), n.parse().unwrap())).collect();
-    let off_struct: BTreeMap<String, String> =
-        text.lines().filter_map(|l| l.strip_prefix("STRUCT ")).filter_map(|l| l.split_once(' ')).map(|(k, v)| (k.to_owned(), v.to_owned())).collect();
+    let text = String::from_utf8_lossy(&child.stdout).into_owned();
+    // the caves-on side in a child of its own too (each seed's map is kept a process: 20 of them in this one would not
+    // fit beside the dumps)
+    let child_on = std::process::Command::new(std::env::current_exe()?).arg(&args[1]).arg(seed.to_string()).arg("child").output()?;
+    if !child_on.status.success() {
+        return Err(format!("the caves-on child run failed: {}", String::from_utf8_lossy(&child_on.stderr)).into());
+    }
+    let text_on = String::from_utf8_lossy(&child_on.stdout).into_owned();
+    let ores = |t: &str| -> BTreeMap<String, usize> {
+        t.lines().filter_map(|l| l.strip_prefix("ORE ")).filter_map(|l| l.rsplit_once(' ')).map(|(k, n)| (k.to_owned(), n.parse().unwrap())).collect()
+    };
+    let structs = |t: &str| -> BTreeMap<String, String> {
+        t.lines().filter_map(|l| l.strip_prefix("STRUCT ")).filter_map(|l| l.split_once(' ')).map(|(k, v)| (k.to_owned(), v.to_owned())).collect()
+    };
+    let (off_ore, on_ore, off_struct, on_struct) = (ores(&text), ores(&text_on), structs(&text), structs(&text_on));
+    // the structures' own blocks, decorated, caves off and on
+    {
+        let blocks = |t: &str| -> BTreeMap<String, String> {
+            t.lines().filter_map(|l| l.strip_prefix("SBLK ")).filter_map(|l| l.split_once(' ')).map(|(k, v)| (k.to_owned(), v.to_owned())).collect()
+        };
+        let (off, on) = (blocks(&text), blocks(&text_on));
+        let n: usize = on.values().filter_map(|v| v.split_once(' ')).map(|(_, n)| n.parse::<usize>().unwrap_or(0)).sum();
+        let differ: Vec<&String> = on.iter().filter(|(k, v)| off.get(*k) != Some(*v)).map(|(k, _)| k).collect();
+        let names: std::collections::BTreeSet<&str> = on.keys().filter_map(|k| k.split('|').nth(1)).collect();
+        println!(
+            "structures' own blocks (decorated chunks round two trial chambers and the starts in them, 4 seeds): {} chunks, {n} blocks inside their pieces, {} chunks differ caves off and on {differ:?}; structures {names:?}",
+            on.len(),
+            differ.len()
+        );
+    }
     let cont = continents(seed)?;
-    let on_ore = copper_ore(&cont, seed, &name_of)?;
-    println!("copper ore in copper caves' chunks (each chunk decorated, its 3x3 generated), deep caves off / on:");
+    println!("ore in the regions' chunks (each chunk decorated, its 3x3 generated), deep caves off / on:");
     let (mut off_sum, mut on_sum) = (0, 0);
     for (k, on) in &on_ore {
         let off = off_ore.get(k).copied().unwrap_or(0);
@@ -136,18 +179,17 @@ fn main() -> Result<(), Error> {
     println!("  all: {off_sum} / {on_sum} ({} chunks)", on_ore.len());
     let mut same = 0;
     let mut differ = Vec::new();
-    for s in 0..20 {
-        let g = if s == 0 { cont.clone() } else { continents(seed + s)? };
-        for (k, v) in structures(&g, seed + s)? {
-            if off_struct.get(&k) == Some(&v) {
-                same += 1;
-            } else {
-                differ.push(k);
-            }
+    for (k, v) in &on_struct {
+        if off_struct.get(k) == Some(v) {
+            same += 1;
+        } else {
+            differ.push(k.clone());
         }
     }
-    println!("structures about the deep sites over 20 seeds: {same} chunks the same caves off and on, {} differ {:?} ({:.0} s)",
+    println!("structures about the deep sites, the regions' hearts and the copper regions' trial chambers over 20 seeds: {same} chunks the same caves off and on, {} differ {:?} ({:.0} s)",
         differ.len(), &differ[..differ.len().min(8)], t.elapsed().as_secs_f64());
+
+    trial_chambers(&cont, seed)?;
 
     // 3. the rivers' water after generation
     let map = rc::world(seed);
@@ -209,14 +251,21 @@ fn main() -> Result<(), Error> {
     if let Ok(dir) = std::env::var("CAVES_DUMP") {
         let dir = Path::new(&dir);
         std::fs::create_dir_all(dir)?;
-        let mut done = HashSet::new();
-        for s in &sites {
-            if !done.insert(s.ty) {
-                continue;
-            }
+        // a river, and each kind of region's heart (a copper region's chamber)
+        let mut places: Vec<(String, i32, i32, i32)> = Vec::new();
+        if let Some(s) = sites.iter().find(|s| s.ty == Type::River) {
+            places.push(("river".into(), (s.min[0] + s.max[0]) / 2, (s.min[2] + s.max[2]) / 2, 96));
+        }
+        for (style, r) in showcase(&map) {
+            let (cx, cz) = match &r.heart {
+                Some(h) => (h.c[0] as i32, h.c[1] as i32),
+                None => (r.c[0] as i32, r.c[1] as i32),
+            };
+            places.push((style_name(style).into(), cx, cz, 160));
+        }
+        for (name, cx, cz, half) in places {
             let t = Instant::now();
-            let (cx, cz) = ((s.min[0] + s.max[0]) / 2, (s.min[2] + s.max[2]) / 2);
-            let (x0, z0, half) = (cx - 48, cz - 48, 96);
+            let (x0, z0) = (cx - half / 2, cz - half / 2);
             let mut grid: HashMap<(i32, i32), ProtoChunk> = HashMap::new();
             let (c0, c1) = ((x0 >> 4) - 1, ((x0 + half) >> 4) + 1);
             let (d0, d1) = ((z0 >> 4) - 1, ((z0 + half) >> 4) + 1);
@@ -253,12 +302,89 @@ fn main() -> Result<(), Error> {
                     }
                 }
             }
-            let file = dir.join(format!("{}.txt", s.ty.name()));
+            let file = dir.join(format!("{name}.txt"));
             std::fs::write(&file, out)?;
-            println!("dumped {} at {cx} {cz} ({:?} .. {:?}) to {} ({:.0} s)", s.ty.name(), s.min, s.max, file.display(), t.elapsed().as_secs_f64());
+            println!("dumped {name} at {cx} {cz} to {} ({:.0} s)", file.display(), t.elapsed().as_secs_f64());
+        }
+        // the wide maps: each region and round it, generated (the fill is the generation's), at a few heights
+        for (style, r) in showcase(&map) {
+            let t = Instant::now();
+            let half = (r.reach() as i32 + 48) & !15;
+            let (cx, cz) = ((r.c[0] as i32) >> 4, (r.c[1] as i32) >> 4);
+            let n = half >> 4;
+            let mut out = String::new();
+            for qz in cz - n..=cz + n {
+                for qx in cx - n..=cx + n {
+                    let p = w.generate_proto(ChunkPos::new(qx, qz))?;
+                    for y in [-16, -24, -32, -40, -48] {
+                        for lz in 0..16i32 {
+                            for lx in 0..16 {
+                                let b = p.terrain.block(lx, y, lz);
+                                let nm = name_of(b);
+                                if nm != "minecraft:deepslate" && nm != "minecraft:stone" {
+                                    out.push_str(&format!("{} {} {y} {}\n", qx * 16 + lx, qz * 16 + lz, nm));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            let file = dir.join(format!("{}-level.txt", style_name(style)));
+            std::fs::write(&file, out)?;
+            println!("mapped the {} region at {:.0} {:.0} (radius {:.0}) to {} ({:.0} s)", style_name(style), r.c[0], r.c[1], r.r, file.display(), t.elapsed().as_secs_f64());
         }
     }
+
+    // 6. the time a chunk takes, off (a child run) and on
+    let child = std::process::Command::new(std::env::current_exe()?)
+        .arg(&args[1])
+        .arg(seed.to_string())
+        .arg("time")
+        .env("RANGES_CAVES", "deep")
+        .output()?;
+    let off: f64 = String::from_utf8_lossy(&child.stdout).lines().find_map(|l| l.strip_prefix("TIME ")).and_then(|t| t.trim().parse().ok()).unwrap_or(f64::NAN);
+    let on = chunk_time(&cont, seed)?;
+    println!("a chunk's generation about the regions' hearts and chambers (4 kinds x 49 chunks): {off:.2} ms off, {on:.2} ms on");
     Ok(())
+}
+
+fn style_name(s: Style) -> &'static str {
+    s.ty().name()
+}
+
+/// A region of each kind near the origin (a heart's, for the three with hearts), nearest first.
+fn showcase(map: &Arc<rc::World>) -> Vec<(Style, Arc<Region>)> {
+    let mut all = region::regions_in(map, -3072, -3072, 3072, 3072);
+    all.sort_by(|a, b| a.c[0].hypot(a.c[1]).total_cmp(&b.c[0].hypot(b.c[1])));
+    let mut out = Vec::new();
+    for style in [Style::Lush, Style::Crystal, Style::Mushroom, Style::Copper] {
+        if let Some(r) = all.iter().find(|r| r.style == style && (style == Style::Copper || r.heart.is_some())) {
+            out.push((style, r.clone()));
+        }
+    }
+    out
+}
+
+/// The mean time (ms) a chunk takes to generate (its proto: noise, carvers, the fill) in 7x7 chunks about each
+/// showcase region's middle, after a first pass to warm the caches.
+fn chunk_time(g: &OverworldGenerator, seed: i64) -> Result<f64, Error> {
+    let map = rc::world(seed);
+    let mut w = g.worker();
+    let places: Vec<(i32, i32)> = showcase(&map).iter().map(|(_, r)| ((r.c[0] as i32) >> 4, (r.c[1] as i32) >> 4)).collect();
+    for &(cx, cz) in &places {
+        w.generate_proto(ChunkPos::new(cx + 20, cz))?;
+    }
+    let t = Instant::now();
+    let mut n = 0;
+    for &(cx, cz) in &places {
+        for dz in -3..=3 {
+            for dx in -3..=3 {
+                w.generate_proto(ChunkPos::new(cx + dx, cz + dz))?;
+                n += 1;
+            }
+        }
+    }
+    Ok(t.elapsed().as_secs_f64() * 1000.0 / f64::from(n.max(1)))
 }
 
 /// The 3x3 region about a chunk, generated, and the chunk decorated.
@@ -292,36 +418,30 @@ fn planned(s: &Deep) -> HashMap<[i32; 3], &'static str> {
     out
 }
 
-/// The copper ore in the centre chunk of each of up to 8 chunks a copper cave holds ore in, for its first three
-/// caves: "x,z" and the count.
+/// The ore (every kind) in the centre chunk of six chunks in the strong part of each showcase region, decorated:
+/// "kind:x,z" and the count.
 fn copper_ore(g: &OverworldGenerator, seed: i64, name_of: &dyn Fn(BlockStateId) -> &'static str) -> Result<Vec<(String, usize)>, Error> {
     let map = rc::world(seed);
     let mut w = g.worker();
     let mut out = Vec::new();
-    for s in deep::sites_in(&map, -8192, -8192, 8192, 8192).iter().filter(|s| s.ty == Type::Copper).take(3) {
-        let mut per: BTreeMap<(i32, i32), usize> = BTreeMap::new();
-        for (p, b) in planned(s) {
-            if b.contains("copper_ore") {
-                *per.entry((p[0] >> 4, p[2] >> 4)).or_default() += 1;
-            }
-        }
-        let mut most: Vec<((i32, i32), usize)> = per.into_iter().collect();
-        most.sort_by_key(|(_, n)| std::cmp::Reverse(*n));
-        for ((cx, cz), _) in most.into_iter().take(8) {
+    for (style, r) in showcase(&map) {
+        for k in 0..6 {
+            let a = f64::from(k) * std::f64::consts::TAU / 6.0;
+            let (x, z) = (r.c[0] + 0.5 * r.r * a.cos(), r.c[1] + 0.5 * r.r * a.sin());
+            let (cx, cz) = ((x as i32) >> 4, (z as i32) >> 4);
             let region = decorated(&mut w, ChunkPos::new(cx, cz))?;
             let p = &region[4];
             let mut n = 0;
             for y in -64..320 {
                 for lz in 0..16 {
-                    for lx in 0..16 {
-                        let b = name_of(p.terrain.block(lx, y, lz));
-                        if b == "minecraft:copper_ore" || b == "minecraft:deepslate_copper_ore" {
+                    for lx in 0..16i32 {
+                        if name_of(p.terrain.block(lx, y, lz)).ends_with("_ore") {
                             n += 1;
                         }
                     }
                 }
             }
-            out.push((format!("{},{}", cx * 16, cz * 16), n));
+            out.push((format!("{}:{},{}", style_name(style), cx * 16, cz * 16), n));
         }
     }
     Ok(out)
@@ -348,13 +468,21 @@ fn structures(g: &OverworldGenerator, seed: i64) -> Result<Vec<(String, String)>
             }
         }
     }
+    let mut places: Vec<(i32, i32)> = found.iter().map(|s| (((s.min[0] + s.max[0]) / 2) >> 4, ((s.min[2] + s.max[2]) / 2) >> 4)).collect();
+    // and two regions' hearts, and two copper regions' trial chambers
+    let mut all = region::regions_in(&map, -2048, -2048, 2048, 2048);
+    all.sort_by(|a, b| a.c[0].hypot(a.c[1]).total_cmp(&b.c[0].hypot(b.c[1])));
+    places.extend(all.iter().filter_map(|r| r.heart.as_ref()).take(2).map(|h| ((h.c[0] as i32) >> 4, (h.c[1] as i32) >> 4)));
+    places.extend(all.iter().filter(|r| r.style == Style::Copper).take(2).map(|r| ((r.c[0] as i32) >> 4, (r.c[1] as i32) >> 4)));
     let mut out = Vec::new();
-    for s in found {
-        let (cx, cz) = (((s.min[0] + s.max[0]) / 2) >> 4, ((s.min[2] + s.max[2]) / 2) >> 4);
+    for (cx, cz) in places {
         for dz in -1..=1 {
             for dx in -1..=1 {
-                let p = w.generate_proto(ChunkPos::new(cx + dx, cz + dz))?;
+                let pos = ChunkPos::new(cx + dx, cz + dz);
+                let p = w.generate_proto(pos)?;
                 let mut list: Vec<String> = p.structures().into_iter().map(|(n, c, a, b)| format!("{n}@{},{}:{a:?}..{b:?}", c.x, c.z)).collect();
+                // and the starts the chunk owns (the reference list can be empty in a lone proto)
+                list.extend(w.structure_starts(pos).iter().map(|s| format!("start {}@{},{}", s.name, s.chunk.x, s.chunk.z)));
                 list.sort();
                 out.push((format!("{seed}:{},{}", cx + dx, cz + dz), format!("[{}]", list.join(";"))));
             }
@@ -382,4 +510,104 @@ fn load_registry(resources: &Path) -> Result<&'static horizon_world::registry::B
         ("defaults", tag(&facts["defaults"])),
     ]))?;
     Ok(Box::leak(Box::new(registry)))
+}
+
+/// The trial chambers' starts as worked out from the seed, against the engine's own: every copper region
+/// should sit on a chamber the engine really builds.
+fn trial_chambers(cont: &OverworldGenerator, seed: i64) -> Result<(), Error> {
+    let map = rc::world(seed);
+    let mut w = cont.worker();
+    let (mut predicted, mut found, mut kept, mut kept_found) = (0, 0, 0, 0);
+    let starts = deep::spread_starts(seed, deep::TRIAL_CHAMBERS, [-4096.0, -4096.0, 4096.0, 4096.0], 0.0);
+    for s in starts.iter().take(120) {
+        let pos = ChunkPos::new((s[0] as i32) >> 4, (s[1] as i32) >> 4);
+        let here = w.structure_starts(pos).iter().any(|st| st.name.contains("trial_chambers"));
+        let ours = region::regions_in(&map, s[0] as i32, s[1] as i32, s[0] as i32, s[1] as i32)
+            .iter()
+            .any(|r| r.style == Style::Copper && (r.c[0] - s[0]).hypot(r.c[1] - s[1]) < 1.0);
+        predicted += 1;
+        found += usize::from(here);
+        kept += usize::from(ours);
+        kept_found += usize::from(ours && here);
+        if ours && !here {
+            println!("  copper region at {:.0} {:.0} with no chamber built there", s[0], s[1]);
+        }
+    }
+    println!("trial chambers, seed {seed}: {predicted} starts worked out, {found} started by the engine; {kept} copper regions, {kept_found} of them on a real chamber");
+    Ok(())
+}
+
+/// The blocks inside structures' pieces in the decorated chunks round the two nearest copper regions' trial chambers:
+/// a hash and a count a chunk, to compare caves off and on. Keys are "seed:cx,cz|structure names".
+fn structure_blocks(g: &OverworldGenerator, seed: i64) -> Result<Vec<(String, String)>, Error> {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let map = rc::world(seed);
+    let mut w = g.worker();
+    let mut all = region::regions_in(&map, -3072, -3072, 3072, 3072);
+    all.sort_by(|a, b| a.c[0].hypot(a.c[1]).total_cmp(&b.c[0].hypot(b.c[1])));
+    let mut chambers = Vec::new();
+    for r in all.iter().filter(|r| r.style == Style::Copper) {
+        let pos = ChunkPos::new((r.c[0] as i32) >> 4, (r.c[1] as i32) >> 4);
+        if w.structure_starts(pos).iter().any(|s| s.name.contains("trial_chambers")) {
+            chambers.push(pos);
+            if chambers.len() == 2 {
+                break;
+            }
+        }
+    }
+    let mut out = Vec::new();
+    for c in chambers {
+        let mut done = 0;
+        'chunks: for ring in 0..=4i32 {
+            for dz in -ring..=ring {
+                for dx in -ring..=ring {
+                    if dx.abs().max(dz.abs()) != ring {
+                        continue;
+                    }
+                    let pos = ChunkPos::new(c.x + dx, c.z + dz);
+                    let (x0, z0) = (pos.x * 16, pos.z * 16);
+                    // every piece, of every start this chunk references, that meets the chunk
+                    let refs = w.generate_proto(pos)?.structures().into_iter().map(|(n, c, _, _)| (n.to_owned(), c)).collect::<Vec<_>>();
+                    let mut boxes = Vec::new();
+                    let mut names = Vec::new();
+                    for (name, at) in refs {
+                        for st in w.structure_starts(at) {
+                            for piece in &st.pieces {
+                                let b = piece.bounding_box();
+                                if b.max[0] >= x0 && b.min[0] < x0 + 16 && b.max[2] >= z0 && b.min[2] < z0 + 16 {
+                                    boxes.push(b);
+                                }
+                            }
+                        }
+                        names.push(name.rsplit(':').next().unwrap_or("").to_owned());
+                    }
+                    if boxes.is_empty() {
+                        continue;
+                    }
+                    names.sort();
+                    names.dedup();
+                    let region = decorated(&mut w, pos)?;
+                    let p = &region[4];
+                    let (mut h, mut n) = (DefaultHasher::new(), 0usize);
+                    for lx in 0..16i32 {
+                        for lz in 0..16i32 {
+                            for y in -64..320 {
+                                let (x, z) = (x0 + lx, z0 + lz);
+                                if boxes.iter().any(|b| (b.min[0]..=b.max[0]).contains(&x) && (b.min[1]..=b.max[1]).contains(&y) && (b.min[2]..=b.max[2]).contains(&z)) {
+                                    (lx, y, lz, format!("{:?}", p.terrain.block(lx, y, lz))).hash(&mut h);
+                                    n += 1;
+                                }
+                            }
+                        }
+                    }
+                    out.push((format!("{seed}:{},{}|{}", pos.x, pos.z, names.join("+")), format!("{:x} {n}", h.finish())));
+                    done += 1;
+                    if done == 12 {
+                        break 'chunks;
+                    }
+                }
+            }
+        }
+    }
+    Ok(out)
 }

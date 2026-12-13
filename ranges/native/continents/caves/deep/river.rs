@@ -27,7 +27,7 @@ const STEP: f64 = 4.0;
 const LEDGE: f64 = 2.5;
 const SHELL: f64 = 2.0;
 /// A course's length in points, least and most.
-const POINTS: (i64, i64) = (55, 175);
+const POINTS: (i64, i64) = (70, 200);
 
 pub struct River {
     seed: u64,

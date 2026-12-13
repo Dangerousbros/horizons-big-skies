@@ -1,6 +1,6 @@
-# Fantasy caves for Ranges worlds: design (phase 1) and the deep tier as built (phase 2)
+# Fantasy caves for Ranges worlds: design (phase 1) and the deep tier as built (phase 3: regions)
 
-Branch `claude/ranges-caves`, from `claude/modpack-synergy` e6ba224, merged up to bcbd856. Sections 1 to 8 are the
+Branch `claude/ranges-caves`, from `claude/modpack-synergy` e6ba224, merged up to e2773ec. Sections 1 to 8 are the
 design James approved, with his picks. **Section 9 is what was built, and its proof.**
 
 James's ask: "copper caves with ancient gear structures, mushroom caves full of spores and glowing emissive,
@@ -430,127 +430,207 @@ caves aren't in the map, so it can't show them. Two levels of proof:
 - **The terrain session keeps changing the surface.** Sites read the map's height and water through the same `World`,
   so they follow it. The test pins only invariants, never coordinates.
 
-## 9. The deep tier as built (phase 2)
+## 9. The deep tier as built (phase 3: regions)
 
-The deep tier holds the six cave types below y -8. It lives in `continents/caves/deep/`:
-- `mod.rs`: sites, caching, fill, decoration and senses;
-- `river.rs`;
-- `rooms.rs`: copper, crystal and mushroom;
-- `variants.rs`: lush and deep dark.
+James played build 50ff1db and found the deep caves "way way to small and rare", looking "more like structures than
+cave biomes". The crystal and lush caves looked like vanilla's but bigger, the mushroom cave lacked oomph, and copper
+should change the caves round trial chambers instead of being "a big square with some gears in it". The rivers looked
+great but were rare.
 
-The tier hooks into the shared `continents/caves/mod.rs`, which belongs to the upper tier's session (`claude/ranges-caves-upper`). That file was not edited here; its two stub commits were cherry-picked in.
+This pass makes the deep caves **regions**:
+- cave biomes hundreds of blocks across, restyling vanilla's own caves;
+- each (except copper) with a colossal cavern at its heart.
 
-### What is in the world
+The code is in `continents/caves/deep/`:
+- `region.rs` (new): where the regions lie, and the restyling of vanilla's caves inside them.
+- `cavern.rs` (new): the heart caverns.
+- `mod.rs`:
+  - the fill, in this order: restyle, then hearts, then sites;
+  - the senses;
+  - the cell grid, which now holds only the rivers and the deep dark's rifts.
+- `river.rs`: more rivers, and longer ones.
+- `rooms.rs`: cut down to what the rifts still use. The old geode, grove and copper works are gone.
+- `variants.rs`: the deep dark rifts and the sculk fringe. The old lush garden is gone.
 
-- **Sites.**
-  - There is at most one site in each 512-block cell, with a 0.75 share and up to 5 tries for a spot.
-  - A site is refused if it would sit:
-    - within 160 blocks of the sea;
-    - under ground lower than y 40;
-    - over a cell edge;
-    - in reach of a trial chamber or an ancient city.
-  - Over a 16 km tile there are 102 to 108 sites (seeds 20261112, 7 and 424242). That is about 0.39 a km² of tile, or about one a km² of land, since land is roughly 40% of a tile.
-  - Most cells without a site are sea: in the 20261112 tile, 553 of 1,089 cells are turned down for the sea and 392 by the share. The rest of the refusals are about 30 for structures (trial chambers come every 544 blocks or so) and 20 for the ground.
+The shared `continents/caves/mod.rs` was not touched.
 
-  | Type | 20261112 | 7 | 424242 |
-  |---|---|---|---|
-  | River | 13 | 24 | 25 |
-  | Crystal | 24 | 19 | 24 |
-  | Mushroom | 31 | 20 | 16 |
-  | Copper | 20 | 22 | 24 |
-  | Lush | 4 | 5 | 4 |
-  | Deep dark | 16 | 12 | 11 |
+### The regions
 
-  Lush caves appear only where vanilla's own lush caves biome lies under the site, so they stay the rarest.
-- **Rivers.**
-  - Each river is a tunnel 220–700 blocks long, falling 10–27 blocks in total through cascades.
-  - A course never comes back within two tunnels' width of itself. Two stretches at different levels side by side would open one's water onto the other's air.
-  - The water is still water, settled by vanilla's own fluid rules. A test walks every cascade and checks it against those rules.
-  - The current is a y-band:
-    - **The push.** The player and boats are pushed along the channel by `glue.rs` "ranges rivers".
-    - **The drawn flow.** It comes from `flow.rs`'s `deep` grid below `DEEP_Y` (y -9).
-    - **No mixing.** The surface current never acts on cave water, and the cave current never acts on the surface river above it.
-- **Copper.** A gear hall 40–60 blocks long and 20–26 high, with near-upright walls, plus 1–3 further rooms and passages of old works.
-  - **The gear train.** Two or three meshed wheels, radius 5.5–8.5, stand in the hall's last air before its long wall, clear of the floor.
-    - Each has a rim and broad teeth of bright waxed cut copper, weathered spokes, a chiseled ring and a hub of nine lit copper bulbs.
-    - Behind each wheel the wall is a dark well of polished deepslate and deepslate tiles, so the wheel's outline reads against it.
-    - A fourth wheel stands on edge in the floor.
-  - **Light.**
-    - The bulbs in the hubs.
-    - A row of copper lanterns on chains, four blocks out from the train and hanging to just over the wheels.
-    - A loose grid of lanterns in every room.
-    - The floor's dark share is measured when the site is planned, and the grid is thinned if it falls under 40%. Measured: 52–82% of each copper cave's floor stays at block light 0.
-  - **Caps.** At most 1,200 copper-family blocks (measured: 466–803) and 60 lit bulbs (measured: 26–44).
-    - There are no full copper blocks and no raw copper, golems or copper chests.
-    - The cave's own copper ore is at most 40 a chunk.
-- **Crystal.** A giant geode with amethyst, calcite and smooth basalt, and a still pool.
-  - **Spires.** Five to nine slender spires lean in from the walls, radius 1.3–2.1 at the foot, so the chamber's volume reads. About 40% are wholly tinted glass, dark against the violet walls; the rest are amethyst with a glass tip.
-  - **Light.** Clusters and buds grow on about a third of the hollow's inner faces, so the cave lights itself violet. Clusters and buds do not count as budding amethyst.
-  - **Budding amethyst.** 28–50 a cave. The cap is 50.6: twice vanilla's mean of 25.3, which the probe measured.
-- **Mushroom.** A grove of giant mushrooms with shroomlight and spore blossoms.
-  - The glow is calibrated when the cave is planned, so at least half its floor stays at block light 0 (measured: 50–86%).
-- **Lush.** A garden with pools and drip lines, a variant of vanilla's lush caves.
-  - Our own cave vines hang from 2.5% of the vault, 2–5 blocks long.
-  - About half the vault carries glow lichen in patches. The lichen shows the vault and halves the vines vanilla's own lush caves decoration hangs there: that decoration runs after ours, and its search upward stops at lichen.
-- **Deep dark.** A sculk rift with a crevasse and a pillared hall, a variant of vanilla's deep dark.
-  - There are no shriekers and no catalysts.
-- **Not used:** chests, spawners, pale moss, potent sulfur and any change to the deepslate line.
+- **Lush, crystal and mushroom regions.**
+  - They lie on a jittered grid of 512-block cells. 85% of cells try for one, at up to four spots, each of which must be:
+    - over land at least 120 blocks from the sea;
+    - under ground of y 40 or higher;
+    - clear of vanilla's deep dark.
+  - Each region picks its kind from the ground over it:
+    - crystal under high and volcanic country;
+    - mushroom and lush under wet country;
+    - lush four times as likely where vanilla's lush caves lie.
+  - A region's radius is 170–230 blocks. Its edge is warped by noise (up to 18% of the radius) and blends out over 48 blocks.
+- **Copper regions.** One lies round every trial chamber, using the chamber starts vanilla's own placement gives from the seed. A start is skipped where the engine may find the deep dark at the chamber's height (y -40 to -20): the deep dark is the only overworld biome that refuses a chamber, so no copper region is styled round a chamber that is never built. It reaches 150 blocks from the start, blending out the same way. Where a copper region overlaps another region, the stronger wins, and copper wins a tie.
+- **Where nothing is restyled.**
+  - Under vanilla's deep dark.
+  - Under vanilla's lush caves, for any region except a lush one.
+  - Within 3 blocks of any structure piece's box (trial chambers, mineshafts, strongholds, ancient cities).
+  - Above y -10. The restyling also tapers out over the 8 blocks under that.
+
+### The restyling of vanilla's caves (`region.rs`)
+
+It runs on every chunk of a region, as the chunk is generated (after vanilla's noise, aquifers and carvers, before any
+feature). It reads the chunk from y -55 to y -10, then does four things.
+
+1. **Widens the caves.** A solid block 1–3 steps from the air becomes air, by a lumpy 3-D noise scaled by the region's strength. It is left alone if any of these hold:
+   - a fluid lies within 2 blocks (so no aquifer drains in);
+   - it is ore, or another structure's block;
+   - it is in a structure's margin.
+2. **Restyles each surface** (a floor, vault or wall block facing the air), dithered by the region's strength, so the edge blends. Only plain ground is replaced (stone, deepslate, tuff, dirt and the like). Ore and structure blocks never are.
+   - **Lush:**
+     - Floors: moss over rooted dirt, with clay by water, and moss carpet, azalea, grass, ferns.
+     - Vaults: moss and rooted dirt, hung with roots and glow-berry vines. High vaults (more than 7 blocks of air under them) carry glowstone and shroomlight clusters.
+     - Walls: moss, with glow lichen.
+     - Now and then, a giant jungle-log trunk runs from floor to vault, with mangrove roots at its foot and a crown of leaves under the vault.
+   - **Crystal:**
+     - Every surface becomes calcite, smooth basalt and amethyst, with amethyst buds and clusters on the amethyst.
+     - About 1% of surfaces grow a **glass shard**, 4–14 blocks long and thick at its foot, leaning out of the rock. The glass is purple, light blue, magenta or clear, sometimes tinted.
+     - A froglight or sea lantern is sunk in the rock behind each shard's foot, so the shard is lit from within, without shaders.
+   - **Mushroom:**
+     - Floors: mycelium, podzol and mud, with small mushrooms.
+     - Vaults: brown mushroom block, mushroom stem, mycelium and a little shroomlight, with spore blossoms. Vanilla's spore particles make the haze.
+     - Walls: overrun with mushroom block and stem.
+     - Now and then, a giant mushroom (red dome or brown plate with shroomlight under it) stands in a tunnel.
+   - **Copper:**
+     - Walls: tuff, with veins of waxed cut copper.
+     - Floors: tuff and polished tuff.
+     - **Pipes**, lightning rods laid end to end, run along the vaults every 7 blocks, along the axis that points toward the trial chamber. There is a grate at every sixth block and a lit copper bulb at every ninth, so the tunnels are lit by their own pipes.
+     - Copper lanterns hang on chains.
+     - **Gear wheels** are laid on the rock face of the walls: a toothed rim, four spokes and a lit bulb hub.
+     - The copper is brighter (less weathered) nearer the chamber.
+     - At most **48 copper blocks a chunk** (the plating may take only half of them, leaving the rest for pipes and bulbs), about a third of the copper vanilla's ore gives a chunk. Nothing touches the chamber: its boxes and a 3-block margin are kept clear.
+
+### The hearts (`cavern.rs`)
+
+Each lush, crystal and mushroom region tries for a heart: at its middle or up to 100 blocks off it, at up to seven spots. A heart is refused for:
+- the sea all round it;
+- a trial chamber or ancient city in reach.
+
+Each heart is a cavern 85–165 blocks across. Its floor is near y -50 and its vault near y -12, so it holds about 40 blocks of air. Its shell keeps fluids out but leaves vanilla's tunnels open, so the restyled caves run straight into it. The floor under it is sealed, so nothing drains its lake.
+
+- **Lush (Journey to the Center of the Earth):**
+  - An underground lake, with lily pads and glowing sea pickles on its bed.
+  - A forest of 8–12 giant trees of jungle and mangrove logs, up to 34 blocks tall, on buttress roots. Their branches end in leaf crowns, hung with long curtains of glow berries that light the floor.
+  - Giant mushrooms among the trees.
+  - A moss floor with azalea, ferns and glow lichen.
+  - Overhead, a sky of glowstone and shroomlight clusters, with 4–8 hanging suns.
+- **Crystal:**
+  - 14–22 huge leaning shards, 10–44 blocks long and up to 9 blocks thick. They rise from the floor, hang from the vault and lean out of the walls.
+  - The shards are six-sided prisms of purple, light blue, magenta or clear glass, each with a froglight or sea lantern core. A few are tinted and dark.
+  - About 30 small shards are scattered round them.
+  - Calcite and smooth basalt make up the floor and vault. Amethyst is an accent only: patches, and rings at the shards' feet.
+- **Mushroom:**
+  - A forest of 16–24 giant mushrooms, up to 35 blocks tall. The tall ones have two or three canopies in layers (a red dome or brown plate on top, brown plates under it).
+  - Shroomlight under the caps, and spore blossoms under the caps and on the vault.
+  - A mycelium, podzol and mud floor.
+  - The glow is turned down until at least 30% of the floor is at block light 0, for vanilla's monsters. Measured: 48–57%.
+
+### Rivers
+
+The grid now holds only rivers and rifts, so every land cell tries for a river:
+- the share went from 0.75 to 1;
+- there are up to 10 spots a cell;
+- courses are 280–800 blocks long.
+
+The result is 59 river sites a tile (seed 20261112), up from 29 before this change and about 26 in build 50ff1db. That is about one river to every two land cells, or more than twice as common. Rivers keep out of hearts, but may run through a region's restyled caves. The look, the settled water and the current are unchanged.
 
 ### Proof
 
-Every result below comes from the final build, the branch as committed. The frames are rendered from its plan and its own dumps.
+All from the engine build of this commit (merged up to `claude/modpack-synergy` e2773ec), unless marked.
 
 | Check | Result |
 |---|---|
-| `features_probe` | **24/24**: vanilla's chunks are the same in two generators, and also after Continents |
-| `server_tick` at spawn (`new`) | 725 ticks in 40 s, **0 over 50 ms** |
-| `--tick-at` copper -2216,-165 | 759 ticks, 0 over 50 ms |
-| `--tick-at` crystal -4300,-3924 | 757 ticks, 0 over 50 ms |
-| Structures (`caves_probe`, 20 seeds) | **360 chunks about deep sites: the same structures with the deep caves off and on** |
-| Fluid ticks (`caves_probe`) | **0 fluid ticks** on 3,701 planned river water blocks (4 rivers, the chunks at their cascades) |
-| Copper ore (`caves_probe`, 24 chunks of 3 copper caves) | 2,381 with the deep caves off, 3,086 on: about 99 → 129 a chunk. Vanilla's mean is 126.9 a chunk |
-| Budding amethyst, vanilla (`caves_probe`) | 7 geodes in 256 chunks: 8 to 51 each, mean 25.3 |
-| `deep_caves` tests (7) | Pass, over 3 seeds and 300 or more sites: bounds, plan = fill, copper caps and dark floors, budding cap, rivers settled, sea and structure clearance, dark mushroom floors |
-| Preview suite | All pass except the two known stale goldens: `tile_golden` and `ecology palette_meets_the_brief` |
+| `features_probe` | **24/24** |
+| Ticks, 40 s each (worst tick, over 50 ms) | spawn 2.8 ms, 0; copper 232,120: 3.0 ms, 0; crystal -148,-838: 3.3 ms, 0. The run before the copper fix also had lush 863,345: 3.2 ms, 0, and mushroom -1394,-1254: 3.7 ms, 0. **The worst tick in any run was 8.6 ms** (crystal) |
+| A chunk's generation, 49 chunks round each kind's centre | 16.1 ms caves off, 12.3 ms on in this run; 14.4 / 14.6 ms and 10.8 / 15.0 ms in earlier runs. The cost is within the noise of the measure: at most about 4 ms a chunk |
+| Structures' own blocks | **96 decorated chunks round trial chambers (with a mineshaft and an ancient city among them), 362,048 blocks inside their pieces: all the same, caves off and on** (4 seeds) |
+| Structure lists | 1,080 chunks, the same caves off and on (20 seeds). This check is weak, see the gaps |
+| Trial chambers | Over 3 seeds (20261112, 7, 424242), 120 starts each: **132 copper regions, 127 of them (96%) on a chamber the engine really builds** |
+| Ore in 24 chunks of the regions | 10,651 caves off, 10,522 on (-1.2%) |
+| Rivers | 0 fluid ticks on 3,576 planned water blocks; 39 became vanilla's waterlogged glow lichen |
+| Preview: `deep_regions` (3), `deep_caves` (4) | Pass |
+| Preview suite | All pass except the two known stale goldens, `tile_golden` and `ecology palette_meets_the_brief` |
 
-Ticks at the other four types, re-run at the new site rate on this build (commit 65183dc). Each site ran twice: with the deep caves on, then off (`RANGES_CAVES=upper`, which keeps the upper tier). The worst tick is the server thread's longest tick in 40 s. Worldgen is the time to generate the 2,401 chunks round the site.
+**How common they are** (`deep_regions` census, seed 20261112, a 12.3 km square, regions counted by their centre):
 
-| Site | Deep caves | Ticks | Worst tick | Over 50 ms | Worldgen |
-|---|---|---|---|---|---|
-| Spawn (`new`) | on / off | 736 / 794 | 3.8 / 2.5 ms | 0 / 0 | 5.47 / 3.16 s |
-| River -1888,-661 | on / off | 763 / 793 | 2.8 / 2.9 ms | 0 / 0 | 5.03 / 3.29 s |
-| Mushroom 1910,751 | on / off | 764 / 794 | 2.9 / 3.0 ms | 0 / 0 | 3.01 / 3.03 s |
-| Lush 3712,-5312 | on / off | 790 / 794 | 3.1 / 3.0 ms | 0 / 0 | 3.10 / 2.91 s |
-| Deep dark 162,-1687 | on / off | 794 / 792 | 3.2 / 2.5 ms | 0 / 0 | 3.81 / 3.74 s |
+| Kind | Regions | A km² | With a heart | Share of the land |
+|---|---|---|---|---|
+| Lush | 65 | 0.43 | 47 | 9% |
+| Crystal | 82 | 0.54 | 60 | 11% |
+| Mushroom | 81 | 0.54 | 58 | 12% |
+| Copper | 185 | 1.23 | none | 11% |
 
-The deep caves never bring a tick near 50 ms; the worst is 3.8 ms. They cost worldgen up to about 2 s more over those 2,401 chunks, at spawn and at the river, where the first of the sites round the player are planned. The runs are noisy: the caves-off `[off]` baseline itself took 4.12 s in the first run and 2.97 s in the second.
+37% of land points lie in a region. **From a random land point, the nearest region is 78 blocks away on average** (581 at worst). Flying at 10 blocks a second, that is about 8 seconds.
 
-More detail on two of the results:
-- **Post-processing marks on cave water.** The engine's generation leaves 8 post-processing marks on the cave water. When the chunk becomes full, each mark runs one fluid tick. Since the water is settled by vanilla's rules, those ticks change nothing.
-- **Water replaced by decoration.** 4 of the planned water blocks are waterlogged glow lichen or sculk vein, placed later by vanilla's decoration.
+**How far a region reaches** (from the engine's level maps at y -16 to -48: the share of cave surfaces in the region's own blocks, by distance from its centre):
 
-**Frames** are in `docs/caves/`:
-- `sites-map.png`: the sites over the relief.
-- `copper-gears.png`: the gear train, looked at straight from across the hall. Left: lit at ambient 11, to show the shape. Right: lit honestly, by its own light alone.
-- `copper-section.png`: a slice through the wheels' own plane, showing rims, teeth, spokes and hubs, meshed.
-- `crystal-pool.png`: across the open chamber to the pool, lit the same two ways.
-- For each type: `<type>-views.png` (four views lit at ambient 11 to show the shape), `<type>-section.png` and `<type>-level.png`.
-- `engine-views.png`: six frames from the engine's own blocks, written out by `caves_probe` with `CAVES_DUMP` set, with vanilla's caves, ores and decoration round ours. The order is copper (aimed at the train), mushroom, river, crystal (across the pool), lush and deep dark. They are lit honestly, by block light alone.
+| Distance | Lush | Crystal | Mushroom | Copper |
+|---|---|---|---|---|
+| 0-40 | 54% | 87% | 88% | 70% |
+| 40-80 | 54% | 80% | 47% | 69% |
+| 80-120 | 48% | 64% | 32% | 66% |
+| 120-160 | 45% | 49% | 17% | 19% |
+| 160-200 | 7% | 5% | 12% | 0% |
 
-The tools:
-- `ranges-preview deep census|why|map|section|level|site|view|view-dump`. `site` adds the aimed showpiece frames and section for copper and crystal.
-- `caves_probe`, run by `tools/build_modpack.py --caves-probe`.
+The vanilla caves stay the connective tissue: the restyle only dresses and widens them.
+
+**Frames**, in `docs/caves/`:
+- `engine-views.png`: from the engine's own blocks, lit honestly by block light alone. Rows: lush heart and lush tunnel; crystal heart and crystal tunnel; mushroom heart and mushroom tunnel; a copper tunnel and a deep river.
+- `regions-map.png`: the regions over the relief round spawn (4 km), tinted by kind (lush green, crystal violet, mushroom red, copper teal) and by strength. Hearts are white outlines, and rivers blue.
+- `<kind>-level.png` (lush, crystal, mushroom, copper): the wide cutaway, the engine's blocks at y -16, -24, -32, -40 and -48 across each region.
+- `river-*` and `dark-*` are from phase 2, and still current.
+
+**Places to visit** (go.ps1 form: x y z yaw pitch, seed 20261112):
+- Lush heart: `888 -42 364 0 0`
+- Lush tunnel: `801 -27 277 0 0`
+- Crystal heart: `-117 -40 -825 0 0`
+- Crystal tunnel: `-99 -37 -809 0 0`
+- Mushroom heart: `-1394 -40 -1253 0 0`
+- Copper, by the trial chamber at 232,120: `260 -21 106 165 5`
+- Deep river: `5262 -32 -5344 -135 -5`
 
 ### Gaps
 
-- **Nothing was checked in the game.** Not checked: how the drawn flow and the push feel, the sounds and particles, monster spawns in the dark floors, and how the honest-light frames compare with the game's own brightness setting.
-- **Dedicated servers.** The river current is computed on the client, from the map. A client joined to a dedicated server reads the map read-only and never plans a site, so it gets no deep current or drawn flow there. Single player and LAN hosts are fine.
-- **Planning time.** A site takes 1–60 ms to plan; a crystal cave takes 150–280 ms, mostly in counting its budding amethyst. Copper caves now also flood their light once or a few times. Planning happens once per site on the generation threads and is cached. With three times the sites there is more of it, but no tick went over 50 ms.
-- **Vanilla's own vines.** The lush garden still has vanilla's own cave vines. Its engine dump holds 395 vine tips over the whole region, most of them vanilla's, including vanilla's lush caves round the hall. The lichen halves them under our vault but cannot stop them.
-- **Copper ore.** A copper cave's chunks end up about 30 ore a chunk above their vanilla count (about 99 → 129). That is still near vanilla's mean of 126.9, but it is higher than those chunks alone would hold.
-- **Copper blocks.** The gears add up to 800 cut copper and copper-family blocks a site. Players can mine them. None crafts back to copper ingots by vanilla's recipes as I know them; that was not checked against the game's recipe data.
-- **Merge conflict.** `tools/build_modpack.py` gains `caves_probe` here and `cave_probe` on `claude/ranges-caves-upper` (591d074). Both edit the same lines, so merging the two branches will conflict; keep both probes.
+- **Nothing was checked in the game.**
+- **The phase-2 structure check was empty.** Its probe made its worlds without structures, so the "360 chunks the same" in phase 2's proof compared empty lists. The probe now makes them with structures. Checking the installed phase-2 build the same way would mean staging that old commit and back-porting the probe: a full engine rebuild of the shared stage, and a forced recompile for the other sessions. It was not done. Phase 2's rooms kept off structures' boxes by the same guard the regions use now, and that guard is what this build's block check proves.
+- **Structure lists can't show harm.** Which structures start is settled before the cave fill runs, so the list check can never differ. The block check above is the one that counts.
+- **About one copper region in 25 has no chamber** (5 of 132 over 3 seeds; 568,-2920 on seed 20261112). The engine refused those starts for some reason other than the deep dark test here, probably its exact biome at the start piece. Their caves are styled as copper with nothing at the middle. Keying the regions off the engine's own starts would need the starts at fill time, which the fill hook does not give.
+- **Rivers don't link regions.** They are planned per cell, not routed between regions.
+- **Chunk borders.** The widening can't see a fluid in the next chunk, so on a border it may open rock beside water. Vanilla's own fluid rules then settle it.
+- **Ore.** The restyle replaces ore-replaceable rock on cave surfaces, but never ore itself. Measured: ore -1.2%.
+- **Copper is mineable.** There are at most 48 copper blocks a chunk.
+- **Dedicated servers** still get no river current; this is unchanged from phase 2.
 
 ### Wilds
 
-The Wilds brief is section 6. The deep tier's `Senses.cave` reports per column, and Wilds filters by the player's height.
+Everything here goes through Horizon's own renderer and Wilds' own passes, never a shaderpack. The caves are already
+lit by vanilla blocks without it; this only adds shimmer and haze.
+
+**Where.** `caves::sites_near(world, x, z, r)` now returns a deep region as a `Site` of kind `Kind::Deep(n)` (n: 2
+crystal, 3 mushroom, 4 copper, 5 lush) whose box spans the region's whole reach, y -53..-10. The strength at a column
+is `caves::deep::region::at(world, x, z) -> Option<(Style, f64)>` (0..1, blending over 48 blocks at the edge, and 0
+where vanilla's deep dark or, for non-lush kinds, vanilla's lush caves lie). A lush heart's lake comes in `Sense.lakes`.
+
+1. **Crystal glow and shimmer.** The shards are stained glass (purple, light blue, magenta, clear) with froglight or sea
+   lantern cores. Wanted: a slow shimmer on glass faces inside a crystal region. Brighten stained glass faces by a
+   little emissive term that drifts with time and view angle, scaled by region strength, so the shards read as lit from
+   within even where the block light is low. Leave tinted glass dark. Off outside crystal regions.
+2. **Spore haze.** Mushroom regions have spore blossoms on the vaults and under caps, and vanilla already drifts their
+   spores. Wanted: a thin pink-violet distance fog below y -10 in mushroom regions (fog colour about #9a6a9a, start
+   near 24 blocks, scaled by region strength), and a few more drifting spore particles near the player. Keep it light:
+   the floor must stay readable.
+3. **Lush underground "daylight".** Lush hearts have glowstone and shroomlight "suns" 30 to 40 blocks up. Wanted: a warm
+   haze (about #c8b070, faint) inside lush hearts, so the far vault glows like an overcast sky, and drifting
+   leaf-and-pollen motes. A lapping-water sound at the heart's lake (`Sense.lakes`), and dripping.
+4. **Copper works.** A faint metallic hum or ticking near lit copper bulbs and pipes in copper regions (CC0 recordings
+   only, approved by James before any download). No visual change needed.
+5. **Sounds.** Cave ambience per region kind: crystal (glassy ringing, very sparse), mushroom (soft wet pops), lush
+   (water and distant birds is wrong underground: use drips and rustle), copper (creaks). All CC0 recordings, none
+   generated; each download approved by James first.
+
