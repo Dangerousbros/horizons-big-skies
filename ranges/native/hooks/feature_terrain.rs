@@ -88,6 +88,9 @@ fn ranges_feature_terrain(
             };
             crate::worldgen::ranges_terrain::caves_plan(seed, position, &mut look)
         };
+        // (nothing set in a structure's box: as the fill, which keeps out of them too)
+        let starts = world.starts.clone();
+        let plan = plan.map(|v| v.into_iter().filter(|(p, _)| !starts.iter().any(|s| s.bounding_box.is_inside(*p))).collect::<Vec<_>>());
         if let Some(plan) = plan {
             let mut ids: std::collections::HashMap<&'static str, Option<crate::registry::BlockStateId>> =
                 std::collections::HashMap::new();

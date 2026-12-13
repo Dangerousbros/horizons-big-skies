@@ -1995,7 +1995,9 @@ impl DensitySampler for MapSampler {
             Field::Temperature if proof_on() => {
                 let c = world.cached_column(x, z);
                 let value = continents::ecology::temperature_field(world, x, z, &c, y);
-                cave_code(&c, continents::caves::upper::cave_biome(world, x, z, &c), y, value)
+                // (the cave biome only in its band: y 0 up to 20 under the ground)
+                let cave = (y >= 0 && y as f32 <= c.ground - 20.0).then(|| continents::caves::upper::cave_biome(world, x, z, &c)).flatten();
+                cave_code(&c, cave, y, value)
             }
             field => field.column_value(world.cached_column(x, z), y),
         })
@@ -2041,7 +2043,8 @@ impl DensitySampler for MapSampler {
                     // the palette's choice once a column, then the code near the surface, the temperature below
                     let c = world.cached_column(x, z);
                     let chosen = continents::ecology::surface(world, x, z, &c);
-                    let cave = continents::caves::upper::cave_biome(world, x, z, &c);
+                    let low = volume.block(Axis::Y, 0).unwrap();
+                    let cave = (low as f32 <= c.ground - 20.0).then(|| continents::caves::upper::cave_biome(world, x, z, &c)).flatten();
                     for (iy, value) in out.iter_mut().enumerate() {
                         let y = volume.block(Axis::Y, iy).unwrap();
                         *value = cave_code(&c, cave, y, continents::ecology::field_value(&c, chosen, y));

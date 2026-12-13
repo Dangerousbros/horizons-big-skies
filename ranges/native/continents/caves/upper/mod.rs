@@ -129,7 +129,9 @@ pub fn cave_biomes() -> impl Iterator<Item = (&'static str, f32)> {
 /// (features-geothermal.md's "prefer sites over sulfur caves"), from the tier line up to 20 under the ground. The
 /// code, and the y it holds from and to.
 pub fn cave_biome(world: &Arc<World>, x: i32, z: i32, c: &Column) -> Option<(f32, i32, i32)> {
-    if !super::on("upper") {
+    // (not on the pack's reader, World::read_if_built: Big Skies' climate read wants the land's climate, as before the
+    // caves, and on a cold thread the sites' choice would cost a tick)
+    if !super::on("upper") || super::super::reading_only() {
         return None;
     }
     let seed = world.seed();
