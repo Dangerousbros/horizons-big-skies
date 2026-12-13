@@ -4,6 +4,8 @@
 
 #[path = "../../mod/api/src/bank.rs"]
 mod bank;
+#[path = "../../mod/api/src/cave.rs"]
+mod cave;
 #[path = "../../mod/api/src/env.rs"]
 mod env;
 #[path = "../../mod/api/src/flight.rs"]

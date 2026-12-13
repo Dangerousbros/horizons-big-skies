@@ -117,6 +117,9 @@ fn vapour_light(at: vec3<f32>, corner: vec2<f32>) -> vec3<f32> {
     }
     let behind = textureSampleLevel(scene, scene_sampler, uv, 0.0).rgb;
     let bright = dot(behind, vec3<f32>(0.3, 0.6, 0.1));
+    // (how far in a cave what is lit as the water is: its light's fraction, motes.rs's `in_cave`; there lit by the
+    // light that is there, the picture's, not the sky's)
+    let cave = clamp((mode - floor(mode + 0.5)) * 2.5, 0.0, 1.0);
     var color = texel.rgb * in.color.rgb * clamp(0.12 + 1.7 * bright, 0.0, 1.1);
     if mode > 3.5 {
         // a leaf: the day's light on it (none to speak of at night), dimmed where what is behind it is in shadow
@@ -125,13 +128,14 @@ fn vapour_light(at: vec3<f32>, corner: vec2<f32>) -> vec3<f32> {
         color = texel.rgb * in.color.rgb * lit;
     } else if mode > 2.5 {
         // foam: as white as the light on the water allows; the day's light, and the picture's for a shadow
-        let day = clamp(g.sun.w, 0.0, 1.0);
-        let ambient = mix(0.07, 0.62, day);
+        let day = clamp(g.sun.w, 0.0, 1.0) * (1.0 - cave);
+        let ambient = mix(0.07, 0.62, day) * (1.0 - 0.7 * cave);
         color = texel.rgb * in.color.rgb * clamp(ambient + 1.5 * bright, 0.0, 1.05);
     } else if mode > 1.5 {
         // vapour, by the sun and the sky; dimmed a little where the picture is in shadow
         let shade = mix(1.0, clamp(bright * 3.0, 0.45, 1.0), 0.35);
-        color = texel.rgb * in.color.rgb * min(vapour_light(in.at, in.corner) * shade, vec3<f32>(1.1));
+        let lit = mix(min(vapour_light(in.at, in.corner) * shade, vec3<f32>(1.1)), vec3<f32>(clamp(0.02 + 1.5 * bright, 0.0, 1.0)), cave);
+        color = texel.rgb * in.color.rgb * lit;
     } else if mode > 0.5 {
         color = texel.rgb * in.color.rgb;
     }
