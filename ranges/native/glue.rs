@@ -371,8 +371,9 @@ struct Rivers {
     seed: Option<Option<i64>>,
     ticks: u64,
     worker: Option<Worker>,
-    /// The columns round the player when last read: the middle one, and each one's water level and current.
-    here: Option<([i32; 2], Around)>,
+    /// The columns round the player when last read: the middle one, and each one's water level and current; and a deep
+    /// cave river's channel under the middle one (its level and current).
+    here: Option<([i32; 2], Around, Option<(i32, [f32; 2])>)>,
     /// The column last asked for.
     asked: Option<[i32; 2]>,
     /// The current drawn (flow.rs has it too).
@@ -390,7 +391,7 @@ struct Worker {
 type Around = [(f32, [f32; 2]); 9];
 
 enum Found {
-    Here([i32; 2], Around),
+    Here([i32; 2], Around, Option<(i32, [f32; 2])>),
     Flow(horizon_client_render::ranges_flow::Map),
 }
 
@@ -417,7 +418,8 @@ impl Worker {
                     let c = world.cached_column(p[0] + i as i32 % 3 - 1, p[1] + i as i32 / 3 - 1);
                     *a = (c.water, c.current);
                 }
-                if tell.send(Found::Here(p, around)).is_err() {
+                let deep = horizon_core::ranges_continents::caves::deep::channel(&world, p[0], p[1]);
+                if tell.send(Found::Here(p, around, deep)).is_err() {
                     return;
                 }
                 let half = FLOW_CELLS * FLOW_STEP / 2;
@@ -434,12 +436,29 @@ impl Worker {
                         flow.extend(world.column(x, z).current);
                     }
                 }
+                // the deep caves' rivers: each cell's current where a channel crosses it (sampled every 2 blocks: a
+                // channel is 3 to 6 across), none at all where no deep river runs round the player
+                let mut deep = Vec::new();
+                let span = FLOW_CELLS * FLOW_STEP;
+                if horizon_core::ranges_continents::caves::deep::rivers_in(&world, corner[0], corner[1], corner[0] + span, corner[1] + span) {
+                    deep.reserve((FLOW_CELLS * FLOW_CELLS * 2) as usize);
+                    for j in 0..FLOW_CELLS {
+                        for i in 0..FLOW_CELLS {
+                            let c = (0..FLOW_STEP * FLOW_STEP / 4).find_map(|k| {
+                                let (x, z) = (corner[0] + i * FLOW_STEP + (k % 4) * 2, corner[1] + j * FLOW_STEP + (k / 4) * 2);
+                                horizon_core::ranges_continents::caves::deep::channel(&world, x, z)
+                            });
+                            deep.extend(c.map_or([0.0; 2], |c| c.1));
+                        }
+                    }
+                }
                 let map = horizon_client_render::ranges_flow::Map {
                     x: corner[0],
                     z: corner[1],
                     step: FLOW_STEP,
                     size: FLOW_CELLS,
                     flow,
+                    deep,
                 };
                 if tell.send(Found::Flow(map)).is_err() {
                     return;
@@ -500,7 +519,7 @@ fn rivers(game: &mut Game<'_>) {
         }
         for f in found {
             match f {
-                Found::Here(p, around) => r.here = Some((p, around)),
+                Found::Here(p, around, deep) => r.here = Some((p, around, deep)),
                 Found::Flow(map) => {
                     r.flow = Some(map.clone());
                     drawn = Some(Some(map));
@@ -511,7 +530,15 @@ fn rivers(game: &mut Game<'_>) {
             return None;
         }
         // the player's own column, from the last read round them (a teleport waits for its own)
-        let (middle, around) = r.here.as_ref()?;
+        let (middle, around, deep) = r.here.as_ref()?;
+        // a deep cave river under the player, in its own band (the y of its water, not the map's river over it)
+        if let Some((level, current)) = deep
+            && *middle == [bx, bz]
+            && y <= f64::from(horizon_client_render::ranges_flow::DEEP_Y) + ABOVE + 1.0
+        {
+            let level = f64::from(*level) + 1.0;
+            return (y >= level - BELOW && y <= level + ABOVE).then_some([current[0] * PUSH_PER_SPEED, current[1] * PUSH_PER_SPEED]);
+        }
         let (level, current) = at(*middle, around, [bx, bz])?;
         if level <= horizon_core::ranges_continents::DRY {
             return None;

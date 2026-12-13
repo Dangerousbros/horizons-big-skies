@@ -4,6 +4,7 @@ mod bench;
 mod caves;
 mod biomes;
 mod coasts;
+mod deep;
 mod landforms;
 #[path = "../../../native/continents/mod.rs"]
 #[allow(dead_code)]
@@ -46,7 +47,8 @@ ranges-preview bench SEED [WARM_COLUMNS [COLD_TILES]]
 ranges-preview patches SEED X Z RADIUS STEP SPACING [--params overworld.json]
 ranges-preview biomemap SEED X Z SIZE STEP OUT.png [--params overworld.json]
 ranges-preview biome SEED X Z [X Z ...] [--params overworld.json]
-ranges-preview tile SEED X Z SIZE [--params overworld.json]";
+ranges-preview tile SEED X Z SIZE [--params overworld.json]
+ranges-preview deep ... (the deep caves: ranges-preview deep for its own usage)";
 
 fn number<T: FromStr>(value: &str, name: &str) -> Result<T, Box<dyn Error>> {
     value.parse().map_err(|_| format!("invalid {name}: {value}").into())
@@ -480,6 +482,7 @@ fn run(args: &[String]) -> Result<(), Box<dyn Error>> {
                 number(step, "step")?,
             );
         }
+        ["deep", rest @ ..] => deep::run(rest)?,
         [] | ["-h" | "--help"] => println!("{USAGE}"),
         _ => return Err(USAGE.into()),
     }
