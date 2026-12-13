@@ -172,7 +172,7 @@ fn in_cave(c: vec3<f32>) -> vec3<f32> {
     }
     let rock = rock_round(cave_at_now, cave_seen_now);
     let pattern = clamp(luma(c) / max(luma(cave_seen_now), 0.004), 0.55, 1.5);
-    let grey = vec3<f32>(0.84, 0.9, 1.0) * rock * 0.8 * pattern;
+    let grey = vec3<f32>(0.84, 0.9, 1.0) * rock * 1.1 * pattern;
     return mix(c, grey, cave_now);
 }
 
