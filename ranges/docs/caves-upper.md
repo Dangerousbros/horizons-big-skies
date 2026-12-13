@@ -4,6 +4,43 @@ Branch `claude/ranges-caves-upper`, cut from `claude/modpack-synergy` at e6ba224
 merged in. Phase 1 (sections 1–8 below) was the design. James approved it as *"Approve with your picks"*, and phase 2
 built it. Section 0 says what was built and where it differs from the design. Section 7 has the proof.
 
+## 0b. The ice caverns, round 2 (Hydrology's review of cc0a00b)
+
+**Shape** (`upper/cavern.rs`). Each cavern now swells and narrows along its length.
+- **Great chamber.** One near the middle, 52–84 tall and 63–71 wide. Its floor is sunk so the roof keeps 12 blocks of rock under the ground. The floor ramps down into it and back out at no more than 3 blocks a step.
+- **Pillar forest.** In the chamber, ice pillars 3–9 across stand on a jittered 14-block lattice. They flare at foot and head and have sea lanterns in their cores.
+- **Narrows.** One or two, 11–13 wide, where curtains of frozen falls from both walls leave a passage of about 6.
+- **Chasms and galleries.** A chasm crosses the chamber, and long caverns get a second one. Each drops 14–24 blocks into a lower gallery that runs 5 steps either side of the chasm and is wider than it, so it is seen through the chasm. The chamber's chasm has two blue-ice bridges, the other one; every bridge has sea lanterns set in its underside.
+- **Grottos.** Two to five domed side grottos, 10–24 across, off the walls.
+- **Glow.** Broad patches of the walls and roof are clear ice with sea lanterns behind, ringed with blue ice. Blue ice and packed ice stop light in the game and clear ice lets it through, so the lit panes are clear ice. Floor lanterns under ice are denser, and denser again in the chamber.
+- **Sheath.** The walls are mostly packed ice and blue ice, with clear ice only in thin courses: a wall of clear ice showed the dark rock behind it.
+- **Pointed dripstone.** It hangs from the bare stone patches in the roof, 1–3 long, and now and then rises from bare stone underfoot (`cavern::decorate`).
+
+The test `ice_caverns_are_destinations` lists 8 caverns within 8 km. Each has a chamber of at least 45 tall and 56 wide, at least one chasm, and two or more grottos.
+
+**Views from inside** (`ranges-preview inside`, a new ray-caster for this tier, `tools/preview/src/view.rs`).
+- **Lighting.** It is lit as the game lights blocks without a shader: block light from lanterns spread a level a block, through air, clear ice and snow layers, and daylight from the sky down the same way. Clear ice is drawn see-through.
+- **Eye.** It is at standing height, moved to the roomiest spot within 6 blocks.
+- **Sources.** `inside tour SEED X Z PREFIX` frames each showpiece of the nearest cavern from the map's own blocks. `inside dump` draws an engine dump from `cave_probe` with `CAVE_PROBE_DUMP=x,y,z,r,h`.
+
+The views below are of the cavern at -437 -3764, from the map's blocks:
+
+| | |
+|---|---|
+| ![hall](caves-upper/inside/map-hall.png) hall, looking toward the chamber | ![chamber](caves-upper/inside/map-chamber.png) the chamber from its near end |
+| ![bridge](caves-upper/inside/map-bridge.png) across a bridge (lit beneath), the gallery's glow below | ![chasm](caves-upper/inside/map-chasm.png) down the chasm from its rim |
+| ![pillars](caves-upper/inside/map-pillars.png) up into the pillar forest and icicles | ![grotto](caves-upper/inside/map-grotto.png) into a grotto |
+| ![narrows](caves-upper/inside/map-narrows.png) the narrows' curtains | |
+
+**Glacier face** (James's spot, 286 221 -1868: a cliff about 115 tall, at x 346 and z -1808, rendered from engine dumps).
+- **Before:** the 50ff1db rule laid over the engine's blocks.
+- **Caves off:** Ranges' surface alone.
+- **After:** the current build.
+
+The old rule speckled every rock face beside air under the map's ground, with no test for open air. That made the barcode.
+
+My first fix (cc0a00b) still iced faces under the cliff's overhangs. Now the cold-cave ice also skips any air within 4 blocks of a column open to the sky. The cliff's vertical fluting is Ranges' own cliff, the same with the caves off, so it is not ice.
+
 ## 0a. James's feedback on 50ff1db (build 18)
 
 **1. Volcanoes are no longer hollowed by vanilla's caves.**
