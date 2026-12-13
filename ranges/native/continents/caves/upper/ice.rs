@@ -29,7 +29,10 @@ pub fn tunnel(world: &Arc<World>, x: i32, z: i32) -> Option<f64> {
     let c = world.cached_column(x, z);
     let (ax, az) = (f64::from(c.aspect.cos()), f64::from(c.aspect.sin()));
     let side = |k: f64| glaciers::ice(world, x + (-az * k * ACROSS) as i32, z + (ax * k * ACROSS) as i32).0;
-    (t >= 0.93 * side(1.0).max(side(-1.0))).then(|| (t - ROOF).clamp(2.0, TUNNEL))
+    // (the ridge of the ice across the flow: no thinner than either side ACROSS off, and a block thicker than the
+    // thinner side twice as far: broad even ice has no middle line, and no tunnel)
+    let ridge = t >= side(1.0).max(side(-1.0)) && t >= side(2.0).min(side(-2.0)) + 1.0;
+    ridge.then(|| (t - ROOF).clamp(2.0, TUNNEL))
 }
 
 pub fn decorate(

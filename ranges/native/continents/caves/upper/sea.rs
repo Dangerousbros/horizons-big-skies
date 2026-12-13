@@ -190,6 +190,13 @@ pub fn sites_near(world: &Arc<World>, x: i32, z: i32, r: i32, out: &mut Vec<Site
     }
 }
 
+/// The sea passages within r blocks of x z: their points (x, z, floor y, roof y, half-width), from the sea inward.
+pub fn passages_near(world: &Arc<World>, x: i32, z: i32, r: i32) -> Vec<Vec<[f64; 5]>> {
+    let (i0, i1) = ((x - r).div_euclid(CELL), (x + r).div_euclid(CELL));
+    let (j0, j1) = ((z - r).div_euclid(CELL), (z + r).div_euclid(CELL));
+    (j0..=j1).flat_map(|j| (i0..=i1).map(move |i| (i, j))).filter_map(|(i, j)| passage_in(world, i, j)).map(|p| p.pts.clone()).collect()
+}
+
 pub fn sense(world: &Arc<World>, x: i32, z: i32, r: i32, sense: &mut Sense) {
     let mut sites = Vec::new();
     if world.cached_column(x, z).to_sea > 200.0 {
