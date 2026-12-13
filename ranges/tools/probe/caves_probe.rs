@@ -92,11 +92,18 @@ fn main() -> Result<(), Error> {
     let vanilla = OverworldGenerator::for_world_with_settings(data.clone(), seed, "minecraft:normal", "minecraft:overworld", false, Some(&vanilla_stem))?;
     let mut w = vanilla.worker();
     let (mut chunks, mut copper, mut geodes) = (0usize, 0usize, Vec::new());
+    let mut vanilla_biomes: BTreeMap<String, usize> = BTreeMap::new();
     for gz in 0..16 {
         for gx in 0..16 {
             let c = ChunkPos::new(gx * 5 - 40, gz * 5 - 40);
             let region = decorated(&mut w, c)?;
             chunks += 1;
+            // the biomes a vanilla world chooses: never one of Ranges'
+            for y in (-64..320).step_by(4) {
+                for q in (0..16).step_by(4) {
+                    *vanilla_biomes.entry(region[4].biome_at(q, y, q).to_owned()).or_default() += 1;
+                }
+            }
             // everything here came of the centre's decoration (its neighbours are only generated)
             let mut budding = Vec::new();
             for p in &region {
@@ -122,6 +129,12 @@ fn main() -> Result<(), Error> {
     }
     let mean = geodes.iter().sum::<usize>() as f64 / geodes.len().max(1) as f64;
     println!("vanilla (seed {seed}, {chunks} chunks decorated, {:.0} s):", t.elapsed().as_secs_f64());
+    let ranges_in_vanilla: Vec<_> = vanilla_biomes.iter().filter(|(n, _)| n.starts_with("ranges:")).collect();
+    println!(
+        "  biomes in the vanilla world: {} kinds, Ranges' among them: {ranges_in_vanilla:?} (cave biomes seen: {:?})",
+        vanilla_biomes.len(),
+        vanilla_biomes.iter().filter(|(n, _)| n.contains("cave") || n.contains("deep_dark")).collect::<Vec<_>>()
+    );
     println!("  copper ore a chunk: {:.1}", copper as f64 / chunks as f64);
     println!("  geodes: {}; budding amethyst a geode: mean {mean:.1}, {:?}", geodes.len(), {
         let mut g = geodes.clone();
