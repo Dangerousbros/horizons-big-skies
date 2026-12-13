@@ -3,7 +3,7 @@
 //! - a great chamber in its middle, 50 to 70 tall and 60 to 75 wide, with a forest of ice pillars;
 //! - halls 25 to 40 tall either side of it, and one or two narrows where the ice nearly closes (curtains of frozen
 //!   falls from both walls, a passage 6 wide between);
-//! - chasms across its floor (one in the great chamber) with blue-ice bridges, and under each a lower gallery, wider
+//! - chasms across its floor (one in the great chamber) with blue-ice bridges lit from beneath, and under each a lower gallery, wider
 //!   than the chasm, seen through it;
 //! - side grottos, domed, off its walls.
 //!
@@ -609,7 +609,9 @@ fn features(seed: u64, c: &Cavern, a: &At, gallery: Option<(f64, f64)>, out: &mu
     }
     // a bridge: blue ice under packed ice, snow on it, at the floor either side
     if a.bridge {
-        out.extend(Span::new(a.side_floor - 2.0, a.side_floor - 1.0, Mode::Fill, Mat::Block("minecraft:blue_ice"), Kind::Ice));
+        // (lanterns set in its underside every few blocks, so it shows against the dark of the chasm)
+        let under = if (a.x + a.z).rem_euclid(4) == 0 { "minecraft:sea_lantern" } else { "minecraft:blue_ice" };
+        out.extend(Span::new(a.side_floor - 2.0, a.side_floor - 1.0, Mode::Fill, Mat::Block(under), Kind::Ice));
         out.extend(Span::new(a.side_floor - 1.0, a.side_floor, Mode::Fill, Mat::Block("minecraft:packed_ice"), Kind::Ice));
         out.extend(Span::new(a.side_floor, a.side_floor + 1.0, Mode::Fill, Mat::Block("minecraft:snow[layers=2]"), Kind::Ice));
     }

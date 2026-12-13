@@ -73,6 +73,28 @@ pub fn decorate(
     if !cold {
         return;
     }
+    // each column's open air from the sky down: the lowest y of its unbroken run of air under the map's ground + 24
+    // (a cave's air near a column open to the sky is the open air by a cliff, not a cave: it is not iced)
+    let mut sky = [[i32::MAX; 16]; 16];
+    for dz in 0..16 {
+        for dx in 0..16 {
+            let (x, z) = (x0 + dx, z0 + dz);
+            let top = world.cached_column(x, z).ground as i32 + 24;
+            let mut y = top;
+            while y > super::FLOOR_MIN as i32 && look([x, y - 1, z]) == Cell::Air {
+                y -= 1;
+            }
+            sky[dz as usize][dx as usize] = y;
+        }
+    }
+    let by_sky = |dx: i32, dz: i32, y: i32| {
+        (-4..=4).any(|i| {
+            (-4..=4).any(|k| {
+                let (a, b) = (dx + i, dz + k);
+                (0..16).contains(&a) && (0..16).contains(&b) && sky[b as usize][a as usize] <= y + 2
+            })
+        })
+    };
     for dz in 0..16 {
         for dx in 0..16 {
             let (x, z) = (x0 + dx, z0 + dz);
@@ -114,7 +136,7 @@ pub fn decorate(
                     continue;
                 }
                 match cell {
-                    Cell::Air if roofed => {
+                    Cell::Air if roofed && !by_sky(dx, dz, y) => {
                         for (ox, oy, oz) in [(1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, -1, 0), (0, 0, 1), (0, 0, -1)] {
                             let p = [x + ox, y + oy, z + oz];
                             if p[0] >> 4 != x0 >> 4 || p[2] >> 4 != z0 >> 4 || look(p) != Cell::Solid {
