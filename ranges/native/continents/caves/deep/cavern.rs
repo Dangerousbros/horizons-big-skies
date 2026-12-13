@@ -133,7 +133,8 @@ impl Tree {
                 let below = bottom - fy;
                 if below > 0.0 {
                     let h = hash3(seed, x, 0, z, 0x7A1);
-                    let len = 3.0 + 7.0 * hash3(seed, x, 1, z, 0x7A2);
+                    // long curtains of glow berries, to light the forest floor (kept 3 over the tree's foot)
+                    let len = (6.0 + 16.0 * hash3(seed, x, 1, z, 0x7A2)).min(bottom - f64::from(self.base) - 3.0);
                     if h < 0.07 && below <= len {
                         // glow berries, to their tip
                         let tip = below + 1.0 > len;
@@ -444,6 +445,8 @@ impl Cavern {
                     Some("minecraft:fern")
                 } else if h < 0.45 {
                     Some("minecraft:short_grass")
+                } else if h < 0.48 {
+                    Some("minecraft:glow_lichen[down=true,east=false,north=false,south=false,up=false,waterlogged=false,west=false]")
                 } else {
                     None
                 }
@@ -529,8 +532,14 @@ impl Cavern {
                 out.push((y, Put::Set("minecraft:air")));
             }
             if level.is_some() {
-                if hash3(self.seed, x, top, z, 0x111) < 0.05 {
+                let h = hash3(self.seed, x, top, z, 0x111);
+                if h < 0.05 {
                     out.push((top + 1, Put::Set("minecraft:lily_pad")));
+                }
+                // sea pickles glowing on the lake's bed
+                if h > 0.95 {
+                    let n = 1 + ((h - 0.95) / 0.0125) as i32;
+                    out.push((f + 1, Put::Set(state(format!("minecraft:sea_pickle[pickles={},waterlogged=true]", n.min(4))))));
                 }
             } else if let Some(p) = self.floor_plant(x, f + 1, z, self.floor_block(x, f, z, fx, fz, false)) {
                 out.push((f + 1, Put::Set(p)));

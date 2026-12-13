@@ -94,6 +94,23 @@ pub fn look(name: &str) -> ([f32; 3], u8) {
         "gravel" => (rgb(131.0, 127.0, 126.0), 0),
         "magma_block" => (rgb(142.0, 63.0, 31.0), 3),
         "stone" => (rgb(125.0, 125.0, 125.0), 0),
+        "glowstone" => (rgb(255.0, 218.0, 140.0), 15),
+        "pearlescent_froglight" => (rgb(240.0, 210.0, 228.0), 15),
+        "verdant_froglight" => (rgb(210.0, 235.0, 190.0), 15),
+        "ochre_froglight" => (rgb(245.0, 228.0, 160.0), 15),
+        "sea_lantern" => (rgb(205.0, 235.0, 228.0), 15),
+        "glass" => (rgb(205.0, 228.0, 238.0), 0),
+        "purple_stained_glass" => (rgb(140.0, 62.0, 200.0), 0),
+        "magenta_stained_glass" => (rgb(200.0, 72.0, 190.0), 0),
+        "light_blue_stained_glass" => (rgb(100.0, 165.0, 225.0), 0),
+        "jungle_log" => (rgb(88.0, 70.0, 28.0), 0),
+        "mangrove_log" => (rgb(84.0, 62.0, 40.0), 0),
+        "mangrove_roots" => (rgb(76.0, 60.0, 42.0), 0),
+        "jungle_leaves" => (rgb(48.0, 118.0, 28.0), 0),
+        "mangrove_leaves" => (rgb(70.0, 112.0, 30.0), 0),
+        "azalea_leaves" => (rgb(92.0, 118.0, 44.0), 0),
+        "lily_pad" => (rgb(40.0, 105.0, 40.0), 0),
+        "fern" | "short_grass" => (rgb(78.0, 118.0, 48.0), 0),
         _ => (rgb(128.0, 128.0, 128.0), 0),
     }
 }
@@ -116,6 +133,16 @@ pub fn thin(name: &str) -> bool {
         || base.ends_with("lantern")
         || base.starts_with("big_dripleaf")
         || base.ends_with("azalea")
+        || base == "lily_pad"
+        || base == "fern"
+        || base == "short_grass"
+}
+
+/// Whether light passes a whole block (glass but the tinted, leaves, mangrove roots).
+pub fn clear(name: &str) -> bool {
+    let n = name.trim_start_matches("minecraft:");
+    let base = n.split('[').next().unwrap_or(n);
+    base.ends_with("glass") && base != "tinted_glass" || base.ends_with("leaves") || base == "mangrove_roots"
 }
 
 fn kind_colour(t: deep::Type) -> [u8; 3] {
@@ -196,7 +223,7 @@ impl Volume {
         let mut light = vec![0u8; self.vox.len()];
         let mut queue = std::collections::VecDeque::new();
         let levels: Vec<u8> = self.names.iter().map(|n| look(n).1).collect();
-        let thin_ids: Vec<bool> = self.names.iter().map(|n| thin(n)).collect();
+        let thin_ids: Vec<bool> = self.names.iter().map(|n| thin(n) || clear(n)).collect();
         for (i, v) in self.vox.iter().enumerate() {
             if let Vox::Solid(id) = v
                 && levels[*id as usize] > 0
@@ -248,11 +275,30 @@ fn bright(level: u8) -> f32 {
 /// The plan's volume round a point (deepslate wherever no site puts a block).
 fn plan_volume(world: &Arc<continents::World>, o: [i32; 3], n: [i32; 3]) -> Volume {
     let sites = deep::sites_in(world, o[0], o[2], o[0] + n[0], o[2] + n[2]);
+    let hearts: Vec<_> = deep::region::regions_in(world, o[0], o[2], o[0] + n[0], o[2] + n[2]).iter().filter_map(|r| r.heart.clone()).collect();
     let mut cols: HashMap<(i32, i32), HashMap<i32, &'static str>> = HashMap::new();
     let mut out = Vec::new();
     for z in o[2]..o[2] + n[2] {
         for x in o[0]..o[0] + n[0] {
             let mut col = HashMap::new();
+            for h in &hearts {
+                let (a, b) = h.bounds();
+                if x < a[0] || x > b[0] || z < a[2] || z > b[2] {
+                    continue;
+                }
+                out.clear();
+                h.column(x, z, &mut out);
+                for &(y, p) in &out {
+                    match p {
+                        deep::Put::Set(b) | deep::Put::Seal(b) => {
+                            col.insert(y, b);
+                        }
+                        deep::Put::Damp(_) | deep::Put::Coat(_) => {
+                            col.entry(y).or_insert("minecraft:deepslate");
+                        }
+                    }
+                }
+            }
             for s in &sites {
                 if x < s.min[0] || x > s.max[0] || z < s.min[2] || z > s.max[2] {
                     continue;
@@ -345,7 +391,12 @@ fn render_view(v: &Volume, eye: [f64; 3], yaw: f64, pitch: f64, ambient: u8, out
     ];
     let tan = (75f64.to_radians() / 2.0).tan();
     let mut rgb = vec![0u8; w * h * 3];
-    let colours: Vec<([f32; 3], u8, bool)> = v.names.iter().map(|n| (look(n).0, look(n).1, thin(n))).collect();
+    // each block's colour, light, and how it covers: 0 whole, 1 thin, 2 see-through glass
+    let colours: Vec<([f32; 3], u8, u8)> = v
+        .names
+        .iter()
+        .map(|n| (look(n).0, look(n).1, if thin(n) { 1 } else if n.contains("glass") && !n.contains("tinted") { 2 } else { 0 }))
+        .collect();
     for j in 0..h {
         for i in 0..w {
             let sx = (2.0 * (i as f64 + 0.5) / w as f64 - 1.0) * tan;
@@ -363,7 +414,7 @@ fn render_view(v: &Volume, eye: [f64; 3], yaw: f64, pitch: f64, ambient: u8, out
 }
 
 /// One ray: through air (and water, tinting), to the first solid face; its colour lit by the light in front of it.
-fn cast(v: &Volume, colours: &[([f32; 3], u8, bool)], eye: [f64; 3], d: [f64; 3], ambient: u8) -> [f32; 3] {
+fn cast(v: &Volume, colours: &[([f32; 3], u8, u8)], eye: [f64; 3], d: [f64; 3], ambient: u8) -> [f32; 3] {
     let mut p = [eye[0].floor() as i32, eye[1].floor() as i32, eye[2].floor() as i32];
     let step = [d[0].signum() as i32, d[1].signum() as i32, d[2].signum() as i32];
     let inv = [1.0 / d[0].abs().max(1e-9), 1.0 / d[1].abs().max(1e-9), 1.0 / d[2].abs().max(1e-9)];
@@ -373,6 +424,8 @@ fn cast(v: &Volume, colours: &[([f32; 3], u8, bool)], eye: [f64; 3], d: [f64; 3]
         t[k] = if d[k] > 0.0 { (1.0 - frac) * inv[k] } else { frac * inv[k] };
     }
     let mut tint = [1.0f32; 3];
+    // what the glass passed through gave (its own lit colour, a share a pane)
+    let mut glow = [0.0f32; 3];
     let mut last;
     let mut face;
     for _ in 0..400 {
@@ -391,8 +444,17 @@ fn cast(v: &Volume, colours: &[([f32; 3], u8, bool)], eye: [f64; 3], d: [f64; 3]
                 if v.idx(p).is_none() {
                     break;
                 }
-                let (c, emit, is_thin) = colours[id as usize];
-                if is_thin {
+                let (c, emit, cover) = colours[id as usize];
+                if cover == 2 {
+                    // glass: a share of its lit colour, and the ray goes on through it, coloured
+                    let lit = bright(v.light_at(p).max(v.light_at(last)).max(ambient));
+                    for q in 0..3 {
+                        glow[q] += c[q] / 255.0 * lit * tint[q] * 0.32;
+                        tint[q] *= 0.45 + 0.4 * c[q] / 255.0;
+                    }
+                    continue;
+                }
+                if cover == 1 {
                     // a thin thing covers about a third of the block: where the ray enters it, a coarse pattern
                     let tk = t[k] - inv[k];
                     let h = [eye[0] + d[0] * tk, eye[1] + d[1] * tk, eye[2] + d[2] * tk];
@@ -409,11 +471,11 @@ fn cast(v: &Volume, colours: &[([f32; 3], u8, bool)], eye: [f64; 3], d: [f64; 3]
                     _ => 0.65,
                 };
                 let lit = bright(emit.max(v.light_at(last)).max(ambient)) * if emit > 0 { 1.0 } else { shade };
-                return [c[0] / 255.0 * lit * tint[0], c[1] / 255.0 * lit * tint[1], c[2] / 255.0 * lit * tint[2]];
+                return [glow[0] + c[0] / 255.0 * lit * tint[0], glow[1] + c[1] / 255.0 * lit * tint[1], glow[2] + c[2] / 255.0 * lit * tint[2]];
             }
         }
     }
-    [0.0, 0.0, 0.0]
+    glow
 }
 
 /// A small picture written k times larger (each block a k-by-k square).

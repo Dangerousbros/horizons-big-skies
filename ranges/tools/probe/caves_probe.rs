@@ -126,13 +126,22 @@ fn main() -> Result<(), Error> {
     if !child.status.success() {
         return Err(format!("the child run failed: {}", String::from_utf8_lossy(&child.stderr)).into());
     }
-    let text = String::from_utf8_lossy(&child.stdout);
-    let off_ore: BTreeMap<String, usize> =
-        text.lines().filter_map(|l| l.strip_prefix("ORE ")).filter_map(|l| l.rsplit_once(' ')).map(|(k, n)| (k.to_owned(), n.parse().unwrap())).collect();
-    let off_struct: BTreeMap<String, String> =
-        text.lines().filter_map(|l| l.strip_prefix("STRUCT ")).filter_map(|l| l.split_once(' ')).map(|(k, v)| (k.to_owned(), v.to_owned())).collect();
+    let text = String::from_utf8_lossy(&child.stdout).into_owned();
+    // the caves-on side in a child of its own too (each seed's map is kept a process: 20 of them in this one would not
+    // fit beside the dumps)
+    let child_on = std::process::Command::new(std::env::current_exe()?).arg(&args[1]).arg(seed.to_string()).arg("child").output()?;
+    if !child_on.status.success() {
+        return Err(format!("the caves-on child run failed: {}", String::from_utf8_lossy(&child_on.stderr)).into());
+    }
+    let text_on = String::from_utf8_lossy(&child_on.stdout).into_owned();
+    let ores = |t: &str| -> BTreeMap<String, usize> {
+        t.lines().filter_map(|l| l.strip_prefix("ORE ")).filter_map(|l| l.rsplit_once(' ')).map(|(k, n)| (k.to_owned(), n.parse().unwrap())).collect()
+    };
+    let structs = |t: &str| -> BTreeMap<String, String> {
+        t.lines().filter_map(|l| l.strip_prefix("STRUCT ")).filter_map(|l| l.split_once(' ')).map(|(k, v)| (k.to_owned(), v.to_owned())).collect()
+    };
+    let (off_ore, on_ore, off_struct, on_struct) = (ores(&text), ores(&text_on), structs(&text), structs(&text_on));
     let cont = continents(seed)?;
-    let on_ore = copper_ore(&cont, seed, &name_of)?;
     println!("ore in the regions' chunks (each chunk decorated, its 3x3 generated), deep caves off / on:");
     let (mut off_sum, mut on_sum) = (0, 0);
     for (k, on) in &on_ore {
@@ -144,18 +153,39 @@ fn main() -> Result<(), Error> {
     println!("  all: {off_sum} / {on_sum} ({} chunks)", on_ore.len());
     let mut same = 0;
     let mut differ = Vec::new();
-    for s in 0..20 {
-        let g = if s == 0 { cont.clone() } else { continents(seed + s)? };
-        for (k, v) in structures(&g, seed + s)? {
-            if off_struct.get(&k) == Some(&v) {
-                same += 1;
-            } else {
-                differ.push(k);
-            }
+    for (k, v) in &on_struct {
+        if off_struct.get(k) == Some(v) {
+            same += 1;
+        } else {
+            differ.push(k.clone());
         }
     }
     println!("structures about the deep sites, the regions' hearts and the copper regions' trial chambers over 20 seeds: {same} chunks the same caves off and on, {} differ {:?} ({:.0} s)",
         differ.len(), &differ[..differ.len().min(8)], t.elapsed().as_secs_f64());
+
+    // the trial chambers' starts as worked out from the seed, against the engine's own (the copper regions' centres)
+    {
+        let map = rc::world(seed);
+        let mut w = cont.worker();
+        let (mut predicted, mut found, mut kept, mut kept_found) = (0, 0, 0, 0);
+        let starts = deep::spread_starts(seed, deep::TRIAL_CHAMBERS, [-4096.0, -4096.0, 4096.0, 4096.0], 0.0);
+        for s in starts.iter().take(40) {
+            let pos = ChunkPos::new((s[0] as i32) >> 4, (s[1] as i32) >> 4);
+            let names: Vec<String> = w.structure_starts(pos).iter().map(|st| st.name.clone()).collect();
+            let here = names.iter().any(|n| n.contains("trial_chambers"));
+            let ours = region::regions_in(&map, s[0] as i32, s[1] as i32, s[0] as i32, s[1] as i32)
+                .iter()
+                .any(|r| r.style == Style::Copper && (r.c[0] - s[0]).hypot(r.c[1] - s[1]) < 1.0);
+            predicted += 1;
+            found += usize::from(here);
+            kept += usize::from(ours);
+            kept_found += usize::from(ours && here);
+            if predicted <= 12 {
+                println!("  trial chamber start {:.0} {:.0}: engine starts {names:?}; copper region {}", s[0], s[1], if ours { "yes" } else { "no" });
+            }
+        }
+        println!("trial chambers: {predicted} starts worked out, {found} started by the engine; {kept} copper regions, {kept_found} of them on a real chamber");
+    }
 
     // 3. the rivers' water after generation
     let map = rc::world(seed);
@@ -444,8 +474,11 @@ fn structures(g: &OverworldGenerator, seed: i64) -> Result<Vec<(String, String)>
     for (cx, cz) in places {
         for dz in -1..=1 {
             for dx in -1..=1 {
-                let p = w.generate_proto(ChunkPos::new(cx + dx, cz + dz))?;
+                let pos = ChunkPos::new(cx + dx, cz + dz);
+                let p = w.generate_proto(pos)?;
                 let mut list: Vec<String> = p.structures().into_iter().map(|(n, c, a, b)| format!("{n}@{},{}:{a:?}..{b:?}", c.x, c.z)).collect();
+                // and the starts the chunk owns (the reference list can be empty in a lone proto)
+                list.extend(w.structure_starts(pos).iter().map(|s| format!("start {}@{},{}", s.name, s.chunk.x, s.chunk.z)));
                 list.sort();
                 out.push((format!("{seed}:{},{}", cx + dx, cz + dz), format!("[{}]", list.join(";"))));
             }
