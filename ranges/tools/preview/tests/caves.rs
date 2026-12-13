@@ -223,3 +223,71 @@ fn the_water_settles() {
     }
     assert!(lakes > 0);
 }
+
+/// A cave across a step of the table (two node squares whose lakes stand 2 to FALL_MOST apart): the upper lake pours
+/// into the lower over a lip, and every block of it stands settled.
+#[test]
+fn a_fall_pours_settled() {
+    use std::cell::RefCell;
+    use std::collections::HashMap;
+    let world = continents::world(SEED);
+    // a chunk whose west half takes node i's level and east half node i+1's (rows z0+2..z0+6 all node j's)
+    let mut found = None;
+    'search: for j in -60..60 {
+        for i in -60..60 {
+            let (x0, z0) = (i * table::NODE, j * table::NODE);
+            let level = |x: i32| table::lake_level(&world, x, z0 + 4);
+            let (Some(a), Some(b)) = (level(x0 + 3), level(x0 + 12)) else { continue };
+            let even = |xs: std::ops::Range<i32>, l: i32| {
+                xs.clone().all(|x| (2..7).all(|dz| table::lake_level(&world, x, z0 + dz) == Some(l)))
+                    && xs.clone().all(|x| (2..7).all(|dz| f64::from(world.cached_column(x, z0 + dz).ground) - COVER >= f64::from(a.max(b)) + 4.0))
+            };
+            if (2..=table::FALL_MOST).contains(&(a - b).abs()) && f64::from(a.min(b)) - 4.0 >= FLOOR_MIN && even(x0 + 3..x0 + 8, a) && even(x0 + 8..x0 + 13, b) {
+                found = Some((x0, z0, a, b));
+                break 'search;
+            }
+        }
+    }
+    let (x0, z0, a, b) = found.expect("a step of the table under high enough ground");
+    let (hi, lo) = (a.max(b), a.min(b));
+    // the cave: x0+3..x0+13 by z0+2..z0+7, each half floored 3 under its own level, roofed 3 over the higher
+    let level_at = |x: i32| if x < x0 + 8 { a } else { b };
+    let cave = |[x, y, z]: [i32; 3]| (x0 + 3..x0 + 13).contains(&x) && (z0 + 2..z0 + 7).contains(&z) && y > level_at(x) - 3 && y <= hi + 3;
+    let set: RefCell<HashMap<[i32; 3], &'static str>> = RefCell::new(HashMap::new());
+    let block = |p: [i32; 3]| set.borrow().get(&p).copied().unwrap_or(if cave(p) { "minecraft:air" } else { "minecraft:stone" });
+    {
+        let mut look = |p: [i32; 3]| caves::cell(block(p).split('[').next().unwrap());
+        let mut put = |p: [i32; 3], b: &'static str| {
+            set.borrow_mut().insert(p, b);
+        };
+        let mut pour = |p: [i32; 3]| panic!("a block marked to pour at {p:?}");
+        let mut chunk = caves::Chunk { x0, z0, min_y: -64, max_y: 319, look: &mut look, set: &mut put, pour: &mut pour, boxes: &[] };
+        table::fill(&world, &mut chunk, &[false; 256]);
+    }
+    let air = |p: [i32; 3]| block(p) == "minecraft:air";
+    let wet = |p: [i32; 3]| block(p).starts_with("minecraft:water");
+    let (mut lips, mut still) = (0, 0);
+    for (p, b) in set.borrow().iter() {
+        let [x, y, z] = *p;
+        match *b {
+            "minecraft:water" => {
+                still += 1;
+                assert!(!air([x, y - 1, z]), "still water over air at {p:?}");
+                for n in [[x + 1, y, z], [x - 1, y, z], [x, y, z + 1], [x, y, z - 1]] {
+                    assert!(!air(n), "still water beside air at {p:?}");
+                }
+            }
+            "minecraft:water[level=1]" => {
+                lips += 1;
+                assert_eq!(y, hi, "a lip off the upper lake's top at {p:?}");
+                assert!(wet([x, y - 1, z]), "a lip over no water at {p:?}");
+            }
+            "minecraft:water[level=8]" => assert!(wet([x, y - 1, z]) && y > lo && y < hi, "falling water out of place at {p:?}"),
+            other => panic!("{other} set at {p:?}"),
+        }
+    }
+    println!("a step of {} at {x0} {z0} (levels {a} and {b}): {still} blocks of lake, {lips} lips", hi - lo);
+    let falling = set.borrow().values().filter(|b| **b == "minecraft:water[level=8]").count();
+    assert!(lips >= 5, "the step's edge pours along its width: {lips} lips");
+    assert!(falling >= lips, "each lip falls to the lower lake: {falling} falling blocks under {lips} lips");
+}

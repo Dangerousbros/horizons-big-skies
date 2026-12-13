@@ -152,6 +152,25 @@ fn chunks(map: &Arc<rc::World>) -> Vec<(&'static str, ChunkPos)> {
             push("skylight", t.pts[i][0] as i32, t.pts[i][1] as i32, &mut out);
         }
     }
+    // steps of the water table (two node squares' lakes 2 to 4 apart) under high ground: where a fall can be
+    {
+        use rc::caves::upper::table;
+        let mut n = 0;
+        'steps: for j in (-120..120).step_by(3) {
+            for i in (-120..120).step_by(3) {
+                let (x0, z0) = (i * table::NODE, j * table::NODE);
+                let (Some(a), Some(b)) = (table::lake_level(map, x0 + 3, z0 + 4), table::lake_level(map, x0 + 12, z0 + 4)) else { continue };
+                let g = f64::from(map.cached_column(x0 + 8, z0 + 4).ground);
+                if (2..=table::FALL_MOST).contains(&(a - b).abs()) && g >= f64::from(a.max(b)) + 16.0 && f64::from(a.min(b)) >= 14.0 {
+                    push("table step", x0 + 8, z0 + 4, &mut out);
+                    n += 1;
+                    if n >= 10 {
+                        break 'steps;
+                    }
+                }
+            }
+        }
+    }
     // an island's tubes
     for t in tubes::tubes_near(map, 814, -9725) {
         for p in t.pts.iter().step_by(5) {
@@ -192,7 +211,7 @@ fn chunks(map: &Arc<rc::World>) -> Vec<(&'static str, ChunkPos)> {
 /// Chunks that hold a structure's start, on the Continents world (the same whether the caves are on or off: starts don't
 /// read the caves): up to 3 of each kind, searched over 128 x 128 chunks about the middle.
 fn structure_chunks(data: &Arc<GeneratorData>) -> Result<Vec<(&'static str, ChunkPos)>, Error> {
-    let g = OverworldGenerator::for_world_with_settings(data.clone(), SEED, "minecraft:normal", "minecraft:overworld", false, Some(&stem("ranges:continents")))?;
+    let g = OverworldGenerator::for_world_with_settings(data.clone(), SEED, "minecraft:normal", "minecraft:overworld", true, Some(&stem("ranges:continents")))?;
     let mut worker = g.worker();
     let mut kinds: BTreeMap<String, usize> = BTreeMap::new();
     let mut out = Vec::new();
@@ -230,7 +249,7 @@ fn decorated(g: &OverworldGenerator, worker: &mut horizon_world::worldgen::gener
 
 fn measure(data: &Arc<GeneratorData>, settings: &str, list: &[(&'static str, ChunkPos)], continents: bool) -> Result<Tally, Error> {
     let registry = data.registry();
-    let g = OverworldGenerator::for_world_with_settings(data.clone(), SEED, "minecraft:normal", "minecraft:overworld", false, Some(&stem(settings)))?;
+    let g = OverworldGenerator::for_world_with_settings(data.clone(), SEED, "minecraft:normal", "minecraft:overworld", true, Some(&stem(settings)))?;
     let mut worker = g.worker();
     let map = rc::world(SEED);
     let name_of = |s| registry.state(s).map_or("", |b| b.name.as_str());
@@ -342,7 +361,7 @@ fn measure(data: &Arc<GeneratorData>, settings: &str, list: &[(&'static str, Chu
 /// column a block along the line).
 fn section(data: &Arc<GeneratorData>, out: &Path, name: &str, from: (i32, i32), to: (i32, i32), (y0, y1): (i32, i32)) -> Result<(), Error> {
     let registry = data.registry();
-    let g = OverworldGenerator::for_world_with_settings(data.clone(), SEED, "minecraft:normal", "minecraft:overworld", false, Some(&stem("ranges:continents")))?;
+    let g = OverworldGenerator::for_world_with_settings(data.clone(), SEED, "minecraft:normal", "minecraft:overworld", true, Some(&stem("ranges:continents")))?;
     let mut worker = g.worker();
     let name_of = |s| registry.state(s).map_or("", |b| b.name.as_str());
     let len = f64::from(to.0 - from.0).hypot(f64::from(to.1 - from.1)).round().max(1.0) as usize;

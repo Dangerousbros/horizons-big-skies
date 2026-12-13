@@ -145,6 +145,12 @@ pub fn fill(world: &Arc<World>, chunk: &mut Chunk, skip: &[bool; 256]) {
     if !any {
         return;
     }
+    // (none on the chunk's edge: the next chunk's air is out of sight, and its lake may not match)
+    for d in 0..16 {
+        for k in [d, 240 + d, d * 16, d * 16 + 15] {
+            runs[k as usize] = None;
+        }
+    }
     // the falls (design 3.5): where a lake's edge stands over a lower lake beside it, at most FALL_MOST higher, the
     // water pours over: a lip (flowing, level 1) at the upper lake's top in the lower lake's column, and a falling
     // column under it down to the lower lake. Written as the water would settle, so nothing is scheduled: a lip whose

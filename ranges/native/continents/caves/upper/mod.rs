@@ -270,34 +270,49 @@ pub fn block(world: &Arc<World>, x: i32, y: i32, z: i32) -> Option<(&'static str
 pub fn fill(world: &Arc<World>, chunk: &mut Chunk) {
     let seed = world.seed();
     let prep = Prep::new(world, chunk.x0, chunk.z0);
-    let mut spans = Vec::new();
+    let mut columns: Vec<(i32, i32, Vec<Span>)> = Vec::new();
     // which columns hold a tube (the water table keeps out of them: no water by a tube's lava)
     let mut tube = [false; 256];
     for dz in 0..16 {
         for dx in 0..16 {
             let (x, z) = (chunk.x0 + dx, chunk.z0 + dz);
             let c = world.cached_column(x, z);
-            spans.clear();
+            let mut spans = Vec::new();
             prep.column(world, x, z, &c, &mut spans);
             if spans.is_empty() {
                 continue;
             }
             tube[(dz * 16 + dx) as usize] = spans.iter().any(|s| s.kind == Kind::Tube);
-            apply(seed, chunk, x, z, &spans);
+            columns.push((x, z, spans));
         }
+    }
+    // every cut first, against the chunk's own water (so a cut never opens beside the aquifers' water or lava, and
+    // the tier's own water, set after, doesn't stop its cuts); then the fills, linings and seals
+    for (x, z, spans) in &columns {
+        apply(seed, chunk, *x, *z, spans, &[Mode::Cut]);
+    }
+    for (x, z, spans) in &columns {
+        apply(seed, chunk, *x, *z, spans, &[Mode::Fill, Mode::Line, Mode::Seal]);
     }
     table::fill(world, chunk, &tube);
 }
 
-/// Applies a column's spans: the cuts, then the fills, the linings and the seals.
-pub fn apply(seed: u64, chunk: &mut Chunk, x: i32, z: i32, spans: &[Span]) {
-    for mode in [Mode::Cut, Mode::Fill, Mode::Line, Mode::Seal] {
+/// Applies a column's spans of the given modes, in that order. A cut leaves a block whose side (in the chunk) or top
+/// touches water or lava: it would open the fluid to the air.
+pub fn apply(seed: u64, chunk: &mut Chunk, x: i32, z: i32, spans: &[Span], modes: &[Mode]) {
+    let inside = |cx: i32, cz: i32| cx >= chunk.x0 && cx < chunk.x0 + 16 && cz >= chunk.z0 && cz < chunk.z0 + 16;
+    for &mode in modes {
         for s in spans.iter().filter(|s| s.mode == mode) {
             for y in s.lo.max(chunk.min_y + 1)..s.hi.min(chunk.max_y) {
                 let p = [x, y, z];
                 let cell = (chunk.look)(p);
                 let change = match mode {
-                    Mode::Cut => matches!(cell, Cell::Solid | Cell::Ore),
+                    Mode::Cut => {
+                        matches!(cell, Cell::Solid | Cell::Ore)
+                            && ![[x + 1, y, z], [x - 1, y, z], [x, y, z + 1], [x, y, z - 1], [x, y + 1, z]]
+                                .iter()
+                                .any(|&q| inside(q[0], q[2]) && matches!((chunk.look)(q), Cell::Water | Cell::Lava))
+                    }
                     Mode::Fill | Mode::Seal => cell == Cell::Air,
                     Mode::Line => cell == Cell::Solid,
                 };
