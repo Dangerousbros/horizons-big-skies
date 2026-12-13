@@ -83,6 +83,41 @@ fn load_d(t: vec2<i32>) -> vec4<f32> {
     let side = i32(water.map.w);
     return textureLoad(water_d, clamp(t, vec2<i32>(0), vec2<i32>(side - 1)), 0);
 }
+// How far in under the land the water in column `t` is, 0 under the open sky to 1 in a cave (`WaterMap::d`'s
+// fourth, water.rs's `caves`): at its top, and at its foot (a block over its bed) where it stands deep.
+fn cave_of(t: vec2<i32>) -> vec2<f32> {
+    let v = max(load_d(t).w, 0.0);
+    let foot = floor(v / 32.0 + 0.001);
+    return vec2<f32>(v - 32.0 * foot, foot) / 31.0;
+}
+// Its top's, between the columns' middles at `u`.
+fn cave_at(u: vec2<f32>) -> f32 {
+    let p = u - 0.5;
+    let i = vec2<i32>(floor(p));
+    let f = p - floor(p);
+    let a = mix(cave_of(i).x, cave_of(i + vec2<i32>(1, 0)).x, f.x);
+    let b = mix(cave_of(i + vec2<i32>(0, 1)).x, cave_of(i + vec2<i32>(1, 1)).x, f.x);
+    return mix(a, b, f.y);
+}
+
+// The water this pixel is of: how far in a cave it is (`cave_at`), and the game's own water as the picture has it
+// there, lit by whatever light is there (the sky's down a shaft, a torch's, lava's). Set by each pass's pixels; 0
+// (the open sky) elsewhere, and then the water looks just as it does without it.
+var<private> cave_now: f32 = 0.0;
+var<private> cave_seen_now: vec3<f32> = vec3<f32>(0.0);
+// The day's light as the water here has it: none of it in a cave, where the light is the picture's.
+fn day_here() -> f32 {
+    return clamp(water.more.z, 0.0, 1.0) * (1.0 - cave_now);
+}
+// What water in a cave mirrors in place of the sky: the rock round it, lit as the water is.
+fn cave_rock() -> vec3<f32> {
+    return vec3<f32>(0.9, 0.95, 1.0) * luma(cave_seen_now) * 1.4;
+}
+// Water in a cave: darker and greyer than the open sky's, its own light the picture's.
+fn in_cave(c: vec3<f32>) -> vec3<f32> {
+    return mix(c, vec3<f32>(luma(c)) * 0.88, 0.4 * cave_now);
+}
+
 fn smooth_d(u: vec2<f32>) -> vec4<f32> {
     let p = u - 0.5;
     let i = vec2<i32>(floor(p));
@@ -326,23 +361,24 @@ fn foam_cover(x: vec2<f32>, amount: f32, footprint: f32) -> f32 {
 
 // How foam is lit: white in the day's light, dim at night, shaded where the picture under it is in shadow.
 fn foam_light(under: vec3<f32>) -> vec3<f32> {
-    let day = clamp(water.more.z, 0.0, 1.0);
+    let day = day_here();
     let bright = dot(under, vec3<f32>(0.3, 0.6, 0.1));
-    let lit = clamp(mix(0.1, 0.72, day) + 1.1 * bright, 0.0, 1.0);
+    // (in a cave, only the light there: the picture's)
+    let lit = clamp(mix(0.1, 0.72, day) * (1.0 - 0.7 * cave_now) + 1.1 * bright, 0.0, 1.0);
     return vec3<f32>(0.96, 0.98, 1.0) * lit;
 }
 
 // The sky's light as the water mirrors it, roughly: a pale blue by day, a deep one at night.
 fn sky_light() -> vec3<f32> {
     let day = clamp(water.more.z, 0.0, 1.0);
-    return mix(vec3<f32>(0.03, 0.04, 0.08), vec3<f32>(0.62, 0.74, 0.9), day);
+    return mix(mix(vec3<f32>(0.03, 0.04, 0.08), vec3<f32>(0.62, 0.74, 0.9), day), cave_rock(), cave_now);
 }
 
 // The light on water whose surface is tipped to `n`, seen from the camera at `p`, over `base` (the water's colour as
 // the game drew it, flat): brighter where it faces the sun or mirrors more of the sky than flat water does, darker
 // where it faces away, and the sun's glint.
 fn water_light(base: vec3<f32>, n: vec3<f32>, p: vec3<f32>) -> vec3<f32> {
-    let day = clamp(water.more.z, 0.0, 1.0);
+    let day = day_here();
     let v = -from_eye(p);
     let sun = normalize(g.sun.xyz);
     let up = vec3<f32>(0.0, 1.0, 0.0);
@@ -352,6 +388,9 @@ fn water_light(base: vec3<f32>, n: vec3<f32>, p: vec3<f32>) -> vec3<f32> {
     var c = base * (1.0 + diffuse) + sky_light() * (fresnel - flat_fresnel) * 0.7;
     let glint = pow(max(dot(reflect(-v, n), sun), 0.0), 220.0) * day * smoothstep(-0.02, 0.15, sun.y);
     c += vec3<f32>(1.0, 0.95, 0.85) * glint * 1.6;
+    // (in a cave a wet glint off whatever light is there, from above)
+    let wet = pow(max(dot(reflect(-v, n), up), 0.0), 60.0) * cave_now;
+    c += cave_rock() * wet * 0.8;
     return max(c, vec3<f32>(0.0));
 }
 
@@ -448,6 +487,7 @@ fn mirrored(p: vec3<f32>, r_in: vec3<f32>, march: bool) -> vec3<f32> {
     } else {
         sky = sky_model(r) * sky_gain();
     }
+    sky = mix(sky, cave_rock(), cave_now);
     if !march {
         return sky;
     }
@@ -705,7 +745,7 @@ fn shade_water(p: vec3<f32>, n_in: vec3<f32>, uv: vec2<f32>, flat_uv: vec2<f32>,
     if dot(n, v) < 0.02 {
         n = normalize(n + v * (0.02 - dot(n, v)));
     }
-    let day = clamp(water.more.z, 0.0, 1.0);
+    let day = day_here();
     let cover = clamp(water.look.z, 0.0, 1.0);
     let seen = picture(flat_uv);
     let light = light_of(seen);
@@ -754,7 +794,9 @@ fn shade_water(p: vec3<f32>, n_in: vec3<f32>, uv: vec2<f32>, flat_uv: vec2<f32>,
     // (bright, but not blown out to a white blob where the ripples that would break it into glitter are finer than
     // a pixel, and the water a mirror: far off, a stream or a calm lake seen from high up toward the sun)
     let peak = mix(0.6, 3.5, shown(0.9, footprint));
-    c += (sun_colour * glint_sun + moon_colour * glint_moon) * min(strength, peak) * body.glint;
+    // (none in a cave: there the glint is off the light that is there, from above, as faint as it)
+    let wet = pow(max(dot(n, normalize(vec3<f32>(0.0, 1.0, 0.0) + v)), 0.0), shine * 0.25);
+    c += ((sun_colour * glint_sun + moon_colour * glint_moon) * (1.0 - cave_now) + cave_rock() * 1.5 * wet * cave_now) * min(strength, peak) * body.glint;
     // white water where it churns, lit as the water is
     c = mix(c, foam_light(seen) * 0.92, clamp(body.white, 0.0, 1.0) * 0.85);
     return max(c, vec3<f32>(0.0));

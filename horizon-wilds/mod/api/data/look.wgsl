@@ -211,8 +211,9 @@ fn fall_face(p: vec3<f32>, facing: vec3<f32>, uv: vec2<f32>, u: vec2<f32>, falls
     // (and the white itself rushing down, texel by texel: droplets and threads in it, carried at the water's speed)
     let rush = noise(vec2<f32>(across * 16.0, (y + t * speed) * 2.2)) * shown(0.1, footprint);
     let lit = foam_light(seen) * (0.72 + 0.14 * streak + 0.28 * rush);
-    // (the water between the white light, not dark: lit through, the sky on its curve at the lip)
-    let glassy = mix(water_seen, foam_light(seen) * 0.82, 0.3 + 0.25 * lip) + vec3<f32>(0.1, 0.11, 0.12) * lip * (1.0 - smoothstep(0.0, 0.25, below));
+    // (the water between the white light, not dark: lit through, the sky on its curve at the lip; in a cave only
+    // what light is there)
+    let glassy = mix(water_seen, foam_light(seen) * 0.82, 0.3 + 0.25 * lip) + vec3<f32>(0.1, 0.11, 0.12) * lip * (1.0 - smoothstep(0.0, 0.25, below)) * (1.0 - cave_now);
     var color = mix(glassy, lit, white);
     // (where the water thins at an edge, what is behind it through it more than the water)
     color = mix(color, glassy, edge * (1.0 - white) * 0.3);
@@ -319,6 +320,7 @@ fn past_map(p: vec3<f32>, mapped: bool, low: bool) -> bool {
     let footprint = max(length(dx.xz), length(dy.xz));
     let sky = depth_at(uv) <= 0.0;
     let seen = picture(uv);
+    cave_seen_now = seen;
     let dir = way_at(uv);
     let haze = mist(dir, select(length(p), 1000.0, sky));
     var facing = normalize(cross(dy, dx));
@@ -329,6 +331,8 @@ fn past_map(p: vec3<f32>, mapped: bool, low: bool) -> bool {
     let u = p.xz - water.map.xy;
     let x = u + water.sea.xy;
     let mapped = inside_map(u);
+    // (in a cave, the water lit by the light there, not the sky's: 0 off the map)
+    cave_now = select(0.0, cave_at(u), mapped);
     let a = load_a(vec2<i32>(floor(u)));
     let b = load_b(vec2<i32>(floor(u)));
     let level = a.x - water.map.z;
@@ -346,7 +350,7 @@ fn past_map(p: vec3<f32>, mapped: bool, low: bool) -> bool {
             discard;
         }
         let fade = smoothstep(0.0, 0.3, under);
-        let day = clamp(water.more.z, 0.0, 1.0);
+        let day = day_here();
         let cover = clamp(water.look.z, 0.0, 1.0);
         let light = mix(0.04, 1.0, day) * (1.0 - 0.45 * cover);
         let tint = select(water.tint.rgb, smooth_c(u).rgb, mapped);
@@ -441,6 +445,9 @@ fn past_map(p: vec3<f32>, mapped: bool, low: bool) -> bool {
                     // (how much it falls: a column of water standing several blocks, not a step one block high)
                     face_of = smoothstep(1.5, 4.0, ka.z);
                     column = vec2<f32>(cell);
+                    // (a fall's own: how far in a cave it is at this height, between its lip's and its foot's)
+                    let caves = cave_of(cell);
+                    cave_now = mix(caves.x, caves.y, clamp((ka.x - water.map.z - p.y) / max(ka.z - 1.0, 1.0), 0.0, 1.0));
                     var low = 1.0e9;
                     for (var r = 0; r < 4; r++) {
                         let way = select(vec2<i32>(0, select(-1, 1, r == 3)), vec2<i32>(select(-1, 1, r == 1), 0), r < 2);
@@ -528,6 +535,9 @@ fn past_map(p: vec3<f32>, mapped: bool, low: bool) -> bool {
             }
         }
     }
+    if drawn && !beside {
+        color = in_cave(color);
+    }
     // (the mist hangs over the water and the fall; on the rock round it only faintly, never a halo)
     if haze > 0.002 {
         let on = select(0.3, 1.0, (drawn && !beside) || sky);
@@ -607,7 +617,7 @@ fn still_water(p: vec3<f32>, u: vec2<f32>, uv: vec2<f32>, footprint: f32, mapped
     let f = texel_foam.x * fine;
     let cover = foam_cover(x, foam, footprint) * (1.0 - fine) * (1.0 - 0.5 * smoothstep(0.3, 3.0, footprint));
     if f > 0.0 || cover > 0.0 {
-        let shade = 0.8 + 0.3 * (max(dot(n, normalize(g.sun.xyz)), 0.0) - max(g.sun.y, 0.0)) + 0.2;
+        let shade = 0.8 + 0.3 * (max(dot(n, normalize(g.sun.xyz)), 0.0) - max(g.sun.y, 0.0)) * (1.0 - cave_now) + 0.2;
         let white = foam_light(seen) * clamp(shade, 0.6, 1.1);
         color = mix(select(color, mix(color, white * f, fine * texel_foam.y), f > 0.0), white * 0.94, cover);
     }
@@ -739,7 +749,7 @@ fn running_water(p: vec3<f32>, u: vec2<f32>, a: vec4<f32>, uv: vec2<f32>, footpr
     foam *= fine;
     cover = min(cover, 0.5) * (1.0 - fine) * (0.6 + 0.5 * streak);
     if foam > 0.0 || cover > 0.0 {
-        let shade = 1.0 + 0.6 * (max(dot(n, normalize(g.sun.xyz)), 0.0) - max(g.sun.y, 0.0));
+        let shade = 1.0 + 0.6 * (max(dot(n, normalize(g.sun.xyz)), 0.0) - max(g.sun.y, 0.0)) * (1.0 - cave_now);
         let white = foam_light(base) * clamp(shade, 0.6, 1.1);
         color = mix(mix(color, white, foam), white * 0.94, cover);
     }
