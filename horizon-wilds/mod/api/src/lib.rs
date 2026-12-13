@@ -26,6 +26,7 @@ mod soundscape;
 mod sprites;
 mod synth;
 mod volcano;
+mod cave;
 mod watch;
 mod water;
 mod wind;

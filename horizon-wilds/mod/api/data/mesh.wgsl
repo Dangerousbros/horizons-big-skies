@@ -118,6 +118,11 @@ struct Stage {
         base = textureSampleLevel(scene, scene_sampler, flat_seen.xy, 0.0).rgb;
         base_uv = flat_seen.xy;
     }
+    // (in a cave, the water lit by the light there, not the sky's)
+    cave_now = cave_at(in.u);
+    cave_seen_now = base;
+    cave_at_now = in.at;
+    cave_light_now = luma(base) * 1.2;
     var color: vec3<f32>;
     var n = vec3<f32>(0.0, 1.0, 0.0);
     if !land {
@@ -180,7 +185,7 @@ struct Stage {
     let cover = foam_cover(in.u + water.sea.xy, s.foam, footprint) * (1.0 - fine) * (1.0 - 0.5 * smoothstep(0.3, 3.0, footprint));
     if foam > 0.0 || cover > 0.0 {
         // (lit as the water under it faces the sun)
-        let shade = 0.8 + 0.3 * (max(dot(n, normalize(g.sun.xyz)), 0.0) - max(g.sun.y, 0.0)) + 0.2;
+        let shade = 0.8 + 0.3 * (max(dot(n, normalize(g.sun.xyz)), 0.0) - max(g.sun.y, 0.0)) * (1.0 - cave_now) + 0.2;
         let white = foam_light(base) * clamp(shade, 0.6, 1.1);
         // (on the sand the swash leaves only a thin lace of it, broken and see-through, where its water still runs:
         // never solid white texels lying on the beach)
@@ -197,5 +202,7 @@ struct Stage {
         let ch = churned(in.u + water.sea.xy, in.u, smooth_d(in.u).x, footprint);
         color = mix(color, foam_light(base) * ch.y, ch.x);
     }
-    return vec4<f32>(color, 1.0);
+    // (in a cave, its water toned as the cave's; never the land it lies over by the water, which it draws as the
+    // picture has it: toned, its quads would show)
+    return vec4<f32>(select(in_cave(color), color, land), 1.0);
 }

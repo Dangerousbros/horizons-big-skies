@@ -21,7 +21,8 @@ const SIZE: [u32; 2] = [1280, 720];
 /// The water's surface over a water block's top (8/9 of the block: vanilla's still water).
 const SURFACE: f32 = 8.0 / 9.0;
 
-/// A vertex of the stand-in world: where, what (`Kind`), its texture's u v (a tuft's), and whether it sways.
+/// A vertex of the stand-in world: where, what (`Kind`), its texture's u v (a tuft's), whether it sways, and how
+/// far out of the light it is (0 lit as under the open sky; a saved world's caves, saved.rs).
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 struct V {
@@ -29,7 +30,7 @@ struct V {
     kind: f32,
     uv: [f32; 2],
     sway: f32,
-    pad: f32,
+    dark: f32,
 }
 
 mod kind {
@@ -73,6 +74,8 @@ const WORLD: &str = r#"
         @location(0) at: vec3<f32>,
         @location(1) @interpolate(flat) kind: f32,
         @location(2) uv: vec2<f32>,
+        // (how far out of the light: a saved world's caves)
+        @location(3) @interpolate(flat) dark: f32,
     }
     @vertex fn vs(@location(0) pos: vec4<f32>, @location(1) more: vec4<f32>) -> V {
         var o: V;
@@ -87,6 +90,7 @@ const WORLD: &str = r#"
         o.at = pos.xyz;
         o.kind = pos.w;
         o.uv = more.xy;
+        o.dark = more.w;
         return o;
     }
     fn hash2(p: vec2<f32>) -> f32 {
@@ -135,7 +139,7 @@ const WORLD: &str = r#"
             // the game's water: its texture times the biome's tint, lit, laid over what is under it
             let along = select(vec2<f32>(i.at.z + i.at.x, i.at.y), i.at.xz, level);
             c = water_texel(along, texel_seen) * u.tint.rgb;
-            return vec4<f32>(under_fog(c * u.light.rgb, i.at), 0.73);
+            return vec4<f32>(under_fog(c * u.light.rgb * (1.0 - i.dark), i.at), 0.73);
         } else if k < 3.5 {
             c = vec3<f32>(0.84, 0.78, 0.58) * grain(i.at.xz);
         } else if k < 4.5 {
@@ -165,7 +169,7 @@ const WORLD: &str = r#"
         }
         // (the sides of blocks a little darker, as the game shades them)
         c *= select(0.8, 1.0, level);
-        return vec4<f32>(under_fog(c * u.light.rgb, i.at), 1.0);
+        return vec4<f32>(under_fog(c * u.light.rgb * (1.0 - i.dark), i.at), 1.0);
     }
 
     // The sky: a gradient from the horizon up, the sun's glow and disc (the moon's at night), clouds, and an overcast's
@@ -234,6 +238,8 @@ struct Scene {
     under: Option<f32>,
     /// The camera's pose multiplied into the view as the game's is (its view bobbing as the player walks).
     pose: glam::Mat4,
+    /// How far out of the light the faces drawn next are (`V::dark`).
+    dark: f32,
 }
 
 /// `GameRenderer.bobView`'s pose at walked distance `walked` and bob `bob`: its turn, and the shift it puts before it.
@@ -265,6 +271,7 @@ impl Scene {
             rain: 0.0,
             under: None,
             pose: glam::Mat4::IDENTITY,
+            dark: 0.0,
         }
     }
     /// The game's view bobbing (`GameRenderer.bobView`) at walked distance `walked` (its phase) and bob `bob` (0.1
@@ -333,7 +340,7 @@ impl Scene {
     }
     fn quad(&mut self, corners: [[f32; 3]; 4], kind: f32) {
         for i in [0, 1, 2, 0, 2, 3] {
-            self.verts.push(V { pos: corners[i], kind, uv: [0.0; 2], sway: 0.0, pad: 0.0 });
+            self.verts.push(V { pos: corners[i], kind, uv: [0.0; 2], sway: 0.0, dark: self.dark });
         }
     }
     /// A level rectangle at `y`.
@@ -362,7 +369,7 @@ impl Scene {
             ];
             for i in [0, 1, 2, 0, 2, 3] {
                 let (pos, uv) = corners[i];
-                self.verts.push(V { pos, kind: kind::TUFT, uv, sway: f32::from(u8::from(sway)), pad: 0.0 });
+                self.verts.push(V { pos, kind: kind::TUFT, uv, sway: f32::from(u8::from(sway)), dark: 0.0 });
             }
         }
     }
