@@ -522,6 +522,27 @@ fn map(world: &Arc<continents::World>, x0: i32, z0: i32, size: i32, out: &Path) 
             rgb[(j * n + i) * 3..(j * n + i) * 3 + 3].copy_from_slice(&c);
         }
     }
+    // the regions, tinted by their kind and strength where they restyle the caves
+    let regions = deep::region::regions_in(world, x0, z0, x0 + size, z0 + size);
+    for j in 0..n {
+        for i in 0..n {
+            let (x, z) = (f64::from(x0) + i as f64 * step, f64::from(z0) + j as f64 * step);
+            if heights[j * n + i] < 0.0 {
+                continue;
+            }
+            if let Some((k, w)) = deep::region::strongest(&regions, x, z)
+                && deep::region::suits(world, regions[k].style, x as i32, z as i32)
+            {
+                let c = kind_colour(regions[k].style.ty());
+                let a = 0.55 * w;
+                let px = &mut rgb[(j * n + i) * 3..(j * n + i) * 3 + 3];
+                for q in 0..3 {
+                    px[q] = (f64::from(px[q]) * (1.0 - a) + f64::from(c[q]) * a) as u8;
+                }
+            }
+        }
+    }
+    let hearts: Vec<_> = regions.iter().filter_map(|r| r.heart.clone()).collect();
     let mut put = |x: f64, z: f64, c: [u8; 3]| {
         let (i, j) = (((x - f64::from(x0)) / step) as i64, ((z - f64::from(z0)) / step) as i64);
         if i >= 0 && j >= 0 && (i as usize) < n && (j as usize) < n {
@@ -529,6 +550,14 @@ fn map(world: &Arc<continents::World>, x0: i32, z0: i32, size: i32, out: &Path) 
             rgb[k..k + 3].copy_from_slice(&c);
         }
     };
+    // each heart's outline, in white
+    for h in &hearts {
+        let mut t = 0.0;
+        while t < std::f64::consts::TAU {
+            put(h.c[0] + h.a[0] * t.cos(), h.c[1] + h.a[1] * t.sin(), [255, 255, 255]);
+            t += step / h.a[0].max(h.a[1]);
+        }
+    }
     for s in deep::sites_in(world, x0, z0, x0 + size, z0 + size) {
         let c = kind_colour(s.ty);
         if let deep::Plan::River(r) = &s.plan {
@@ -581,11 +610,6 @@ fn census(world: &Arc<continents::World>, x: i32, z: i32, r: i32) {
                 r.levels().last().copied().unwrap_or(0),
                 r.cascades.iter().map(|c| c.1).collect::<Vec<_>>()
             ),
-            deep::Plan::Copper(w) => {
-                let (cu, bulbs, ore) = w.counts(s.min, s.max);
-                format!("copper blocks {cu} bulbs {bulbs} copper ore {ore}")
-            }
-            deep::Plan::Crystal(g) => format!("budding share {:.4}", g.budding_share()),
             _ => String::new(),
         };
         println!(
@@ -703,25 +727,6 @@ fn site_frames(world: &Arc<continents::World>, x: i32, z: i32, kind: Option<&str
     let lights = v.vox.iter().filter(|x| matches!(x, Vox::Solid(id) if look(&v.names[*id as usize]).1 > 0)).count();
     let lit = v.light.iter().filter(|l| **l > 0).count();
     println!("eye {bx} {} {bz}; {} kinds of block, {lights} light sources, {lit} lit blocks", eye + 1, v.names.len());
-    if let Some((e, yaw, pitch)) = s.showpiece() {
-        // the showpiece, looked at straight: its own volume about the eye
-        let v = plan_volume(world, [e[0] as i32 - 80, -64, e[2] as i32 - 80], [160, 72, 160]);
-        println!("showpiece eye {:.0} {:.0} {:.0} yaw {yaw:.0} pitch {pitch:.0}", e[0].floor(), e[1].floor(), e[2].floor());
-        render_view(&v, e, yaw, pitch, 11, Path::new(&format!("{prefix}_aim_shape.png")))?;
-        render_view(&v, e, yaw, pitch, 0, Path::new(&format!("{prefix}_aim.png")))?;
-        // and a section across the sight, where it first meets a solid block (the wheels' own plane)
-        let (dx, dz) = (yaw.to_radians().cos(), yaw.to_radians().sin());
-        let hit = (1..120).map(f64::from).find(|t| {
-            let p = [(e[0] + dx * t).floor() as i32, e[1].floor() as i32, (e[2] + dz * t).floor() as i32];
-            !matches!(v.get(p), Vox::Air)
-        });
-        if let Some(t) = hit {
-            let c = [e[0] + dx * t, e[2] + dz * t];
-            let a = [(c[0] + dz * 40.0) as i32, (c[1] - dx * 40.0) as i32];
-            let b = [(c[0] - dz * 40.0) as i32, (c[1] + dx * 40.0) as i32];
-            slice(world, a, b, -64, 0, Path::new(&format!("{prefix}_aim_section.png")))?;
-        }
-    }
     for (k, yaw) in [0, 90, 180, 270].into_iter().enumerate() {
         let e = [f64::from(bx) + 0.5, f64::from(eye) + 1.6, f64::from(bz) + 0.5];
         render_view(&v, e, f64::from(yaw), 0.0, 11, Path::new(&format!("{prefix}_shape{k}.png")))?;
@@ -735,6 +740,18 @@ pub fn run(args: &[&str]) -> Result<(), Box<dyn Error>> {
     let world = |s: &str| -> Result<Arc<continents::World>, Box<dyn Error>> { Ok(continents::world(s.parse::<i64>()?)) };
     match args {
         ["census", seed, x, z, r] => census(&world(seed)?, num(x)?, num(z)?, num(r)?),
+        ["regions", seed, x, z, r] => {
+            let w = world(seed)?;
+            let (x, z, r) = (num(x)?, num(z)?, num(r)?);
+            let mut all = deep::region::regions_in(&w, x - r, z - r, x + r, z + r);
+            all.sort_by(|a, b| (a.c[0] - f64::from(x)).hypot(a.c[1] - f64::from(z)).total_cmp(&(b.c[0] - f64::from(x)).hypot(b.c[1] - f64::from(z))));
+            for g in all {
+                let heart = g.heart.as_ref().map_or(String::from("no heart"), |h| {
+                    format!("heart at {:.0} {:.0}, {:.0}x{:.0}, floor {}{}", h.c[0], h.c[1], 2.0 * h.a[0], 2.0 * h.a[1], h.yf, h.lake.map_or(String::new(), |l| format!(", lake at {l}")))
+                });
+                println!("{:9} at {:.0} {:.0}, radius {:.0}: {heart}", g.style.ty().name(), g.c[0], g.c[1], g.r);
+            }
+        }
         ["site", seed, x, z, prefix] => site_frames(&world(seed)?, num(x)?, num(z)?, None, prefix)?,
         ["site", seed, x, z, kind, prefix] => site_frames(&world(seed)?, num(x)?, num(z)?, Some(kind), prefix)?,
         ["why", seed, x, z, r] => why(&world(seed)?, num(x)?, num(z)?, num(r)?),
@@ -758,6 +775,7 @@ pub fn run(args: &[&str]) -> Result<(), Box<dyn Error>> {
 }
 
 pub const USAGE: &str = "ranges-preview deep census SEED X Z R
+ranges-preview deep regions SEED X Z R
 ranges-preview deep why SEED X Z R
 ranges-preview deep site SEED X Z [KIND] OUT_PREFIX
 ranges-preview deep map SEED X Z SIZE OUT.png

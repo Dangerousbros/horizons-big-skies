@@ -4,19 +4,18 @@
 //!
 //! - **Rivers** (`river.rs`): a tunnel with a channel of still water drawn running (flow.rs) and real flowing water at
 //!   its cascades, written settled; a spring out of the rock at its head, a sump at its foot.
-//! - **Crystal caves** (`rooms.rs`, `Geode`): a giant geode, smooth basalt, calcite and amethyst, with leaning spires of
-//!   amethyst and tinted glass, and a still pool.
-//! - **Mushroom caves** (`rooms.rs`, `Grove`): a domed hall on mycelium and mud, with giant red and brown mushrooms
-//!   lit by shroomlight.
-//! - **Copper caves** (`rooms.rs`, `Works`): old works in tuff, copper-faced, with a gear hall of copper machinery
-//!   sunk in its walls and floor.
-//! - **Lush gardens** and **deep dark rifts** (`variants.rs`): only where vanilla's own lush caves or deep dark lie.
+//! - **Regions** (`region.rs`): lush, crystal and mushroom cave biomes hundreds of blocks across, and copper works round
+//!   every trial chamber, restyling vanilla's own caves in them, each (but copper) with a colossal cavern at its heart
+//!   (`cavern.rs`). They are not sites on the cell grid; the grid keeps the rivers and the rifts.
+//! - **Deep dark rifts** (`variants.rs`): only where vanilla's own deep dark lies.
 //!
 //! Everything is vanilla blocks; no biome changes (so no spawn list changes), no container, spawner, golem, shrieker or
 //! catalyst; copper ore only in copper caves, at most the vanilla copper about it; budding amethyst capped; ancient
 //! cities and trial chambers kept clear (their starts worked out from the seed as vanilla places them), and every
 //! structure piece's box kept out, with water kept 3 blocks off it (so no structure's corridor opens on a river).
 
+pub mod cavern;
+pub mod region;
 pub mod river;
 pub mod rooms;
 pub mod variants;
@@ -30,7 +29,7 @@ use std::sync::{Arc, Mutex};
 /// The cells the sites are chosen on (blocks; a tile's 16,384 is a whole number of them).
 pub const CELL: f64 = 512.0;
 /// The share of cells that hold a site (before the map turns some down).
-pub const SHARE: f64 = 0.75;
+pub const SHARE: f64 = 1.0;
 /// The highest block a deep site sets (under the band's foot, y -8, with a block of rock between).
 pub const TOP: i32 = -10;
 /// The lowest air or water a deep site makes: vanilla's aquifers hold lava under y -54.
@@ -96,10 +95,6 @@ impl Put {
 #[derive(Clone)]
 pub enum Plan {
     River(Arc<river::River>),
-    Crystal(Arc<rooms::Geode>),
-    Mushroom(Arc<rooms::Grove>),
-    Copper(Arc<rooms::Works>),
-    Lush(Arc<variants::Garden>),
     Dark(Arc<variants::Rift>),
 }
 
@@ -117,21 +112,7 @@ impl Deep {
     pub fn column(&self, x: i32, z: i32, out: &mut Vec<(i32, Put)>) {
         match &self.plan {
             Plan::River(p) => p.column(x, z, out),
-            Plan::Crystal(p) => p.column(x, z, out),
-            Plan::Mushroom(p) => p.column(x, z, out),
-            Plan::Copper(p) => p.column(x, z, out),
-            Plan::Lush(p) => p.column(x, z, out),
             Plan::Dark(p) => p.column(x, z, out),
-        }
-    }
-
-    /// Where to stand to see the site's showpiece (the gear train, the crystal chamber), for the frames: the eye, the
-    /// yaw (degrees from +x toward +z) and the pitch (degrees up).
-    pub fn showpiece(&self) -> Option<([f64; 3], f64, f64)> {
-        match &self.plan {
-            Plan::Copper(p) => p.showpiece(),
-            Plan::Crystal(p) => Some(p.showpiece()),
-            _ => None,
         }
     }
 
@@ -473,14 +454,14 @@ pub fn why(world: &Arc<World>, i: i64, j: i64) -> Result<Deep, String> {
 }
 
 /// How many places in a cell are tried for its site.
-pub const TRIES: u64 = 5;
+pub const TRIES: u64 = 10;
 
 fn attempt(world: &Arc<World>, i: i64, j: i64, t: u64) -> Result<Deep, String> {
     let seed = world.seed();
     let (ox, oz) = (origin(i), origin(j));
     let (x, z) = (ox + CELL * (0.25 + 0.5 * unit(seed, i, j, 1 + 2 * t)), oz + CELL * (0.25 + 0.5 * unit(seed, i, j, 2 + 2 * t)));
     let c = world.cached_column(x as i32, z as i32);
-    if c.to_sea < 160.0 || c.ground < 40.0 {
+    if c.to_sea < 120.0 || c.ground < 40.0 {
         return Err("sea".into());
     }
     let g = f64::from(c.ground);
@@ -490,19 +471,10 @@ fn attempt(world: &Arc<World>, i: i64, j: i64, t: u64) -> Result<Deep, String> {
     let lush = (-40..=-16).step_by(6).filter(|&y| vanilla_under(&c, f64::from(y)) == Some(Under::Lush)).count() >= 2;
     let volcanic = super::super::geothermal::sites_near(world, x as i32, z as i32).iter().any(|s| (s.x - x).hypot(s.z - z) < 400.0)
         || matches!(c.peak, 2);
-    let weights: Vec<(Type, f64)> = if dark && rng.f64() < 0.8 {
-        vec![(Type::Dark, 1.0)]
-    } else if lush && rng.f64() < 0.8 {
-        vec![(Type::Lush, 1.0)]
-    } else {
-        let wet = f64::from(c.humidity);
-        vec![
-            (Type::River, 0.25),
-            (Type::Crystal, 0.15 * if volcanic { 3.0 } else if g > 110.0 { 1.4 } else { 0.8 }),
-            (Type::Mushroom, 0.20 * if wet > 0.2 { 1.6 } else if wet > -0.2 { 0.9 } else { 0.25 }),
-            (Type::Copper, 0.2 * if g > 90.0 { 1.2 } else if g > 60.0 { 0.9 } else { 0.4 }),
-        ]
-    };
+    // the crystal, mushroom, copper and lush caves are regions now (region.rs); the grid keeps the rivers, and the
+    // deep dark's rifts
+    let _ = (lush, volcanic, g);
+    let weights: Vec<(Type, f64)> = if dark && rng.f64() < 0.8 { vec![(Type::Dark, 1.0)] } else { vec![(Type::River, 1.0)] };
     let total: f64 = weights.iter().map(|w| w.1).sum();
     let mut pick = rng.f64() * total;
     let ty = weights.iter().find(|w| {
@@ -513,10 +485,7 @@ fn attempt(world: &Arc<World>, i: i64, j: i64, t: u64) -> Result<Deep, String> {
     WHY.set("");
     let site = match ty {
         Type::River => river::plan(world, &mut rng, [x, z], cell).map(|p| (Plan::River(Arc::new(p.0)), p.1)),
-        Type::Crystal => rooms::geode(world, &mut rng, [x, z]).map(|p| (Plan::Crystal(Arc::new(p.0)), p.1)),
-        Type::Mushroom => rooms::grove(world, &mut rng, [x, z]).map(|p| (Plan::Mushroom(Arc::new(p.0)), p.1)),
-        Type::Copper => rooms::works(world, &mut rng, [x, z], cell).map(|p| (Plan::Copper(Arc::new(p.0)), p.1)),
-        Type::Lush => variants::garden(world, &mut rng, [x, z]).map(|p| (Plan::Lush(Arc::new(p.0)), p.1)),
+        Type::Crystal | Type::Mushroom | Type::Copper | Type::Lush => return Err(format!("{} is a region", ty.name())),
         Type::Dark => variants::rift(world, &mut rng, [x, z], cell).map(|p| (Plan::Dark(Arc::new(p.0)), p.1)),
     };
     let (plan, (min, max)) = site.ok_or_else(|| format!("{} plan: {}", ty.name(), WHY.replace("")))?;
@@ -527,6 +496,15 @@ fn attempt(world: &Arc<World>, i: i64, j: i64, t: u64) -> Result<Deep, String> {
     for (px, pz) in [(min[0], min[2]), (max[0], min[2]), (min[0], max[2]), (max[0], max[2])] {
         if world.cached_column(px, pz).to_sea < SEA_CLEAR {
             return Err(format!("{} corner sea", ty.name()));
+        }
+    }
+    // clear of every region's heart (a river may run through a region's caves, not through its cavern)
+    for r in region::regions_in(world, min[0], min[2], max[0], max[2]) {
+        if let Some(h) = &r.heart {
+            let (a, b) = h.bounds();
+            if a[0] <= max[0] + 8 && b[0] >= min[0] - 8 && a[2] <= max[2] + 8 && b[2] >= min[2] - 8 {
+                return Err(format!("{} heart", ty.name()));
+            }
         }
     }
     Ok(Deep { ty, min, max, plan })
@@ -569,8 +547,18 @@ pub(crate) fn ground_suits(world: &Arc<World>, ty: Type, [x, z]: [f64; 2], r: f6
 /// The deep tier's blocks in a chunk as it is generated.
 pub fn fill(world: &Arc<World>, chunk: &mut Chunk) {
     let (x0, z0) = (chunk.x0, chunk.z0);
+    // the regions' restyling of vanilla's caves first, then the hearts and the sites over it
+    region::restyle(world, chunk);
+    let hearts: Vec<Arc<cavern::Cavern>> = region::regions_in(world, x0, z0, x0 + 15, z0 + 15)
+        .iter()
+        .filter_map(|r| r.heart.clone())
+        .filter(|h| {
+            let (a, b) = h.bounds();
+            a[0] <= x0 + 15 && b[0] >= x0 && a[2] <= z0 + 15 && b[2] >= z0
+        })
+        .collect();
     let sites = sites_in(world, x0, z0, x0 + 15, z0 + 15);
-    if sites.is_empty() {
+    if sites.is_empty() && hearts.is_empty() {
         return;
     }
     // structure pieces' boxes grown by DRY_OF_STRUCTURES, for the water
@@ -586,11 +574,19 @@ pub fn fill(world: &Arc<World>, chunk: &mut Chunk) {
         wet_boxes.iter().any(|(a, b)| x >= a[0] && x <= b[0] && y >= a[1] && y <= b[1] && z >= a[2] && z <= b[2])
     };
     let mut out = Vec::new();
-    for s in &sites {
-        for z in z0.max(s.min[2])..=(z0 + 15).min(s.max[2]) {
-            for x in x0.max(s.min[0])..=(x0 + 15).min(s.max[0]) {
+    let columns = hearts
+        .iter()
+        .map(|h| {
+            let (a, b) = h.bounds();
+            (a, b, Box::new(move |x, z, out: &mut Vec<(i32, Put)>| h.column(x, z, out)) as Box<dyn Fn(i32, i32, &mut Vec<(i32, Put)>) + '_>)
+        })
+        .chain(sites.iter().map(|s| (s.min, s.max, Box::new(move |x, z, out: &mut Vec<(i32, Put)>| s.column(x, z, out)) as Box<dyn Fn(i32, i32, &mut Vec<(i32, Put)>) + '_>)))
+        .collect::<Vec<_>>();
+    for (min, max, column) in &columns {
+        for z in z0.max(min[2])..=(z0 + 15).min(max[2]) {
+            for x in x0.max(min[0])..=(x0 + 15).min(max[0]) {
                 out.clear();
-                s.column(x, z, &mut out);
+                column(x, z, &mut out);
                 for &(y, put) in &out {
                     if y < chunk.min_y + 1 || y > chunk.max_y || y > TOP || chunk.in_structure([x, y, z]) {
                         continue;
@@ -634,10 +630,6 @@ pub fn decorate(
     for s in sites_in(world, x0, z0, x0 + 15, z0 + 15) {
         match &s.plan {
             Plan::River(_) => {}
-            Plan::Crystal(p) => p.decorate(&s, x0, z0, look, plan),
-            Plan::Mushroom(p) => p.decorate(&s, x0, z0, look, plan),
-            Plan::Copper(p) => p.decorate(&s, x0, z0, look, plan),
-            Plan::Lush(p) => p.decorate(&s, x0, z0, look, plan),
             Plan::Dark(p) => p.decorate(&s, x0, z0, look, plan),
         }
     }
@@ -646,7 +638,16 @@ pub fn decorate(
 
 /// The deep tier's volumes within r of x z.
 pub fn sites_near(world: &Arc<World>, x: i32, z: i32, r: i32) -> Vec<Site> {
-    sites_in(world, x - r, z - r, x + r, z + r).iter().map(Deep::site).collect()
+    let mut out: Vec<Site> = sites_in(world, x - r, z - r, x + r, z + r).iter().map(Deep::site).collect();
+    for g in region::regions_in(world, x - r, z - r, x + r, z + r) {
+        let e = g.reach();
+        out.push(Site {
+            kind: g.style.ty().kind(),
+            min: [(g.c[0] - e).floor() as i32, FLOOR, (g.c[1] - e).floor() as i32],
+            max: [(g.c[0] + e).ceil() as i32, TOP, (g.c[1] + e).ceil() as i32],
+        });
+    }
+    out
 }
 
 /// The planned block at x y z (the preview's: no vanilla caves, and a seal shown as the block it would set).
@@ -655,6 +656,18 @@ pub fn block(world: &Arc<World>, x: i32, y: i32, z: i32) -> Option<(&'static str
         return None;
     }
     let mut out = Vec::new();
+    for r in region::regions_in(world, x, z, x, z) {
+        let Some(h) = &r.heart else { continue };
+        let (a, b) = h.bounds();
+        if x < a[0] || x > b[0] || z < a[2] || z > b[2] || y < a[1] || y > b[1] {
+            continue;
+        }
+        out.clear();
+        h.column(x, z, &mut out);
+        if let Some(&(_, put)) = out.iter().rev().find(|(py, _)| *py == y) {
+            return Some((put.block(), r.style.ty().kind()));
+        }
+    }
     for s in sites_in(world, x, z, x, z) {
         if y < s.min[1] || y > s.max[1] || !s.covers(x, z) {
             continue;
@@ -675,6 +688,17 @@ pub fn sense(world: &Arc<World>, x: i32, z: i32, sense: &mut Sense) {
     for s in sites_in(world, x - r, z - r, x + r, z + r) {
         if let Plan::River(p) = &s.plan {
             p.sense(x, z, r, sense);
+        }
+    }
+    // a heart's lake
+    for g in region::regions_in(world, x - r, z - r, x + r, z + r) {
+        if let Some(h) = &g.heart
+            && let Some(l) = h.lake
+        {
+            let reach = 0.6 * h.a[0].min(h.a[1]);
+            if (h.c[0] - f64::from(x)).hypot(h.c[1] - f64::from(z)) < reach + f64::from(r) {
+                sense.lakes.push(([h.c[0] as f32, l as f32 + 1.0, h.c[1] as f32], reach as f32));
+            }
         }
     }
 }
