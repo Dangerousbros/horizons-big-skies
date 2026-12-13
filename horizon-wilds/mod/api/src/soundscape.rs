@@ -353,6 +353,7 @@ mod tests {
             ("ranges:crystal_caves", Cave::Crystal),
             ("ranges:mushroom_caves", Cave::Mushroom),
             ("ranges:copper_caves", Cave::Copper),
+            ("ranges:ice_caves", Cave::Ice),
             ("ranges:ice_caverns", Cave::Ice),
             ("ranges:cave_river", Cave::River),
             ("minecraft:plains", Cave::Plain),

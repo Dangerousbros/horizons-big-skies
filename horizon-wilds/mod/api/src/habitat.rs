@@ -498,12 +498,14 @@ mod tests {
             ("minecraft:stony_shore", Kind::Beach),
             ("minecraft:dripstone_caves", Kind::DripCave),
             ("minecraft:deep_dark", Kind::DeepDark),
-            // (Ranges' deep caves, by the words their names are likely to have; the surface's own kept apart)
-            ("ranges:deep_lush_caves", Kind::DeepLush),
+            // (Ranges' deep caves: their biomes' ids (claude/ranges-caves 8c35193; the deep lush lake is vanilla's
+            // lush_caves), and other words their names might have; the surface's own kept apart)
             ("ranges:crystal_caves", Kind::Crystal),
-            ("ranges:amethyst_caverns", Kind::Crystal),
             ("ranges:mushroom_caves", Kind::MushroomCave),
             ("ranges:copper_caves", Kind::Copper),
+            ("ranges:ice_caves", Kind::IceCave),
+            ("ranges:deep_lush_caves", Kind::DeepLush),
+            ("ranges:amethyst_caverns", Kind::Crystal),
             ("ranges:ice_caverns", Kind::IceCave),
             ("ranges:cave_river", Kind::CaveRiver),
             ("minecraft:mushroom_fields", Kind::Mushroom),
