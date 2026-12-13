@@ -39,6 +39,28 @@ struct Saved {
     looks: Vec<Look>,
 }
 
+/// The sky's light through a saved world's near square (`Saved::sky_light`), 0 to 15 a block.
+struct SkyLight {
+    origin: [i32; 3],
+    side: i32,
+    height: i32,
+    levels: Vec<u8>,
+}
+
+impl SkyLight {
+    /// How far out of the light a face toward block `p` is drawn: by the game's light curve at full day (a level's
+    /// share of the light, `f / (4 - 3f)`) over a dark cave's least; 0 past the square, and over it.
+    fn dark(&self, [x, y, z]: [i32; 3]) -> f32 {
+        let (i, b, j) = (x - self.origin[0], y - self.origin[1], z - self.origin[2]);
+        if !(0..self.side).contains(&i) || !(0..self.side).contains(&j) || b >= self.height {
+            return 0.0;
+        }
+        let level = if b < 0 { 0 } else { self.levels[((b * self.side + j) * self.side + i) as usize] };
+        let f = f32::from(level) / 15.0;
+        1.0 - (0.03 + 0.97 * f / (4.0 - 3.0 * f))
+    }
+}
+
 #[derive(Clone, Copy)]
 struct Look {
     top: Option<f32>,
@@ -215,13 +237,61 @@ impl Saved {
         if weight > 0.0 { sum / weight } else { 0.0 }
     }
 
+    /// The sky's light through the near square, block by block, as the game spreads it (a save keeps its light, but
+    /// not one `save_scene.py` reads): 15 straight down through the open blocks from the sky, a block of water or
+    /// leaves taking 1 off it; and from there out into the blocks beside, 1 less each block. (No block light: a
+    /// torch's, lava's.)
+    fn sky_light(&self) -> SkyLight {
+        let [x0, z0, n] = self.near;
+        let h = self.near_cols.iter().flatten().map(|c| c.blocks.len() as i32).max().unwrap_or(0) + 1;
+        let index = |i: i32, y: i32, j: i32| ((y * n + j) * n + i) as usize;
+        // (what a block takes off the light passing through it: None, all of it)
+        let loss = |i: i32, y: i32, j: i32| {
+            let l = self.looks[usize::from(self.id([x0 + i, self.y0 + y, z0 + j]))];
+            if l.opaque { None } else if l.water.is_some() || l.leaves { Some(1u8) } else { Some(0) }
+        };
+        let mut levels = vec![0u8; (n * n * h) as usize];
+        let mut queue = std::collections::VecDeque::new();
+        for j in 0..n {
+            for i in 0..n {
+                let mut level = 15u8;
+                for y in (0..h).rev() {
+                    let Some(l) = loss(i, y, j) else { break };
+                    level = level.saturating_sub(l);
+                    if level == 0 {
+                        break;
+                    }
+                    levels[index(i, y, j)] = level;
+                    queue.push_back((i, y, j));
+                }
+            }
+        }
+        while let Some((i, y, j)) = queue.pop_front() {
+            let level = levels[index(i, y, j)];
+            for (di, dy, dj) in [(1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, -1, 0), (0, 0, 1), (0, 0, -1)] {
+                let (a, b, c) = (i + di, y + dy, j + dj);
+                if !(0..n).contains(&a) || !(0..h).contains(&b) || !(0..n).contains(&c) {
+                    continue;
+                }
+                let Some(l) = loss(a, b, c) else { continue };
+                let next = level.saturating_sub(l.max(1));
+                if next > levels[index(a, b, c)] {
+                    levels[index(a, b, c)] = next;
+                    queue.push_back((a, b, c));
+                }
+            }
+        }
+        SkyLight { origin: [x0, self.y0, z0], side: n, height: h, levels }
+    }
+
     /// The near square, block by block: each block's faces open to what isn't a full block, its water's surface
     /// sloped as the game's, a lily pad flat on the water. Under the land only as deep as a column's lowest
-    /// neighbour shows.
+    /// neighbour shows. Each face lit by the sky's light in the block it faces (`sky_light`).
     fn near_scene(&self, s: &mut Scene) {
         let [x0, z0, n] = self.near;
         let height = |x: i32, z: i32| self.col([x, z]).map_or(0, |c| c.blocks.len() as i32);
         let look = |p: [i32; 3]| self.looks[usize::from(self.id(p))];
+        let sky = self.sky_light();
         for z in z0..z0 + n {
             for x in x0..x0 + n {
                 let Some(col) = self.col([x, z]) else { continue };
@@ -248,6 +318,7 @@ impl Saved {
                     if me.water.is_some() {
                         let above = look([x, y + 1, z]);
                         let c = [self.corner(x, y, z), self.corner(x + 1, y, z), self.corner(x + 1, y, z + 1), self.corner(x, y, z + 1)];
+                        s.dark = sky.dark([x, y, z]).min(sky.dark([x, y + 1, z]));
                         if above.water.is_none() {
                             s.quad([[fx, fy + c[0], fz], [fx + 1.0, fy + c[1], fz], [fx + 1.0, fy + c[2], fz + 1.0], [fx, fy + c[3], fz + 1.0]], kind::WATER);
                         }
@@ -264,26 +335,32 @@ impl Saved {
                                 _ => [fx, fz + 1.0],
                             };
                             let (ca, cb) = (corner(a), corner(b));
+                            s.dark = sky.dark([x + dx, y, z + dz]).min(sky.dark([x, y, z]));
                             s.quad([[ca[0], fy, ca[1]], [cb[0], fy, cb[1]], [cb[0], fy + c[b], cb[1]], [ca[0], fy + c[a], ca[1]]], kind::WATER);
                         }
                         if look([x, y - 1, z]).top.is_none() && look([x, y - 1, z]).water.is_none() {
+                            s.dark = sky.dark([x, y - 1, z]);
                             s.floor([fx, fx + 1.0], [fz, fz + 1.0], fy, kind::WATER);
                         }
                         if let Some((lo, hi, k)) = me.inner {
+                            s.dark = sky.dark([x, y, z]);
                             s.cube([fx + lo[0], fy + lo[1], fz + lo[2]], [fx + hi[0], fy + hi[1], fz + hi[2]], k);
                         }
                         continue;
                     }
                     let Some(top) = me.top else { continue };
                     if me.lily {
+                        s.dark = sky.dark([x, y, z]);
                         s.floor([fx + 0.03, fx + 0.97], [fz + 0.03, fz + 0.97], fy + 0.015, top);
                         continue;
                     }
                     let open = |them: Look| !them.opaque && !(me.leaves && them.leaves);
                     if open(look([x, y + 1, z])) {
+                        s.dark = sky.dark([x, y + 1, z]);
                         s.floor([fx, fx + 1.0], [fz, fz + 1.0], fy + 1.0, top);
                     }
                     if open(look([x, y - 1, z])) {
+                        s.dark = sky.dark([x, y - 1, z]);
                         s.floor([fx, fx + 1.0], [fz, fz + 1.0], fy, me.side);
                     }
                     for (dx, dz) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
@@ -296,6 +373,7 @@ impl Saved {
                             (0, 1) => (fx, fz + 1.0, fx + 1.0, fz + 1.0),
                             _ => (fx, fz, fx + 1.0, fz),
                         };
+                        s.dark = sky.dark([x + dx, y, z + dz]);
                         s.quad([[ax, fy, az], [bx, fy, bz], [bx, fy + 1.0, bz], [ax, fy + 1.0, az]], me.side);
                     }
                 }
@@ -303,9 +381,10 @@ impl Saved {
         }
     }
 
-    /// Past the near square, a cell of four blocks by its lattice column: its top (over water its bed and the
+    /// Past the near square, lit as under the open sky: a cell of four blocks by its lattice column: its top (over water its bed and the
     /// water's surface), and its sides down to its lower neighbours'.
     fn far_scene(&self, s: &mut Scene) {
+        s.dark = 0.0;
         let [fx, fz, side, cell] = self.far;
         let read = |i: i32, j: i32| -> Option<(f32, f32, Option<f32>)> {
             if !(0..side).contains(&i) || !(0..side).contains(&j) {
