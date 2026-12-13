@@ -81,6 +81,37 @@ The deep caves session makes the cave regions real biomes. For the ice caverns i
 
 This tier changes only blocks.
 
+### Over the deep dark (the deep caves session, on 74c1b50)
+
+The cave biomes never take a deep-dark cell, to keep ancient cities and trial chambers as vanilla makes them. One
+cavern, at −487 −1863 to −356 −1527, dipped into 222 deep-dark quarts. There sculk could grow in its ice.
+
+Every cavern now keeps over the deep dark. `cavern::dark_top` mirrors `deep/region.rs`'s rule: the deep dark wins
+past depth 1.05 + 5e² under the ground, where e is the erosion over −0.375. A floor is never lower than DARK_CLEAR (9)
+over the deep dark's top anywhere across its width, so its biome band (floor − 2) stays clear by at least 7.
+
+How each part keeps over it:
+- **The walk:** stops where the deep dark rises under it.
+- **The great chamber:** its floor is raised over the deep dark. Where the roof still leaves it 45 tall, it is raised
+  up to 12 more, to make room for a chasm.
+- **A chasm:** its bottom stays over the deep dark under the chasm itself, and it may be as shallow as 8 blocks.
+- **The galleries beyond a chasm:** not cut in a column where the deep dark is close.
+- **The grottos:** skipped where they would reach it.
+
+`band` never reports below the limit.
+
+Cost, on seed 20261112:
+- 5 of the 9 caverns keep a chasm, 6 chasms in all. Before, all 10 caverns had one, 14 chasms in all.
+- The other 4 lie close over the deep dark, with no room for one.
+- One cavern is gone.
+- The showcase cavern at −399 −3672 keeps its chasm and bridges. Its floor rose from 74 to 98, so it is 45 tall
+  instead of 69.
+
+The renders above are of the cavern as it is now.
+
+`ice_caverns_keep_over_the_deep_dark` checks every 2nd column of every cavern on four seeds. In each one, the band
+starts over the deep dark's top, and the tier cuts no cavern air at or under it.
+
 ### Proof
 
 - **Melt test** (`tests/caves.rs` `no_ice_that_melts`): four seeds (20261112, 777, 4242, −90210), three caverns each.
@@ -99,7 +130,19 @@ This tier changes only blocks.
 ![sky-0](caves-upper/inside/daylight-sky-0.png)
 ![bridge](caves-upper/inside/daylight-bridge.png)
 
-The engine proof (build, probes, ticks) is in the round-3 commit message and the report to Hydrology.
+**Engine (build 22, from a119a57):**
+
+| Check | Result |
+|---|---|
+| features_probe | 24 of 24 vanilla chunks identical; Ranges features the game can't run: 0 |
+| Ticks, ordinary run | 0 over 50 ms (Skies' work max 4.3 ms) |
+| Ticks at the great chamber (−399 −3672) | 0 over 50 ms (Skies' work max 14.0 ms) |
+| Skylights | 18 of 18 open into their tubes |
+| Sinkholes | 5 of 5 open into their chambers |
+| Structures | the same, on and off |
+| Ores, all | −3.7% (−3.4% before) |
+| Fluid ticks | 477 on / 478 off |
+| stage.lock | held 28 s |
 
 ## 0b. The ice caverns, round 2 (Hydrology's review of cc0a00b)
 

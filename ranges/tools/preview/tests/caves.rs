@@ -428,8 +428,18 @@ fn ice_caverns_are_destinations() {
             c.chasms.iter().filter(|ch| c.shafts.iter().any(|s| s[3] == ch.bottom)).count(), c.chasms.len(),
             c.grottos.iter().filter(|g| c.shafts.iter().any(|s| s[0] == g[0] && s[1] == g[1])).count(), c.grottos.len());
         assert!(len >= 160.0);
-        assert!(m[3] >= 45.0 && m[4] >= 28.0, "no great chamber");
-        assert!(!c.chasms.is_empty() && c.grottos.len() >= 2);
+        // (a chasm in every one, but where the deep dark lies close under the chamber or the halls beside it, where
+        // its galleries would run: the cavern keeps over it, and there's no room for one)
+        let mut dark = f64::MIN;
+        for dz in (-48..=48).step_by(8) {
+            for dx in (-48..=48).step_by(8) {
+                dark = dark.max(cavern::dark_top(&world.cached_column(m[0] as i32 + dx, m[1] as i32 + dz)));
+            }
+        }
+        // (a chamber 45 tall, or 38 where the deep dark under it raised its floor)
+        assert!((m[3] >= 45.0 || m[2] - dark < 30.0 && m[3] >= 38.0) && m[4] >= 28.0, "no great chamber");
+        assert!(!c.chasms.is_empty() || m[2] - dark < 30.0, "no chasm, and the deep dark {:.0} under the chamber", m[2] - dark);
+        assert!(c.grottos.len() >= 2);
         // (daylight: at least one shaft into its chamber, the chasm or a grotto; no lanterns)
         assert!(!c.shafts.is_empty(), "a cavern with no daylight shaft");
     }
@@ -507,5 +517,38 @@ fn no_ice_that_melts() {
         }
         println!("seed {seed}: {} caverns, {chunks} chunks, {blocks} blocks the tier placed, {shafts} shafts: no ice that melts", caverns.len().min(3));
         assert!(!caverns.is_empty(), "seed {seed} has no ice cavern within 6 km");
+    }
+}
+
+/// No ice cavern reaches vanilla's deep dark (the deep caves session: the cave biomes never take a deep-dark cell, so
+/// a cavern in one would keep the deep dark's biome, and sculk would grow in its ice): across four seeds, in every
+/// column of the caverns' boxes, the band the cave biome gives (floor - 2 up) is over the deep dark's top there.
+#[test]
+fn ice_caverns_keep_over_the_deep_dark() {
+    for seed in [SEED, 777, 4242, -90210] {
+        let world = continents::world(seed);
+        let caverns = upper::cavern::caverns_near(&world, 0, 0, 6000);
+        let (mut cols, mut least) = (0, i32::MAX);
+        for c in &caverns {
+            for z in (c.min[1] as i32..c.max[1] as i32).step_by(2) {
+                for x in (c.min[0] as i32..c.max[0] as i32).step_by(2) {
+                    if let Some((lo, hi)) = upper::cavern::band(&world, x, z) {
+                        // (and the tier cuts no air of the cavern's at the deep dark's top or under it)
+                        let dk = upper::cavern::dark_top(&world.cached_column(x, z)) as i32;
+                        let blocks = upper::column_blocks(&world, x, z, dk - 40, dk + 3);
+                        if let Some(i) = blocks.iter().position(|b| matches!(b, Some(("minecraft:air", Kind::Ice)))) {
+                            panic!("seed {seed}: the cavern cuts air at {x} {} {z}, the deep dark's top {dk}", dk - 40 + i as i32);
+                        }
+                        let _ = hi;
+                        let dark = upper::cavern::dark_top(&world.cached_column(x, z)) as i32;
+                        cols += 1;
+                        least = least.min(lo - dark);
+                        assert!(lo > dark, "seed {seed}: the cavern's band at {x} {z} starts at {lo}, the deep dark's top {dark}");
+                    }
+                }
+            }
+        }
+        println!("seed {seed}: {} caverns, {cols} columns, the band at least {least} over the deep dark", caverns.len());
+        assert!(!caverns.is_empty());
     }
 }

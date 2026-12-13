@@ -114,6 +114,33 @@ fn low_across(world: &Arc<World>, pts: &[Pt], k: usize, reach: f64) -> f64 {
     low
 }
 
+/// The top of vanilla's deep dark under column `c` (the rule deep/region.rs `dark_top` keeps, there with its margin):
+/// it wins past depth 1.05 + 5e² under the ground, e the erosion over -0.375, depth counted in 128s of blocks.
+pub fn dark_top(c: &super::super::super::Column) -> f64 {
+    let e = (f64::from(c.erosion) + 0.375 - 0.03).max(0.0);
+    (f64::from(c.ground) - 128.0 * (1.05 - 0.04 + 5.0 * e * e)).floor()
+}
+
+/// The lowest floor a cavern may have: its biome band (floor - 2) clear of the deep dark by DARK_CLEAR, so no cell of
+/// it is the deep dark's (whose cells the cave biomes never take: sculk would grow in the ice).
+const DARK_CLEAR: f64 = 9.0;
+
+/// The lowest floor a cavern may have across point k, `reach` either side: over the deep dark under all of it.
+fn dark_across(world: &Arc<World>, pts: &[Pt], k: usize, reach: f64) -> f64 {
+    let (a, b) = if k + 1 < pts.len() { (pts[k], pts[k + 1]) } else { (pts[k - 1], pts[k]) };
+    let (dx, dz) = (b[0] - a[0], b[1] - a[1]);
+    let l = dx.hypot(dz).max(1e-9);
+    let (nx, nz) = (-dz / l, dx / l);
+    let mut top = f64::MIN;
+    for s in [-1.0, -0.66, -0.33, 0.0, 0.33, 0.66, 1.0] {
+        for t in [-0.5, 0.5] {
+            let (x, z) = (pts[k][0] + nx * s * reach + dx / l * t * STEP, pts[k][1] + nz * s * reach + dz / l * t * STEP);
+            top = top.max(dark_top(&world.cached_column(x as i32, z as i32)));
+        }
+    }
+    top + DARK_CLEAR
+}
+
 fn make(world: &Arc<World>, i: i32, j: i32) -> Option<Cavern> {
     let s = world.seed();
     let u = |salt: u64| unit(s, i.into(), j.into(), 0xCA0 + salt);
@@ -140,6 +167,7 @@ fn make(world: &Arc<World>, i: i32, j: i32) -> Option<Cavern> {
         // the lowest ground across it, and no volcano over it, nor the sea near
         let (ax, az) = (heading.cos(), heading.sin());
         let mut low = f64::MAX;
+        let mut dark = f64::MIN;
         for a in [-1.3, -0.6, 0.0, 0.6, 1.3] {
             let c = world.cached_column((x - az * a * w) as i32, (z + ax * a * w) as i32);
             // (a stream over it is fine: its roof keeps ROOF under the lowest ground, the stream's bed included)
@@ -148,6 +176,7 @@ fn make(world: &Arc<World>, i: i32, j: i32) -> Option<Cavern> {
                 break;
             }
             low = low.min(f64::from(c.ground));
+            dark = dark.max(dark_top(&c) + DARK_CLEAR);
         }
         if low == f64::MIN {
             break;
@@ -157,7 +186,7 @@ fn make(world: &Arc<World>, i: i32, j: i32) -> Option<Cavern> {
             f = floor - FALL;
             h = low - ROOF - f;
         }
-        if h < 10.0 || f < FLOOR_MIN + 6.0 {
+        if h < 10.0 || f < FLOOR_MIN + 6.0 || f < dark {
             break;
         }
         floor = f.floor();
@@ -192,6 +221,7 @@ fn make(world: &Arc<World>, i: i32, j: i32) -> Option<Cavern> {
             narrows.push(at);
         }
     }
+    let mut lift = vec![f64::MIN; n];
     for k in 0..n {
         let kf = k as f64;
         let room = bump((kf - m).abs() / half);
@@ -212,8 +242,15 @@ fn make(world: &Arc<World>, i: i32, j: i32) -> Option<Cavern> {
             if p[2] + p[3] > top {
                 p[2] = (top - p[3]).floor();
             }
-            if p[2] < FLOOR_MIN + 6.0 {
-                p[2] = FLOOR_MIN + 6.0;
+            let mut least = (FLOOR_MIN + 6.0).max(dark_across(world, &pts, k, pts[k][4] * 1.2).ceil());
+            // (over the deep dark by a chasm's depth too, where the roof leaves it 45 tall: room for its chasm)
+            if top - (least + 12.0 * room) >= 45.0 && pts[k][2] < least + 12.0 * room {
+                least += (12.0 * room).ceil();
+            }
+            lift[k] = least;
+            let p = &mut pts[k];
+            if p[2] < least {
+                p[2] = least;
                 p[3] = (top - p[2]).max(10.0);
             }
         }
@@ -237,14 +274,31 @@ fn make(world: &Arc<World>, i: i32, j: i32) -> Option<Cavern> {
             }
         }
     }
+    // (and kept over the deep dark: a floor the easing sank into it raised again, its roof kept)
+    let least: Vec<f64> = (0..n).map(|k| dark_across(world, &pts, k, pts[k][4] * 1.2).ceil()).collect();
+    for k in 0..n {
+        let p = &mut pts[k];
+        let least = least[k].max(lift[k]);
+        if p[2] < least {
+            let d = least - p[2];
+            p[2] += d;
+            p[3] = (p[3] - d).max(8.0);
+        }
+    }
     // the chasms, with a gallery under each: one across the great chamber, and one more along the rest if it's long
     let mut chasms = Vec::new();
     let mut add = |a: usize, b: usize, depth: f64, bridges: Vec<f64>, pts: &[Pt]| {
         let (lo, hi) = (a.saturating_sub(5), (b + 5).min(n - 1));
         let floor = pts[lo..=hi].iter().map(|p| p[2]).fold(f64::MAX, f64::min);
-        let bottom = (floor - depth).max(FLOOR_MIN + 2.0).floor();
+        let own = pts[a..=b].iter().map(|p| p[2]).fold(f64::MAX, f64::min);
+        // (the chasm itself over the deep dark; its galleries beyond, column by column, in `column`)
+        let dark = least[a..=b].iter().copied().fold(f64::MIN, f64::max);
+        let bottom = (floor.max(own - 6.0) - depth).max(FLOOR_MIN + 2.0).max(dark).floor();
+        // (its galleries under the floor either side keep 5 of rock under it; over the deep dark there may be none)
         let height = (floor - bottom - 5.0).min(10.0);
-        if height >= 5.0 {
+        let height = if height >= 3.0 { height } else { 0.0 };
+        // (8 deep at the least, where the deep dark under it allows no more)
+        if own - bottom >= 8.0 && (height >= 5.0 || dark > FLOOR_MIN + 2.0) {
             chasms.push(Chasm { a, b, bottom, height, bridges });
         }
     };
@@ -278,8 +332,14 @@ fn make(world: &Arc<World>, i: i32, j: i32) -> Option<Cavern> {
         let (gx, gz) = (p[0] - dz / l * side * off, p[1] + dx / l * side * off);
         let gf = p[2] + 1.0 + (2.0 * unit(s, i.into(), j.into(), 0xCE0 + t)).floor();
         let mut ground = f64::MAX;
+        let mut dark = f64::MIN;
         for (ox, oz) in [(0.0, 0.0), (1.0, 0.0), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0)] {
-            ground = ground.min(f64::from(world.cached_column((gx + ox * r) as i32, (gz + oz * r) as i32).ground));
+            let c = world.cached_column((gx + ox * (r + 2.5)) as i32, (gz + oz * (r + 2.5)) as i32);
+            ground = ground.min(f64::from(c.ground));
+            dark = dark.max(dark_top(&c) + DARK_CLEAR);
+        }
+        if gf < dark {
+            continue;
         }
         r = r.min((ground - ROOF - gf) / 1.1);
         if r < 5.0 || grottos.iter().any(|g| (g[0] - gx).hypot(g[1] - gz) < g[3] + r + 14.0) {
@@ -489,7 +549,9 @@ pub fn band(world: &Arc<World>, x: i32, z: i32) -> Option<(i32, i32)> {
         return None;
     }
     let (out, floor, h) = beyond(&Near { caverns }, x, z)?;
-    (out < 0.0).then(|| ((floor - 2.0).floor() as i32, (floor + h + 3.0).ceil() as i32))
+    // (a gallery's floor, where `beyond` gives one, but the gallery isn't cut over the deep dark: there, the hall's)
+    let lo = floor.max(dark_top(&world.cached_column(x, z)) + DARK_CLEAR);
+    (out < 0.0).then(|| ((lo - 2.0).floor() as i32, (floor + h + 3.0).ceil() as i32))
 }
 
 /// Whether block x y z lies in an ice cavern's air (its halls, chamber, galleries or grottos, within a block of
@@ -546,7 +608,8 @@ pub fn column(world: &Arc<World>, near: &Near, x: i32, z: i32, col: &Column, out
             bridge = inner > 0.0 && ch.bridges.iter().any(|&bp| (along - bp).abs() * STEP < 1.6);
             let reach = smooth(a - 5.0, a - 2.0, along) * (1.0 - smooth(b + 2.0, b + 5.0, along));
             let gw = 0.58 * reach;
-            if e < gw && inside {
+            let dark = dark_top(col) + DARK_CLEAR;
+            if e < gw && inside && ch.bottom - 1.0 >= dark {
                 let k2 = (1.0 - (e / gw).powi(2)).max(0.0).sqrt();
                 let lf = ch.bottom + 0.6 * ops::perlin(seed ^ 0xCA7B, fx / 6.0, fz / 6.0);
                 let lr = lf + ch.height * (0.45 + 0.55 * k2);
