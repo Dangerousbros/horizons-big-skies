@@ -18,6 +18,7 @@ pub mod halls;
 pub mod ice;
 pub mod karst;
 pub mod sea;
+pub mod springs;
 pub mod table;
 pub mod tubes;
 use std::sync::Arc;
@@ -317,6 +318,7 @@ pub fn decorate(
     look: &mut dyn FnMut([i32; 3]) -> Cell,
     plan: &mut Vec<([i32; 3], &'static str)>,
 ) {
+    springs::decorate(world, x0, z0, look, plan);
     ice::decorate(world, x0, z0, look, plan);
     karst::decorate(world, x0, z0, look, plan);
 }

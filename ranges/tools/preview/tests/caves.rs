@@ -69,16 +69,31 @@ fn caves_keep_their_cover_but_at_their_entrances() {
 #[test]
 fn tubes_keep_their_roof_but_at_skylights() {
     let world = continents::world(SEED);
-    let all = tubes::tubes_near(&world, 1057, 2601);
-    assert!(all.len() >= 2, "the inland volcano has {} tubes", all.len());
-    for t in &all {
-        assert!((1..=3).contains(&t.skylights.len()));
-        for p in &t.pts {
-            let g = f64::from(world.cached_column(p[0] as i32, p[1] as i32).ground);
-            let skylit = t.skylights.iter().any(|&(i, r)| (t.pts[i][0] - p[0]).hypot(t.pts[i][1] - p[1]) < r + 3.0);
-            // the axis' roof (axis + b) at least 4 under the ground, or a skylight
-            assert!(skylit || p[2] + t.b <= g - 4.0, "tube roof {:.1} under ground {g:.1} at {:.0} {:.0}", p[2] + t.b, p[0], p[1]);
-            assert!(p[2] - 0.55 * t.b >= FLOOR_MIN - 0.5);
+    // the inland volcano, and a volcanic island
+    for (vx, vz, least) in [(1057, 2601, 2), (814, -9725, 1)] {
+        let all = tubes::tubes_near(&world, vx, vz);
+        assert!(all.len() >= least, "the volcano at {vx} {vz} has {} tubes", all.len());
+        for t in &all {
+            assert!((1..=3).contains(&t.skylights.len()));
+            for p in &t.pts {
+                assert!(p[2] - 0.55 * t.b >= FLOOR_MIN - 0.5);
+            }
+            // every column the tube cuts: its air's top 6 or more under the ground, but at a skylight
+            for z in t.min[1] as i32..=t.max[1] as i32 {
+                for x in t.min[0] as i32..=t.max[0] as i32 {
+                    let skylit = t.skylights.iter().any(|&(i, r)| (t.pts[i][0] - f64::from(x)).hypot(t.pts[i][1] - f64::from(z)) < r * 1.25 + 1.0);
+                    if skylit {
+                        continue;
+                    }
+                    let g = world.cached_column(x, z).ground;
+                    for s in upper::column(&world, x, z) {
+                        if s.kind == Kind::Tube && s.mode == Mode::Cut {
+                            // (the ground block y is solid where y < ground: ceil(ground) - hi roof blocks)
+                            assert!(g.ceil() as i32 - s.hi >= 6, "tube air up to {} under ground {g:.2} at {x} {z}", s.hi);
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -148,4 +163,63 @@ fn the_preview_block_agrees_with_the_spans() {
     let g = world.cached_column(x, z).ground as i32;
     assert_eq!(caves::block(&world, x, g - 1, z).map(|b| b.0), Some("minecraft:air"));
     assert_eq!(caves::block(&world, x, p[2] as i32, z).map(|b| b.1), Some(Kind::Tube));
+}
+
+/// The chunk fill on the map's own ground (no vanilla caves): every block of water it writes stands as it would settle,
+/// so none needs a tick. Still water only beside rock or water and on them; a fall's lip and its falling water on
+/// water; no fall over FALL_MOST.
+#[test]
+fn the_water_settles() {
+    use std::cell::RefCell;
+    use std::collections::HashMap;
+    let world = continents::world(SEED);
+    let (mut lakes, mut falls) = (0, 0);
+    for (x0, z0, size) in WINDOWS {
+    for cz in (z0..z0 + size).step_by(16) {
+        for cx in (x0..x0 + size).step_by(16) {
+            let (cx, cz) = (cx & !15, cz & !15);
+            let set: RefCell<HashMap<[i32; 3], &'static str>> = RefCell::new(HashMap::new());
+            let base = |[x, y, z]: [i32; 3]| {
+                if f64::from(y) + 0.5 < f64::from(world.cached_column(x, z).ground) { "minecraft:stone" } else { "minecraft:air" }
+            };
+            let block = |p: [i32; 3]| set.borrow().get(&p).copied().unwrap_or_else(|| base(p));
+            {
+                let mut look = |p: [i32; 3]| caves::cell(block(p).split('[').next().unwrap());
+                let mut put = |p: [i32; 3], b: &'static str| {
+                    set.borrow_mut().insert(p, b);
+                };
+                let mut pour = |_p: [i32; 3]| panic!("a block marked to pour at {_p:?}");
+                let mut chunk = caves::Chunk { x0: cx, z0: cz, min_y: -64, max_y: 319, look: &mut look, set: &mut put, pour: &mut pour, boxes: &[] };
+                upper::fill(&world, &mut chunk);
+            }
+            let inside = |[x, _, z]: [i32; 3]| x >= cx && x < cx + 16 && z >= cz && z < cz + 16;
+            let wet = |p: [i32; 3]| block(p).starts_with("minecraft:water");
+            let air = |p: [i32; 3]| block(p) == "minecraft:air";
+            let placed: Vec<([i32; 3], &'static str)> = set.borrow().iter().map(|(p, b)| (*p, *b)).collect();
+            for (p, b) in placed {
+                let [x, y, z] = p;
+                let under = [x, y - 1, z];
+                match b {
+                    "minecraft:water" => {
+                        lakes += 1;
+                        assert!(!air(under), "still water over air at {p:?}");
+                        for n in [[x + 1, y, z], [x - 1, y, z], [x, y, z + 1], [x, y, z - 1]] {
+                            assert!(!inside(n) || !air(n), "still water beside air at {p:?}");
+                        }
+                    }
+                    "minecraft:water[level=1]" => {
+                        falls += 1;
+                        assert!(wet(under), "a lip over no water at {p:?}");
+                        let drop = (1..=table::FALL_MOST + 1).take_while(|&d| block([x, y - d, z]) == "minecraft:water[level=8]").count() as i32;
+                        assert!(drop < table::FALL_MOST, "a fall of {} at {p:?}", drop + 1);
+                    }
+                    "minecraft:water[level=8]" => assert!(wet(under), "falling water over no water at {p:?}"),
+                    _ => {}
+                }
+            }
+        }
+    }
+    println!("window {x0} {z0}: {lakes} blocks of lake, {falls} lips so far");
+    }
+    assert!(lakes > 0);
 }

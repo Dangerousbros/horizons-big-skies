@@ -6,8 +6,9 @@
 //! Beyond REACH of any water there is no table: the caves under the mountains stay dry.
 //!
 //! A cave fills only where its floor lies within LAKE_DEPTH under the level (a lake, not a flooded shaft), and not
-//! where the water would stand beside open air in the chunk (it would pour). Vanilla's aquifers' water is left as it
-//! is.
+//! where the water would stand beside open air in the chunk, but where it stands at most FALL_MOST over a lower lake
+//! beside it: there it pours over, a fall, written settled (`fill`). Vanilla's aquifers' water is left as it is.
+//! Springs out into the streams are built at decoration (springs.rs).
 
 use super::super::super::{Column, DRY, World};
 use super::{COVER, FLOOR_MIN};
@@ -23,6 +24,8 @@ const STEP: i32 = 8;
 pub const LAKE_DEPTH: i32 = 6;
 /// The karst drains: its table stands this much under the water's level.
 pub const KARST_DROP: i32 = 3;
+/// A fall's greatest drop, a lake's top over the lower lake's (blocks).
+pub const FALL_MOST: i32 = 4;
 
 static NODES: Mutex<Option<HashMap<(u64, i32, i32), Option<i16>>>> = Mutex::new(None);
 
@@ -142,22 +145,48 @@ pub fn fill(world: &Arc<World>, chunk: &mut Chunk, skip: &[bool; 256]) {
     if !any {
         return;
     }
-    // no water beside the chunk's open air at its height
-    for _ in 0..4 {
+    // the falls (design 3.5): where a lake's edge stands over a lower lake beside it, at most FALL_MOST higher, the
+    // water pours over: a lip (flowing, level 1) at the upper lake's top in the lower lake's column, and a falling
+    // column under it down to the lower lake. Written as the water would settle, so nothing is scheduled: a lip whose
+    // block under is water spreads no further, nor does falling water over water. Any other lake beside the chunk's
+    // open air at its height is left dry, and again, till none is (and a fall whose lakes went goes with them).
+    let mut falls: [Option<(i32, i32)>; 256] = [None; 256];
+    let near = |dx: i32, dz: i32| {
+        [(1, 0), (-1, 0), (0, 1), (0, -1)]
+            .into_iter()
+            .map(move |(ox, oz)| (dx + ox, dz + oz))
+            .filter(|(nx, nz)| (0..16).contains(nx) && (0..16).contains(nz))
+    };
+    for _ in 0..256 {
+        falls = [None; 256];
+        for dz in 0..16i32 {
+            for dx in 0..16i32 {
+                let Some((_, hi)) = runs[(dz * 16 + dx) as usize] else { continue };
+                for (nx, nz) in near(dx, dz) {
+                    let n = (nz * 16 + nx) as usize;
+                    let Some((_, low)) = runs[n] else { continue };
+                    if falls[n].is_some() || low >= hi || hi - low > FALL_MOST {
+                        continue;
+                    }
+                    let (x, z) = (chunk.x0 + nx, chunk.z0 + nz);
+                    if (low + 1..=hi).all(|y| (chunk.look)([x, y, z]) == Cell::Air && !chunk.in_structure([x, y, z])) {
+                        falls[n] = Some((low, hi));
+                    }
+                }
+            }
+        }
         let mut changed = false;
         for dz in 0..16i32 {
             for dx in 0..16i32 {
                 let k = (dz * 16 + dx) as usize;
                 let Some((lo, hi)) = runs[k] else { continue };
-                let (x, z) = (chunk.x0 + dx, chunk.z0 + dz);
-                let leaks = [(1, 0), (-1, 0), (0, 1), (0, -1)].iter().any(|&(ox, oz)| {
-                    let (nx, nz) = (dx + ox, dz + oz);
-                    if !(0..16).contains(&nx) || !(0..16).contains(&nz) {
-                        return false;
-                    }
-                    let held = runs[(nz * 16 + nx) as usize];
+                let leaks = near(dx, dz).any(|(nx, nz)| {
+                    let n = (nz * 16 + nx) as usize;
+                    let (held, fall) = (runs[n], falls[n]);
                     (lo..=hi).any(|y| {
-                        !held.is_some_and(|(l, h)| y >= l && y <= h) && (chunk.look)([x + ox, y, z + oz]) == Cell::Air
+                        !held.is_some_and(|(l, h)| y >= l && y <= h)
+                            && !fall.is_some_and(|(l, h)| y > l && y <= h)
+                            && (chunk.look)([chunk.x0 + nx, y, chunk.z0 + nz]) == Cell::Air
                     })
                 });
                 if leaks {
@@ -172,12 +201,20 @@ pub fn fill(world: &Arc<World>, chunk: &mut Chunk, skip: &[bool; 256]) {
     }
     for dz in 0..16 {
         for dx in 0..16 {
-            let Some((lo, hi)) = runs[(dz * 16 + dx) as usize] else { continue };
+            let k = (dz * 16 + dx) as usize;
             let (x, z) = (chunk.x0 + dx, chunk.z0 + dz);
-            for y in lo..=hi {
-                if !chunk.in_structure([x, y, z]) {
-                    (chunk.set)([x, y, z], "minecraft:water");
+            if let Some((lo, hi)) = runs[k] {
+                for y in lo..=hi {
+                    if !chunk.in_structure([x, y, z]) {
+                        (chunk.set)([x, y, z], "minecraft:water");
+                    }
                 }
+            }
+            if let Some((low, lip)) = falls[k] {
+                for y in low + 1..lip {
+                    (chunk.set)([x, y, z], "minecraft:water[level=8]");
+                }
+                (chunk.set)([x, lip, z], "minecraft:water[level=1]");
             }
         }
     }
