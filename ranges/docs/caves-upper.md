@@ -99,7 +99,19 @@ This tier changes only blocks.
 ![sky-0](caves-upper/inside/daylight-sky-0.png)
 ![bridge](caves-upper/inside/daylight-bridge.png)
 
-The engine proof (build, probes, ticks) is in the round-3 commit message and the report to Hydrology.
+**Engine (build 22, from a119a57):**
+
+| Check | Result |
+|---|---|
+| features_probe | 24 of 24 vanilla chunks identical; Ranges features the game can't run: 0 |
+| Ticks, ordinary run | 0 over 50 ms (Skies' work max 4.3 ms) |
+| Ticks at the great chamber (−399 −3672) | 0 over 50 ms (Skies' work max 14.0 ms) |
+| Skylights | 18 of 18 open into their tubes |
+| Sinkholes | 5 of 5 open into their chambers |
+| Structures | the same, on and off |
+| Ores, all | −3.7% (−3.4% before) |
+| Fluid ticks | 477 on / 478 off |
+| stage.lock | held 28 s |
 
 ## 0b. The ice caverns, round 2 (Hydrology's review of cc0a00b)
 
