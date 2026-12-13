@@ -54,12 +54,12 @@ pub enum Mat {
     /// A collapse's rubble: basalt and tuff (a tube's), or the country's stone and gravel (a hall's or a sinkhole's).
     TubeRubble,
     Rubble,
-    /// A great ice cavern's sheath: ice, packed ice and blue ice in level bands and broad masses, its rock showing
-    /// here and there.
+    /// A great ice cavern's sheath: packed ice and blue ice in level bands and broad masses, its rock showing here
+    /// and there.
     IceWall,
-    /// Its pillars and icicles: clear ice, banded with packed ice and blue ice (light shows through the clear).
+    /// Its pillars and icicles: packed ice banded with blue ice.
     IcePillar,
-    /// Its frozen falls: streams of ice down the wall, packed and blue in long vertical runs.
+    /// Its frozen falls: packed ice and blue ice in long vertical runs down the wall.
     FrozenFall,
 }
 
@@ -90,34 +90,16 @@ impl Mat {
                     return "minecraft:stone";
                 }
                 let band = (fy / 2.6 + 2.4 * ops::perlin(seed ^ 0x1CE7, fx / 23.0, fz / 23.0)).sin();
-                // (clear ice only in thin courses: a wall of it shows the dark rock behind)
-                if band > 0.5 {
-                    "minecraft:blue_ice"
-                } else if band > -0.8 {
-                    "minecraft:packed_ice"
-                } else {
-                    "minecraft:ice"
-                }
+                // (packed ice and blue ice only: plain ice melts by the light of a torch)
+                if band > 0.5 { "minecraft:blue_ice" } else { "minecraft:packed_ice" }
             }
             Mat::IcePillar => {
                 let band = (f64::from(y) / 3.1 + 1.5 * ops::perlin(seed ^ 0x1CE8, f64::from(x) / 9.0, f64::from(z) / 9.0)).sin();
-                if band > 0.78 {
-                    "minecraft:blue_ice"
-                } else if band > 0.45 {
-                    "minecraft:packed_ice"
-                } else {
-                    "minecraft:ice"
-                }
+                if band > 0.55 { "minecraft:blue_ice" } else { "minecraft:packed_ice" }
             }
             Mat::FrozenFall => {
                 let run = ops::perlin(seed ^ 0x1CE9, (f64::from(x) + f64::from(z)) / 2.5, f64::from(y) / 18.0);
-                if run > 0.35 {
-                    "minecraft:blue_ice"
-                } else if run > -0.2 {
-                    "minecraft:packed_ice"
-                } else {
-                    "minecraft:ice"
-                }
+                if run > 0.25 { "minecraft:blue_ice" } else { "minecraft:packed_ice" }
             }
             Mat::Rubble => match u() {
                 v if v < 0.45 => "minecraft:cobblestone",
@@ -173,6 +155,15 @@ pub const SULFUR_CODE: f32 = 7.5;
 /// The cave biomes the tier chooses, and their codes.
 pub fn cave_biomes() -> impl Iterator<Item = (&'static str, f32)> {
     super::on("upper").then_some(("minecraft:sulfur_caves", SULFUR_CODE)).into_iter()
+}
+
+/// The heights an ice cavern holds in column x z (its air and a few blocks of its shell), if one is there: the cells
+/// the deep tier's biome pass (caves/biome.rs) makes ranges:ice_caves. Cached a chunk at a time; off when the tier is.
+pub fn ice_cavern_band(world: &Arc<World>, x: i32, z: i32, _c: &Column) -> Option<(i32, i32)> {
+    if !super::on("upper") || super::super::reading_only() {
+        return None;
+    }
+    cavern::band(world, x, z)
 }
 
 /// The cave biome under column x z (`c`), if the tier chooses one: the sulfur caves under a geothermal site's patch

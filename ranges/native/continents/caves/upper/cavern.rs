@@ -51,14 +51,17 @@ pub struct Chasm {
     pub bridges: Vec<f64>,
 }
 
-/// A cavern: its points, chasms, grottos ([x, z, floor, radius]), crevasses (point indices), the way in (unit x z
-/// from its first point, and length), and its box.
+/// A cavern: its points, chasms, grottos ([x, z, floor, radius]), crevasses (point indices), daylight shafts, the
+/// way in (unit x z from its first point, and length), and its box.
 #[derive(Clone, Debug)]
 pub struct Cavern {
     pub pts: Vec<Pt>,
     pub chasms: Vec<Chasm>,
     pub grottos: Vec<[f64; 4]>,
     pub crevasses: Vec<usize>,
+    /// The daylight shafts: [x, z, radius, the floor they light] (down through the rock and the glacier from a
+    /// sinkhole-like funnel, onto the great chamber, through the chasms into the galleries, and into the grottos).
+    pub shafts: Vec<[f64; 4]>,
     pub adit: ([f64; 2], f64),
     pub min: [f64; 2],
     pub max: [f64; 2],
@@ -284,9 +287,9 @@ fn make(world: &Arc<World>, i: i32, j: i32) -> Option<Cavern> {
         }
         grottos.push([gx, gz, gf, r]);
     }
-    // the crevasses: two to four, where the roof is thinnest
+    // the crevasses: two to four, where the roof is thinnest (and the rim is safe, as a shaft's)
     let mut crevasses = Vec::new();
-    let mut order: Vec<usize> = (4..n - 4).filter(|&k| pts[k][6] < 0.05).collect();
+    let mut order: Vec<usize> = (4..n - 4).filter(|&k| pts[k][6] < 0.05 && rim(world, pts[k][0], pts[k][1], 3.0).is_some()).collect();
     let roof = |k: usize| f64::from(world.cached_column(pts[k][0] as i32, pts[k][1] as i32).ground) - pts[k][2] - pts[k][3];
     order.sort_by(|&a, &b| roof(a).total_cmp(&roof(b)));
     for k in order {
@@ -296,6 +299,53 @@ fn make(world: &Arc<World>, i: i32, j: i32) -> Option<Cavern> {
         if crevasses.iter().all(|&c: &usize| c.abs_diff(k) >= 8) {
             crevasses.push(k);
         }
+    }
+    // the daylight shafts: three to five over the great chamber, off its middle, one over each chasm between its
+    // bridges (the light falls past them into the gallery), and one into each grotto
+    let mut shafts: Vec<[f64; 4]> = Vec::new();
+    let try_shaft = |x: f64, z: f64, r: f64, floor: f64, roof: f64, shafts: &mut Vec<[f64; 4]>| {
+        if shafts.iter().any(|q| (q[0] - x).hypot(q[1] - z) < q[2] + r + 3.0) {
+            return;
+        }
+        if let Some(g) = rim(world, x, z, r)
+            && g - roof >= 4.0
+        {
+            shafts.push([x, z, r, floor]);
+        }
+    };
+    let at = |k: f64| {
+        let i = (k.max(0.0) as usize).min(n - 2);
+        let t = (k - i as f64).clamp(0.0, 1.0);
+        let (a, b) = (pts[i], pts[i + 1]);
+        let q: Vec<f64> = (0..5).map(|c| a[c] + t * (b[c] - a[c])).collect();
+        let (dx, dz) = (b[0] - a[0], b[1] - a[1]);
+        let l = dx.hypot(dz).max(1e-9);
+        (q, -dz / l, dx / l)
+    };
+    // (the chasms' first, so the light reaches their galleries: between the bridges, or either side of one)
+    for ch in &chasms {
+        let tries: Vec<f64> = if ch.bridges.len() >= 2 {
+            vec![(ch.bridges[0] + ch.bridges[1]) / 2.0, ch.bridges[0] - 0.75, ch.bridges[1] + 0.75]
+        } else {
+            vec![ch.bridges[0] + 0.75, ch.bridges[0] - 0.75]
+        };
+        for mid in tries {
+            let before = shafts.len();
+            let (q, ..) = at(mid);
+            try_shaft(q[0], q[1], 3.5, ch.bottom, q[2] + q[3], &mut shafts);
+            if shafts.len() > before {
+                break;
+            }
+        }
+    }
+    for (t, side) in [(-0.75, 0.3), (-0.45, -0.35), (-0.15, 0.4), (0.15, -0.4), (0.45, 0.35), (0.75, -0.3), (0.0, 0.0)] {
+        let (q, nx, nz) = at(m + t * half);
+        let r = 4.0 + 2.0 * unit(s, i.into(), j.into(), 0xCF0 + ((t + 1.0) * 10.0) as u64);
+        let (x, z) = (q[0] + nx * side * q[4], q[1] + nz * side * q[4]);
+        try_shaft(x, z, r, q[2], q[2] + q[3], &mut shafts);
+    }
+    for g in &grottos {
+        try_shaft(g[0], g[1], 2.2, g[2], g[2] + g[3] * 1.1, &mut shafts);
     }
     // the way in: back up the valley from its first point, climbing out to the ground
     let (bx, bz) = (pts[0][0] - pts[1][0], pts[0][1] - pts[1][1]);
@@ -322,7 +372,27 @@ fn make(world: &Arc<World>, i: i32, j: i32) -> Option<Cavern> {
         min[a] = min[a].min(e - 6.0);
         max[a] = max[a].max(e + 6.0);
     }
-    Some(Cavern { pts, chasms, grottos, crevasses, adit, min, max })
+    Some(Cavern { pts, chasms, grottos, crevasses, shafts, adit, min, max })
+}
+
+/// Whether a shaft of radius r may open to the sky at x z, as a sinkhole may (karst.rs): no water or volcano at it,
+/// water no nearer than 16 blocks, and gentle ground all round its funnel (no cut into a river, lake, coast or
+/// crater). The ground at its middle, if so.
+fn rim(world: &Arc<World>, x: f64, z: f64, r: f64) -> Option<f64> {
+    let c = world.cached_column(x as i32, z as i32);
+    if c.water > DRY || c.peak == 2 || c.to_water < 16.0 || f64::from(c.to_sea) < 48.0 {
+        return None;
+    }
+    let g = f64::from(c.ground);
+    let ring = r + 4.0;
+    for k in 0..12 {
+        let a = f64::from(k) * std::f64::consts::TAU / 12.0;
+        let n = world.cached_column((x + a.cos() * ring) as i32, (z + a.sin() * ring) as i32);
+        if n.water > DRY || n.peak == 2 || n.to_water < 10.0 || (f64::from(n.ground) - g).abs() > 9.0 {
+            return None;
+        }
+    }
+    Some(g)
 }
 
 pub struct Near {
@@ -400,6 +470,38 @@ pub fn beyond(near: &Near, x: i32, z: i32) -> Option<(f64, f64, f64)> {
         .min_by(|a, b| a.0.total_cmp(&b.0))
 }
 
+/// The heights an ice cavern holds in column x z, from its lowest floor (a gallery's, under a chasm) to the top of its
+/// roof, if one is there: for the cave biomes (deep/region.rs), as `cave_biome` gives its band. Cheap: the caverns
+/// near the chunk are kept a chunk at a time.
+pub fn band(world: &Arc<World>, x: i32, z: i32) -> Option<(i32, i32)> {
+    thread_local! {
+        static NEAR: std::cell::RefCell<(u64, i32, i32, Vec<Arc<Cavern>>)> = const { std::cell::RefCell::new((0, i32::MIN, 0, Vec::new())) };
+    }
+    let key = (world.seed(), x >> 4, z >> 4);
+    let caverns = NEAR.with_borrow_mut(|(s, i, j, v)| {
+        if (*s, *i, *j) != key {
+            *v = near(world, x & !15, z & !15).caverns;
+            (*s, *i, *j) = key;
+        }
+        v.clone()
+    });
+    if caverns.is_empty() {
+        return None;
+    }
+    let (out, floor, h) = beyond(&Near { caverns }, x, z)?;
+    (out < 0.0).then(|| ((floor - 2.0).floor() as i32, (floor + h + 3.0).ceil() as i32))
+}
+
+/// Whether block x y z lies in an ice cavern's air (its halls, chamber, galleries or grottos, within a block of
+/// their floors and roofs): for the deep tier's cave biomes (deep/region.rs), so the caverns' cells get theirs.
+pub fn inside(world: &Arc<World>, x: i32, y: i32, z: i32) -> bool {
+    let near = near(world, x & !15, z & !15);
+    match beyond(&near, x, z) {
+        Some((out, floor, h)) => out < 0.0 && f64::from(y) >= floor - 1.0 && f64::from(y) <= floor + h + 2.0,
+        None => false,
+    }
+}
+
 /// The cavern's spans in column x z.
 pub fn column(world: &Arc<World>, near: &Near, x: i32, z: i32, col: &Column, out: &mut Vec<Span>) {
     let (fx, fz) = (f64::from(x) + 0.5, f64::from(z) + 0.5);
@@ -412,6 +514,9 @@ pub fn column(world: &Arc<World>, near: &Near, x: i32, z: i32, col: &Column, out
         adit(seed, c, fx, fz, ground, out);
         for g in &c.grottos {
             grotto(seed, g, x, z, fx, fz, out);
+        }
+        for sh in &c.shafts {
+            shaft(seed, sh, fx, fz, ground, out);
         }
         let (d, q, k, u, side) = nearest(c, fx, fz);
         let [_, _, floor, h, w, room, narrow] = q;
@@ -467,9 +572,29 @@ pub fn column(world: &Arc<World>, near: &Near, x: i32, z: i32, col: &Column, out
         if crevasse {
             out.extend(Span::new(roof - 1.0, ground + OVERCUT, Mode::Cut, AIR, Kind::Ice));
         }
+        // a snow drift under each shaft, where its light falls
+        for sh in &c.shafts {
+            let ds = (fx - sh[0]).hypot(fz - sh[1]);
+            let cone = 2.5 - 0.45 * ds;
+            if inside && cone > 0.0 {
+                out.extend(Span::new(f, f + cone, Mode::Fill, Mat::Block("minecraft:snow_block"), Kind::Ice));
+            }
+        }
         if inside {
             let at = At { x, z, fx, fz, d, w, e, side, along, f, side_floor, roof, h, room, narrow, bridge };
+            let from = out.len();
             features(seed, c, &at, gallery, out);
+            // (under a shaft, no pillar, icicle or frozen fall in its light: it falls clear to the floor)
+            if c.shafts.iter().any(|sh| (fx - sh[0]).hypot(fz - sh[1]) < sh[2] + 1.5) {
+                let mut k = from;
+                while k < out.len() {
+                    if out[k].mode == Mode::Fill && matches!(out[k].mat, Mat::IcePillar | Mat::FrozenFall) {
+                        out.remove(k);
+                    } else {
+                        k += 1;
+                    }
+                }
+            }
         } else {
             glow_wall(seed, d, w, along, side_floor, side_floor + h * 0.3 + 3.0, out);
         }
@@ -512,13 +637,6 @@ fn pillar(dist: f64, r: f64, lo: f64, hi: f64, out: &mut Vec<Span>) {
         let t = ((y - lo) / (hi - lo).max(1.0)).clamp(0.0, 1.0);
         r + 2.5 * ((1.0 - t * 4.0).max(0.0).powi(2) + (t * 4.0 - 3.0).max(0.0).powi(2))
     };
-    if dist < 0.9 && r >= 2.0 {
-        let mut y = lo + 3.0;
-        while y < hi - 2.0 {
-            out.extend(Span::new(y, y + 1.0, Mode::Fill, Mat::Block("minecraft:sea_lantern"), Kind::Ice));
-            y += 6.0;
-        }
-    }
     let mut y = lo;
     while y < hi {
         let top = (y + 2.0).min(hi);
@@ -531,7 +649,6 @@ fn pillar(dist: f64, r: f64, lo: f64, hi: f64, out: &mut Vec<Span>) {
 
 /// The pillars, icicles, frozen falls, ledges, bridges, curtains, lights and snow of a column inside the cavern.
 fn features(seed: u64, c: &Cavern, a: &At, gallery: Option<(f64, f64)>, out: &mut Vec<Span>) {
-    let ice = Mat::Block("minecraft:ice");
     let (fx, fz) = (a.fx, a.fz);
     // the pillars along the halls: every 4 steps or so, off the middle
     let n = c.pts.len();
@@ -609,38 +726,18 @@ fn features(seed: u64, c: &Cavern, a: &At, gallery: Option<(f64, f64)>, out: &mu
     }
     // a bridge: blue ice under packed ice, snow on it, at the floor either side
     if a.bridge {
-        // (lanterns set in its underside every few blocks, so it shows against the dark of the chasm)
-        let under = if (a.x + a.z).rem_euclid(4) == 0 { "minecraft:sea_lantern" } else { "minecraft:blue_ice" };
-        out.extend(Span::new(a.side_floor - 2.0, a.side_floor - 1.0, Mode::Fill, Mat::Block(under), Kind::Ice));
+        out.extend(Span::new(a.side_floor - 2.0, a.side_floor - 1.0, Mode::Fill, Mat::Block("minecraft:blue_ice"), Kind::Ice));
         out.extend(Span::new(a.side_floor - 1.0, a.side_floor, Mode::Fill, Mat::Block("minecraft:packed_ice"), Kind::Ice));
         out.extend(Span::new(a.side_floor, a.side_floor + 1.0, Mode::Fill, Mat::Block("minecraft:snow[layers=2]"), Kind::Ice));
     }
-    // the roof's glow: broad patches of clear ice with sea lanterns behind, blue ice round them
+    // the roof's accents: broad patches of blue ice in the packed ice
     let g = ops::perlin(seed ^ 0xCA90, fx / 10.0, fz / 10.0);
     let r0 = a.roof.floor();
-    if g > 0.2 {
-        out.extend(Span::new(r0, r0 + 1.0, Mode::Line, ice, Kind::Ice));
-        out.extend(Span::new(r0 + 1.0, r0 + 2.0, Mode::Line, Mat::Block("minecraft:sea_lantern"), Kind::Ice));
-    } else if g > 0.08 {
+    if g > 0.15 {
         out.extend(Span::new(r0, r0 + 2.0, Mode::Line, Mat::Block("minecraft:blue_ice"), Kind::Ice));
     }
-    // the floor's: lanterns under ice in the snow (a 6-block lattice, half of them, more in the great chamber)
-    let (li, lj) = ((fx / 6.0).floor() as i32, (fz / 6.0).floor() as i32);
-    let share = 0.45 + 0.3 * a.room;
-    let spot = |salt: u64| {
-        let (sx, sz) = (li * 6 + 1 + (hash(seed ^ salt, li, 3, lj) * 4.0) as i32, lj * 6 + 1 + (hash(seed ^ salt, li, 4, lj) * 4.0) as i32);
-        (sx, sz) == (a.x, a.z) && hash(seed ^ salt, li, 5, lj) < share
-    };
-    if spot(0xCA8A) && a.e < 0.85 {
-        out.extend(Span::new(a.f - 1.0, a.f, Mode::Line, ice, Kind::Ice));
-        out.extend(Span::new(a.f - 2.0, a.f - 1.0, Mode::Line, Mat::Block("minecraft:sea_lantern"), Kind::Ice));
-    }
-    // the gallery under a chasm: its floor lit the same way, its roof hung with icicles
+    // the gallery under a chasm: a packed-ice floor, its roof hung with icicles
     if let Some((lf, lr)) = gallery {
-        if spot(0xCA8D) {
-            out.extend(Span::new(lf - 1.0, lf, Mode::Line, ice, Kind::Ice));
-            out.extend(Span::new(lf - 2.0, lf - 1.0, Mode::Line, Mat::Block("minecraft:sea_lantern"), Kind::Ice));
-        }
         out.extend(Span::new(lf - 1.0, lf, Mode::Line, Mat::Block("minecraft:packed_ice"), Kind::Ice));
         if hash(seed ^ 0xCA92, a.x, 0, a.z) < 0.18 && lr < a.f - 1.0 {
             let len = 1.0 + 3.0 * hash(seed ^ 0xCA93, a.x, 0, a.z);
@@ -655,8 +752,7 @@ fn features(seed: u64, c: &Cavern, a: &At, gallery: Option<(f64, f64)>, out: &mu
     }
 }
 
-/// A wall's glow, in a column just outside a cavern's (or grotto's) wall: in broad patches up the wall, clear ice
-/// on its face and sea lanterns a block in, blue ice round the patches.
+/// A wall's accents, in a column just outside a cavern's (or grotto's) wall: broad patches of blue ice up its face.
 fn glow_wall(seed: u64, d: f64, w: f64, along: f64, lo: f64, hi: f64, out: &mut Vec<Span>) {
     let depth = d - w;
     if depth >= 2.2 {
@@ -665,18 +761,32 @@ fn glow_wall(seed: u64, d: f64, w: f64, along: f64, lo: f64, hi: f64, out: &mut 
     let mut y = lo.floor();
     while y < hi {
         let g = ops::perlin(seed ^ 0xCA91, along * STEP / 12.0, y / 8.0);
-        let face = depth < 1.1;
-        let mat = if g > 0.15 {
-            Some(if face { "minecraft:ice" } else { "minecraft:sea_lantern" })
-        } else if g > 0.03 && face {
-            Some("minecraft:blue_ice")
-        } else {
-            None
-        };
-        if let Some(m) = mat {
-            out.extend(Span::new(y, y + 2.0, Mode::Line, Mat::Block(m), Kind::Ice));
+        if g > 0.1 && depth < 1.1 {
+            out.extend(Span::new(y, y + 2.0, Mode::Line, Mat::Block("minecraft:blue_ice"), Kind::Ice));
         }
         y += 2.0;
+    }
+}
+
+/// A daylight shaft's spans in a column: a throat straight down from the sky to under the cavern's roof (to its
+/// floor's height, so it opens whatever the roof does), its rock lined with ice; a funnel round its top, a snow lip.
+fn shaft(seed: u64, sh: &[f64; 4], fx: f64, fz: f64, ground: f64, out: &mut Vec<Span>) {
+    let [sx, sz, r, floor] = *sh;
+    let d = (fx - sx).hypot(fz - sz) * (1.0 + 0.1 * ops::perlin(seed ^ 0xCA99, fx / 4.0, fz / 4.0));
+    let rim = r + 3.0;
+    if d >= rim + 1.5 {
+        return;
+    }
+    if d < r {
+        out.extend(Span::new(floor + 2.0, ground + OVERCUT, Mode::Cut, AIR, Kind::Ice));
+    } else if d < rim {
+        let t = (d - r) / 3.0;
+        let top = ground - 3.0 * (1.0 - t);
+        out.extend(Span::new(top, ground + OVERCUT, Mode::Cut, AIR, Kind::Ice));
+        out.extend(Span::new(top - 1.0, top, Mode::Line, Mat::Block("minecraft:snow_block"), Kind::Ice));
+    }
+    if d >= r && d < r + 1.6 {
+        out.extend(Span::new(floor + 2.0, ground - 2.0, Mode::Line, Mat::IceWall, Kind::Ice));
     }
 }
 
@@ -694,8 +804,7 @@ fn grotto(seed: u64, g: &[f64; 4], x: i32, z: i32, fx: f64, fz: f64, out: &mut V
         out.extend(Span::new(floor, roof, Mode::Cut, AIR, Kind::Ice));
         let r0 = roof.floor();
         if ops::perlin(seed ^ 0xCA95, fx / 5.0, fz / 5.0) > 0.1 {
-            out.extend(Span::new(r0, r0 + 1.0, Mode::Line, Mat::Block("minecraft:ice"), Kind::Ice));
-            out.extend(Span::new(r0 + 1.0, r0 + 2.0, Mode::Line, Mat::Block("minecraft:sea_lantern"), Kind::Ice));
+            out.extend(Span::new(r0, r0 + 2.0, Mode::Line, Mat::Block("minecraft:blue_ice"), Kind::Ice));
         }
         if hash(seed ^ 0xCA96, x, 0, z) < 0.12 && roof - floor > 5.0 {
             let len = 1.0 + (roof - floor) * 0.4 * hash(seed ^ 0xCA97, x, 0, z);
@@ -803,6 +912,12 @@ pub fn sites_near(world: &Arc<World>, x: i32, z: i32, r: i32, out: &mut Vec<Site
 /// The crevasses and the way in, for Wilds: openings to the sky.
 pub fn sense(world: &Arc<World>, x: i32, z: i32, r: i32, sense: &mut Sense) {
     for c in near(world, x - 8, z - 8).caverns {
+        for sh in &c.shafts {
+            if (sh[0] - f64::from(x)).hypot(sh[1] - f64::from(z)) <= f64::from(r) {
+                let g = world.cached_column(sh[0] as i32, sh[1] as i32).ground;
+                sense.openings.push(([sh[0] as f32, g, sh[1] as f32], sh[2] as f32, [0.0, 1.0, 0.0]));
+            }
+        }
         for &i in &c.crevasses {
             let p = c.pts[i];
             if (p[0] - f64::from(x)).hypot(p[1] - f64::from(z)) <= f64::from(r) {
