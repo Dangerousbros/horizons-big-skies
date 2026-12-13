@@ -14,6 +14,8 @@
 use super::super::{Column, World, ops};
 use super::{Cell, Chunk, Kind, Sense, Site};
 
+pub mod blend;
+pub mod cavern;
 pub mod halls;
 pub mod ice;
 pub mod karst;
@@ -52,6 +54,13 @@ pub enum Mat {
     /// A collapse's rubble: basalt and tuff (a tube's), or the country's stone and gravel (a hall's or a sinkhole's).
     TubeRubble,
     Rubble,
+    /// A great ice cavern's sheath: ice, packed ice and blue ice in level bands and broad masses, its rock showing
+    /// here and there.
+    IceWall,
+    /// Its pillars and icicles: clear ice, banded with packed ice and blue ice (light shows through the clear).
+    IcePillar,
+    /// Its frozen falls: streams of ice down the wall, packed and blue in long vertical runs.
+    FrozenFall,
 }
 
 impl Mat {
@@ -74,6 +83,41 @@ impl Mat {
                 v if v < 0.8 => "minecraft:tuff",
                 _ => "minecraft:blackstone",
             },
+            Mat::IceWall => {
+                let (fx, fy, fz) = (f64::from(x), f64::from(y), f64::from(z));
+                let mass = ops::perlin(seed ^ 0x1CE6, fx / 15.0 + fy / 31.0, fz / 15.0 - fy / 27.0);
+                if mass < -0.42 {
+                    return "minecraft:stone";
+                }
+                let band = (fy / 2.6 + 2.4 * ops::perlin(seed ^ 0x1CE7, fx / 23.0, fz / 23.0)).sin();
+                if band > 0.6 {
+                    "minecraft:blue_ice"
+                } else if band > -0.25 {
+                    "minecraft:packed_ice"
+                } else {
+                    "minecraft:ice"
+                }
+            }
+            Mat::IcePillar => {
+                let band = (f64::from(y) / 3.1 + 1.5 * ops::perlin(seed ^ 0x1CE8, f64::from(x) / 9.0, f64::from(z) / 9.0)).sin();
+                if band > 0.78 {
+                    "minecraft:blue_ice"
+                } else if band > 0.45 {
+                    "minecraft:packed_ice"
+                } else {
+                    "minecraft:ice"
+                }
+            }
+            Mat::FrozenFall => {
+                let run = ops::perlin(seed ^ 0x1CE9, (f64::from(x) + f64::from(z)) / 2.5, f64::from(y) / 18.0);
+                if run > 0.35 {
+                    "minecraft:blue_ice"
+                } else if run > -0.2 {
+                    "minecraft:packed_ice"
+                } else {
+                    "minecraft:ice"
+                }
+            }
             Mat::Rubble => match u() {
                 v if v < 0.45 => "minecraft:cobblestone",
                 v if v < 0.75 => "minecraft:gravel",
@@ -139,6 +183,12 @@ pub fn cave_biome(world: &Arc<World>, x: i32, z: i32, c: &Column) -> Option<(f32
     if !super::on("upper") || super::super::reading_only() {
         return None;
     }
+    // under a volcano's cone, no cave biome at all (no lush or dripstone caves in it): plains' code, a biome with
+    // vanilla's plain ores and no cave decoration, from the tier line up under the surface's biome
+    if volcano_solid(c) > 0.25 {
+        let plains = super::super::ecology::code(super::super::ecology::B::Plains as usize);
+        return Some((plains, super::UPPER_FULL as i32 - 8, c.ground as i32 - super::super::ecology::SURFACE_DEPTH as i32));
+    }
     let seed = world.seed();
     // (a chunk at a time: whether any site's patch could reach it at all)
     thread_local! {
@@ -163,12 +213,23 @@ pub fn cave_biome(world: &Arc<World>, x: i32, z: i32, c: &Column) -> Option<(f32
         .then(|| (SULFUR_CODE, super::UPPER_FULL as i32 - 8, c.ground as i32 - 20))
 }
 
+/// How much a column lies in a volcano's cone, for vanilla's caves (terrain.rs `Field::Cover`, `Throat`, `Solid`): 1
+/// over the cone, faded out over its foot (0.72 to 0.97 of its reach), 0 off it or with the tier off. Vanilla's big,
+/// noodle and entrance caves are shut where it is 1, and its carvers' tunnels filled in the cone's core (`fill`).
+pub fn volcano_solid(c: &Column) -> f64 {
+    if c.peak != 2 || !super::on("upper") {
+        return 0.0;
+    }
+    1.0 - super::super::smooth(0.72, 0.97, f64::from(c.volcano.t))
+}
+
 /// The shapes about one chunk (and the margin they reach in from), worked out once.
 pub struct Prep {
     pub tubes: tubes::Near,
     pub sea: sea::Near,
     pub halls: halls::Near,
     pub karst: karst::Near,
+    pub caverns: cavern::Near,
 }
 
 impl Prep {
@@ -178,6 +239,7 @@ impl Prep {
             sea: sea::near(world, x0, z0),
             halls: halls::near(world, x0, z0),
             karst: karst::near(world, x0, z0),
+            caverns: cavern::near(world, x0, z0),
         }
     }
 
@@ -187,6 +249,7 @@ impl Prep {
         halls::column(world, &self.halls, x, z, c, out);
         tubes::column(world, &self.tubes, x, z, c, out);
         sea::column(world, &self.sea, x, z, c, out);
+        cavern::column(world, &self.caverns, x, z, c, out);
     }
 }
 
@@ -287,6 +350,7 @@ pub fn block(world: &Arc<World>, x: i32, y: i32, z: i32) -> Option<(&'static str
 pub fn fill(world: &Arc<World>, chunk: &mut Chunk) {
     let seed = world.seed();
     let prep = Prep::new(world, chunk.x0, chunk.z0);
+    solidify_cones(world, chunk);
     let mut columns: Vec<(i32, i32, Vec<Span>)> = Vec::new();
     // which columns hold a tube (the water table keeps out of them: no water by a tube's lava)
     let mut tube = [false; 256];
@@ -308,10 +372,51 @@ pub fn fill(world: &Arc<World>, chunk: &mut Chunk) {
     for (x, z, spans) in &columns {
         apply(seed, chunk, *x, *z, spans, &[Mode::Cut]);
     }
+    // the joins with vanilla's caves rounded (blend.rs)
+    let cuts: Vec<(i32, i32, i32, i32)> = columns
+        .iter()
+        .filter_map(|(x, z, spans)| {
+            let c: Vec<&Span> = spans.iter().filter(|s| s.mode == Mode::Cut).collect();
+            (!c.is_empty()).then(|| (*x, *z, c.iter().map(|s| s.lo).min().unwrap(), c.iter().map(|s| s.hi).max().unwrap()))
+        })
+        .collect();
+    // (not by a column the tier fills with water or lava, or seals: its fluid comes after)
+    let wet: std::collections::HashSet<(i32, i32)> = columns
+        .iter()
+        .filter(|(_, _, spans)| spans.iter().any(|s| s.mode == Mode::Seal || (s.mode == Mode::Fill && (s.mat == WATER || s.mat == LAVA))))
+        .map(|(x, z, _)| (*x, *z))
+        .collect();
+    blend::round(chunk, &cuts, &wet, |x, z| world.cached_column(x, z).ground as i32);
     for (x, z, spans) in &columns {
         apply(seed, chunk, *x, *z, spans, &[Mode::Fill, Mode::Line, Mode::Seal]);
     }
     table::fill(world, chunk, &tube);
+}
+
+/// Vanilla's carver tunnels in a volcano's core (its noise caves are shut there by the density): filled with the
+/// country rock from its surface's top 4 down to y 1, so the cone is solid but for the tier's tubes, cut after.
+fn solidify_cones(world: &Arc<World>, chunk: &mut Chunk) {
+    for dz in 0..16 {
+        for dx in 0..16 {
+            let (x, z) = (chunk.x0 + dx, chunk.z0 + dz);
+            let c = world.cached_column(x, z);
+            // (not under the sea or a stream: their water is the surface there)
+            if volcano_solid(&c) < 0.97 || c.volcano.crater || c.water > super::super::DRY || c.ground < 66.0 {
+                continue;
+            }
+            // the engine's own surface: the first block down that isn't open
+            let mut top = c.ground.ceil() as i32 + OVERCUT as i32;
+            while top > 1 && matches!((chunk.look)([x, top, z]), Cell::Air | Cell::Other) {
+                top -= 1;
+            }
+            for y in 1..top - 4 {
+                let p = [x, y, z];
+                if matches!((chunk.look)(p), Cell::Air | Cell::Water | Cell::Lava) && !chunk.in_structure(p) {
+                    (chunk.set)(p, if y < 4 { "minecraft:deepslate" } else { "minecraft:stone" });
+                }
+            }
+        }
+    }
 }
 
 /// Applies a column's spans of the given modes, in that order. A cut leaves a block whose side (in the chunk) or top
@@ -344,7 +449,7 @@ pub fn apply(seed: u64, chunk: &mut Chunk, x: i32, z: i32, spans: &[Span], modes
 }
 
 /// The tier's decoration in the chunk at x0 z0: the glacier caves and the cold country's ice (the glaciers are built
-/// at the local step, before this), the karst's dripstone and flowstone.
+/// at the local step, before this), the karst's dripstone and flowstone, and the palettes' fade into vanilla's caves.
 pub fn decorate(
     world: &Arc<World>,
     x0: i32,
@@ -355,6 +460,7 @@ pub fn decorate(
     springs::decorate(world, x0, z0, look, plan);
     ice::decorate(world, x0, z0, look, plan);
     karst::decorate(world, x0, z0, look, plan);
+    blend::decorate(world, x0, z0, look, plan);
 }
 
 /// The tier's cave volumes within r blocks of x z.
@@ -364,6 +470,7 @@ pub fn sites_near(world: &Arc<World>, x: i32, z: i32, r: i32) -> Vec<Site> {
     halls::sites_near(world, x, z, r, &mut out);
     karst::sites_near(world, x, z, r, &mut out);
     sea::sites_near(world, x, z, r, &mut out);
+    cavern::sites_near(world, x, z, r, &mut out);
     out
 }
 
@@ -374,4 +481,5 @@ pub fn sense(world: &Arc<World>, x: i32, z: i32, sense: &mut Sense) {
     karst::sense(world, x, z, r, sense);
     sea::sense(world, x, z, r, sense);
     springs::sense(world, x, z, r, sense);
+    cavern::sense(world, x, z, r, sense);
 }
