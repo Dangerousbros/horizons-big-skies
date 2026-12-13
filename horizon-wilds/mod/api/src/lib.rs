@@ -27,6 +27,7 @@ mod sprites;
 mod synth;
 mod volcano;
 mod cave;
+mod room;
 mod watch;
 mod water;
 mod wind;
@@ -1063,8 +1064,17 @@ impl State {
             (top != scan::NO_Y).then(|| f32::from(top) + 1.0)
         };
         let under = cave::cave(&land, eye);
+        // the space round the head, for the echo: rays through the blocks loaded (room.rs)
+        let block_at = |p: [i32; 3]| world.loaded([p[0], p[2]]).then(|| class_at(p));
+        let room = room::measure(&block_at, &land, eye);
         let k = 0.2;
         let e = &mut self.env;
+        if e.room_size <= 0.0 {
+            (e.room_size, e.room_open, e.room_hard) = (room.size, room.open, room.hard);
+        }
+        e.room_size += (room.size - e.room_size) * 0.5;
+        e.room_open += (room.open - e.room_open) * 0.5;
+        e.room_hard += (room.hard - e.room_hard) * 0.5;
         e.canopy += (canopy / weight - e.canopy) * k;
         e.under += (under - e.under) * k;
         e.enclosed += ((roof / weight).max(under) - e.enclosed) * k;

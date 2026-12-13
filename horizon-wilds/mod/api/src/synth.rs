@@ -31,6 +31,11 @@ pub struct Scene {
     pub howl: f32,
     /// A roof of rock: the open-air layers fall away, and what is left echoes.
     pub enclosed: f32,
+    /// The space round the listener (`room.rs`), for the echo (`Echoing::of`): its size (the mean free path, blocks;
+    /// 0 not known), how open to the sky (0 to 1), how hard its walls (1 rock and ice, 0 earth and leaves).
+    pub room_size: f32,
+    pub room_open: f32,
+    pub room_hard: f32,
     /// The listener's head is under water.
     pub underwater: f32,
     /// Running water the block scan hears (a brook; a mountain stream on high open ground).
@@ -191,21 +196,26 @@ pub enum Birdsong {
     Savanna,
 }
 
-/// A comb filter of the echo, with its own damping.
+/// A comb filter of the echo, its length gliding with the room (read between samples), with its own damping.
 struct Comb {
     line: Vec<f32>,
     at: usize,
     damp: f32,
 }
 impl Comb {
-    fn new(seconds: f32, rate: f32) -> Self {
-        Self { line: vec![0.0; (seconds * rate) as usize + 1], at: 0, damp: 0.0 }
+    fn new(longest: f32, rate: f32) -> Self {
+        Self { line: vec![0.0; (longest * rate) as usize + 2], at: 0, damp: 0.0 }
     }
-    fn run(&mut self, x: f32, feedback: f32) -> f32 {
-        let out = self.line[self.at];
-        self.damp = out * 0.72 + self.damp * 0.28;
+    /// `len` in samples (under the line's), `dark` how much of the treble each pass soaks up (0 none).
+    fn run(&mut self, x: f32, len: f32, feedback: f32, dark: f32) -> f32 {
+        let n = self.line.len();
+        let back = self.at as f32 + n as f32 - len;
+        let i = back as usize;
+        let f = back - i as f32;
+        let out = self.line[i % n] * (1.0 - f) + self.line[(i + 1) % n] * f;
+        self.damp = out * (1.0 - dark) + self.damp * dark;
         self.line[self.at] = x + self.damp * feedback;
-        self.at = (self.at + 1) % self.line.len();
+        self.at = (self.at + 1) % n;
         out
     }
 }
@@ -226,29 +236,130 @@ impl Allpass {
     }
 }
 
-/// One side of the echo: four combs side by side, then two all-passes.
+/// The combs' lengths in a room of scale 1 (ms; Schroeder and Moorer's, as Freeverb has them): a small cave's.
+const COMBS_MS: [f32; 8] = [25.3, 26.9, 29.0, 30.7, 32.2, 33.8, 35.3, 36.7];
+/// The longest a room scales them (a great cavern's).
+const SCALE_MAX: f32 = 2.6;
+/// The longest the first reflection waits (s).
+const PRE_MAX: f32 = 0.07;
+
+/// The echo's room, as heard: how long its combs are (1 a small cave's, `COMBS_MS`), how long its tail rings (s, to
+/// -60 dB), how much treble each pass soaks up, how long the first reflection waits (s).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Echoing {
+    pub scale: f32,
+    pub ring: f32,
+    pub dark: f32,
+    pub pre: f32,
+}
+
+impl Echoing {
+    /// From the space round the listener (`Scene::room_*`, `room.rs`): the bigger the longer its combs and the longer
+    /// it rings (a tunnel about half a second, a hall a second and a half, a great cavern near four); rock and ice
+    /// ringing on, earth, moss and snow soaking it up sooner and duller; the more open to the sky, the less of a room
+    /// (out on the land, a third of a second). With no room known (`room_size` 0), as the echo ever was: by `enclosed`.
+    pub fn of(now: &Scene) -> Echoing {
+        if now.room_size <= 0.0 {
+            return Echoing { scale: 1.0, ring: lerp(0.5, 1.5, now.enclosed), dark: 0.28, pre: 0.0 };
+        }
+        let size = now.room_size.clamp(1.0, 96.0);
+        let hard = now.room_hard.clamp(0.0, 1.0);
+        let closed = (0.15 + 0.075 * size).min(4.2) * lerp(0.55, 1.0, hard);
+        let ring = lerp(closed, 0.35, smooth(0.0, 0.4, now.room_open));
+        Echoing {
+            scale: (0.55 + size / 26.0).clamp(0.7, SCALE_MAX),
+            ring,
+            dark: lerp(0.55, 0.2, hard),
+            pre: (size / 343.0 * 0.5).min(PRE_MAX) * (1.0 - smooth(0.0, 0.4, now.room_open)),
+        }
+    }
+}
+
+/// One side of the echo: eight combs side by side, then four all-passes.
 struct Echo {
-    combs: [Comb; 4],
-    passes: [Allpass; 2],
+    combs: [Comb; 8],
+    passes: [Allpass; 4],
+    /// Each comb's length at scale 1 (samples).
+    lens: [f32; 8],
 }
 impl Echo {
     fn new(rate: f32, spread: f32) -> Self {
-        let comb = |ms: f32| Comb::new((ms + spread) / 1000.0, rate);
+        let ms = COMBS_MS.map(|ms| ms + spread);
         Self {
-            combs: [comb(35.3), comb(36.7), comb(33.8), comb(32.2)],
-            passes: [Allpass::new((5.0 + spread * 0.3) / 1000.0, rate), Allpass::new(0.0017, rate)],
+            combs: ms.map(|ms| Comb::new(ms * SCALE_MAX / 1000.0, rate)),
+            passes: [12.6, 10.0, 7.7, 5.1].map(|ms: f32| Allpass::new((ms + spread * 0.3) / 1000.0, rate)),
+            lens: ms.map(|ms| ms / 1000.0 * rate),
         }
     }
-    fn run(&mut self, x: f32, feedback: f32) -> f32 {
+    /// `feedback` each comb's, for its length (`Reverb::feedbacks`).
+    fn run(&mut self, x: f32, scale: f32, feedback: &[f32; 8], dark: f32) -> f32 {
         let mut sum = 0.0;
-        for comb in &mut self.combs {
-            sum += comb.run(x, feedback);
+        for ((comb, len), g) in self.combs.iter_mut().zip(self.lens).zip(feedback) {
+            sum += comb.run(x, len * scale, *g, dark);
         }
-        let mut out = sum * 0.25;
+        let mut out = sum * 0.125;
         for pass in &mut self.passes {
             out = pass.run(out);
         }
         out
+    }
+}
+
+/// The echo: the first reflection's wait, then a side of combs and all-passes for each ear, its room gliding (over
+/// two and a half seconds: from a tunnel into a great cavern, the tail opens out without a step).
+pub(crate) struct Reverb {
+    rate: f32,
+    pre: Vec<f32>,
+    at: usize,
+    sides: [Echo; 2],
+    /// The room as heard now, gliding to the one given.
+    pub(crate) now: Echoing,
+    feedback: [f32; 8],
+}
+
+impl Reverb {
+    pub(crate) fn new(rate: f32) -> Self {
+        let room = Echoing { scale: 1.0, ring: 0.5, dark: 0.28, pre: 0.0 };
+        let mut r = Self {
+            rate,
+            pre: vec![0.0; (PRE_MAX * rate) as usize + 2],
+            at: 0,
+            sides: [Echo::new(rate, 0.0), Echo::new(rate, 0.9)],
+            now: room,
+            feedback: [0.0; 8],
+        };
+        r.feedbacks();
+        r
+    }
+    /// Each comb's feedback for the tail to fall 60 dB in `ring` seconds, at its length now.
+    fn feedbacks(&mut self) {
+        for (g, len) in self.feedback.iter_mut().zip(self.sides[0].lens) {
+            let seconds = len * self.now.scale / self.rate;
+            *g = 10f32.powf(-3.0 * seconds / self.now.ring.max(0.05)).min(0.97);
+        }
+    }
+    /// Glide toward `to` over `dt` seconds (once a block).
+    pub(crate) fn glide(&mut self, to: Echoing, dt: f32) {
+        let k = 1.0 - (-dt / 2.5).exp();
+        let n = &mut self.now;
+        n.scale += (to.scale - n.scale) * k;
+        n.ring += (to.ring - n.ring) * k;
+        n.dark += (to.dark - n.dark) * k;
+        n.pre += (to.pre - n.pre) * k;
+        self.feedbacks();
+    }
+    /// One frame: the echo of `input` for each ear.
+    pub(crate) fn run(&mut self, input: f32) -> [f32; 2] {
+        let n = self.pre.len();
+        self.pre[self.at] = input;
+        let back = self.at as f32 + n as f32 - self.now.pre * self.rate;
+        let i = back as usize;
+        let f = back - i as f32;
+        let x = self.pre[i % n] * (1.0 - f) + self.pre[(i + 1) % n] * f;
+        self.at = (self.at + 1) % n;
+        let Echoing { scale, dark, .. } = self.now;
+        let feedback = self.feedback;
+        [self.sides[0].run(x, scale, &feedback, dark), self.sides[1].run(x, scale, &feedback, dark)]
     }
 }
 
@@ -259,7 +370,7 @@ pub struct Synth {
     rate: f32,
     /// The scene as heard: it follows the scene given over a moment, so nothing steps.
     now: Scene,
-    echo: [Echo; 2],
+    echo: Reverb,
     /// The last low-pass before the ear: wide open in the air, shut down under water.
     muffle: [f32; 2],
     left: [f32; BLOCK],
@@ -901,7 +1012,7 @@ impl Synth {
         Self {
             rate,
             now: Scene { right: [1.0, 0.0], ..Scene::default() },
-            echo: [Echo::new(rate, 0.0), Echo::new(rate, 0.9)],
+            echo: Reverb::new(rate),
             muffle: [0.0; 2],
             left: [0.0; BLOCK],
             right: [0.0; BLOCK],
@@ -925,11 +1036,18 @@ impl Synth {
     fn follow(&mut self, scene: &Scene, dt: f32) {
         let k = 1.0 - (-dt / 0.35).exp();
         let n = &mut self.now;
+        // (a room first known is heard at once: not grown from nothing)
+        if n.room_size <= 0.0 {
+            (n.room_size, n.room_open, n.room_hard) = (scene.room_size, scene.room_open, scene.room_hard);
+        }
         for (now, to) in [
             (&mut n.wind, scene.wind),
             (&mut n.leaves, scene.leaves),
             (&mut n.howl, scene.howl),
             (&mut n.enclosed, scene.enclosed),
+            (&mut n.room_size, scene.room_size),
+            (&mut n.room_open, scene.room_open),
+            (&mut n.room_hard, scene.room_hard),
             (&mut n.brook, scene.brook),
             (&mut n.falls, scene.falls),
             (&mut n.falls_big, scene.falls_big),
@@ -1001,14 +1119,15 @@ impl Synth {
 
         // ---- the echo, the last low-pass, and the loudness of it all
         let wet = 0.12 + 0.55 * now.enclosed;
-        let feedback = 0.62 + 0.24 * now.enclosed;
+        self.echo.glide(Echoing::of(&now), dt);
         let cutoff = lerp(16_000.0, 650.0, now.underwater).min(rate * 0.45);
         let pole = 1.0 - (-TAU * cutoff / rate).exp();
         let master = now.master * lerp(1.0, 0.6, now.underwater);
         for i in 0..frames {
             let input = self.send[i] + (self.left[i] + self.right[i]) * 0.15 * now.enclosed;
-            let l = self.left[i] + self.echo[0].run(input, feedback) * wet;
-            let r = self.right[i] + self.echo[1].run(input, feedback) * wet;
+            let [el, er] = self.echo.run(input);
+            let l = self.left[i] + el * wet;
+            let r = self.right[i] + er * wet;
             self.muffle[0] += (l - self.muffle[0]) * pole;
             self.muffle[1] += (r - self.muffle[1]) * pole;
             // (never past full scale, however much sings at once)
@@ -1072,6 +1191,84 @@ mod tests {
         let water = |enclosed: f32| water_beds(&Scene { brook: 0.8, enclosed, ..Scene::default() });
         assert!(water(1.0).cave.gain > 0.1 && water(1.0).brook.gain == 0.0);
         assert!(water(0.0).cave.gain == 0.0 && water(0.0).brook.gain > 0.1);
+    }
+
+    /// James: "a general reverb ... corresponding to the size of the cavern". The echo's tail (an impulse's decay,
+    /// to -60 dB, from its first 30 dB) by the room: a tunnel short and tight, a hall longer, a great cavern long; a
+    /// hall of earth shorter than one of rock; out on the open land almost none. Moving from a tunnel into a great
+    /// cavern, the tail grows without a step. And what it costs the audio thread. `--nocapture` prints each.
+    #[test]
+    fn the_echo_rings_as_long_as_the_room_is_big() {
+        let rate = 48_000.0;
+        let room = |size: f32, open: f32, hard: f32| Echoing::of(&Scene { room_size: size, room_open: open, room_hard: hard, enclosed: 1.0 - open, ..Scene::default() });
+        let tail = |e: Echoing| {
+            let mut r = Reverb::new(rate);
+            r.now = e;
+            r.feedbacks();
+            let n = (rate * 8.0) as usize;
+            let mut energy = Vec::with_capacity(n / 480 + 1);
+            let mut acc = 0.0f64;
+            for i in 0..n {
+                let [l, rr] = r.run(if i == 0 { 1.0 } else { 0.0 });
+                acc += f64::from(l * l + rr * rr);
+                if i % 480 == 479 {
+                    energy.push(acc);
+                    acc = 0.0;
+                }
+            }
+            // (Schroeder's backward integration: the decay from -5 to -35 dB, times two)
+            let mut left: Vec<f64> = energy.iter().rev().scan(0.0, |s, e| { *s += e; Some(*s) }).collect();
+            left.reverse();
+            let total = left[0];
+            let at = |db: f64| left.iter().position(|&e| 10.0 * (e / total).log10() < db).unwrap_or(left.len()) as f32 * 0.01;
+            2.0 * (at(-35.0) - at(-5.0))
+        };
+        let tunnel = tail(room(6.0, 0.0, 1.0));
+        let hall = tail(room(18.0, 0.0, 1.0));
+        let cavern = tail(room(46.0, 0.0, 1.0));
+        let earth = tail(room(18.0, 0.0, 0.15));
+        let outside = tail(room(48.0, 0.5, 0.2));
+        let unknown = tail(Echoing::of(&Scene::default()));
+        for (name, t) in [("a tunnel", tunnel), ("a hall of rock", hall), ("a great cavern", cavern), ("a hall of earth", earth), ("out on the land", outside), ("no room known", unknown)] {
+            println!("echo: {name:<16} rings {t:.2} s");
+        }
+        assert!(tunnel < 0.9 && tunnel > 0.3, "a tunnel: {tunnel}");
+        assert!(hall > 1.3 * tunnel && cavern > 1.5 * hall && cavern > 2.5, "{tunnel} {hall} {cavern}");
+        assert!(earth < 0.75 * hall, "earth {earth}, rock {hall}");
+        assert!(outside < 0.6, "out on the land: {outside}");
+        // the way from a tunnel into a great cavern: a block's step never more than a few percent
+        let mut r = Reverb::new(rate);
+        let (from, to) = (room(6.0, 0.0, 1.0), room(46.0, 0.0, 1.0));
+        r.now = from;
+        let dt = BLOCK as f32 / rate;
+        let mut worst = 0.0f32;
+        for _ in 0..(rate * 6.0 / BLOCK as f32) as usize {
+            let was = r.now;
+            r.glide(to, dt);
+            worst = worst.max((r.now.ring / was.ring - 1.0).abs()).max((r.now.scale / was.scale - 1.0).abs());
+        }
+        assert!(worst < 0.01 && (r.now.ring - to.ring).abs() < 0.2 * to.ring, "worst step {worst}, got to {:?}", r.now);
+        // its cost: the echo alone, and the whole synth deep in a cave
+        let mut r = Reverb::new(rate);
+        r.now = room(46.0, 0.0, 1.0);
+        r.feedbacks();
+        let seconds = 10.0;
+        let start = std::time::Instant::now();
+        let mut sink = 0.0;
+        for i in 0..(rate * seconds) as usize {
+            let [l, rr] = r.run((i as f32 * 0.37).sin() * 0.1);
+            sink += l + rr;
+        }
+        let echo = start.elapsed().as_secs_f32() / seconds;
+        crate::bank::get();
+        let mut synth = Synth::new(rate);
+        let cave = Scene { master: 1.0, enclosed: 1.0, drips: 1.0, room_size: 46.0, room_hard: 1.0, cave: Cave::Crystal, right: [1.0, 0.0], ..Scene::default() };
+        let mut out = vec![0.0; (rate * seconds) as usize * 2];
+        let start = std::time::Instant::now();
+        synth.render(&cave, &mut out);
+        let all = start.elapsed().as_secs_f32() / seconds;
+        println!("cost: the echo {:.2}% of a core, the whole synth in a cave {:.2}% ({sink:.1})", echo * 100.0, all * 100.0);
+        assert!(echo < 0.03, "the echo: {:.1}% of a core", echo * 100.0);
     }
 
     fn forest() -> Scene {

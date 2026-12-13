@@ -34,6 +34,11 @@ pub struct Env {
     /// cave (`cave::cave` at the head, over the land's tops round about). The land's top's sounds and motes fade
     /// out with it.
     pub under: f32,
+    /// The space round the listener (`room.rs`), for the echo: its size (blocks; 0 not yet known), how open to the
+    /// sky, how hard its walls.
+    pub room_size: f32,
+    pub room_open: f32,
+    pub room_hard: f32,
     /// Leaves within earshot, 0 to 1.
     pub trees: f32,
     /// Open water within earshot, 0 to 1; how much of it runs; water falling.
@@ -151,6 +156,9 @@ impl Default for Env {
             dusk: 0.0,
             rain: 0.0,
             thunder: 0.0,
+            room_size: 0.0,
+            room_open: 0.0,
+            room_hard: 0.0,
             wetness: 0.0,
             wind: [1.0, 0.0],
             wind_speed: 0.2,

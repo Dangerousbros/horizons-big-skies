@@ -48,6 +48,9 @@ pub fn scene(env: &Env, volume: f32, yaw: f32) -> Scene {
         leaves: env.trees.max(env.canopy) * surface,
         howl: env.altitude.max(0.8 * env.exposure) * (1.0 - 0.7 * env.trees) * surface,
         enclosed: env.enclosed,
+        room_size: env.room_size,
+        room_open: env.room_open,
+        room_hard: env.room_hard,
         underwater: if env.submerged { 1.0 } else { 0.0 },
         brook: (env.water * env.flowing * 1.4).min(1.0) * narrow,
         // (the falls the blocks show, or the map's out of sight: the louder, so never both; from where the fall
