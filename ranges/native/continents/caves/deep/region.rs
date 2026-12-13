@@ -190,10 +190,24 @@ fn choose(world: &Arc<World>, i: i64, j: i64) -> Option<Region> {
 
 /// The copper region round the trial chamber starting at block x z (None under the sea, or where the deep dark keeps
 /// trial chambers out).
+/// Whether the engine may find the deep dark where a trial chamber's start piece sits (y -40 to -20):
+/// the only overworld biome that refuses one. Vanilla's surface biomes (depth 1) give way to the deep
+/// dark (depth 1.1) at about depth 1.05, so this errs a little wide of it, leaving a start alone rather
+/// than styling the caves round a chamber the engine never builds.
+fn chamber_refused(c: &super::super::super::Column) -> bool {
+    f64::from(c.erosion) <= -0.375 + 0.03 && (-44..=-16).step_by(4).any(|y| (f64::from(c.ground) - f64::from(y)) / 128.0 >= 1.0)
+}
+
 fn copper_region(world: &Arc<World>, s: [f64; 2]) -> Option<Region> {
     let c = world.cached_column(s[0] as i32, s[1] as i32);
     if c.to_sea < SEA_CLEAR || deep_dark_under(&c) {
         return None;
+    }
+    // the start piece sits at the chunk's corner, the centre column eight blocks in
+    for [dx, dz] in [[-8, -8], [0, 0], [8, 8]] {
+        if chamber_refused(&world.cached_column(s[0] as i32 + dx, s[1] as i32 + dz)) {
+            return None;
+        }
     }
     Some(Region { style: Style::Copper, c: s, r: COPPER_REACH, seed: ops::mix(&[world.seed(), s[0] as u64, s[1] as u64, 0xC0]), heart: None })
 }
@@ -639,14 +653,15 @@ fn dress(pen: &mut Pen, r: &Region, seed: u64, [x, y, z]: [i32; 3], [wx, wz]: [i
             let stage = if near > 0.6 { 1 } else if near > 0.3 { 2 } else { 3 };
             let vein = noise3(r.seed ^ 0xC1, fx, fy, fz, 10.0).abs() < 0.05;
             let tuff = noise3(r.seed ^ 0xC2, fx, fy, fz, 14.0) > -0.25;
-            if vein && !floor {
+            // the plating takes at most half the chunk's copper, so the pipes and their bulbs keep the rest
+            if vein && !floor && pen.copper < COPPER_PER_CHUNK / 2 {
                 pen.paint(x, y, z, copper("cut_copper", stage, true));
             } else if tuff {
                 pen.paint(x, y, z, if floor && n > 0.35 { "minecraft:polished_tuff" } else { "minecraft:tuff" });
             }
             if vault {
                 pipes(pen, r, [x, y, z], [wx, wz], stage);
-                if h < 0.005 * w {
+                if h < 0.012 * w {
                     lantern(pen, [x, y, z], stage, (hash3(seed, wx, y, wz, 0xC3) * 3.0) as i32);
                 }
             } else if !floor && h < 0.0016 * w && y > FLOOR + 6 && y < TOP - 6 {
@@ -811,7 +826,7 @@ fn shard(pen: &mut Pen, seed: u64, [x, y, z]: [i32; 3], [wx, wz]: [i32; 2], d: [
 }
 
 /// Copper pipes along a copper cave's vault, running toward the trial chamber: lightning rods laid end to end, a grate
-/// at every joint and a lit bulb now and then.
+/// at every sixth block and a lit bulb at every ninth.
 fn pipes(pen: &mut Pen, r: &Region, [x, y, z]: [i32; 3], [wx, wz]: [i32; 2], stage: usize) {
     if !pen.vol.free(x, y - 1, z) {
         return;
@@ -825,7 +840,7 @@ fn pipes(pen: &mut Pen, r: &Region, [x, y, z]: [i32; 3], [wx, wz]: [i32; 2], sta
     if (across + off).rem_euclid(7) != 0 {
         return;
     }
-    let block = if along.rem_euclid(18) == 9 {
+    let block = if along.rem_euclid(9) == 4 {
         state(format!("{}[lit=true,powered=false]", copper("copper_bulb", stage.min(2), true)))
     } else if along.rem_euclid(6) == 0 {
         state(format!("{}[waterlogged=false]", copper("copper_grate", stage, true)))

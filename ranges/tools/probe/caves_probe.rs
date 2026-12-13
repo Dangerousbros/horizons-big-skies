@@ -50,12 +50,18 @@ fn main() -> Result<(), Error> {
     let continents = |seed: i64| {
         let stem = json!({"type": "minecraft:overworld", "generator": {"type": "minecraft:noise",
             "settings": "ranges:continents", "biome_source": {"type": "minecraft:multi_noise", "preset": "minecraft:overworld"}}});
-        OverworldGenerator::for_world_with_settings(data.clone(), seed, "minecraft:normal", "minecraft:overworld", false, Some(&stem))
+        OverworldGenerator::for_world_with_settings(data.clone(), seed, "minecraft:normal", "minecraft:overworld", true, Some(&stem))
     };
 
     // the child: caves off; the ores about the regions, and the structures about the sites and regions, as lines
     if args.get(3).map(String::as_str) == Some("time") {
         println!("TIME {}", chunk_time(&continents(seed)?, seed)?);
+        return Ok(());
+    }
+    if args.get(3).map(String::as_str) == Some("starts") {
+        for s in [seed, 7, 424242] {
+            trial_chambers(&continents(s)?, s)?;
+        }
         return Ok(());
     }
     if args.get(3).map(String::as_str) == Some("child") {
@@ -66,6 +72,11 @@ fn main() -> Result<(), Error> {
         for s in 0..20 {
             for (k, v) in structures(&continents(seed + s)?, seed + s)? {
                 println!("STRUCT {k} {v}");
+            }
+            if s < 4 {
+                for (k, v) in structure_blocks(&continents(seed + s)?, seed + s)? {
+                    println!("SBLK {k} {v}");
+                }
             }
         }
         return Ok(());
@@ -141,6 +152,21 @@ fn main() -> Result<(), Error> {
         t.lines().filter_map(|l| l.strip_prefix("STRUCT ")).filter_map(|l| l.split_once(' ')).map(|(k, v)| (k.to_owned(), v.to_owned())).collect()
     };
     let (off_ore, on_ore, off_struct, on_struct) = (ores(&text), ores(&text_on), structs(&text), structs(&text_on));
+    // the structures' own blocks, decorated, caves off and on
+    {
+        let blocks = |t: &str| -> BTreeMap<String, String> {
+            t.lines().filter_map(|l| l.strip_prefix("SBLK ")).filter_map(|l| l.split_once(' ')).map(|(k, v)| (k.to_owned(), v.to_owned())).collect()
+        };
+        let (off, on) = (blocks(&text), blocks(&text_on));
+        let n: usize = on.values().filter_map(|v| v.split_once(' ')).map(|(_, n)| n.parse::<usize>().unwrap_or(0)).sum();
+        let differ: Vec<&String> = on.iter().filter(|(k, v)| off.get(*k) != Some(*v)).map(|(k, _)| k).collect();
+        let names: std::collections::BTreeSet<&str> = on.keys().filter_map(|k| k.split('|').nth(1)).collect();
+        println!(
+            "structures' own blocks (decorated chunks round two trial chambers and the starts in them, 4 seeds): {} chunks, {n} blocks inside their pieces, {} chunks differ caves off and on {differ:?}; structures {names:?}",
+            on.len(),
+            differ.len()
+        );
+    }
     let cont = continents(seed)?;
     println!("ore in the regions' chunks (each chunk decorated, its 3x3 generated), deep caves off / on:");
     let (mut off_sum, mut on_sum) = (0, 0);
@@ -163,29 +189,7 @@ fn main() -> Result<(), Error> {
     println!("structures about the deep sites, the regions' hearts and the copper regions' trial chambers over 20 seeds: {same} chunks the same caves off and on, {} differ {:?} ({:.0} s)",
         differ.len(), &differ[..differ.len().min(8)], t.elapsed().as_secs_f64());
 
-    // the trial chambers' starts as worked out from the seed, against the engine's own (the copper regions' centres)
-    {
-        let map = rc::world(seed);
-        let mut w = cont.worker();
-        let (mut predicted, mut found, mut kept, mut kept_found) = (0, 0, 0, 0);
-        let starts = deep::spread_starts(seed, deep::TRIAL_CHAMBERS, [-4096.0, -4096.0, 4096.0, 4096.0], 0.0);
-        for s in starts.iter().take(40) {
-            let pos = ChunkPos::new((s[0] as i32) >> 4, (s[1] as i32) >> 4);
-            let names: Vec<String> = w.structure_starts(pos).iter().map(|st| st.name.clone()).collect();
-            let here = names.iter().any(|n| n.contains("trial_chambers"));
-            let ours = region::regions_in(&map, s[0] as i32, s[1] as i32, s[0] as i32, s[1] as i32)
-                .iter()
-                .any(|r| r.style == Style::Copper && (r.c[0] - s[0]).hypot(r.c[1] - s[1]) < 1.0);
-            predicted += 1;
-            found += usize::from(here);
-            kept += usize::from(ours);
-            kept_found += usize::from(ours && here);
-            if predicted <= 12 {
-                println!("  trial chamber start {:.0} {:.0}: engine starts {names:?}; copper region {}", s[0], s[1], if ours { "yes" } else { "no" });
-            }
-        }
-        println!("trial chambers: {predicted} starts worked out, {found} started by the engine; {kept} copper regions, {kept_found} of them on a real chamber");
-    }
+    trial_chambers(&cont, seed)?;
 
     // 3. the rivers' water after generation
     let map = rc::world(seed);
@@ -313,7 +317,7 @@ fn main() -> Result<(), Error> {
                 for qx in cx - n..=cx + n {
                     let p = w.generate_proto(ChunkPos::new(qx, qz))?;
                     for y in [-16, -24, -32, -40, -48] {
-                        for lz in 0..16 {
+                        for lz in 0..16i32 {
                             for lx in 0..16 {
                                 let b = p.terrain.block(lx, y, lz);
                                 let nm = name_of(b);
@@ -430,7 +434,7 @@ fn copper_ore(g: &OverworldGenerator, seed: i64, name_of: &dyn Fn(BlockStateId) 
             let mut n = 0;
             for y in -64..320 {
                 for lz in 0..16 {
-                    for lx in 0..16 {
+                    for lx in 0..16i32 {
                         if name_of(p.terrain.block(lx, y, lz)).ends_with("_ore") {
                             n += 1;
                         }
@@ -506,4 +510,104 @@ fn load_registry(resources: &Path) -> Result<&'static horizon_world::registry::B
         ("defaults", tag(&facts["defaults"])),
     ]))?;
     Ok(Box::leak(Box::new(registry)))
+}
+
+/// The trial chambers' starts as worked out from the seed, against the engine's own: every copper region
+/// should sit on a chamber the engine really builds.
+fn trial_chambers(cont: &OverworldGenerator, seed: i64) -> Result<(), Error> {
+    let map = rc::world(seed);
+    let mut w = cont.worker();
+    let (mut predicted, mut found, mut kept, mut kept_found) = (0, 0, 0, 0);
+    let starts = deep::spread_starts(seed, deep::TRIAL_CHAMBERS, [-4096.0, -4096.0, 4096.0, 4096.0], 0.0);
+    for s in starts.iter().take(120) {
+        let pos = ChunkPos::new((s[0] as i32) >> 4, (s[1] as i32) >> 4);
+        let here = w.structure_starts(pos).iter().any(|st| st.name.contains("trial_chambers"));
+        let ours = region::regions_in(&map, s[0] as i32, s[1] as i32, s[0] as i32, s[1] as i32)
+            .iter()
+            .any(|r| r.style == Style::Copper && (r.c[0] - s[0]).hypot(r.c[1] - s[1]) < 1.0);
+        predicted += 1;
+        found += usize::from(here);
+        kept += usize::from(ours);
+        kept_found += usize::from(ours && here);
+        if ours && !here {
+            println!("  copper region at {:.0} {:.0} with no chamber built there", s[0], s[1]);
+        }
+    }
+    println!("trial chambers, seed {seed}: {predicted} starts worked out, {found} started by the engine; {kept} copper regions, {kept_found} of them on a real chamber");
+    Ok(())
+}
+
+/// The blocks inside structures' pieces in the decorated chunks round the two nearest copper regions' trial chambers:
+/// a hash and a count a chunk, to compare caves off and on. Keys are "seed:cx,cz|structure names".
+fn structure_blocks(g: &OverworldGenerator, seed: i64) -> Result<Vec<(String, String)>, Error> {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let map = rc::world(seed);
+    let mut w = g.worker();
+    let mut all = region::regions_in(&map, -3072, -3072, 3072, 3072);
+    all.sort_by(|a, b| a.c[0].hypot(a.c[1]).total_cmp(&b.c[0].hypot(b.c[1])));
+    let mut chambers = Vec::new();
+    for r in all.iter().filter(|r| r.style == Style::Copper) {
+        let pos = ChunkPos::new((r.c[0] as i32) >> 4, (r.c[1] as i32) >> 4);
+        if w.structure_starts(pos).iter().any(|s| s.name.contains("trial_chambers")) {
+            chambers.push(pos);
+            if chambers.len() == 2 {
+                break;
+            }
+        }
+    }
+    let mut out = Vec::new();
+    for c in chambers {
+        let mut done = 0;
+        'chunks: for ring in 0..=4i32 {
+            for dz in -ring..=ring {
+                for dx in -ring..=ring {
+                    if dx.abs().max(dz.abs()) != ring {
+                        continue;
+                    }
+                    let pos = ChunkPos::new(c.x + dx, c.z + dz);
+                    let (x0, z0) = (pos.x * 16, pos.z * 16);
+                    // every piece, of every start this chunk references, that meets the chunk
+                    let refs = w.generate_proto(pos)?.structures().into_iter().map(|(n, c, _, _)| (n.to_owned(), c)).collect::<Vec<_>>();
+                    let mut boxes = Vec::new();
+                    let mut names = Vec::new();
+                    for (name, at) in refs {
+                        for st in w.structure_starts(at) {
+                            for piece in &st.pieces {
+                                let b = piece.bounding_box();
+                                if b.max[0] >= x0 && b.min[0] < x0 + 16 && b.max[2] >= z0 && b.min[2] < z0 + 16 {
+                                    boxes.push(b);
+                                }
+                            }
+                        }
+                        names.push(name.rsplit(':').next().unwrap_or("").to_owned());
+                    }
+                    if boxes.is_empty() {
+                        continue;
+                    }
+                    names.sort();
+                    names.dedup();
+                    let region = decorated(&mut w, pos)?;
+                    let p = &region[4];
+                    let (mut h, mut n) = (DefaultHasher::new(), 0usize);
+                    for lx in 0..16i32 {
+                        for lz in 0..16i32 {
+                            for y in -64..320 {
+                                let (x, z) = (x0 + lx, z0 + lz);
+                                if boxes.iter().any(|b| (b.min[0]..=b.max[0]).contains(&x) && (b.min[1]..=b.max[1]).contains(&y) && (b.min[2]..=b.max[2]).contains(&z)) {
+                                    (lx, y, lz, format!("{:?}", p.terrain.block(lx, y, lz))).hash(&mut h);
+                                    n += 1;
+                                }
+                            }
+                        }
+                    }
+                    out.push((format!("{seed}:{},{}|{}", pos.x, pos.z, names.join("+")), format!("{:x} {n}", h.finish())));
+                    done += 1;
+                    if done == 12 {
+                        break 'chunks;
+                    }
+                }
+            }
+        }
+    }
+    Ok(out)
 }
