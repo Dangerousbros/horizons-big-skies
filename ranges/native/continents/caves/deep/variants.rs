@@ -98,9 +98,9 @@ impl Garden {
                     if h < 0.7 {
                         plan.push((p, "minecraft:hanging_roots[waterlogged=false]"));
                     }
-                } else if h < 0.1 {
-                    // cave vines, glow berries on about a third
-                    let len = 2 + (hash3(self.seed, x, roof, z, 0xDEC1) * 8.0) as i32;
+                } else if h < 0.025 {
+                    // cave vines, here and there (vanilla's own lush caves hang theirs too), glow berries on about a third
+                    let len = 2 + (hash3(self.seed, x, roof, z, 0xDEC1) * 4.0) as i32;
                     let len = len.min(roof - floor - 3);
                     for k in 0..len {
                         let q = [x, roof - k, z];
@@ -111,6 +111,10 @@ impl Garden {
                         let b = if k + 1 == len { format!("minecraft:cave_vines[age=25,berries={berries}]") } else { format!("minecraft:cave_vines_plant[berries={berries}]") };
                         plan.push((q, state(b)));
                     }
+                } else if noise3(self.seed ^ 0x11C, f64::from(x), 0.0, f64::from(z), 7.0) > 0.0 && h < 0.75 {
+                    // glow lichen in patches on the vault: its glow shows the vault, and vanilla's own lush cave vines,
+                    // placed after these (their scan up stops at the lichen), hang fewer through the hall
+                    plan.push((p, "minecraft:glow_lichen[down=false,east=false,north=false,south=false,up=true,waterlogged=false,west=false]"));
                 }
                 // moss carpet over the moss floor, here and there
                 let f = [x, floor + 1, z];

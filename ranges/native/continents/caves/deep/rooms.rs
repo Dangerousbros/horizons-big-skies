@@ -8,6 +8,7 @@ use super::{
     Deep, FLOOR, Planned, Put, SIDES, TOP, Type, add, clear_of_structures, copper, fbm3, ground_suits, hash3, noise3,
     state,
 };
+use std::collections::HashMap;
 use std::f64::consts::TAU;
 use std::sync::Arc;
 
@@ -19,14 +20,15 @@ pub const BUDDING_CAP: f64 = 2.0 * VANILLA_GEODE_BUDDING;
 pub const VANILLA_GEODE_BUDDING: f64 = 25.3;
 /// Copper-family blocks a copper cave may hold at most (cut, chiseled, grates, bars, chain, bulbs, lanterns, rods),
 /// and lit bulbs.
-pub const COPPER_CAP: usize = 500;
+pub const COPPER_CAP: usize = 1200;
 /// Vanilla's copper ore in a chunk of these worlds: caves_probe's mean over 256 decorated chunks (seed 20261112) is
 /// 126.9, and about 100 in the copper caves' own chunks with the deep caves off.
 pub const VANILLA_COPPER_PER_CHUNK: f64 = 126.9;
 /// A copper cave's own ore, at most this a chunk over the chunks it spans: under a third of the vanilla amount, so the
 /// chunks keep well within vanilla's spread (the probe: about 100 a chunk off, 130 on).
 pub const COPPER_ORE_PER_CHUNK: f64 = 40.0;
-pub const BULB_CAP: usize = 8;
+/// Lit copper bulbs a copper cave holds at most (its gear hubs: about nine a gear).
+pub const BULB_CAP: usize = 60;
 
 fn bounds(c: [f64; 3], r: [f64; 3], pad: f64) -> ([i32; 3], [i32; 3]) {
     (
@@ -96,6 +98,8 @@ struct Spire {
     d: [f64; 3],
     len: f64,
     r: f64,
+    /// All tinted glass (dark against the violet walls), else amethyst with a glass tip.
+    glass: bool,
 }
 
 pub struct Geode {
@@ -128,9 +132,9 @@ impl Geode {
         for s in &self.spires {
             let b = [s.a[0] + s.d[0] * s.len, s.a[1] + s.d[1] * s.len, s.a[2] + s.d[2] * s.len];
             let (d, t) = seg(p, s.a, b);
-            let r = s.r * (1.0 - 0.8 * t);
+            let r = s.r * (1.0 - 0.7 * t);
             if d <= r {
-                let glass = t > 0.78 || (s.r >= 1.8 && d < r - 1.0 && t > 0.15);
+                let glass = s.glass || t > 0.75;
                 return Some(if glass { "minecraft:tinted_glass" } else { "minecraft:amethyst_block" });
             }
         }
@@ -203,13 +207,14 @@ impl Geode {
                         continue;
                     }
                     let h = hash3(self.seed, x, y, z, 0xB0D);
-                    let bud = if h < 0.03 {
+                    // clusters and buds on about a third of the inner faces: the cave lit violet by its own crystal
+                    let bud = if h < 0.12 {
                         "amethyst_cluster"
-                    } else if h < 0.055 {
+                    } else if h < 0.21 {
                         "large_amethyst_bud"
-                    } else if h < 0.08 {
+                    } else if h < 0.27 {
                         "medium_amethyst_bud"
-                    } else if h < 0.11 {
+                    } else if h < 0.32 {
                         "small_amethyst_bud"
                     } else {
                         break;
@@ -219,6 +224,36 @@ impl Geode {
                 }
             }
         }
+    }
+
+    /// Where to stand to see the chamber across its pool: by the far wall from it, looking over the pool.
+    pub fn showpiece(&self) -> ([f64; 3], f64, f64) {
+        let (dx, dz) = (self.pool.0[0] - self.c[0], self.pool.0[1] - self.c[2]);
+        let l = dx.hypot(dz).max(1e-6);
+        let (ux, uz) = (dx / l, dz / l);
+        let y = f64::from(self.floor) + 3.6;
+        let target = [self.pool.0[0], y - 2.0, self.pool.0[1]];
+        // the first place back from the far wall, a little aside if need be, whose sight of the pool no spire crosses
+        let clear = |e: [f64; 3]| {
+            let d = (target[0] - e[0]).hypot(target[2] - e[2]);
+            (0..d.ceil() as i32).all(|k| {
+                let t = f64::from(k) / d.max(1.0);
+                let p = [e[0] + (target[0] - e[0]) * t, e[1] + (target[1] - e[1]) * t, e[2] + (target[2] - e[2]) * t];
+                self.spire(p).is_none() && self.spire([p[0], p[1] + 1.0, p[2]]).is_none()
+            })
+        };
+        let mut eye = [self.c[0] - 0.55 * self.r[0] * ux, y, self.c[2] - 0.55 * self.r[2] * uz];
+        'find: for back in [0.55, 0.45, 0.35, 0.25, 0.15] {
+            for aside in [0.0, 0.2, -0.2, 0.4, -0.4] {
+                let e = [self.c[0] - back * self.r[0] * ux - aside * self.r[0] * uz, y, self.c[2] - back * self.r[2] * uz + aside * self.r[2] * ux];
+                if clear(e) {
+                    eye = e;
+                    break 'find;
+                }
+            }
+        }
+        let yaw = (target[2] - eye[2]).atan2(target[0] - eye[0]).to_degrees();
+        (eye, yaw, -8.0)
     }
 
     /// The blocks named `name` the geode leaves over its box (the last put at a height, as the fill does).
@@ -261,7 +296,8 @@ pub fn geode(world: &Arc<World>, rng: &mut ops::Rng, at: [f64; 2]) -> Option<(Ge
         return no("ground");
     }
     // spires from the floor up and the roof down, leaning in
-    let n = rng.int(9, 19) as usize;
+    // few and slender, so the chamber's own volume reads
+    let n = rng.int(5, 9) as usize;
     let mut spires = Vec::with_capacity(n);
     for _ in 0..n {
         let a = rng.uniform(0.0, TAU);
@@ -272,8 +308,8 @@ pub fn geode(world: &Arc<World>, rng: &mut ops::Rng, at: [f64; 2]) -> Option<(Ge
         let mut d = [-u[0] + rng.normal() * 0.35, -u[1] * 1.3 + rng.normal() * 0.2, -u[2] + rng.normal() * 0.35];
         let l = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt().max(1e-6);
         d = [d[0] / l, d[1] / l, d[2] / l];
-        let len = rng.uniform(8.0, (1.4 * r[0].min(r[2])).min(28.0).max(9.0));
-        spires.push(Spire { a: foot, d, len, r: rng.uniform(1.0, 2.4) });
+        let len = rng.uniform(7.0, (1.1 * r[0].min(r[2])).min(22.0).max(8.0));
+        spires.push(Spire { a: foot, d, len, r: rng.uniform(1.3, 2.1), glass: rng.f64() < 0.4 });
     }
     let pa = rng.uniform(0.0, TAU);
     let pool = ([c[0] + 0.35 * r[0] * pa.cos(), c[2] + 0.35 * r[2] * pa.sin()], rng.uniform(3.5, 7.0));
@@ -440,76 +476,87 @@ pub struct Grove {
     glow: f64,
 }
 
+/// The share of a site's floor (open blocks over a solid one) at block light 0, the light flooded from every source
+/// the site's own columns put through their own open blocks. `light` tells a block: None solid, Some(0) open (light
+/// passes, a floor may be under it), Some(level) a light source.
+fn dark_floor((min, max): ([i32; 3], [i32; 3]), column: &dyn Fn(i32, i32, &mut Vec<(i32, Put)>), light: &dyn Fn(&str) -> Option<u8>) -> f64 {
+    let n = [(max[0] - min[0] + 1) as usize, (max[1] - min[1] + 1) as usize, (max[2] - min[2] + 1) as usize];
+    let idx = |x: i32, y: i32, z: i32| ((y - min[1]) as usize * n[2] + (z - min[2]) as usize) * n[0] + (x - min[0]) as usize;
+    // 0 solid, 1 open, 2 a source (not a floor's air)
+    let mut kind = vec![0u8; n[0] * n[1] * n[2]];
+    let mut lit = vec![0u8; kind.len()];
+    let mut queue = std::collections::VecDeque::new();
+    let mut out = Vec::new();
+    let mut last: HashMap<i32, &str> = HashMap::new();
+    for z in min[2]..=max[2] {
+        for x in min[0]..=max[0] {
+            out.clear();
+            last.clear();
+            column(x, z, &mut out);
+            for &(y, p) in &out {
+                if (min[1]..=max[1]).contains(&y) && matches!(p, Put::Set(_) | Put::Seal(_)) {
+                    last.insert(y, p.block());
+                }
+            }
+            for (&y, &b) in &last {
+                let i = idx(x, y, z);
+                match light(b) {
+                    None => kind[i] = 0,
+                    Some(0) => kind[i] = 1,
+                    Some(l) => {
+                        kind[i] = 2;
+                        lit[i] = l;
+                        queue.push_back(i);
+                    }
+                }
+            }
+        }
+    }
+    let (sx, sz, sy) = (1, n[0], n[0] * n[2]);
+    while let Some(i) = queue.pop_front() {
+        let l = lit[i];
+        if l <= 1 {
+            continue;
+        }
+        let (x, rest) = (i % n[0], i / n[0]);
+        let (z, y) = (rest % n[2], rest / n[2]);
+        let mut go = |j: usize| {
+            if kind[j] == 1 && lit[j] < l - 1 {
+                lit[j] = l - 1;
+                queue.push_back(j);
+            }
+        };
+        if x > 0 { go(i - sx) }
+        if x + 1 < n[0] { go(i + sx) }
+        if z > 0 { go(i - sz) }
+        if z + 1 < n[2] { go(i + sz) }
+        if y > 0 { go(i - sy) }
+        if y + 1 < n[1] { go(i + sy) }
+    }
+    let (mut floors, mut dark) = (0u32, 0u32);
+    for i in sy..kind.len() {
+        if kind[i] == 1 && kind[i - sy] == 0 {
+            floors += 1;
+            if lit[i] == 0 {
+                dark += 1;
+            }
+        }
+    }
+    f64::from(dark) / f64::from(floors.max(1))
+}
+
 /// The share of a mushroom cave's floor left dark (block light 0: vanilla's monsters spawn there) at least.
 pub const DARK_FLOOR: f64 = 0.5;
 
 impl Grove {
     /// The share of the floor (air over ground) at block light 0, the light spread from each shroomlight through the
     /// cave's own air and water.
-    fn dark_share(&self, (min, max): ([i32; 3], [i32; 3])) -> f64 {
-        let n = [(max[0] - min[0] + 1) as usize, (max[1] - min[1] + 1) as usize, (max[2] - min[2] + 1) as usize];
-        let idx = |x: i32, y: i32, z: i32| ((y - min[1]) as usize * n[2] + (z - min[2]) as usize) * n[0] + (x - min[0]) as usize;
-        // 0 rock, 1 open, 2 shroomlight
-        let mut kind = vec![0u8; n[0] * n[1] * n[2]];
-        let mut out = Vec::new();
-        for z in min[2]..=max[2] {
-            for x in min[0]..=max[0] {
-                out.clear();
-                self.column(x, z, &mut out);
-                for &(y, p) in &out {
-                    if y < min[1] || y > max[1] {
-                        continue;
-                    }
-                    let k = match p {
-                        Put::Set("minecraft:air" | "minecraft:water") => 1,
-                        Put::Set("minecraft:shroomlight") => 2,
-                        Put::Set(_) | Put::Seal(_) => 0,
-                        _ => continue,
-                    };
-                    kind[idx(x, y, z)] = k;
-                }
-            }
-        }
-        let mut light = vec![0u8; kind.len()];
-        let mut queue = std::collections::VecDeque::new();
-        for (i, k) in kind.iter().enumerate() {
-            if *k == 2 {
-                light[i] = 15;
-                queue.push_back(i);
-            }
-        }
-        let (sx, sz) = (1, n[0]);
-        let sy = n[0] * n[2];
-        while let Some(i) = queue.pop_front() {
-            let l = light[i];
-            if l <= 1 {
-                continue;
-            }
-            let (x, rest) = (i % n[0], i / n[0]);
-            let (z, y) = (rest % n[2], rest / n[2]);
-            let mut go = |j: usize| {
-                if kind[j] == 1 && light[j] < l - 1 {
-                    light[j] = l - 1;
-                    queue.push_back(j);
-                }
-            };
-            if x > 0 { go(i - sx) }
-            if x + 1 < n[0] { go(i + sx) }
-            if z > 0 { go(i - sz) }
-            if z + 1 < n[2] { go(i + sz) }
-            if y > 0 { go(i - sy) }
-            if y + 1 < n[1] { go(i + sy) }
-        }
-        let (mut floors, mut dark) = (0u32, 0u32);
-        for i in sy..kind.len() {
-            if kind[i] == 1 && kind[i - sy] != 1 {
-                floors += 1;
-                if light[i] == 0 {
-                    dark += 1;
-                }
-            }
-        }
-        f64::from(dark) / f64::from(floors.max(1))
+    fn dark_share(&self, b: ([i32; 3], [i32; 3])) -> f64 {
+        dark_floor(b, &|x, z, out| self.column(x, z, out), &|name| match name {
+            "minecraft:air" | "minecraft:water" => Some(0),
+            "minecraft:shroomlight" => Some(15),
+            _ => None,
+        })
     }
 
     pub fn column(&self, x: i32, z: i32, out: &mut Vec<(i32, Put)>) {
@@ -707,7 +754,7 @@ impl Room {
     /// The vault's highest air over a column with footprint reach v (in whole steps of 2: a worked look).
     fn roof(&self, v: f64) -> i32 {
         // the gear hall stands near upright to three quarters of its height (its gears are in its long wall)
-        let r = self.h * (1.0 - v.min(1.0)).max(0.0).powf(if self.hall { 0.08 } else { 0.25 });
+        let r = self.h * (1.0 - v.min(1.0)).max(0.0).powf(if self.hall { 0.03 } else { 0.25 });
         self.floor + 2 * (r / 2.0).floor() as i32
     }
 
@@ -745,41 +792,54 @@ struct Gear {
     out: i32,
 }
 
+/// A gear's `out` when it stands on its edge in the floor, clear of any wall (no axle, no well behind it).
+const STANDING: i32 = 99;
+
 impl Gear {
     fn at(&self, x: i32, y: i32, z: i32) -> Option<&'static str> {
         let (n, a) = if self.axis == 0 { (z, x) } else { (x, z) };
         let (fa, fy) = (f64::from(a) + 0.5 - self.c[0], f64::from(y) + 0.5 - self.c[1]);
         let rho = fa.hypot(fy);
         let ang = fy.atan2(fa);
-        if n == self.plane + self.out && rho < 0.75 {
+        let wall = self.out != STANDING;
+        if wall && n == self.plane + self.out && rho < 0.75 {
             // the axle, standing out of the hub
             let axis = if self.axis == 0 { "z" } else { "x" };
             return Some(state(format!("{}[axis={axis},waterlogged=false]", copper("copper_chain", self.stage, self.waxed))));
+        }
+        if wall && n == self.plane - self.out && rho <= self.r + 2.0 {
+            // a dark well in the wall behind the wheel, so its rim, teeth and spokes stand out against it
+            return Some(if rho <= self.r + 1.0 { "minecraft:polished_deepslate" } else { "minecraft:deepslate_tiles" });
         }
         if n != self.plane {
             return None;
         }
         let (s, w) = (self.stage, self.waxed);
-        if rho < 0.75 {
-            return Some(state(format!("{}[lit=true,powered=false]", copper("copper_bulb", s, w))));
+        if rho < 1.75 {
+            // the hub: lit bulbs, kept bright (unweathered, waxed), the hall's own light
+            return Some(state(format!("{}[lit=true,powered=false]", copper("copper_bulb", self.stage.min(1), true))));
         }
-        if rho <= 1.75 {
+        if rho <= 2.75 {
             return Some(copper("chiseled_copper", s, w));
         }
-        if rho > self.r - 1.6 && rho <= self.r {
-            return Some(copper("cut_copper", s, w));
+        // the rim and its teeth, kept bright (waxed at its first stages); the spokes weathered darker: the wheel's
+        // round reads against its spokes, and both against the dark well
+        let rim = copper("cut_copper", 0, true);
+        if rho > self.r - 2.0 && rho <= self.r {
+            return Some(rim);
         }
-        if rho > self.r && rho <= self.r + 1.5 {
+        if rho > self.r && rho <= self.r + 1.6 {
             let f = (ang / TAU * self.teeth as f64 + self.phase).rem_euclid(1.0);
-            return (f < 0.5).then(|| copper("chiseled_copper", s, w));
+            return (f < 0.5).then_some(rim);
         }
+        // the spokes, solid (the wheel's web between them open on the dark well)
         let spoke = (ang / TAU * self.spokes as f64).rem_euclid(1.0);
         let off = (spoke.min(1.0 - spoke) * TAU / self.spokes as f64) * rho;
-        (off < 0.7).then(|| copper("copper_grate", s, w))
+        (off < 0.75).then(|| copper("cut_copper", s.max(2), w))
     }
 
     fn reach(&self) -> f64 {
-        self.r + 1.6
+        self.r + 2.1
     }
 }
 
@@ -792,7 +852,12 @@ pub struct Works {
     ore: f64,
     /// The share of the gear hall's wall face plated with cut copper.
     plates: f64,
+    /// The share of the lantern grid hung (turned down till the floor is dark enough).
+    lamps: f64,
 }
+
+/// The share of a copper cave's floor left dark (for vanilla's monsters) at least.
+pub const WORKS_DARK_FLOOR: f64 = 0.4;
 
 impl Works {
     fn passage(&self, x: f64, z: f64) -> Option<(f64, i32, &Passage)> {
@@ -842,6 +907,70 @@ impl Works {
         }
     }
 
+    /// The height of a lantern hung over column x z of a room, if one hangs there: a row along the gear train, a few
+    /// blocks out from it and over the wheels (lighting their faces), and a loose grid in every room.
+    fn lantern(&self, x: i32, z: i32, room: &Room, roof: i32) -> Option<i32> {
+        if roof - room.floor <= 7 {
+            return None;
+        }
+        if room.hall {
+            for g in self.gears.iter().filter(|g| g.out != STANDING) {
+                let (n, a) = if g.axis == 0 { (z, x) } else { (x, z) };
+                if n == g.plane + 4 * g.out && (f64::from(a) + 0.5 - g.c[0]).abs() <= g.r && (a - g.c[0].floor() as i32).rem_euclid(5) == 0 {
+                    let low = (g.c[1] + g.r + 1.0).ceil() as i32;
+                    return (low < roof - 1).then_some(low);
+                }
+            }
+        }
+        if x.rem_euclid(9) == 4 && z.rem_euclid(9) == 4 && hash3(self.seed, x, 0, z, 0x1A7) < 0.6 * self.lamps {
+            let len = 1 + (hash3(self.seed, x, 1, z, 0x1A8) * 3.0) as i32;
+            return Some(roof - len);
+        }
+        None
+    }
+
+    /// The share of the works' floor at block light 0.
+    fn dark_share(&self, b: ([i32; 3], [i32; 3])) -> f64 {
+        dark_floor(b, &|x, z, out| self.column(x, z, out), &|name| {
+            if name == "minecraft:air" || name == "minecraft:water" || name.contains("copper_chain") || name.contains("copper_grate") {
+                Some(0)
+            } else if name.contains("copper_lantern") {
+                Some(15)
+            } else if name.contains("copper_bulb") && name.contains("lit=true") {
+                // a bulb's light drops as it weathers
+                Some(if name.contains("oxidized") { 4 } else if name.contains("weathered") { 8 } else if name.contains("exposed") { 12 } else { 15 })
+            } else {
+                None
+            }
+        })
+    }
+
+    /// Where to stand to see the gear train whole: across the hall from it, a little up, looking at it (eye, yaw
+    /// degrees from +x toward +z, pitch degrees up).
+    pub fn showpiece(&self) -> Option<([f64; 3], f64, f64)> {
+        let hall = self.rooms.iter().find(|r| r.hall)?;
+        let train: Vec<&Gear> = self.gears.iter().filter(|g| g.out != STANDING).collect();
+        let g0 = train.first()?;
+        let along = train.iter().map(|g| g.c[0]).sum::<f64>() / train.len() as f64;
+        let cy = train.iter().map(|g| g.c[1]).sum::<f64>() / train.len() as f64;
+        let across = 2.0 * hall.w[1 - g0.axis] - 3.0;
+        let n = f64::from(g0.plane) + 0.5 + f64::from(g0.out) * across;
+        let eye_y = f64::from(hall.floor) + 4.6;
+        let eye = if g0.axis == 0 { [along, eye_y, n] } else { [n, eye_y, along] };
+        let yaw = match (g0.axis, -g0.out) {
+            (0, 1) => 90.0,
+            (0, _) => 270.0,
+            (_, 1) => 0.0,
+            _ => 180.0,
+        };
+        Some((eye, yaw, (cy - eye_y).atan2(across).to_degrees()))
+    }
+
+    /// The share of the works' floor left dark, over its box (the tests and the counts).
+    pub fn dark(&self, min: [i32; 3], max: [i32; 3]) -> f64 {
+        self.dark_share((min, max))
+    }
+
     pub fn column(&self, x: i32, z: i32, out: &mut Vec<(i32, Put)>) {
         let (fx, fz) = (f64::from(x) + 0.5, f64::from(z) + 0.5);
         let mut inside = false;
@@ -871,6 +1000,14 @@ impl Works {
                 }
                 for y in fl + 1..=roof {
                     out.push((y, Put::Set("minecraft:air")));
+                }
+                // copper lanterns hung on chain from the vault
+                if let Some(low) = self.lantern(x, z, room, roof) {
+                    let s = self.stage(x, roof, z, fl);
+                    for y in low + 1..=roof {
+                        out.push((y, Put::Set(state(format!("{}[axis=y,waterlogged=false]", copper("copper_chain", s, true))))));
+                    }
+                    out.push((low, Put::Set(state(format!("{}[hanging=true,waterlogged=false]", copper("copper_lantern", s, true))))));
                 }
                 out.push((roof + 1, Put::Set(self.wall(x, roof + 1, z, room, 1))));
                 out.push((roof + 2, Put::Damp("minecraft:deepslate")));
@@ -923,45 +1060,8 @@ impl Works {
         }
     }
 
-    pub fn decorate(&self, site: &Deep, x0: i32, z0: i32, look: &mut dyn FnMut([i32; 3]) -> Cell, plan: &mut Vec<([i32; 3], &'static str)>) {
-        let planned = Planned::new(site, x0, z0, 1);
-        for room in &self.rooms {
-            for z in z0..z0 + 16 {
-                for x in x0..x0 + 16 {
-                    let (fx, fz) = (f64::from(x) + 0.5, f64::from(z) + 0.5);
-                    let v = room.reach(fx, fz, 0.0);
-                    if v >= 1.0 {
-                        continue;
-                    }
-                    let roof = room.roof(v).min(TOP - 2);
-                    let s = self.stage(x, roof, z, room.floor);
-                    // lanterns hung on chain from the vault, on a loose grid
-                    if x.rem_euclid(9) == 4 && z.rem_euclid(9) == 4 && hash3(self.seed, x, 0, z, 0x1A7) < 0.6 && roof - room.floor > 7 {
-                        let len = 1 + (hash3(self.seed, x, 1, z, 0x1A8) * 3.0) as i32;
-                        let top = [x, roof, z];
-                        if look(add(top, [0, 1, 0])) != Cell::Air && (0..=len).all(|k| look([x, roof - k, z]) == Cell::Air) {
-                            for k in 0..len {
-                                plan.push(([x, roof - k, z], state(format!("{}[axis=y,waterlogged=false]", copper("copper_chain", s, true)))));
-                            }
-                            plan.push(([x, roof - len, z], state(format!("{}[hanging=true,waterlogged=false]", copper("copper_lantern", s, true)))));
-                        }
-                    }
-                    // copper torches on the walls, low
-                    let y = room.floor + 2;
-                    let p = [x, y, z];
-                    if planned.at(p) == Some("minecraft:air") && look(p) == Cell::Air && hash3(self.seed, x, y, z, 0x70C) < 0.05 {
-                        for (d, facing) in &SIDES[2..] {
-                            let n = add(p, *d);
-                            if look(n) != Cell::Air && planned.at(n).is_some_and(|b| !b.contains("air")) {
-                                plan.push((p, state(format!("minecraft:copper_wall_torch[facing={facing}]"))));
-                                break;
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
+    /// Nothing: the works' lights hang in their own columns (so the dark floor is measured with them).
+    pub fn decorate(&self, _site: &Deep, _x0: i32, _z0: i32, _look: &mut dyn FnMut([i32; 3]) -> Cell, _plan: &mut Vec<([i32; 3], &'static str)>) {}
 
     /// The copper-family blocks and lit bulbs the works hold, and their copper ore, counted over every column (for the
     /// tests and the counts).
@@ -1005,11 +1105,12 @@ pub fn works(world: &Arc<World>, rng: &mut ops::Rng, at: [f64; 2], cell: [f64; 4
         let (w, h) = if hall {
             let long = rng.uniform(22.0, 30.0);
             let short = rng.uniform(11.0, 15.0);
-            (if rng.f64() < 0.5 { [long, short] } else { [short, long] }, rng.uniform(16.0, 22.0))
+            (if rng.f64() < 0.5 { [long, short] } else { [short, long] }, rng.uniform(20.0, 26.0))
         } else {
             ([rng.uniform(10.0, 20.0), rng.uniform(10.0, 20.0)], rng.uniform(10.0, 16.0))
         };
-        let floor = (floor0 + rng.int(-3, 4) as i32).min(TOP - h as i32 - 4);
+        // (the hall's pit goes 4 under its floor, all of it over FLOOR)
+        let floor = (floor0 + rng.int(-3, 4) as i32).min(TOP - h as i32 - 4).max(FLOOR + 4);
         if k > 0 {
             let prev = rooms[k - 1];
             let gap = prev.w[0].max(prev.w[1]) + w[0].max(w[1]) + rng.uniform(10.0, 22.0);
@@ -1035,24 +1136,26 @@ pub fn works(world: &Arc<World>, rng: &mut ops::Rng, at: [f64; 2], cell: [f64; 4
     let hall = rooms[0];
     let ax = hall.axis();
     let side = if rng.f64() < 0.5 { 1.0 } else { -1.0 };
-    let wall = (hall.c[1 - ax] + side * (hall.w[1 - ax] + 0.5)).floor() as i32;
+    // the wheels in the hall's last air before its long wall (the wall itself their dark well)
     let out = -(side as i32);
+    let wall = (hall.c[1 - ax] + side * (hall.w[1 - ax] + 0.5)).floor() as i32 + out;
     let mut gears = Vec::new();
     let mut along = hall.c[ax] - hall.w[ax] * 0.75;
     let mut phase = rng.f64();
-    let top = f64::from(hall.roof(0.9)) - 1.0;
+    let top = f64::from(hall.roof(0.99)) - 1.0;
     for k in 0..rng.int(2, 4) {
-        let r = rng.uniform(4.5, 8.5).min((top - f64::from(hall.floor)) / 2.0 - 1.0);
-        if r < 4.0 {
+        let r = rng.uniform(5.5, 8.5).min((top - f64::from(hall.floor) - 4.0) / 2.0);
+        if r < 4.5 {
             break;
         }
         // meshed: the next's teeth in the last's gaps
         along += if k > 0 { r + 0.2 } else { r };
-        let cy = f64::from(hall.floor) + r * rng.uniform(0.55, 0.9) + 1.0;
+        // clear of the floor, teeth and all (a wheel to be seen whole)
+        let cy = f64::from(hall.floor) + r + 2.5 + rng.uniform(0.0, (top - f64::from(hall.floor) - 2.0 * r - 4.0).max(0.0));
         if along + r + 1.5 > hall.c[ax] + hall.w[ax] * 0.85 {
             break;
         }
-        let teeth = ((TAU * r) / 3.2).round() as usize;
+        let teeth = ((TAU * r) / 4.4).round() as usize;
         gears.push(Gear { axis: ax, plane: wall, c: [along, cy], r, teeth, phase, spokes: if r > 6.5 { 6 } else { 4 }, stage: rng.int(1, 4) as usize, waxed: rng.f64() < 0.34, out });
         along += r + 1.5;
         phase = 0.5 - phase;
@@ -1062,16 +1165,16 @@ pub fn works(world: &Arc<World>, rng: &mut ops::Rng, at: [f64; 2], cell: [f64; 4
     gears.push(Gear {
         axis: 1 - ax,
         plane: fin_at,
-        c: [hall.c[1 - ax] + rng.uniform(-2.0, 2.0), f64::from(hall.floor) - 0.35 * fin_r],
+        c: [hall.c[1 - ax] + rng.uniform(-2.0, 2.0), f64::from(hall.floor) + 0.2 * fin_r],
         r: fin_r,
-        teeth: ((TAU * fin_r) / 3.2).round() as usize,
+        teeth: ((TAU * fin_r) / 4.4).round() as usize,
         phase: rng.f64(),
         spokes: 4,
         stage: 3,
         waxed: false,
-        out: 99,
+        out: STANDING,
     });
-    let mut works = Works { seed, rooms: rooms.clone(), passages, gears, ore: 0.35, plates: 0.2 };
+    let mut works = Works { seed, rooms: rooms.clone(), passages, gears, ore: 0.35, plates: 0.2, lamps: 1.0 };
     let _ = &rooms;
     // the box
     let mut b = ([i32::MAX; 3], [i32::MIN; 3]);
@@ -1113,6 +1216,16 @@ pub fn works(world: &Arc<World>, rng: &mut ops::Rng, at: [f64; 2], cell: [f64; 4
         if works.counts(b.0, b.1).0 > COPPER_CAP {
             return no("copper cap");
         }
+    }
+    // dark enough: the lantern grid thinned till WORKS_DARK_FLOOR of the floor is dark (the gear train's own lights kept)
+    for _ in 0..6 {
+        if works.dark_share(b) >= WORKS_DARK_FLOOR {
+            break;
+        }
+        works.lamps *= 0.5;
+    }
+    if works.dark_share(b) < WORKS_DARK_FLOOR {
+        return no("too bright");
     }
     Some((works, b))
 }

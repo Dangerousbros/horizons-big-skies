@@ -152,6 +152,9 @@ fn copper_caves_keep_to_their_caps() {
             let Plan::Copper(w) = &s.plan else { continue };
             n += 1;
             let (cu, bulbs, ore) = w.counts(s.min, s.max);
+            let dark = w.dark(s.min, s.max);
+            println!("seed {seed} copper at {:?}: {:.0}% of its floor dark", s.min, dark * 100.0);
+            assert!(dark >= deep::rooms::WORKS_DARK_FLOOR, "a copper cave with {:.0}% of its floor dark", dark * 100.0);
             let chunks = ((s.max[0] - s.min[0]) / 16 + 1) * ((s.max[2] - s.min[2]) / 16 + 1);
             println!("seed {seed} copper at {:?}: {cu} copper blocks, {bulbs} bulbs, {ore} ore over {chunks} chunks", s.min);
             assert!(cu <= deep::rooms::COPPER_CAP, "{cu} copper blocks");

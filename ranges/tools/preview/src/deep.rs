@@ -703,6 +703,13 @@ fn site_frames(world: &Arc<continents::World>, x: i32, z: i32, kind: Option<&str
     let lights = v.vox.iter().filter(|x| matches!(x, Vox::Solid(id) if look(&v.names[*id as usize]).1 > 0)).count();
     let lit = v.light.iter().filter(|l| **l > 0).count();
     println!("eye {bx} {} {bz}; {} kinds of block, {lights} light sources, {lit} lit blocks", eye + 1, v.names.len());
+    if let Some((e, yaw, pitch)) = s.showpiece() {
+        // the showpiece, looked at straight: its own volume about the eye
+        let v = plan_volume(world, [e[0] as i32 - 80, -64, e[2] as i32 - 80], [160, 72, 160]);
+        println!("showpiece eye {:.0} {:.0} {:.0} yaw {yaw:.0} pitch {pitch:.0}", e[0].floor(), e[1].floor(), e[2].floor());
+        render_view(&v, e, yaw, pitch, 11, Path::new(&format!("{prefix}_aim_shape.png")))?;
+        render_view(&v, e, yaw, pitch, 0, Path::new(&format!("{prefix}_aim.png")))?;
+    }
     for (k, yaw) in [0, 90, 180, 270].into_iter().enumerate() {
         let e = [f64::from(bx) + 0.5, f64::from(eye) + 1.6, f64::from(bz) + 0.5];
         render_view(&v, e, f64::from(yaw), 0.0, 11, Path::new(&format!("{prefix}_shape{k}.png")))?;

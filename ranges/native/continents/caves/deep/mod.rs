@@ -28,9 +28,9 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 /// The cells the sites are chosen on (blocks; a tile's 16,384 is a whole number of them).
-pub const CELL: f64 = 1024.0;
+pub const CELL: f64 = 512.0;
 /// The share of cells that hold a site (before the map turns some down).
-pub const SHARE: f64 = 0.62;
+pub const SHARE: f64 = 0.75;
 /// The highest block a deep site sets (under the band's foot, y -8, with a block of rock between).
 pub const TOP: i32 = -10;
 /// The lowest air or water a deep site makes: vanilla's aquifers hold lava under y -54.
@@ -122,6 +122,16 @@ impl Deep {
             Plan::Copper(p) => p.column(x, z, out),
             Plan::Lush(p) => p.column(x, z, out),
             Plan::Dark(p) => p.column(x, z, out),
+        }
+    }
+
+    /// Where to stand to see the site's showpiece (the gear train, the crystal chamber), for the frames: the eye, the
+    /// yaw (degrees from +x toward +z) and the pitch (degrees up).
+    pub fn showpiece(&self) -> Option<([f64; 3], f64, f64)> {
+        match &self.plan {
+            Plan::Copper(p) => p.showpiece(),
+            Plan::Crystal(p) => Some(p.showpiece()),
+            _ => None,
         }
     }
 

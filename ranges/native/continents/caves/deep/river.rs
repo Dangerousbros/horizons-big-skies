@@ -240,6 +240,17 @@ pub fn plan(world: &Arc<World>, rng: &mut ops::Rng, at: [f64; 2], cell: [f64; 4]
         }
         pts.push([p[0] + STEP * a.cos(), p[1] + STEP * a.sin()]);
     }
+    // never back within reach of itself (two stretches at their own levels side by side would open one's water on the
+    // other's air): every pair of points apart along the course keeps two tunnels' widths and their shells apart
+    let clear = 2.0 * (3.2 + LEDGE + SHELL) + 4.0;
+    let skip = (2.0 * clear / STEP).ceil() as usize;
+    for i in 0..n {
+        for j in i + skip..n {
+            if (pts[i][0] - pts[j][0]).hypot(pts[i][1] - pts[j][1]) < clear {
+                return no("crosses itself");
+            }
+        }
+    }
     let dir: Vec<[f64; 2]> = (0..n)
         .map(|k| {
             let (a, b) = (pts[k.saturating_sub(1)], pts[(k + 1).min(n - 1)]);
