@@ -135,12 +135,30 @@ def lock_holder():
         return None, 0.0
 
 
+def lock_is_ours(text):
+    """Whether the lock's line names exactly this session. The line is "<session> YYYY-MM-DD HH:MM"; the name is matched
+    whole, never as a prefix (a session "ranges-caves" once took and then deleted "ranges-caves-upper"'s lock)."""
+    m = re.fullmatch(r"(.*) \d{4}-\d{2}-\d{2} \d{2}:\d{2}", text)
+    return (m.group(1) if m else text) == args.session
+
+
 def take_lock():
     global lock_taken
     deadline = time.time() + args.wait * 60
     while True:
         text, age = lock_holder()
-        if text is None or text.startswith(args.session):
+        line = f"{args.session} {datetime.datetime.now():%Y-%m-%d %H:%M}\n"
+        if text is None:
+            # created only if absent, so two builds starting together can't both take it
+            try:
+                fd = os.open(LOCK, os.O_WRONLY | os.O_CREAT | os.O_EXCL)
+            except FileExistsError:
+                continue
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                f.write(line)
+            break
+        if lock_is_ours(text):
+            LOCK.write_text(line, encoding="utf-8")
             break
         if age >= 7200:
             sys.exit(f"stage.lock is held by another session and is {age / 3600:.1f} h old: {text!r}. Ask that session; "
@@ -148,7 +166,6 @@ def take_lock():
         if time.time() > deadline:
             sys.exit(f"stage.lock is held: {text!r} ({age / 60:.0f} min old). Try again later, or --wait MINUTES.")
         time.sleep(30)
-    LOCK.write_text(f"{args.session} {datetime.datetime.now():%Y-%m-%d %H:%M}\n", encoding="utf-8")
     lock_taken = time.time()
     say(f"took {LOCK}")
 
@@ -156,7 +173,7 @@ def take_lock():
 def release_lock():
     global lock_taken
     text, _ = lock_holder()
-    if text is not None and text.startswith(args.session):
+    if text is not None and lock_is_ours(text):
         LOCK.unlink()
         say(f"released stage.lock (held {time.time() - lock_taken:.0f} s)" if lock_taken else "released stage.lock")
     lock_taken = None
