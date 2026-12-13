@@ -10,6 +10,15 @@
 //! Nothing here touches the game.
 use crate::habitat::{Habitat, Kind, habitat};
 
+/// How much of the water `d` blocks off is heard (1 at hand, a half at 10 blocks): `Env::water` sums a chunk's water
+/// blocks by it, over 45.
+/// The running water blocks heard (by `heard`) that make `Env::running` 1: a big river at hand.
+pub const RUNNING: f32 = 220.0;
+
+pub fn heard(d: f32) -> f32 {
+    1.0 / (1.0 + (d / 10.0) * (d / 10.0))
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct Env {
     pub habitat: Habitat,
@@ -44,6 +53,9 @@ pub struct Env {
     /// Open water within earshot, 0 to 1; how much of it runs; water falling.
     pub water: f32,
     pub flowing: f32,
+    /// Running water within earshot by how much and how near, not held at a brook's (`RUNNING` blocks heard, by
+    /// `heard`, to 1): a river under the rock's rush.
+    pub running: f32,
     pub falls: f32,
     /// Where the water is from the player, a unit vector (x, z); zero when all around or none.
     pub water_dir: [f32; 2],
@@ -169,6 +181,7 @@ impl Default for Env {
             trees: 0.0,
             water: 0.0,
             flowing: 0.0,
+            running: 0.0,
             falls: 0.0,
             water_dir: [0.0, 0.0],
             altitude: 0.0,

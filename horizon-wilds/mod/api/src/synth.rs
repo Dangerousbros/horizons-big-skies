@@ -83,6 +83,8 @@ pub struct Scene {
     pub river_pan: f32,
     pub river_far: f32,
     pub stream_slow: f32,
+    /// Running water under the rock by how much and how near (`Env::running`, 0 out under the sky): its rush.
+    pub cave_water: f32,
     /// Surf booming on a cliffed coast, and where.
     pub surf: f32,
     pub surf_pan: f32,
@@ -371,6 +373,9 @@ pub struct Synth {
     /// The scene as heard: it follows the scene given over a moment, so nothing steps.
     now: Scene,
     echo: Reverb,
+    /// The tests' only: no echo, the sounds as placed (`a_caves_drips_are_never_in_one_ear`).
+    #[cfg(test)]
+    dry: bool,
     /// The last low-pass before the ear: wide open in the air, shut down under water.
     muffle: [f32; 2],
     left: [f32; BLOCK],
@@ -548,11 +553,15 @@ mod gain {
     /// (a crow is loud and near: less of it)
     pub const CROWS: f32 = 0.4;
     pub const OWLS: f32 = 0.31;
-    pub const DRIPS: f32 = 0.11;
+    pub const DRIPS: f32 = 0.09;
     /// The caves' drip beds (a cave's drips all round, on leaves, soft under the mushrooms): under the cave's air.
     pub const CAVE_DRIPS: f32 = 0.2;
     /// A river running through a cave, heard over the block scan's brook (the same water: the brook gives way to it).
     pub const CAVE_RIVER: f32 = 0.42;
+    /// A river under the rock: its rush (the mid river's bed) and its roar where much runs close, of the open
+    /// river's (the rock round it holds it in: as loud as a mid river at its bank, the roar under).
+    pub const CAVE_RUSH: f32 = 0.9;
+    pub const CAVE_ROAR: f32 = 0.45;
     /// A crystal ringing, metal groaning round copper: now and then, far off and echoing.
     pub const CRYSTAL: f32 = 0.09;
     pub const METAL: f32 = 0.12;
@@ -605,9 +614,19 @@ struct Call {
     send: f32,
     /// Its takes' pitch (1 as recorded; each take a little either way of it).
     pitch: f32,
+    /// How far to one side it is ever heard (1 all the way; a cave's sounds less: `Place::Within`), and its attack
+    /// softened over this long (s; 0 as recorded).
+    width: f32,
+    attack: f32,
 }
 
 const CALLS: usize = 24;
+
+/// How far to one side a cave's one-shots are heard (`Place::Within`): one ear at most 1.6 times the other.
+const CAVE_WIDTH: f32 = 0.35;
+/// A cave's drip beds (and its room tone, and the mushrooms' mud) are one place, the same in both ears, not a wide
+/// bed's two heads, one an ear (each drip in them was in one ear alone): the room's echo spreads them round.
+const CAVE_WIDE: bool = false;
 
 struct Sampled {
     dice: Dice,
@@ -734,9 +753,11 @@ impl Sampled {
         plays[GUSTS] = around(tame * leaves * gust * gust * gain::GUSTS);
         plays[BLIZZARD] = Play { pitch: 0.96 + 0.08 * gust, ..around(now.blizzard * gain::BLIZZARD * (0.25 + 0.75 * open)) };
         // a cave's own air, the more of it the deeper in
-        plays[CAVE] = Play { send: 0.3, pitch: cave.air_pitch, ..around(now.enclosed * gain::CAVE * cave.air) };
+        // (its room tone has drips and ticks of its own in it: one place, as the drip beds', `CAVE_WIDE`)
+        plays[CAVE] = Play { send: 0.3, pitch: cave.air_pitch, wide: CAVE_WIDE, ..around(now.enclosed * gain::CAVE * cave.air) };
         // its drips all round, by how wet and closed in it is (`Env::drips`): a cave's, on leaves, soft
-        let drips = |share: f32, send: f32| Play { send, ..around(now.drips * now.enclosed * share * gain::CAVE_DRIPS) };
+        // (each drip in both ears: `CAVE_WIDE`)
+        let drips = |share: f32, send: f32| Play { send, wide: CAVE_WIDE, ..around(now.drips * now.enclosed * share * gain::CAVE_DRIPS) };
         plays[CAVE_DRIPS] = drips(cave.drips_bed, cave.drip_send);
         plays[LUSH_DRIPS] = drips(cave.lush, 0.35);
         plays[SOFT_DRIPS] = drips(cave.soft, 0.4);
@@ -769,7 +790,7 @@ impl Sampled {
         plays[SPRING_BUBBLES] = from(hot * gain::SPRING_BUBBLES, now.springs_pan, now.springs);
         // (and in a cave of giant mushrooms, all round, softly)
         let mud_cave = now.enclosed * cave.mud;
-        plays[MUD] = if mud_cave > hot { around(mud_cave * gain::MUD) } else { from(hot * gain::MUD, now.springs_pan, now.springs) };
+        plays[MUD] = if mud_cave > hot { Play { wide: CAVE_WIDE, ..around(mud_cave * gain::MUD) } } else { from(hot * gain::MUD, now.springs_pan, now.springs) };
         plays[GEYSER] = from(now.geyser * gain::GEYSER * (0.45 + 0.55 * open), now.geyser_pan, now.geyser.max(0.3));
         plays[ICE] = around(now.creak * gain::ICE);
         // insects: crickets keep time by the warmth (a warm night's chirp is quicker, and a little higher); the
@@ -814,7 +835,10 @@ impl Sampled {
 
         // ---- the one-shots: the place's calls, owls, drips in a cave, the ice cracking and calving
         let woods_echo = (0.1 + 0.25 * now.leaves).min(0.35);
-        let call = |pool, level, every, gain| Call { pool, level, every, far: (8.0, 50.0), half: 20.0, gain, send: woods_echo, pitch: 1.0 };
+        let call = |pool, level, every, gain| Call { pool, level, every, far: (8.0, 50.0), half: 20.0, gain, send: woods_echo, pitch: 1.0, width: 1.0, attack: 0.0 };
+        // (a cave's sounds, far off round about in it, echoing: never in one ear alone, never a click; James: the lush
+        // cave's drips "so stereo its like its popping in your ear")
+        let in_cave = |c: Call| Call { width: CAVE_WIDTH, attack: 0.005, ..c };
         let calls: [Call; CALLS] = [
             call(WOODPECKER, birds * woods, (14.0, 40.0), gain::CALLS),
             call(CROW, birds * northern, (7.0, 22.0), gain::CROWS),
@@ -823,14 +847,21 @@ impl Sampled {
             // (ducks on still water inland)
             call(DUCK, birds * now.shore * (1.0 - coast), (10.0, 30.0), gain::CALLS),
             Call { far: (14.0, 50.0), ..call(OWL, now.owls * open, (12.0, 40.0), gain::OWLS) },
-            Call {
-                far: (3.0, 18.0),
-                half: 10.0,
-                send: cave.drip_send,
+            in_cave(Call {
+                far: (6.0, 24.0),
+                half: 12.0,
+                send: cave.drip_send + 0.15,
                 pitch: cave.drip_pitch,
                 ..call(DRIP, now.drips, (0.8 * cave.drip_every, 4.0 * cave.drip_every), gain::DRIPS)
+            }),
+            Call {
+                far: (5.0, 40.0),
+                half: 25.0,
+                send: 0.3 + 0.4 * now.enclosed,
+                width: lerp(1.0, CAVE_WIDTH, now.enclosed),
+                attack: 0.003 * now.enclosed,
+                ..call(CRACK, now.creak, (5.0, 18.0), gain::CRACK)
             },
-            Call { far: (5.0, 40.0), half: 25.0, send: 0.3 + 0.4 * now.enclosed, ..call(CRACK, now.creak, (5.0, 18.0), gain::CRACK) },
             // (a glacier calving is out in the open)
             Call { far: (80.0, 300.0), half: 150.0, send: 0.4, ..call(CALVING, now.creak * open, (25.0, 70.0), gain::CALVING) },
             // open country's larks and sparrows, here and there
@@ -852,9 +883,9 @@ impl Sampled {
             Call { far: (5.0, 30.0), half: 15.0, send: 0.0, ..call(KATYDID, now.crickets * savanna * open, (20.0, 60.0), gain::KATYDID) },
             Call { far: (30.0, 60.0), half: 40.0, send: 0.0, ..call(SERENGETI, now.crickets * savanna * open, (90.0, 240.0), gain::SERENGETI) },
             // the caves': a crystal ringing (and now and then a fifth up), metal groaning and dripping round copper
-            Call { far: (6.0, 30.0), half: 15.0, send: 0.95, ..call(CRYSTAL, now.enclosed * cave.crystal, (6.0, 20.0), gain::CRYSTAL) },
-            Call { far: (6.0, 30.0), half: 15.0, send: 0.95, pitch: 1.5, ..call(CRYSTAL, now.enclosed * cave.crystal, (15.0, 45.0), gain::CRYSTAL) },
-            Call { far: (8.0, 40.0), half: 20.0, send: 0.7, ..call(METAL, now.enclosed * cave.metal, (8.0, 28.0), gain::METAL) },
+            in_cave(Call { far: (6.0, 30.0), half: 15.0, send: 0.95, ..call(CRYSTAL, now.enclosed * cave.crystal, (6.0, 20.0), gain::CRYSTAL) }),
+            in_cave(Call { far: (6.0, 30.0), half: 15.0, send: 0.95, pitch: 1.5, ..call(CRYSTAL, now.enclosed * cave.crystal, (15.0, 45.0), gain::CRYSTAL) }),
+            in_cave(Call { far: (10.0, 40.0), half: 20.0, send: 0.8, ..call(METAL, now.enclosed * cave.metal, (8.0, 28.0), gain::METAL) }),
         ];
         for (k, c) in calls.iter().enumerate() {
             if c.level < 0.01 {
@@ -875,9 +906,10 @@ impl Sampled {
                 pitch: self.dice.range(0.93, 1.07) * c.pitch,
                 // (plus or minus 3 dB)
                 gain: c.gain * c.level.min(1.0) * reach.sqrt() * self.dice.range(0.71, 1.41) * fade_in * below,
-                place: Place::World([angle.cos(), angle.sin()]),
+                place: if c.width < 1.0 { Place::Within([angle.cos(), angle.sin()], c.width) } else { Place::World([angle.cos(), angle.sin()]) },
                 air: dulled(air(reach), dull),
                 send: c.send + echo,
+                attack: c.attack,
             };
             self.shots.fire(&bank.clips, rate, fire);
         }
@@ -901,6 +933,7 @@ impl Sampled {
                         place: Place::Pan(now.geyser_pan),
                         air: dulled(air(g.max(0.3)), dull),
                         send: echo,
+                        attack: 0.0,
                     };
                     self.shots.fire(&bank.clips, rate, fire);
                     self.bursts += 1;
@@ -958,6 +991,14 @@ pub fn water_beds(now: &Scene) -> WaterBeds {
     let under = smooth(0.4, 0.9, now.enclosed);
     let caved = now.brook.powf(1.25) * gain::CAVE_RIVER * under;
     let brook = brook * (1.0 - under);
+    // (and its rush: a river's body under the rock, by how much runs near and how near (`Env::running`), a
+    // roar under it where much runs close: James, "the underground river has no rush")
+    let cave_rush = Wet { gain: gain::RUSH * gain::CAVE_RUSH * under * smooth(0.02, 0.6, now.cave_water).sqrt(), pan: now.water_pan * 0.7, air: 0.0 };
+    let cave_roar = Wet { gain: gain::ROAR * gain::CAVE_ROAR * under * smooth(0.35, 1.0, now.cave_water), pan: now.water_pan * 0.7, air: air(0.6) };
+    let louder = |a: Wet, b: Wet| {
+        let gain = (a.gain * a.gain + b.gain * b.gain).sqrt();
+        Wet { gain, ..if a.gain >= b.gain { a } else { b } }
+    };
     let bright = running_air(now.stream_slow);
     let stream = |level: f32, g: f32, pan: f32, far: f32| Wet { gain: level * g, pan, air: air(1.0 - far).min(bright) };
     let falls = now.falls.powf(1.1) * gain::FALLS * water_open;
@@ -970,8 +1011,8 @@ pub fn water_beds(now: &Scene) -> WaterBeds {
         stream: Wet { gain: brook * high, pan: now.water_pan, air: 0.0 },
         cave: Wet { gain: caved, pan: now.water_pan, air: 0.0 },
         babble: stream(now.babble, gain::BABBLE * water_open, now.babble_pan, now.babble_far),
-        rush: stream(now.rush, gain::RUSH * water_open, now.rush_pan, now.rush_far),
-        roar: stream(now.river, gain::ROAR * (0.4 + 0.6 * open), now.river_pan, now.river_far),
+        rush: louder(stream(now.rush, gain::RUSH * water_open, now.rush_pan, now.rush_far), cave_rush),
+        roar: louder(stream(now.river, gain::ROAR * (0.4 + 0.6 * open), now.river_pan, now.river_far), cave_roar),
         falls_near: Wet { gain: falls * near * other, pan: now.falls_pan, air: 0.0 },
         falls_far: Wet { gain: falls * (1.0 - near) * other, pan: now.falls_pan, air: air(now.falls) },
         falls_big: Wet { gain: falls * big * gain::FALLS_BIG / gain::FALLS, pan: now.falls_pan, air: air(now.falls.max(near)) },
@@ -1013,6 +1054,8 @@ impl Synth {
             rate,
             now: Scene { right: [1.0, 0.0], ..Scene::default() },
             echo: Reverb::new(rate),
+            #[cfg(test)]
+            dry: false,
             muffle: [0.0; 2],
             left: [0.0; BLOCK],
             right: [0.0; BLOCK],
@@ -1074,6 +1117,7 @@ impl Synth {
             (&mut n.river_pan, scene.river_pan),
             (&mut n.river_far, scene.river_far),
             (&mut n.stream_slow, scene.stream_slow),
+            (&mut n.cave_water, scene.cave_water),
             (&mut n.surf, scene.surf),
             (&mut n.surf_pan, scene.surf_pan),
             (&mut n.storm_surf, scene.storm_surf),
@@ -1119,6 +1163,8 @@ impl Synth {
 
         // ---- the echo, the last low-pass, and the loudness of it all
         let wet = 0.12 + 0.55 * now.enclosed;
+        #[cfg(test)]
+        let wet = if self.dry { 0.0 } else { wet };
         self.echo.glide(Echoing::of(&now), dt);
         let cutoff = lerp(16_000.0, 650.0, now.underwater).min(rate * 0.45);
         let pole = 1.0 - (-TAU * cutoff / rate).exp();
@@ -1273,6 +1319,81 @@ mod tests {
         let all = start.elapsed().as_secs_f32() / seconds;
         println!("cost: the echo {:.2}% of a core, the whole synth in a cave {:.2}% ({sink:.1})", echo * 100.0, all * 100.0);
         assert!(echo < 0.03, "the echo: {:.1}% of a core", echo * 100.0);
+    }
+
+    /// James: the lush cave's drips "so stereo its like its popping in your ear". Deep in each kind of cave with its
+    /// drips and nothing else, over half a minute in 40 ms slices (a sound's span as the ear places it), the sounds
+    /// as placed (the echo off): no slice with any of the sound in it is more than 1.7 times as loud in one ear as in
+    /// the other (it was 20 times: a drip in one ear alone, the beds' two heads one an ear, the one-shots panned all
+    /// the way). The room's echo spreads round both ears as a room's does (printed). And a cave's one-shot, from
+    /// straight to one side, is at most 1.65 times as loud in the near ear.
+    #[test]
+    fn a_caves_drips_are_never_in_one_ear() {
+        for width in [CAVE_WIDTH] {
+            let (l, r) = {
+                let side = 1.0 * width;
+                crate::sampler::ears([side, 0.0], [1.0, 0.0])
+            };
+            assert!(r / l <= 1.65, "a one-shot hard to the right: {:.2} times the left", r / l);
+        }
+        for cave in [Cave::Lush, Cave::Drip, Cave::Crystal, Cave::Mushroom, Cave::Copper, Cave::Ice, Cave::River, Cave::Dark, Cave::Plain] {
+            let scene = Scene { master: 1.0, temp: 0.5, enclosed: 1.0, drips: 1.0, right: [1.0, 0.0], cave, ..Scene::default() };
+            let worst = |dry: bool| {
+                crate::bank::get();
+                let mut synth = Synth::new(48_000.0);
+                synth.dry = dry;
+                let mut out = vec![0.0; 32 * 48_000 * 2];
+                synth.render(&scene, &mut out);
+                let slices: Vec<(f32, f32)> = out[48_000 * 2 * 2..]
+                    .chunks_exact(1920 * 2)
+                    .map(|c| c.chunks_exact(2).fold((0.0, 0.0), |(l, r), f| (l + f[0] * f[0], r + f[1] * f[1])))
+                    .collect();
+                let loudest = slices.iter().map(|s| s.0.max(s.1)).fold(0.0f32, f32::max);
+                slices
+                    .iter()
+                    .filter(|s| s.0.max(s.1) > 0.05 * loudest)
+                    .map(|s| (s.0.max(s.1) / s.0.min(s.1).max(1e-12)).sqrt())
+                    .fold(0.0f32, f32::max)
+            };
+            let (dry, echoing) = (worst(true), worst(false));
+            println!(
+                "drips in a {cave:?} cave: the most one ear ever has over the other {dry:.2} times ({:.1} dB); with the room's echo {echoing:.2}",
+                20.0 * dry.log10()
+            );
+            assert!(dry <= 1.7, "{cave:?}: {dry:.2} times as loud in one ear");
+        }
+    }
+
+    /// James: "the underground river has no rush". Under the rock, the running water the blocks show (`Env::water` by
+    /// how many and how near, `env::heard`) plays the mid river's rush, more the more of it and the nearer, and a
+    /// roar under it where much runs close; as loud as an open mid river at its bank for a big one at hand. Out in the
+    /// open the same water is the brook's, no rush.
+    #[test]
+    fn a_river_under_the_rock_rushes_by_how_much_and_how_near() {
+        use crate::env::{Env, heard};
+        let at = |blocks: f32, d: f32, under: f32| {
+            let e = Env { water: (blocks * heard(d) / 45.0).min(1.0), flowing: 1.0, running: (blocks * heard(d) / crate::env::RUNNING).min(1.0), under, enclosed: under, ..Env::default() };
+            water_beds(&crate::soundscape::scene(&e, 1.0, 0.0))
+        };
+        let mut last = (0.0, 0.0);
+        for blocks in [10.0, 30.0, 80.0, 200.0, 400.0] {
+            let w = at(blocks, 6.0, 1.0);
+            println!("under the rock, {blocks} blocks of running water 6 off: rush {:.3}, roar {:.3}", w.rush.gain, w.roar.gain);
+            assert!(w.rush.gain > last.0 || w.roar.gain > last.1, "more water, more rush: {w:?}");
+            last = (w.rush.gain, w.roar.gain);
+        }
+        let mut last = (f32::MAX, f32::MAX);
+        for d in [3.0, 8.0, 16.0, 30.0] {
+            let w = at(200.0, d, 1.0);
+            println!("under the rock, 200 blocks of running water {d} off: rush {:.3}, roar {:.3}", w.rush.gain, w.roar.gain);
+            assert!(w.rush.gain < last.0 || w.roar.gain < last.1, "further, less rush: {w:?}");
+            last = (w.rush.gain, w.roar.gain);
+        }
+        let open_bank = water_beds(&Scene { rush: 1.0, ..Scene::default() }).rush.gain;
+        let big = at(200.0, 4.0, 1.0);
+        assert!(big.rush.gain > 0.75 * open_bank && big.roar.gain > 0.1, "a big river at hand under the rock: {big:?} (an open mid river's bank {open_bank})");
+        assert!(at(30.0, 25.0, 1.0).rush.gain < 0.5 * big.rush.gain, "a little water far off: a little rush");
+        assert_eq!(at(200.0, 4.0, 0.0).rush.gain, 0.0, "in the open, the brook's");
     }
 
     fn forest() -> Scene {

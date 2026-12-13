@@ -1046,7 +1046,7 @@ impl State {
                 if info.water_count + info.falling_count > 0 {
                     let from = [info.water_center[0] - eye[0] as f32, info.water_center[1] - eye[1] as f32, info.water_center[2] - eye[2] as f32];
                     let d = (from[0] * from[0] + from[1] * from[1] + from[2] * from[2]).sqrt();
-                    let heard = 1.0 / (1.0 + (d / 10.0) * (d / 10.0));
+                    let heard = env::heard(d);
                     let amount = info.water_count as f32 * heard;
                     water += amount;
                     flowing += info.flowing_count as f32 * heard;
@@ -1084,6 +1084,7 @@ impl State {
         e.trees += ((leaves / 1500.0).min(1.0) - e.trees) * k;
         e.water += ((water / 45.0).min(1.0) - e.water) * k;
         e.flowing += ((if water > 0.5 { (flowing / water).min(1.0) } else { 0.0 }) - e.flowing) * k;
+        e.running += ((flowing / env::RUNNING).min(1.0) - e.running) * k;
         // (falling water: the soundscape's own, or the game's as the waves see it)
         e.falls += ((falling / 30.0).max(block_fall.level).min(1.0) - e.falls) * k;
         // (water all round is in no one direction: the pull toward it is how one-sided it is)
