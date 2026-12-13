@@ -860,7 +860,8 @@ impl Gpu {
         }
         let shimmer = frame.shimmer;
         // the map, for the waves (not under the water) and the water's look (anywhere)
-        let water = frame.water.as_ref().filter(|m| m.wet && (frame.waves && !frame.sea.under || frame.look));
+        // (and for the look, a map with no water but its land's ground: water deep in a cave under it, `land_over`)
+        let water = frame.water.as_ref().filter(|m| m.wet && (frame.waves && !frame.sea.under || frame.look) || m.caved && frame.look);
         if let Some(map) = water
             && gpu.water_map.as_ref().is_none_or(|m| m.0 != frame.water_version)
         {
@@ -921,7 +922,7 @@ impl Gpu {
         let far_drawn = far.is_some() && gpu.far_map.is_some();
         // the moving surface over the map's still water; the water's look (and the waves' far off, and on running
         // water) over every water pixel, the map's or not
-        let waves = frame.waves && !frame.sea.under && water.is_some() && gpu.water_map.is_some();
+        let waves = frame.waves && !frame.sea.under && water.is_some_and(|m| m.wet) && gpu.water_map.is_some();
         let looked = frame.look || waves;
         let mapped = water.is_some() && gpu.water_map.is_some();
         if let Ok(mut seen) = SEEN.lock() {
@@ -995,7 +996,7 @@ impl Gpu {
                     (sea.fall[2] - camera.z) as f32,
                     sea.fall[3] as f32,
                 ],
-                more: [sea.pool, if frame.waves && mapped { 1.0 } else { 0.0 }, frame.sun[3], if frame.look { 1.0 } else { 0.0 }],
+                more: [sea.pool, if frame.waves && mapped && water.is_some_and(|m| m.wet) { 1.0 } else { 0.0 }, frame.sun[3], if frame.look { 1.0 } else { 0.0 }],
                 look: [if frame.sea.under { sea.under_by.max(0.001) } else { 0.0 }, sea.rain, sea.cover, (camera.y.rem_euclid(1.0)) as f32],
                 tint: [tint[0], tint[1], tint[2], sea_level],
                 // (the far map's corner from the camera, its cell, its side; none: side 0)

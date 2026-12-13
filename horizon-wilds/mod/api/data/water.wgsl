@@ -95,7 +95,24 @@ fn cave_of(t: vec2<i32>) -> vec2<f32> {
 // map doesn't take for its water: `WaterMap::d`'s fourth over 1024, water.rs's `caves`); below -1000 where none.
 fn cave_pool_of(t: vec2<i32>) -> f32 {
     let pool = floor(max(load_d(t).w, 0.0) / 1024.0 + 0.0001);
-    return select(-1.0e4, pool - 128.0, pool > 0.5);
+    return select(-1.0e4, pool - 128.0, pool > 0.5 && pool < 511.5);
+}
+// The y (the world's) under which column `t` is under the land: its ground's top (`cave::pack_ground`), a cave's
+// pool's block, or the map's water's bed; far over everything where nothing is known of it.
+fn land_over(t: vec2<i32>) -> f32 {
+    let n = floor(max(load_d(t).w, 0.0) / 1024.0 + 0.0001);
+    if n > 511.5 {
+        return n - 640.0;
+    }
+    if n > 0.5 {
+        return n - 128.0;
+    }
+    let kind = load_b(t).w;
+    if abs(kind - STILL) < 0.5 || abs(kind - RUNNING) < 0.5 {
+        let a = load_a(t);
+        return a.x - a.z;
+    }
+    return 1.0e4;
 }
 // Its top's, between the columns' middles at `u`.
 fn cave_at(u: vec2<f32>) -> f32 {

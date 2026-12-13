@@ -442,8 +442,10 @@ fn past_map(p: vec3<f32>, mapped: bool, low: bool) -> bool {
                 let ka = load_a(cell);
                 let kb = load_b(cell).w;
                 let wet_behind = abs(kb - STILL) < 0.5 || abs(kb - RUNNING) < 0.5;
-                // (right up to its top, where the game raises the column's corners a little over the water behind)
-                if wet_behind && ka.x - water.map.z > p.y - 0.12 && (ka.z >= 1.5 || ka.x - water.map.z > p.y + 0.1) {
+                // (right up to its top, where the game raises the column's corners a little over the water behind;
+                // and no lower than its bed: a cave's walls under a river are rock, not a fall down from it)
+                let top_behind = ka.x - water.map.z;
+                if wet_behind && top_behind > p.y - 0.12 && p.y > top_behind - ka.z - 0.1 && (ka.z >= 1.5 || top_behind > p.y + 0.1) {
                     // (how much it falls: a column of water standing several blocks, not a step one block high)
                     face_of = smoothstep(1.5, 4.0, ka.z);
                     column = vec2<f32>(cell);
@@ -554,6 +556,28 @@ fn past_map(p: vec3<f32>, mapped: bool, low: bool) -> bool {
             cave_now = cave_of(pool_cell).x;
             color = seen;
             drawn = cave_now > 0.004;
+        }
+        // water deep in a cave, under the land where the map has nothing of it (a lake, a river far down under the
+        // rock), a block or more under the land's top: the game's own water, toned as the cave's water is. Its top, at
+        // a height no block's top is (not a step of blue ice, a block of lapis); or a side of it, on a block's side
+        // (not an amethyst's slanted crystals) and as deep a blue as the game's water (not ice's paler blue)
+        if !drawn && mapped && look_on() {
+            let side = abs(facing.y) < 0.35;
+            let roof = land_over(vec2<i32>(floor(u - select(vec2<f32>(0.0), facing.xz * 0.05, side)))) - water.map.z;
+            let f = fract(p.y + water.look.w);
+            let across = select(fract(u.y), fract(u.x), abs(facing.x) > abs(facing.z));
+            let hi = max(seen.r, max(seen.g, seen.b));
+            let lo = min(seen.r, min(seen.g, seen.b));
+            let shaped = select(facing.y > 0.5 && f > 0.06 && f < 0.95, min(across, 1.0 - across) < 0.03 && hi - lo > 0.55 * hi, side);
+            var tint = smooth_c(u).rgb;
+            if dot(tint, tint) < 0.01 {
+                tint = water.tint.rgb;
+            }
+            if shaped && p.y < roof - 1.0 && game_water_seen(seen, tint) {
+                cave_now = smoothstep(1.0, 2.5, roof - p.y);
+                color = seen;
+                drawn = cave_now > 0.004;
+            }
         }
     }
     if drawn && !beside {

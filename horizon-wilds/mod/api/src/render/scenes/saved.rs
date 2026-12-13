@@ -37,6 +37,9 @@ struct Saved {
     /// How each state is drawn: the kind of its top and of its sides (None: not a block drawn), its water's height
     /// over its block (None: no water), and whether it is a full block light can't pass.
     looks: Vec<Look>,
+    /// Whether the near square is drawn all the way down (WILDS_SAVED_DEEP: the caves under it, however deep), not
+    /// only as deep as the land round a column shows.
+    deep: bool,
 }
 
 /// The light a block gives, as the game's are (0 none): lava, a torch, glowstone, a lantern and the like.
@@ -202,7 +205,8 @@ impl Saved {
         let near_cols: Vec<Option<Col>> = lines.by_ref().take(near_n).map(col).collect();
         let far_cols: Vec<Option<Col>> = lines.map(col).collect();
         assert_eq!(far_cols.len(), (head[5] * head[5]) as usize);
-        Self { near: [head[0], head[1], head[2]], far: [head[3], head[4], head[5], head[6]], y0: head[7], names, classes, near_cols, far_cols, looks }
+        let deep = std::env::var_os("WILDS_SAVED_DEEP").is_some();
+        Self { near: [head[0], head[1], head[2]], far: [head[3], head[4], head[5], head[6]], y0: head[7], names, classes, near_cols, far_cols, looks, deep }
     }
 
     fn in_near(&self, [x, z]: [i32; 2]) -> bool {
@@ -345,7 +349,7 @@ impl Saved {
                 // to the lowest gap within 24 of its top, so the water under a thick ledge and the ledge's underside
                 // are drawn, as the game draws them)
                 let len = col.blocks.len() as i32;
-                let mut from = (low - 6).min(len - 16).max(0);
+                let mut from = if self.deep { 0 } else { (low - 6).min(len - 16).max(0) };
                 for yi in (len - 24).max(0)..len {
                     let it = self.looks[usize::from(col.blocks[yi as usize])];
                     if !it.opaque || it.water.is_some() {
@@ -595,6 +599,113 @@ struct View {
     eye: [f64; 3],
     look: [f32; 3],
     seconds: f32,
+}
+
+/// A made-up world for the caves (`a_cave_under_a_river_is_rock_and_its_lake_the_caves`), as `save_scene.py` writes
+/// one: land at 60 with a river three deep across it (z 20 to 23); under it, 30 to 38 down, a cave lit by glowstone in
+/// its roof and floor, its floor a step two blocks higher from x 24 on (the step's face running on under the river),
+/// its roof lower under the river from x 26 to 39; and a lake in the cave (x 6 to 17, z 10 to 29), its water's top at 21.9,
+/// forty blocks under the land.
+fn cave_scene_text() -> String {
+    const N: i32 = 48;
+    let mut out = format!("scene 0 0 {N} 0 0 0 4 0\npalette 5\nminecraft:air\nminecraft:stone\nminecraft:water\nminecraft:grass_block\nminecraft:glowstone\n");
+    for z in 0..N {
+        for x in 0..N {
+            let river = (20..24).contains(&z);
+            let mut blocks: Vec<u8> = (0..=60).map(|y| if y == 60 { 3 } else { 1 }).collect();
+            if river {
+                blocks.truncate(60);
+                (57..60).for_each(|y| blocks[y] = 2);
+            }
+            if (4..44).contains(&x) && (6..42).contains(&z) {
+                let floor = if x < 24 { 20 } else { 22 };
+                let roof = if (26..40).contains(&x) && (18..26).contains(&z) { 27 } else { 30 };
+                (floor + 1..roof).for_each(|y| blocks[y as usize] = 0);
+                if x % 4 == 0 && z % 4 == 0 {
+                    blocks[roof as usize - 1] = 4;
+                }
+                if x % 5 == 2 && z % 5 == 2 && !((5..19).contains(&x) && (9..31).contains(&z)) {
+                    blocks[floor as usize] = 4;
+                }
+                if (6..18).contains(&x) && (10..30).contains(&z) {
+                    (19..=21).for_each(|y| blocks[y] = 2);
+                }
+            }
+            let mut runs: Vec<(u8, usize)> = Vec::new();
+            for b in blocks {
+                match runs.last_mut() {
+                    Some((id, n)) if *id == b => *n += 1,
+                    _ => runs.push((b, 1)),
+                }
+            }
+            let runs: Vec<String> = runs.iter().map(|(id, n)| if *n == 1 { id.to_string() } else { format!("{id}*{n}") }).collect();
+            out += &format!("3f76e4 {}\n", runs.join(" "));
+        }
+    }
+    out
+}
+
+/// James's caves (the caves' playtest, 84daa99): pale sheets of a fall drawn on a cave's rock (along a step in its
+/// floor, hanging from its roof) where a river runs over the land far above it, and a lake deep in the cave left as
+/// the game's own water. In the made-up cave (`cave_scene_text`): the rock as the game draws it, nothing of the
+/// river's over it; the lake toned as the cave's water (greyed toward the light that's there).
+#[test]
+fn a_cave_under_a_river_is_rock_and_its_lake_the_caves() {
+    let Some(mut kit) = Kit::new() else {
+        eprintln!("no GPU here: the cave was not drawn");
+        return;
+    };
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target").join("scenes");
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("cave-scene.txt");
+    std::fs::write(&path, cave_scene_text()).unwrap();
+    let mut saved = Saved::load(path.to_str().unwrap());
+    saved.deep = true;
+    let mut world = Scene::new([0.0; 3], [0.0, 0.0, 1.0]);
+    saved.near_scene(&mut world);
+    let (w, h) = (SIZE[0] as usize, SIZE[1] as usize);
+    let centre = [30, 16];
+    let read = Read::new(&saved, &saved.classes, centre);
+    let map = Arc::new(WaterMap::build(&Land { read: &read, saved: &saved }, centre, [0.3, 1.0]));
+    assert!(map.wet && map.caved);
+    let sea = Sea { wind: [0.3, 1.0, 0.25, 0.0], ..crate::render::CALM };
+    // (the step's face and the lower roof's from the cave's low side, under the river; the lake from above its shore)
+    for (name, eye, look) in [("step", [16.5, 23.1, 36.5], [0.45f32, -0.1, -0.88]), ("lake", [27.5, 26.6, 21.5], [-0.9f32, -0.45, -0.1])] {
+        let mut scene = Scene::new(eye, look);
+        scene.verts.clone_from(&world.verts);
+        scene.tint = saved.tint([eye[0] as i32, eye[2] as i32]);
+        let mut on = waves_frame(&map, VERSION.fetch_add(1, std::sync::atomic::Ordering::Relaxed), 20.0, sea, Vec::new());
+        (on.look, on.sun) = (true, scene.sun);
+        let mut off = waves_frame(&map, VERSION.fetch_add(1, std::sync::atomic::Ordering::Relaxed), 20.0, sea, Vec::new());
+        (off.waves, off.look, off.sun) = (false, false, scene.sun);
+        let (drawn, bare) = (kit.draw(&scene, &on), kit.draw(&scene, &off));
+        let (sw, sh, sheet) = sheet(&[bare.clone(), drawn.clone()], 2);
+        save(&format!("cave-under-a-river-{name}.png"), sw, sh, &sheet);
+        // (the game's water: blue over its red and green; anything else is the cave's rock and its lights)
+        let is_water = |p: &[u8]| i32::from(p[2]) > i32::from(p[0]) + 20 && p[2] > p[1];
+        let sat = |p: &[u8]| {
+            let (hi, lo) = (p[..3].iter().max().copied().unwrap(), p[..3].iter().min().copied().unwrap());
+            if hi == 0 { 0.0 } else { f64::from(hi - lo) / f64::from(hi) }
+        };
+        let (mut rock, mut rock_changed, mut water, mut sat_bare, mut sat_drawn) = (0usize, 0usize, 0usize, 0.0f64, 0.0f64);
+        for (a, b) in drawn.chunks(4).zip(bare.chunks(4)) {
+            if is_water(b) {
+                water += 1;
+                sat_bare += sat(b);
+                sat_drawn += sat(a);
+            } else {
+                rock += 1;
+                rock_changed += usize::from((0..3).any(|c| a[c].abs_diff(b[c]) > 12));
+            }
+        }
+        let (sat_bare, sat_drawn) = (sat_bare / water.max(1) as f64, sat_drawn / water.max(1) as f64);
+        eprintln!("cave {name}: {rock_changed} of {rock} pixels of rock changed; {water} of the game's water, its saturation {sat_bare:.3} -> {sat_drawn:.3}");
+        assert!(rock_changed * 1000 < rock, "cave {name}: the rock drawn over, {rock_changed} pixels (a fall's sheets where there is none)");
+        if name == "lake" {
+            assert!(water * 50 > w * h, "the lake is in view: {water} pixels");
+            assert!(sat_drawn < 0.6 * sat_bare, "the lake deep in the cave toned as the cave's: {sat_bare:.3} -> {sat_drawn:.3}");
+        }
+    }
 }
 
 #[test]
