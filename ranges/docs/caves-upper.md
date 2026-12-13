@@ -398,28 +398,136 @@ What Wilds does with it:
 
 ## 7. Off-game proof (phase 2)
 
-- `ranges-preview section --caves` and `slice` renders of a karst area, a lava tube, an ice cave, an expanded sea
-  cave and a hall, in `docs/caves-upper/`.
-- `cave_probe` sections of the same places from the engine's own generator, with entrance counts, ore counts and
-  structure starts.
-- Preview suite tests:
-  - karst only where calcite beds and the humidity allow;
-  - tubes stay 6+ under the ground except at skylights;
-  - no new opening on flat dry ground;
-  - W is never within `COVER` of the ground;
-  - no cave air within `SEAL` under any stream.
-- `features_probe` 24/24.
-- `--tick-at` at a karst area, at the inland volcano's tubes (near 1057 2601), and at a glacier cave, with no tick
-  over 50 ms.
+Seed 20261112 throughout. The engine runs come from `python tools/build_modpack.py --probe --server-tick --tick-at
+1957,1678 --tick-at 1219,2519 --tick-at -2200,-3976 --cave-probe ranges/docs/caves-upper/engine`, at 4736c0c with
+bcbd856 (the exact stage-lock match) merged in.
+
+**Preview suite** (`cargo test --offline --release --no-fail-fast --manifest-path ranges/tools/preview/Cargo.toml --
+--include-ignored`): 49 passed, 2 failed. The two failures are the known stale ones, `tile_golden` and ecology's
+`palette_meets_the_brief`. The cave tests (`tests/caves.rs`) all pass, 7 of 7:
+
+- `tiers_hand_over_smoothly`: the weights sum to 1 and rise steadily from y −8 to 8.
+- `caves_keep_their_cover_but_at_their_entrances`: no cut comes within `COVER` (12) of the ground, except at a
+  sinkhole's throat or a skylight.
+- `tubes_keep_their_roof_but_at_skylights`: a tube's roof stays 4 or more under the ground.
+- `no_cave_under_a_stream_or_under_the_tier_line`: nothing is cut within `SEAL` under a stream or below y 10.
+- `sinkholes_are_rare_and_on_gentle_ground`.
+- `the_table_follows_the_nearest_water`.
+- `the_preview_block_agrees_with_the_spans`.
+
+**Census** (`ranges-preview caves 20261112 -4000 -4000 4000 4000 --places`, 64 km²):
+
+| What | Count |
+|---|---|
+| Karst | 8.8% of the land |
+| Water table | 90.5% of the land |
+| Sinkholes | 5 |
+| Karst chambers | 527 |
+| Lava tubes | 4, with 9 skylights, all at the inland volcano |
+| Halls | 232 |
+| Sea passages | 37 |
+
+Places to visit:
+- a sinkhole at 1957 80 1678;
+- a tube skylight at 1219 74 2519;
+- a glacier cave at −2200 137 −3976;
+- a hall at −2217 −3894.
+
+**Renders.**
+
+Preview renders (`docs/caves-upper/`):
+- `tube-section.png`, `tube-slice-76.png`;
+- `sinkhole-section.png`;
+- `karst-slice-52.png`, `karst-slice-60.png`;
+- `sea-slice-61.png`;
+- `glacier-section.png`, `glacier-slice-139.png`;
+- `hall-section.png`.
+
+The engine's own sections (`docs/caves-upper/engine/`, from `cave_probe`), with vanilla's caves included:
+- `tube.png`;
+- `sinkhole.png`;
+- `karst.png`;
+- `hall.png`;
+- `sea.png`;
+- `glacier.png`.
+
+**`features_probe`:** "vanilla after Continents: 24 of 24 chunks identical to vanilla first."
+
+**`cave_probe`.** It measures 125 chunks: 60 on a land grid, 20 karst, 5 sinkhole, 15 tube, 6 glacier, 9 sea and
+10 hall. Each is decorated in its 3×3 region. "On" is the caves, "off" is `RANGES_CAVES=off` in the same binary, and
+"vanilla" is a vanilla world.
+
+| Per chunk | Vanilla | Off | On | On/off |
+|---|---:|---:|---:|---:|
+| coal ore, y ≥ 8 | 67.8 | 228.1 | 223.0 | −2.2% |
+| copper ore, y ≥ 8 | 86.2 | 93.0 | 91.7 | −1.5% |
+| iron ore, y ≥ 8 | 39.8 | 79.7 | 79.1 | −0.8% |
+| lapis ore, y ≥ 8 | 8.1 | 9.0 | 8.8 | −2.0% |
+| emerald ore, y ≥ 8 | 0.04 | 1.86 | 1.82 | −2.2% |
+| gold, redstone, diamond, every ore under y 8 | | | | ±0.0% |
+| **all ores** | 344.1 | 549.8 | 542.8 | **−1.3%** |
+| cave air, y ≥ 8 | 748 | 2377 | 2702 | +13.7% |
+| cave water, y ≥ 8 | 1554 | 133 | 147 | +10.2% |
+| cave lava, y ≥ 8 | 2.0 | 2.3 | 2.7 | +18.1% |
+
+The handful of ore rows over ±3% are under 1.2 blocks a chunk; coal under y 8, for example, goes from 1.02 to
+1.17.
+
+- **Openings** (31,548 dry columns): 178 open columns against 155 with caves off; 37 openings against 31 (+19%,
+  inside the +20% target); large openings 2 and 2.
+- **Structures:** the same on and off. None reached the probe's chunks, so this check proves little (section 8).
+- **Time:** a decorated region takes 131.9 ms on and 157.5 ms off (that's within run-to-run noise), against 76.0 ms
+  for vanilla.
+
+**Server tick** (60 s a mode; 2401 chunks generated round the point):
+
+| Run | Max tick | p99 | Over 50 ms | Worldgen |
+|---|---:|---:|---:|---:|
+| off | 0.03 ms | 0.002 ms | 0 | 3.29 s |
+| new at spawn | 33.5 ms | 6.7 ms | 0 | 3.50 s |
+| new at the karst, 1957 1678 | 31.5 ms | 5.1 ms | 0 | 3.32 s |
+| new at the tubes, 1219 2519 | 33.2 ms | 6.4 ms | 0 | 3.08 s |
+| new at the glacier, −2200 −3976 | 31.6 ms | 7.5 ms | 0 | 3.92 s |
+
+The first build failed this check:
+- worldgen at spawn took 30 s;
+- there were 5 ticks over 50 ms, with a worst of 158 ms.
+
+The cause was the tube lookup. It asked `peaks::volcanoes_near` for 1400 blocks round each chunk. That chose up to
+50 volcano sites a thread, and each choice built far-off tiles. Offline, `tubes::near` took 22.8 s for the 2401
+chunks round spawn.
+
+The fix: tubes look up only their own volcano cell (`peaks::volcanoes_in_cell`, new), and end at that cell's edge.
+A peak shapes no land outside its own cell anyway. Offline it now takes 5 ms.
+
+What the upper tier costs offline, per chunk on one thread:
+
+| Part | Cost |
+|---|---:|
+| Preparing the shapes | about 0.1 ms |
+| The column spans | about 0.1 ms |
+| The water table and the cave biome | about 0.2–0.3 ms |
 
 ## 8. What can't be done, or is weak
 
-- **Vanilla's own caves aren't reshaped one by one.** They are only lidded, flooded or dried by W, iced in cold
-  country, and toned down under plains. The land-shaped systems are added beside them.
-- **Water on a W step pours when updated.** That is by design (a small fall), but it means cave lakes are not
-  perfectly static.
-- **Sulfur caves under sites bring potent sulfur** unless James chooses the filtered option.
-- **The deepslate line following the land** waits on Fantasy caves' agreement.
-- **Echo** depends on what Horizon's audio supports; that is for the Wilds session to find out.
-- **Cost:** the water table's ring search and the per-chunk shape tests must stay cheap. The target is under 2 ms
-  more per chunk generated, shown by `--tick-at`.
+- **Springs and underground falls aren't built.**
+  - The water table only adds still water, so `Sense.falls` is empty.
+  - Resurgence springs into valley sides are the next step if James wants them.
+- **Vanilla's own caves aren't reshaped one by one.** They are only lidded (as before), flooded at the table and
+  iced in cold country.
+  - Aquifer water is never removed.
+  - Lowland cheese isn't turned down.
+- **The structure check is empty.** No structure reached `cave_probe`'s 125 chunks, on or off. The carve skips every
+  structure box (`ProtoChunk::structures()`), but that is shown by the code, not by the probe.
+- **Two engine sections barely catch their caves.**
+  - The sea section line misses the passage, so it shows only a little water.
+  - The glacier line runs across the ice, not along the tunnel.
+  - The preview's slices show both caves.
+- **Glacier tunnels show in pieces in a flat slice.** That is because the tunnel follows the sloping bed. Their shape
+  is checked only in the preview, not in the engine.
+- **Lava tubes are few.** There are 4 in 64 km², all at the inland volcano, because tubes need a volcano on dry
+  land. Island volcanoes mostly stop them early (the sea is within 14 blocks).
+- **Halls are not linked** to vanilla's caves. Each has one exit passage, which may end blind.
+- **Echo** depends on what Horizon's audio supports. That is for the Wilds session to find out.
+- **Shared script, noted for the merge:** Fantasy caves' `--caves-probe` and this branch's `--cave-probe` add lines
+  at the same places in `tools/build_modpack.py`. It's a small textual conflict.
