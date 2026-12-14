@@ -29,7 +29,7 @@ pub enum Hold {
     Hang,
     /// Clings to the faces its properties name (lichen, veins: `down=true` and so on).
     Faces,
-    /// Grows from the block behind its `facing` (buds, clusters).
+    /// Grows from the block behind its `facing` (buds, clusters, wall torches).
     Facing,
     /// Needs nothing (air, fluids, lightning rods, which hold on by their ends).
     Free,
@@ -53,7 +53,8 @@ pub fn hold(name: &str) -> Hold {
         "spore_blossom" | "cave_vines" | "cave_vines_plant" | "hanging_roots" | "weeping_vines" | "weeping_vines_plant"
         | "pale_hanging_moss" | "pointed_dripstone" => return Hold::Hang,
         "glow_lichen" | "sculk_vein" | "vine" | "resin_clump" => return Hold::Faces,
-        "amethyst_cluster" | "large_amethyst_bud" | "medium_amethyst_bud" | "small_amethyst_bud" => return Hold::Facing,
+        "amethyst_cluster" | "large_amethyst_bud" | "medium_amethyst_bud" | "small_amethyst_bud" | "wall_torch"
+        | "redstone_wall_torch" => return Hold::Facing,
         _ => {}
     }
     if b.ends_with("lightning_rod") {
@@ -70,7 +71,7 @@ pub fn hold(name: &str) -> Hold {
             b,
             "short_grass" | "tall_grass" | "fern" | "large_fern" | "azalea" | "flowering_azalea" | "moss_carpet" | "pink_petals"
                 | "sea_pickle" | "small_dripleaf" | "big_dripleaf" | "big_dripleaf_stem" | "sculk_sensor" | "sculk_shrieker"
-                | "dead_bush" | "torch" | "candle"
+                | "dead_bush" | "torch" | "candle" | "redstone_torch" | "redstone_wire" | "repeater" | "comparator"
         )
         || b.ends_with("_carpet")
         || b.ends_with("_sapling")

@@ -15,6 +15,7 @@
 //! structure piece's box kept out, with water kept 3 blocks off it (so no structure's corridor opens on a river).
 
 pub mod cavern;
+pub mod machine;
 pub mod region;
 pub mod river;
 pub mod rooms;

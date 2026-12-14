@@ -251,7 +251,9 @@ fn restyling_keeps_off_structures_fluids_and_ore() {
         println!("{:?} at {x0} {z0}: {} writes, {carved} widened, {copper} copper: {kinds:?}", r.style, writes.len());
         assert!(carved > 20, "{:?}: the tunnel not widened", r.style);
         assert!(writes.len() > carved + 50, "{:?}: the tunnel not dressed", r.style);
-        assert!(copper <= region::COPPER_PER_CHUNK as usize, "{:?}: {copper} copper blocks", r.style);
+        // (the old machine in a copper region may add to the chunk's copper: deep/machine.rs)
+        let cap = region::COPPER_PER_CHUNK + continents::caves::deep::machine::MACHINE_COPPER + continents::caves::deep::machine::MACHINE_NEAR;
+        assert!(copper <= cap as usize, "{:?}: {copper} copper blocks", r.style);
         done.insert(r.style, true);
     }
     for s in [Style::Lush, Style::Crystal, Style::Mushroom, Style::Copper] {

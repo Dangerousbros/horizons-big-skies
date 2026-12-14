@@ -3,6 +3,8 @@
 //!    decoration places (rooms.rs `VANILLA_GEODE_BUDDING`, `VANILLA_COPPER_PER_CHUNK`; set from its numbers);
 //! 2. the copper ore in chunks of copper caves, with the deep caves off and on (a child run of this probe with
 //!    RANGES_CAVES=deep: `caves::on` is read once a process);
+//!    The same child runs count the copper regions' old machine (deep/machine.rs) in their showcase chunks, with the
+//!    block ticks and post-processing marks the game holds there.
 //! 3. the fluid ticks and post-processing marks the game holds after generation on the water the deep rivers write
 //!    (none wanted: the rivers are written settled);
 //! 4. the structures starting in or reaching the chunks about deep sites, caves off and on, over 20 seeds (the same
@@ -77,6 +79,9 @@ fn main() -> Result<(), Error> {
         }
         for (k, v) in hanging(&continents(seed)?, seed, &state_of)? {
             println!("FAULT {k} {v}");
+        }
+        for (k, v) in machine(&continents(seed)?, seed, &state_of)? {
+            println!("MACH {k} {v}");
         }
         for s in 0..20 {
             for (k, v) in structures(&continents(seed + s)?, seed + s)? {
@@ -194,6 +199,30 @@ fn main() -> Result<(), Error> {
                 println!("  {k}: {} floating, {} unsupported: {}", v.0, v.1, v.2);
             }
         }
+    }
+    // the copper regions' old machine: its blocks, and the ticks and updates the game holds on them, caves off and on
+    {
+        let mach = |t: &str| -> BTreeMap<String, Vec<usize>> {
+            t.lines()
+                .filter_map(|l| l.strip_prefix("MACH "))
+                .filter_map(|l| l.split_once(' '))
+                .map(|(k, v)| (k.to_owned(), v.split(' ').filter_map(|n| n.parse().ok()).collect()))
+                .collect()
+        };
+        let (off, on) = (mach(&text), mach(&text_on));
+        let sum = |m: &BTreeMap<String, Vec<usize>>| m.values().fold(vec![0usize; 12], |mut a, v| {
+            for (k, n) in v.iter().enumerate() {
+                a[k] += n;
+            }
+            a
+        });
+        let (o, n) = (sum(&off), sum(&on));
+        println!(
+            "the copper regions' old machine in {} decorated chunks (9 a region): gears' cut copper {}, bulbs {}, grates {}, rods {}, vents {}, \
+             redstone blocks {}, dust {}, repeaters {}, torches {}; within {} of a power source: {} (off {}); block ticks {} (off {}), \
+             post-processing marks {} (off {})",
+            on.len(), n[0], n[1], n[2], n[3], n[4], n[5], n[6], n[7], n[8], deep::machine::QUIET, n[9], o[9], n[10], o[10], n[11], o[11]
+        );
     }
     // the structures' own blocks, decorated, caves off and on
     {
@@ -793,6 +822,77 @@ fn structure_blocks(g: &OverworldGenerator, seed: i64, state_of: &dyn Fn(BlockSt
 
 /// What hangs in the air (continents::caves::deep::settle `faults`) in decorated chunks of each showcase region: three
 /// at its heart (or chamber) and six about its middle. Lines "kind:x,z floating unsupported what".
+/// The old machine in each copper region's showcase chunks (the same as `hanging`'s), decorated: the counts of its
+/// blocks (cut copper, bulbs, grates, lightning rods, vents, redstone blocks, dust, repeaters, redstone torches), the
+/// blocks that change when powered lying within QUIET of one that powers, and the block ticks and post-processing
+/// marks the chunk holds.
+fn machine(g: &OverworldGenerator, seed: i64, state_of: &dyn Fn(BlockStateId) -> String) -> Result<Vec<(String, String)>, Error> {
+    let map = rc::world(seed);
+    let mut w = g.worker();
+    let mut out = Vec::new();
+    let base = |b: &str| b.trim_start_matches("minecraft:").split('[').next().unwrap_or("").to_owned();
+    for (style, r) in showcase(&map) {
+        if style != Style::Copper {
+            continue;
+        }
+        let mut at: Vec<(f64, f64)> = vec![(r.c[0], r.c[1]), (r.c[0] + 24.0, r.c[1]), (r.c[0], r.c[1] - 24.0)];
+        for k in 0..6 {
+            let a = f64::from(k) * std::f64::consts::TAU / 6.0 + 0.4;
+            at.push((r.c[0] + 0.6 * r.r * a.cos(), r.c[1] + 0.6 * r.r * a.sin()));
+        }
+        for (x, z) in at {
+            let (cx, cz) = ((x as i32) >> 4, (z as i32) >> 4);
+            let region = decorated(&mut w, ChunkPos::new(cx, cz))?;
+            let p = &region[4];
+            let (x0, z0) = (cx * 16, cz * 16);
+            let mut n = [0usize; 12];
+            let mut names: std::collections::HashMap<[i32; 3], String> = std::collections::HashMap::new();
+            for y in deep::FLOOR - 6..=deep::TOP {
+                for lz in 0..16 {
+                    for lx in 0..16 {
+                        let b = base(&state_of(p.terrain.block(lx, y, lz)));
+                        let k = match b.as_str() {
+                            _ if b.ends_with("cut_copper") => 0,
+                            _ if b.ends_with("copper_bulb") => 1,
+                            _ if b.ends_with("copper_grate") => 2,
+                            _ if b.ends_with("lightning_rod") => 3,
+                            "redstone_block" => 5,
+                            "redstone_wire" => 6,
+                            "repeater" | "comparator" => 7,
+                            "redstone_torch" | "redstone_wall_torch" => 8,
+                            _ => usize::MAX,
+                        };
+                        if k == 2 && y > -64 && base(&state_of(p.terrain.block(lx, y - 1, lz))) == "magma_block" {
+                            n[4] += 1;
+                        }
+                        if k != usize::MAX {
+                            n[k] += 1;
+                            names.insert([lx, y, lz], b);
+                        }
+                    }
+                }
+            }
+            let source = |b: &str| matches!(b, "redstone_block" | "redstone_torch" | "redstone_wall_torch");
+            let sensitive = |b: &str| b == "redstone_wire" || b == "repeater" || b == "comparator" || b.ends_with("copper_bulb");
+            let q = deep::machine::QUIET;
+            for (pos, b) in &names {
+                if !source(b) {
+                    continue;
+                }
+                for (o, c) in &names {
+                    if sensitive(c) && (0..3).all(|i| (o[i] - pos[i]).abs() <= q) {
+                        n[9] += 1;
+                    }
+                }
+            }
+            n[10] = p.terrain.block_ticks().pack(0).len();
+            n[11] = p.terrain.postprocessing().iter().map(|l| l.len()).sum();
+            out.push((format!("copper:{x0},{z0}"), n.iter().map(|v| v.to_string()).collect::<Vec<_>>().join(" ")));
+        }
+    }
+    Ok(out)
+}
+
 fn hanging(g: &OverworldGenerator, seed: i64, state_of: &dyn Fn(BlockStateId) -> String) -> Result<Vec<(String, String)>, Error> {
     use rc::caves::deep::settle;
     let map = rc::world(seed);

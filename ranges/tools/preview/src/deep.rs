@@ -93,6 +93,10 @@ pub fn look(name: &str) -> ([f32; 3], u8) {
         "sand" => (rgb(219.0, 207.0, 163.0), 0),
         "gravel" => (rgb(131.0, 127.0, 126.0), 0),
         "magma_block" => (rgb(142.0, 63.0, 31.0), 3),
+        "redstone_block" => (rgb(175.0, 24.0, 5.0), 0),
+        "redstone_wire" => (rgb(150.0, 20.0, 10.0), 0),
+        "repeater" | "comparator" => (rgb(160.0, 157.0, 156.0), 0),
+        "redstone_torch" | "redstone_wall_torch" => (rgb(220.0, 40.0, 20.0), 7),
         "stone" => (rgb(125.0, 125.0, 125.0), 0),
         "glowstone" => (rgb(255.0, 218.0, 140.0), 15),
         "pearlescent_froglight" => (rgb(240.0, 210.0, 228.0), 15),
@@ -829,7 +833,9 @@ pub fn run(args: &[&str]) -> Result<(), Box<dyn Error>> {
         ["view-dump", dump, x, y, z, yaw, pitch, out] => {
             let v = dump_volume(Path::new(dump))?;
             let (x, y, z) = (num(x)?, num(y)?, num(z)?);
-            render_view(&v, [f64::from(x) + 0.5, f64::from(y) + 0.5, f64::from(z) + 0.5], num(yaw)?.into(), num(pitch)?.into(), 0, Path::new(out))?;
+            // (VIEW_AMBIENT=N: a light level everywhere, as the game's brightness slider gives, to see shapes in the dark)
+            let ambient = std::env::var("VIEW_AMBIENT").ok().and_then(|a| a.parse().ok()).unwrap_or(0);
+            render_view(&v, [f64::from(x) + 0.5, f64::from(y) + 0.5, f64::from(z) + 0.5], num(yaw)?.into(), num(pitch)?.into(), ambient, Path::new(out))?;
         }
         _ => return Err(USAGE.into()),
     }
