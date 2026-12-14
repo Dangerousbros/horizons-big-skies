@@ -106,6 +106,67 @@ pub fn read_built(seed: i64, x: i32, z: i32, read: &mut dyn FnMut()) -> bool {
     }
 }
 
+/// The most sniffers within SNIFFER_REACH blocks of a spot for another to spawn there.
+const SNIFFERS_NEAR: usize = 2;
+const SNIFFER_REACH: f64 = 96.0;
+
+/// The `potential_spawns` hook (server): sniffers in the deep lush regions (docs/caves.md 11). The engine gives a
+/// sniffer no placement rule and no spawn rule (fdc87ae: `no_restrictions`, no `SpawnPlacements` entry), so it would
+/// spawn wherever its box fits: in mid-air over a drop, in water. So it is offered only at a spot that suits it, and
+/// the engine asks again at every spot of a group: a spot in a deep lush region (its own cells, in a Continents world)
+/// with air at its feet and two blocks over them, on a 3 x 3 of moss, clay or dirt with the 3 x 3 over it clear for
+/// the sniffer's wide body. It is offered among the ambient spawns (the bats'), whose cap counts bats only: the
+/// creature cap is full of the land's own animals in any world, so a creature spawn would never come. As it counts
+/// for no cap once spawned, a spot is offered it only while fewer than SNIFFERS_NEAR sniffers are near. The lush
+/// caves' biome itself is vanilla's, unchanged.
+pub(super) fn potential_spawns(game: &Game<'_>, dimension: &str, category: &str, pos: [i32; 3], entries: &mut Vec<horizon_client::biome::SpawnEntry>) {
+    let [x, y, z] = pos;
+    if category != "ambient" || dimension != OVERWORLD || y > horizon_core::ranges_continents::caves::deep::TOP {
+        return;
+    }
+    let name = |q: [i32; 3]| game.native_block(q);
+    let air = |q: [i32; 3]| matches!(name(q).as_str(), "minecraft:air" | "minecraft:cave_air");
+    let clear = |q: [i32; 3]| matches!(name(q).as_str(), "minecraft:air" | "minecraft:cave_air" | "minecraft:moss_carpet" | "minecraft:short_grass" | "minecraft:fern");
+    let floor = |q: [i32; 3]| {
+        matches!(name(q).as_str(), "minecraft:moss_block" | "minecraft:clay" | "minecraft:rooted_dirt" | "minecraft:dirt" | "minecraft:grass_block")
+    };
+    // the cheap reads first: most spots asked are in the rock
+    if !air(pos) || !floor([x, y - 1, z]) || !air([x, y + 1, z]) || !air([x, y + 2, z]) {
+        return;
+    }
+    if !game.native_on(ID) {
+        return;
+    }
+    let Some(world) = map(game) else { return };
+    let lush = horizon_core::ranges_continents::caves::deep::region::biome_band(&world, x, z)
+        .is_some_and(|(style, lo, hi)| style == horizon_core::ranges_continents::caves::deep::region::Style::Lush && (lo..=hi).contains(&y));
+    if !lush {
+        return;
+    }
+    for dz in -1..=1 {
+        for dx in -1..=1 {
+            if !floor([x + dx, y - 1, z + dz]) || !clear([x + dx, y, z + dz]) || !clear([x + dx, y + 1, z + dz]) {
+                return;
+            }
+        }
+    }
+    let (fx, fy, fz) = (f64::from(x) + 0.5, f64::from(y), f64::from(z) + 0.5);
+    let near = game
+        .mobs
+        .iter()
+        .filter(|m| {
+            !m.removed
+                && m.kind.id == "minecraft:sniffer"
+                && (m.position.x - fx).powi(2) + (m.position.y - fy).powi(2) + (m.position.z - fz).powi(2) < SNIFFER_REACH * SNIFFER_REACH
+        })
+        .count();
+    if near >= SNIFFERS_NEAR {
+        return;
+    }
+    // one or two, rarely: the bats' weight is 10
+    entries.push(horizon_client::biome::SpawnEntry { entity: "minecraft:sniffer".to_owned(), weight: 2, min: 1, max: 2, constant: false });
+}
+
 /// The fall-back fill's state, for the world open on this server.
 static FILL: Mutex<Option<Fill>> = Mutex::new(None);
 /// The server's answers to `/ranges`, for the window's chat: (line, an error).

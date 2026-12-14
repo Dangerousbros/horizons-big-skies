@@ -140,7 +140,10 @@ pub(super) fn machinery(
         } else {
             continue;
         };
-        if vent(pen, f, stage) {
+        // near the chamber a vent has a chimney of grates over it, and a bed of magma round it
+        let hv = hash3(seed, x0 + f[0], f[1], z0 + f[2], 0xDD);
+        let chimney = if near > 0.5 { 1 + i32::from(hv < 0.45) } else { i32::from(hv < 0.3) };
+        if vent(pen, f, stage, chimney, near > 0.3 || hv > 0.6) {
             placed += 1;
         }
     }
@@ -162,6 +165,10 @@ pub(super) fn machinery(
             placed += 1;
         }
     }
+
+    // slag streams in the floors, after the gears (which stand in them)
+    let floors: Vec<[i32; 3]> = order.iter().map(|&i| ours[i]).filter(|o| o.1 == [0, 1, 0]).map(|o| o.0).collect();
+    super::slag::streams(pen, seed, &floors, near);
 
     // conduits up the walls
     let conduits = usize::from(roll(3) < 0.25 + 0.6 * dens) + usize::from(roll(4) < near - 0.3);
@@ -381,7 +388,7 @@ fn conduit(pen: &mut Pen, p: [i32; 3], d: [i32; 3], stage: usize) -> bool {
 /// A steam vent at the floor block f (local): an aged grate there, a magma block under it, two blocks of air over
 /// it. The floor round it is levelled into a small pad: a side a block lower is filled up with tuff where solid
 /// ground holds it, and a side open to a drop is left open (a vent on a ledge), so long as two sides stay solid.
-fn vent(pen: &mut Pen, [x, y, z]: [i32; 3], stage: usize) -> bool {
+fn vent(pen: &mut Pen, [x, y, z]: [i32; 3], stage: usize, chimney: i32, bed: bool) -> bool {
     if pen.vol.at(x, y, z) != Cell::Solid || pen.vol.guard_at([x, y, z]) || pen.vol.at(x, y - 1, z) != Cell::Solid || pen.vol.guard_at([x, y - 1, z]) {
         return false;
     }
@@ -414,6 +421,22 @@ fn vent(pen: &mut Pen, [x, y, z]: [i32; 3], stage: usize) -> bool {
     }
     for q in fill {
         pen.put(q[0], q[1], q[2], "minecraft:polished_tuff", Cell::Solid);
+    }
+    // a chimney: more grates over it, where the air over it is tall enough to leave two blocks over the top
+    let room = pen.vol.headroom(x, y + 1, z);
+    for k in 1..=chimney {
+        if room < k + 2 || !pen.vol.free(x, y + k, z) || !pen.put(x, y + k, z, grate, Cell::Other) {
+            break;
+        }
+    }
+    // a bed of magma: the floor beside it, glowing
+    if bed {
+        for s in SIX.iter().filter(|s| s[1] == 0) {
+            let (sx, sz) = (x + s[0], z + s[2]);
+            if pen.vol.at(sx, y, sz) == Cell::Solid && !pen.vol.guard_at([sx, y, sz]) && pen.vol.air(sx, y + 1, sz) {
+                pen.put(sx, y, sz, "minecraft:magma_block", Cell::Other);
+            }
+        }
     }
     true
 }

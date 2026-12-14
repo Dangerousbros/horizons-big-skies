@@ -496,7 +496,13 @@ pub fn restyle(world: &Arc<World>, chunk: &mut Chunk) {
     }
     // the old machine in the copper caves first, so its gears have the copper
     super::machine::machinery(&mut pen, &regions, seed, &surfaces, &strength);
+    // the deep lush regions' pools, before the floors round them are dressed
+    super::pools::pools(&mut pen, &regions, seed, &surfaces, &strength);
     for &([x, y, z], d) in &surfaces {
+        // a floor a pool took is water now
+        if pen.vol.at(x, y, z) == Cell::Water {
+            continue;
+        }
         let Some((k, w)) = strength(x, y, z) else { continue };
         let (wx, wz) = (x0 + x, z0 + z);
         if hash3(seed, wx, y, wz, 0x9A) >= w * 1.2 {
@@ -595,9 +601,19 @@ fn dress(pen: &mut Pen, r: &Region, seed: u64, [x, y, z]: [i32; 3], [wx, wz]: [i
         Style::Lush => {
             if floor {
                 let wet = pen.vol.at(x + 1, y + 1, z) == Cell::Water || pen.vol.at(x - 1, y + 1, z) == Cell::Water;
-                pen.paint(x, y, z, if wet || n < -0.55 { "minecraft:clay" } else { "minecraft:moss_block" });
+                let moss = !(wet || n < -0.55);
+                pen.paint(x, y, z, if moss { "minecraft:moss_block" } else { "minecraft:clay" });
                 pen.paint(x, y - 1, z, "minecraft:rooted_dirt");
-                if pen.vol.free(x, y + 1, z) && !wet {
+                // the ancient plants, now and then on the moss (a pitcher plant where it has two blocks of air)
+                let ancient = super::pools::ancient(h).filter(|_| moss && pen.vol.free(x, y + 1, z));
+                if let Some(a) = ancient {
+                    if a == "minecraft:torchflower" {
+                        pen.grow(x, y + 1, z, a);
+                    } else if pen.vol.free(x, y + 2, z) {
+                        pen.grow(x, y + 1, z, a);
+                        pen.grow(x, y + 2, z, "minecraft:pitcher_plant[half=upper]");
+                    }
+                } else if pen.vol.free(x, y + 1, z) && !wet {
                     let p = if h < 0.32 {
                         Some("minecraft:moss_carpet")
                     } else if h < 0.35 {

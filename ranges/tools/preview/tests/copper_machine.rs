@@ -47,6 +47,10 @@ struct Tally {
     repeaters: usize,
     torches: usize,
     copper: usize,
+    lava: usize,
+    raw_ends: usize,
+    chimneys: usize,
+    magma_beds: usize,
 }
 
 #[test]
@@ -92,7 +96,7 @@ fn copper_caves_have_their_old_machine() {
                     for (&p, &b) in &blocks {
                         let n = base(b);
                         // everything copper is waxed
-                        if n.contains("copper") || n.contains("lightning_rod") {
+                        if (n.contains("copper") || n.contains("lightning_rod")) && !n.starts_with("raw_") {
                             assert!(n.starts_with("waxed_"), "{b} at {p:?} is not waxed");
                             copper += 1;
                         }
@@ -123,6 +127,31 @@ fn copper_caves_have_their_old_machine() {
                         }
                         if n.ends_with("copper_grate") && base(at([p[0], p[1] - 1, p[2]])) == "magma_block" {
                             tally.vents += 1;
+                        }
+                        if n.ends_with("copper_grate") && base(at([p[0], p[1] - 1, p[2]])).ends_with("copper_grate") {
+                            tally.chimneys += 1;
+                        }
+                        if n == "magma_block" && !base(at([p[0], p[1] + 1, p[2]])).ends_with("copper_grate") {
+                            tally.magma_beds += 1;
+                        }
+                        if n == "raw_copper_block" || n == "raw_iron_block" {
+                            tally.raw_ends += 1;
+                        }
+                        // the slag streams' lava stays where it is: rock or lava beside and under it, air or rock over
+                        // it, no water near it
+                        if n == "lava" {
+                            tally.lava += 1;
+                            for d in [[1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1], [0, -1, 0], [0, 1, 0]] {
+                                let o = at([p[0] + d[0], p[1] + d[1], p[2] + d[2]]);
+                                let ob = base(o);
+                                assert!(ob != "water" && !o.contains("waterlogged=true"), "water {o} by the lava at {p:?}");
+                                let holds = ob == "lava" || settle::hold(o) == settle::Hold::Full && !matches!(ob, "air" | "cave_air");
+                                if d[1] == 1 {
+                                    assert!(holds || matches!(ob, "air" | "cave_air"), "{o} over the lava at {p:?}");
+                                } else {
+                                    assert!(holds, "the lava at {p:?} could flow into {o} at {d:?}");
+                                }
+                            }
                         }
                         if n.ends_with("lightning_rod") && b.contains("facing=up") && base(at([p[0], p[1] - 1, p[2]])) == "deepslate" {
                             tally.conduits += 1;
@@ -166,4 +195,5 @@ fn copper_caves_have_their_old_machine() {
     assert!(per(near.gears, &near) >= 0.5, "a gear in only {} of {} chunks near a chamber", near.gears, near.chunks);
     assert!(per(near.gears, &near) > per(far.gears, &far), "no denser near the chamber");
     assert!(near.redstone_blocks > 0 && near.dust + near.torches > 0 && near.vents > 0 && near.conduits > 0, "{near:?}");
+    assert!(near.lava > 0 && near.raw_ends > 0 && near.chimneys > 0 && near.magma_beds > 0, "no slag streams, raw ends, chimneys or magma beds: {near:?}");
 }

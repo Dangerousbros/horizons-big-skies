@@ -72,6 +72,7 @@ pub fn hold(name: &str) -> Hold {
             "short_grass" | "tall_grass" | "fern" | "large_fern" | "azalea" | "flowering_azalea" | "moss_carpet" | "pink_petals"
                 | "sea_pickle" | "small_dripleaf" | "big_dripleaf" | "big_dripleaf_stem" | "sculk_sensor" | "sculk_shrieker"
                 | "dead_bush" | "torch" | "candle" | "redstone_torch" | "redstone_wire" | "repeater" | "comparator"
+                | "torchflower" | "pitcher_plant"
         )
         || b.ends_with("_carpet")
         || b.ends_with("_sapling")

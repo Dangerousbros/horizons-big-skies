@@ -803,3 +803,93 @@ everything, a mineshaft's box (some 150 blocks across) took 29% of a river's wat
   into cells vanilla gives the deep dark, and the guard keeps those cells vanilla's. Sculk can grow there. The fix is
   the upper tier's: keep caverns above `deep::region::dark_top`.
 - The lava fall (screenshot 50) isn't reproduced off-game, so the chunk-side rule is unproven.
+
+## 11. Deep lush life, slag streams and bigger vents (1.0 RC3)
+
+James, after RC2: "we need sniffers to spawn down here along with axolotls and glow squid in the water integate the
+ancient seed plants around", and for the copper caves "steam vents could be more dramatic, lava (slag metal) streams
+would fit ... Some solid raw copper/raw iron blocks at the end of the channels is a slight reward".
+
+### Why he saw no axolotls or glow squid
+
+The engine's rules (fdc87ae `mobs/spawn_rules.rs`, `spawn_selection.rs`) and vanilla's lush caves spawn list:
+
+- **Axolotls** (lush caves' `axolotls` list, 4–6 a group) spawn in water with clay under it and no conductor over it.
+  The deep lush caves had plenty of such water (3,114 spots in the d20c4d0 build's lush dump). But the axolotls' cap
+  is 5 a player, they spawn 24 blocks away at least, and they despawn far off. So few are ever about.
+- **Glow squid** (`underground_water_creature`, 4–6) spawn in a water block at y 30 or under with a raw brightness of
+  0: no block light at all. The deep lush water was lit almost everywhere: in that dump 14,175 of about 14,500 water
+  blocks had block light, from the hearts' glowstone and shroomlight vaults, the glow berries and the sea pickles.
+  Only 304 dark water blocks were left, in 29 chunks.
+- **Sniffers** have no natural spawn in vanilla. The engine gives them no placement rule and no spawn rule
+  (`no_restrictions`), so a plain spawn entry would put them wherever their box fits: in mid-air, in water.
+
+### The pools (`deep/pools.rs`)
+
+Deep round pools sunk in the deep lush regions' floors, about one in two chunks:
+
+- radius 3 or 4, **7 to 10 deep**, with a **clay bed**;
+- light falls by one a block (through water as through air), so the lower water is dark wherever the top is lit 7 or
+  less: the glow squid's water;
+- the water stays in: rock all round and under every pool, to its brim; wholly inside its chunk, two blocks from the
+  sides; never near a structure (the guard). Set as worldgen sets it: no fluid ticks;
+- the hearts' lake beds are now mostly clay (they were about a third).
+
+### Sniffers (the `potential_spawns` hook, `glue.rs`)
+
+`minecraft:lush_caves` is not changed. Ranges' hook on the engine's spawn list (NeoForge's `PotentialSpawns`) offers
+a sniffer at a spot only when:
+
+- the world is a Continents world, and the spot is in a deep lush region's own cells, at or under y -10;
+- the spot has air at the feet and two blocks over them, a 3 x 3 of moss, clay or dirt under it, and the 3 x 3 at the
+  feet and head clear (a sniffer is 1.9 wide);
+- fewer than 2 sniffers are within 96 blocks.
+
+It is offered among the **ambient** spawns (the bats', weight 2 against their 10, one or two a group). The creature
+cap is full of the land's own animals in any world, so a creature entry would never spawn. The engine asks the hook
+again at every spot of a group, so each sniffer stands on a floor. Adults, except that a group's second sniffer may
+be a baby (vanilla's 5% for an ageable mob's group).
+
+### The ancient plants
+
+Torchflowers and pitcher plants grow on the moss: in the regions' caves about one moss floor in 80 has a torchflower
+and one in 170 a pitcher plant (where it has two blocks of air); in the hearts about the same. No suspicious sand,
+no sniffer eggs.
+
+### The slag streams (`deep/slag.rs`)
+
+Lava channels in the copper regions' floors, one in most chunks near the chamber, one in five far out:
+
+- a stream wells up at a **fissure** (a magma block in the floor), runs 5 to 13 blocks along the floor, bending now
+  and then, and ends in a small **pool** three blocks wide;
+- its channel is cut into the floor: the lava is at the floor's own level, never higher;
+- its **rim** is smooth basalt and blackstone, set where the floor was, or built up on rock where the floor fell
+  away. Every block beside and under each lava block is rock, rim or lava, and over it is air or rock, so no lava can
+  flow. No water is beside, over or under it;
+- wholly inside its chunk (two from the sides), never near a structure; set as worldgen sets it: no fluid ticks;
+- **4 in 10** streams have a block of **raw copper** (6 in 10 of those) or **raw iron** at the end, on the rim ahead
+  of the pool.
+
+### Bigger vents
+
+Near the chamber a vent has a **chimney**: one or two more aged grates over it (where the air over it leaves two
+blocks over the top). Far out three in ten have one. Near the chamber, and four in ten far out, the floor beside a
+vent is a **bed of magma**.
+
+### For Wilds: how to find them
+
+- **A vent**: an aged waxed copper grate (exposed, weathered or oxidized) with air over it, over a column of aged
+  grates (none to two) over a magma block. The steam rises from the top grate. A trial chamber's grates over magma
+  are unaged and under tuff bricks, so they never match.
+- **A slag stream**: lava blocks at a floor's level, with smooth basalt or blackstone beside them, in
+  `ranges:copper_caves`. The stream's head is the magma block in the floor beside its first lava block, and its end
+  is the three-wide pool (lava with lava on both sides across the stream).
+
+### Proof (off-game)
+
+- **Tests.** `lush_pools`: 87 made-up chunks of deep lush halls on 2 seeds, a pool in 49 of them, 12,044 water blocks
+  (the hearts' lakes among them), each one held in by rock or water. Counted by the engine's rules: 1,919 axolotl
+  spots, 2,813 water blocks six or more under a pool's top, 1,960 sniffer spots, 204 torchflowers and 105 pitcher
+  plants, nothing floating. `copper_machine`: 64 chunks near a chamber with 123 vents, 177 chimney grates,
+  477 magma blocks in beds and fissures, 358 lava blocks in streams and 12 raw blocks at their ends; every lava block
+  has rock or lava beside and under it and air or rock over it; everything else as before (52 gears).

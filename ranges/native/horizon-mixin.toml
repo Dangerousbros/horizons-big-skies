@@ -276,6 +276,22 @@ kind = "HEAD"
 helper = "tick.rs"
 bindings = [{ name = "game", ty = "&mut crate::game::Game<'_>", value = "&mut *self" }]
 
+# Sniffers in the deep lush regions (docs/caves.md 11): added to a spot's ambient spawns where one has the floor and
+# the room, in a Continents world only, a few at most near each other. The biome (vanilla's lush caves) is unchanged.
+[[injection]]
+id = "potential_spawns"
+hook = "potential_spawns"
+hook_version = 1
+kind = "HEAD"
+helper = "potential_spawns.rs"
+bindings = [
+  { name = "game", ty = "&crate::game::Game<'_>", value = "&*self" },
+  { name = "dimension", ty = "&str", value = "dimension" },
+  { name = "category", ty = "&str", value = "category" },
+  { name = "pos", ty = "[i32; 3]", value = "pos" },
+  { name = "entries", ty = "&mut Vec<horizon_client::biome::SpawnEntry>", value = "&mut *entries" },
+]
+
 [[injection]]
 id = "mods"
 hook = "mods"

@@ -367,7 +367,8 @@ impl Cavern {
         match self.style {
             Style::Lush => {
                 if under_water {
-                    if n > 0.2 { "minecraft:clay" } else if n > -0.3 { "minecraft:sand" } else { "minecraft:gravel" }
+                    // mostly clay, the axolotls' bed (`axolotls_spawnable_on`)
+                    if n > -0.25 { "minecraft:clay" } else if n > -0.5 { "minecraft:sand" } else { "minecraft:gravel" }
                 } else if n > 0.55 {
                     "minecraft:rooted_dirt"
                 } else if n < -0.6 {
@@ -457,6 +458,11 @@ impl Cavern {
                     Some("minecraft:short_grass")
                 } else if h < 0.48 {
                     Some("minecraft:glow_lichen[down=true,east=false,north=false,south=false,up=false,waterlogged=false,west=false]")
+                } else if h < 0.492 {
+                    // the ancient plants: torchflowers, and pitcher plants (their upper half set by `column`)
+                    Some("minecraft:torchflower")
+                } else if h < 0.498 {
+                    Some("minecraft:pitcher_plant[half=lower]")
                 } else {
                     None
                 }
@@ -552,7 +558,15 @@ impl Cavern {
                     out.push((f + 1, Put::Set(state(format!("minecraft:sea_pickle[pickles={},waterlogged=true]", n.min(4))))));
                 }
             } else if let Some(p) = self.floor_plant(x, f + 1, z, self.floor_block(x, f, z, fx, fz, false)) {
-                out.push((f + 1, Put::Set(p)));
+                if p == "minecraft:pitcher_plant[half=lower]" {
+                    // two blocks tall: only where the cavern has the room
+                    if roof > f + 3 {
+                        out.push((f + 1, Put::Set(p)));
+                        out.push((f + 2, Put::Set("minecraft:pitcher_plant[half=upper]")));
+                    }
+                } else {
+                    out.push((f + 1, Put::Set(p)));
+                }
             }
             let vault = self.vault_block(x, roof + 1, z, fx, fz, v);
             out.push((roof + 1, Put::Set(vault)));
