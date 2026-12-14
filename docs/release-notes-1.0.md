@@ -28,6 +28,7 @@ New worlds of the Default type become Ranges worlds while the mod is on.
 - Small-scale ground: boulders and erratics, glaciers with moraines and meltwater lakes, shattered summits, scree
   cones, forest floors, river bars, and plants chosen by the land they grow on.
 - Geothermal country: geysers and hot springs, with surface lava only in small volcanic areas.
+- Features near water (springs, village streets and the like) sit at the right height in Continents worlds: a fix in this release, checked by a 96-chunk test with no mismatches.
 - Caves with a character: lush and dripstone caves widened, and copper, crystal, mushroom, ice, desert and oasis
   caves, in regions you can find.
 
@@ -39,6 +40,7 @@ New worlds of the Default type become Ranges worlds while the mod is on.
   and lightning, and thunder that grows from a far rumble to a crack by distance.
 - Valley fog on calm mornings, rainbows after rain, mist and spray rainbows at waterfalls, the northern lights on clear
   cold nights, snow on the peaks while it rains in the valleys.
+- It turns the game's own clouds, fog and rain off itself while the sky draws, and back on when it stops. Weather-changing commands need operator level 2.
 - With Ranges, clouds follow the climate under them; on its own it works over any terrain.
 
 ## Horizon Wilds: ambience
@@ -61,9 +63,9 @@ New worlds of the Default type become Ranges worlds while the mod is on.
 - Wilds keeps about 200 MB of sound in memory; no echo yet on the game's own sounds in caves.
 - Gravel can hang at cave roofs, as in vanilla.
 - Nether and End have had little testing with the mods on.
-- Set the game's Clouds, Fog and Weather options **off** (the README says why), or the game's own draw over Big Skies'.
-
-*(Coordinator: update this list from the final fix merges before publishing: see the release checklist.)*
+- A one-sided rock wall can stand beside small streams in layered dry country (candidate at 5332 4936 on seed 20261112, unconfirmed).
+- Not yet seen in game: the sky on then off then the Nether and back; birds going quiet when walking into a cave from a pit; village streets and springs by streams after the water-height fix.
+- If you keep vanilla clouds off on purpose, you get them back when Big Skies stops.
 
 ## Credits
 

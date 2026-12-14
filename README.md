@@ -63,16 +63,12 @@ terrain, and so does Default with Ranges switched off. `/ranges status` says whi
 
 ## Recommended settings
 
-Big Skies draws its own sky, clouds, fog and rain. So that the game's own versions don't draw over them, set these in
-the game's graphics options:
+Big Skies draws its own sky, clouds, fog and rain, so it turns the game's own Clouds, Fog and Weather options off
+while the sky is drawing, and turns them back on when it stops (when you turn Big Skies off, or leave the overworld).
+You don't need to set them. One side effect: if you keep vanilla clouds off on purpose, you get them back when Big
+Skies stops.
 
-- **Clouds: off.** Vanilla clouds float through Big Skies' clouds otherwise.
-- **Fog: off.** Otherwise the game greys the distance a second time over the sky's own haze.
-- **Weather: off.** Otherwise vanilla's rain streaks are drawn in front of the sky. Big Skies draws its own rain
-  and snow nearby, none under a roof, and vanilla's rain sounds still play.
 - **LOD Distance: 512 or more**, so the far terrain reaches the haze. Lower it if the game runs slowly.
-
-If you turn Big Skies off, turn Clouds, Fog and Weather back on or the world will show no weather at all.
 
 Other settings are in **Options > Mods**, one page per mod: Big Skies (weather, wind, speed, vanilla weather sync,
 sky quality), Horizon Wilds (sound volume, motes, undergrowth, reach, wind in plants, beach finds). If Big Skies is
@@ -82,26 +78,30 @@ slow on your machine, set **Sky quality: Low** (or `/skies quality low`).
 
 | Command | What it does |
 |---|---|
-| `/skies` | The forecast: today and tomorrow, what is overhead, the wind, the snow line |
-| `/skies weather auto\|clear\|fair\|showery\|thundery\|overcast\|rainy` | Hold a kind of day, or let the days run |
-| `/skies wind auto\|<from> [m/s]`, `/skies speed <x>` | Hold the wind; run the weather faster or slower |
-| `/skies clear`, `/skies reset` | Clear sky and hold it; start a fresh sky |
-| `/skies sync on\|off`, `/skies quality low\|medium\|high` | Vanilla weather follows the sky; sky cost |
+| `/skies`, `/skies status` | The forecast: today and tomorrow, what is overhead, the wind, the snow line |
 | `/skies on\|off`, `/skies falls` | Pause or resume Big Skies; list waterfalls nearby |
+| `/skies quality low\|medium\|high` | Sky cost |
 | `/wilds on\|off`, `/wilds sound 0-100` | Wilds on and off; its volume |
 | `/wilds motes\|undergrowth 0-200`, `/wilds beach on\|off` | How much life is drawn |
 | `/ranges`, `/ranges status` | Which kind of world this is |
 
 Every command completes as you type, and each is also a button under Options > Mods where that makes sense.
 
-### Test and admin tools
+### Admin commands
 
-These are for trying things, not for normal play. They change the world's weather or clock for you, and not blocks.
-`/skies storm [form] [km]` (also `shower`, `front`, `overcast`, `fair`) brings that weather to you;
-`/skies dawn` sets the clock to a foggy dawn; `/skies fog`, `/skies aurora`, `/skies rainbow` bring those on;
-`/skies bolt [m]` strikes lightning where you look; `/ranges river <x y z>` says which river a block drains to;
-`/wilds waves status` prints the wave state. Using them in a world you care about changes its time and weather
-like any command that sets the time would.
+These change the world's weather, wind or clock for everyone in it, so they need **operator level 2** (in a
+singleplayer world, cheats must be on; with cheats off they are refused). Everything in the table above is open to
+everyone, except as noted. The same settings are buttons under Options > Mods for operators.
+
+- `/skies weather auto|clear|fair|showery|thundery|overcast|rainy` holds a kind of day, `/skies clear` clears the sky
+  and holds it;
+- `/skies wind auto|<from> [m/s]` holds the wind; `/skies speed <x>` runs the weather faster or slower;
+- `/skies storm [form] [km]` (also `shower`, `front`, `overcast`, `fair`) brings that weather to you;
+- `/skies dawn` sets the clock to a foggy dawn; `/skies fog`, `/skies aurora`, `/skies rainbow` bring those on;
+- `/skies bolt [m]` strikes lightning where you look;
+- `/skies sync on|off` sets whether vanilla's weather follows the sky; `/skies reset` makes a fresh sky.
+
+`/ranges river <x y z>` (which river a block drains to) and `/wilds waves status` only print, and are open to everyone.
 
 ## Known issues
 
@@ -113,6 +113,8 @@ Hydrology 1.0 is the first release. These are known:
 - **New terrain only in new worlds.** See above.
 - **Ranges tiles take seconds to generate** the first time you go somewhere. Rivers in the far terrain are drawn dry
   from a distance, and the far terrain shows none of the small plants or undercuts.
+- **A one-sided rock wall can stand beside small streams in layered dry country.** One candidate is at 5332 4936 on
+  seed 20261112 (unconfirmed).
 - **Gravel can hang at cave roofs**, as in vanilla. About one copper cave in 25 has no chamber.
 - **Wilds' waves, plant wind and many new cave sounds were tuned mostly on test scenes**, and some were never seen
   or heard in the real game. If a sound is too loud, set `/wilds sound 0-100` lower and tell us.
@@ -123,6 +125,8 @@ Hydrology 1.0 is the first release. These are known:
 - **Heat haze is off on purpose**: the desert gets dust, not shimmer.
 - **Environment variables named `RANGES_*`** (for example `RANGES_CAVES`, `RANGES_GROUND`) change terrain for the
   whole process if one is left set. They are for testing; unset them if a world looks broken.
+- **Not yet seen in game:** the sky on, then off, then the Nether and back; birds going quiet when you walk into a cave
+  from a pit; village streets and springs by streams after the water-height fix (checked by test, not by eye).
 - A Nightly other than `fdc87ae` is not supported.
 
 Please report problems at <https://github.com/Dangerousbros/horizons-big-skies/issues>.
