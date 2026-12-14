@@ -59,6 +59,9 @@ pub struct WaterMap {
     pub falls: Vec<MapFall>,
     /// Whether any water is on it.
     pub wet: bool,
+    /// Whether any of its land's ground is known (`cave::pack_ground`): the look tones the water deep in a cave
+    /// under it by that, though the map has no water of its own.
+    pub caved: bool,
     /// The tint of its water on average, and the level of its still water most of it lies at (for the water past
     /// the map), if it has any.
     pub tint: [f32; 3],
@@ -249,9 +252,13 @@ pub const SURFACE: f32 = 8.0 / 9.0;
 /// toward the open sky at its edge; unless it has water of its own under it in a cave (a pool or a stream under the
 /// rock, not the map's water: `covered_at`), which takes its own, and its block's y with it (`cave::pack_pool`), so
 /// the shaders can tone the game's own water there as the cave's.
-fn caves(d: &mut [[f32; 4]], terrain: &dyn Terrain, water: &[bool], surface: &[f32], a: &[[f32; 4]], under: &[Option<crate::motes::Covered>], block: &dyn Fn(usize, usize) -> [i32; 2]) {
+///
+/// Land with no pool under it takes its ground's y (`cave::pack_ground`), for water far under it, deep in a cave the
+/// map knows nothing of. Whether any land took it.
+fn caves(d: &mut [[f32; 4]], terrain: &dyn Terrain, water: &[bool], surface: &[f32], a: &[[f32; 4]], under: &[Option<crate::motes::Covered>], block: &dyn Fn(usize, usize) -> [i32; 2]) -> bool {
     let top = |x: i32, z: i32| terrain.column(x, z).map(|c| c.ground_top as f32 + 1.0);
     let mut cave = vec![0.0f32; SIDE * SIDE];
+    let mut caved = false;
     for k in (0..SIDE * SIDE).filter(|k| water[*k] && surface[*k].is_finite()) {
         let [x, z] = block(k % SIDE, k / SIDE);
         let at = |y: f32| [f64::from(x) + 0.5, f64::from(y), f64::from(z) + 0.5];
@@ -294,8 +301,16 @@ fn caves(d: &mut [[f32; 4]], terrain: &dyn Terrain, water: &[bool], surface: &[f
                 }
             }
         }
-        d[k][3] = crate::cave::pack(most, most);
+        let [x, z] = block(k % SIDE, k / SIDE);
+        d[k][3] = match terrain.column(x, z) {
+            Some(c) => {
+                caved = true;
+                crate::cave::pack_ground(most, c.ground_top + 1)
+            }
+            None => crate::cave::pack(most, most),
+        };
     }
+    caved
 }
 
 /// The falls on a map (`WaterMap::d` and `falls`), from its columns: which hold water (`water`), the game's running
@@ -702,8 +717,8 @@ impl WaterMap {
             }
         }
         let (mut d, falls) = falls_of(origin, &water, &flowing, &surface, &a);
-        caves(&mut d, terrain, &water, &surface, &a, &under, &block);
-        let mut map = Self { origin, a, b, c: tints, d, falls, wet, tint, sea: commonest, finds: Vec::new() };
+        let caved = caves(&mut d, terrain, &water, &surface, &a, &under, &block);
+        let mut map = Self { origin, a, b, c: tints, d, falls, wet, caved, tint, sea: commonest, finds: Vec::new() };
         map.finds = crate::beach::finds(&map, terrain);
         map
     }
@@ -1597,7 +1612,7 @@ mod tests {
         let f = map.falls[0];
         assert!((f.foot[0] - 0.5).abs() < 0.01 && (f.foot[1] - (63.0 + SURFACE)).abs() < 0.01 && f.width == 1.0, "{f:?}");
         // (all of it under the open sky: lit as now, `caves`)
-        assert!(map.d.iter().all(|d| d[3] == 0.0), "under the sky");
+        assert!(map.d.iter().all(|d| crate::cave::unpack(d[3]) == (0.0, 0.0)), "under the sky");
     }
 
     /// James's cave fall (1957 1679, the caves' playtest): the game's falling water ten blocks down a shaft three wide
@@ -1634,6 +1649,9 @@ mod tests {
         assert_eq!(crate::cave::pool(v(1, 3)), Some(61));
         assert_eq!(cave(1, 3), (1.0, 1.0));
         assert_eq!(crate::cave::pool(v(0, 0)), None);
+        // the land: its ground's y (the water far under it is a cave's), none on the water's own column
+        assert_eq!((crate::cave::ground(v(9, 9)), crate::cave::ground(v(0, -1)), crate::cave::ground(v(0, 0))), (Some(76), Some(63), None));
+        assert!(map.caved);
     }
 
 }

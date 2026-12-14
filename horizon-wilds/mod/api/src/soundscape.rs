@@ -3,7 +3,7 @@
 //! Nothing here touches the game.
 use crate::env::Env;
 use crate::habitat::Kind;
-use crate::synth::{Birdsong, Scene};
+use crate::synth::{Birdsong, Cave, Scene};
 
 /// The soundscape's gain at the player's setting of 100%: the old scale's 20% is this one's 50% (players found the
 /// old default of 70% far too loud, and 20% right).
@@ -37,28 +37,35 @@ pub fn scene(env: &Env, volume: f32, yaw: f32) -> Scene {
     let storm_surf = env.storm.max(env.thunder).clamp(0.0, 1.0) * mapped.max(coast);
     let storm_pan = if mapped >= coast { pan(env.sea_way, right) } else { pan(env.water_dir, right) };
     let water_pan = if env.far_falls > env.falls { pan(env.falls_dir, right) } else { env.water_dir[0] * right[0] + env.water_dir[1] * right[1] };
+    // (the land's top's own, faded out under it: its wind, its weather, its creatures, and the water Ranges' map says
+    // is about, which is the land's top's (its rivers, the sea, its springs). Deep in a cave none of it; by a
+    // skylight or a cave's mouth, some. The water the blocks show round the player is heard wherever it is)
+    let surface = 1.0 - env.under.clamp(0.0, 1.0);
     Scene {
         master: volume,
-        wind: env.wind_speed,
+        wind: env.wind_speed * surface,
         gust: env.gust,
-        leaves: env.trees.max(env.canopy),
-        howl: env.altitude.max(0.8 * env.exposure) * (1.0 - 0.7 * env.trees),
+        leaves: env.trees.max(env.canopy) * surface,
+        howl: env.altitude.max(0.8 * env.exposure) * (1.0 - 0.7 * env.trees) * surface,
         enclosed: env.enclosed,
+        room_size: env.room_size,
+        room_open: env.room_open,
+        room_hard: env.room_hard,
         underwater: if env.submerged { 1.0 } else { 0.0 },
         brook: (env.water * env.flowing * 1.4).min(1.0) * narrow,
         // (the falls the blocks show, or the map's out of sight: the louder, so never both; from where the fall
         // heard most is, else where the water is)
-        falls: env.falls.max(env.far_falls),
+        falls: env.falls.max(env.far_falls * surface),
         falls_big: env.falls_big,
         falls_close: env.falls_close,
         falls_pan: if env.falls_dir == [0.0, 0.0] { water_pan } else { pan(env.falls_dir, right) },
         shore: still * big_water * narrow,
         water_pan,
-        birds: env.birds(),
-        crickets: env.crickets(),
-        cicadas: env.cicadas(),
-        frogs: env.frogs(),
-        owls: env.owls(),
+        birds: env.birds() * surface,
+        crickets: env.crickets() * surface,
+        cicadas: env.cicadas() * surface,
+        frogs: env.frogs() * surface,
+        owls: env.owls() * surface,
         drips: env.drips(),
         temp: env.habitat.temp,
         dawn: env.dawn,
@@ -72,30 +79,42 @@ pub fn scene(env: &Env, volume: f32, yaw: f32) -> Scene {
             Kind::Plains | Kind::Meadow => Birdsong::Open,
             _ => Birdsong::Woodland,
         },
-        babble: env.babble,
+        cave: match env.habitat.kind {
+            Kind::DripCave => Cave::Drip,
+            Kind::LushCave | Kind::DeepLush => Cave::Lush,
+            Kind::DeepDark => Cave::Dark,
+            Kind::Crystal => Cave::Crystal,
+            Kind::MushroomCave => Cave::Mushroom,
+            Kind::Copper => Cave::Copper,
+            Kind::IceCave => Cave::Ice,
+            Kind::CaveRiver => Cave::River,
+            _ => Cave::Plain,
+        },
+        babble: env.babble * surface,
         babble_pan: pan(env.babble_dir, right),
         babble_far: env.babble_far,
-        rush: env.rush,
+        rush: env.rush * surface,
         rush_pan: pan(env.rush_dir, right),
         rush_far: env.rush_far,
-        river: env.river,
+        river: env.river * surface,
         river_pan: pan(env.river_dir, right),
         river_far: env.river_far,
         stream_slow: env.stream_slow,
-        surf: env.surf,
+        surf: env.surf * surface,
         surf_pan: pan(env.sea_dir, right),
-        storm_surf,
+        storm_surf: storm_surf * surface,
         storm_pan,
-        springs: env.springs,
+        springs: env.springs * surface,
         springs_pan: pan(env.springs_dir, right),
-        geyser: env.geyser,
+        geyser: env.geyser * surface,
         geyser_pan: pan(env.geyser_dir, right),
-        creak: env.ice * (1.0 - env.enclosed),
+        // (a glacier's ice, out in the open; an ice cavern's, all round)
+        creak: (env.ice * (1.0 - env.enclosed) * surface).max(if env.habitat.kind == Kind::IceCave { 0.6 * env.enclosed } else { 0.0 }),
         // (rain, not snow: a drop on the canopy over you, or on the bare rock round about)
-        patter_leaves: env.rain * env.canopy.max(0.6 * env.trees) * (1.0 - env.snow),
-        patter_rock: env.rain * (1.0 - env.trees) * (1.0 - env.canopy) * (0.4 + 0.6 * env.exposure.max(env.altitude)) * (1.0 - env.snow),
+        patter_leaves: env.rain * env.canopy.max(0.6 * env.trees) * (1.0 - env.snow) * surface,
+        patter_rock: env.rain * (1.0 - env.trees) * (1.0 - env.canopy) * (0.4 + 0.6 * env.exposure.max(env.altitude)) * (1.0 - env.snow) * surface,
         // (snow on the wind: a hiss and a roar, the harder the more it blows; none of it heard in a cave)
-        blizzard: env.snow * (0.3 + 0.7 * env.wind_speed.min(1.0)) * (1.0 - env.enclosed),
+        blizzard: env.snow * (0.3 + 0.7 * env.wind_speed.min(1.0)) * (1.0 - env.enclosed) * surface,
         flight: env.flight,
         aloft: env.aloft,
         airspeed: env.airspeed,
@@ -297,6 +316,60 @@ mod tests {
         assert!(near(1.0).storm_surf > 0.99 && near(0.5).storm_surf < 0.3 && near(0.0).storm_surf == 0.0);
         let west = at(Env { habitat: habitat("minecraft:plains"), thunder: 1.0, sea: 1.0, sea_way: [-1.0, 0.0], ..Env::default() });
         assert!(west.storm_pan > 0.99, "facing south, the west is on the right: {}", west.storm_pan);
+    }
+
+    /// James (the caves' playtest): birds chirping in a cave, the land's top's sounds carried on under it. Deep in a
+    /// cave (`Env::under` 1) none of the land's top is heard: its wind, birds and insects, its rivers and sea, its
+    /// rain; the water the blocks show round the player still is. By a skylight, some of it. Each cave its own sound,
+    /// by its biome; birds under the land only in the deep lush cave, by its skylights.
+    #[test]
+    fn under_the_land_the_land_is_not_heard() {
+        let day = Env {
+            habitat: habitat("minecraft:forest"),
+            sun: 1.0,
+            wind_speed: 0.7,
+            trees: 0.9,
+            rain: 0.5,
+            babble: 0.8,
+            river: 0.6,
+            surf: 0.5,
+            water: 0.7,
+            flowing: 1.0,
+            ..Env::default()
+        };
+        let open = scene(&day, 1.0, 0.0);
+        assert!(open.birds > 0.1 && open.wind > 0.5 && open.river > 0.5 && open.patter_leaves > 0.1, "{open:?}");
+        let deep = scene(&Env { under: 1.0, enclosed: 1.0, ..day }, 1.0, 0.0);
+        for (name, v) in [("birds", deep.birds), ("crickets", deep.crickets), ("wind", deep.wind), ("leaves", deep.leaves), ("babble", deep.babble), ("river", deep.river), ("surf", deep.surf), ("rain", deep.patter_leaves.max(deep.patter_rock))] {
+            assert_eq!(v, 0.0, "{name} deep in a cave");
+        }
+        assert!(deep.brook > 0.5, "a cave's own stream, the blocks': {}", deep.brook);
+        let skylight = scene(&Env { under: 0.4, ..day }, 1.0, 0.0);
+        assert!(skylight.wind > 0.3 * open.wind && skylight.wind < open.wind, "by a skylight, some of the wind");
+        // each cave its own
+        let cave = |biome| scene(&Env { habitat: habitat(biome), under: 1.0, enclosed: 1.0, ..Env::default() }, 1.0, 0.0);
+        for (biome, kind) in [
+            ("minecraft:dripstone_caves", Cave::Drip),
+            ("minecraft:lush_caves", Cave::Lush),
+            ("minecraft:deep_dark", Cave::Dark),
+            ("ranges:deep_lush_caves", Cave::Lush),
+            ("ranges:crystal_caves", Cave::Crystal),
+            ("ranges:mushroom_caves", Cave::Mushroom),
+            ("ranges:copper_caves", Cave::Copper),
+            ("ranges:ice_caves", Cave::Ice),
+            ("ranges:ice_caverns", Cave::Ice),
+            ("ranges:cave_river", Cave::River),
+            ("minecraft:plains", Cave::Plain),
+        ] {
+            assert_eq!(cave(biome).cave, kind, "{biome}");
+        }
+        assert!(cave("ranges:ice_caverns").creak > 0.5, "the ice cracking all round in an ice cavern");
+        assert!(cave("minecraft:deep_dark").drips < cave("minecraft:dripstone_caves").drips);
+        // birds under the land: only the deep lush cave's, only by its skylights, and never in a vanilla cave
+        let lush = |under: f32| scene(&Env { habitat: habitat("ranges:deep_lush_caves"), sun: 1.0, under, enclosed: 0.5, ..Env::default() }, 1.0, 0.0).birds;
+        assert!(lush(0.3) > 0.0 && lush(1.0) == 0.0, "{} {}", lush(0.3), lush(1.0));
+        let vanilla = scene(&Env { habitat: habitat("minecraft:lush_caves"), sun: 1.0, under: 0.3, enclosed: 0.5, ..Env::default() }, 1.0, 0.0).birds;
+        assert_eq!(vanilla, 0.0);
     }
 
     #[test]
