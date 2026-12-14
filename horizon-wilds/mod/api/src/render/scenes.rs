@@ -789,6 +789,7 @@ fn frame(plants: Vec<Plant>, motes: Vec<Drawn>, seconds: f32, wind: [f32; 4], pl
         breeze: super::NO_BREEZE,
         noise_anchor: None,
         cave_tint: [0.0; 4],
+        overworld: true,
     }
 }
 

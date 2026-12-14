@@ -2045,6 +2045,8 @@ impl Hooks for Wilds {
             frame.shimmer = 0.0;
             frame.waves = settings.waves;
             frame.look = settings.look;
+            // (the water's drawing is the overworld's: by where the biome is going, at once on a portal's far side)
+            frame.overworld = state.habitat_to.as_ref().unwrap_or(&env.habitat).overworld();
             if new_water {
                 frame.water = state.water.clone();
                 frame.water_version = state.water_version;

@@ -75,42 +75,46 @@ The copper cave's own beds are at 0.6 of what they were, which is −4.4 dB:
 
 The vents keep the same balance against the cave's sound, so the vent test's figures are unchanged: −0.3 dB at 2 blocks, −5.7 dB at 9, −19.6 dB at 27. The single drip calls are unchanged.
 
-## RC8: the Nether's lava oceans (flat orange plane, dark edges)
+## RC8: the black void along the Nether's lava sea
 
-**Answer: not ours.** None of the three mods draws, colours or reshapes lava, in the Nether or anywhere else. What draws a flat orange plane is Horizon's own far terrain (LOD), which the pack's setup turns on.
+James clarified that the flat orange sheet is normal Nether lava. The fault is the **black void along its edges**.
 
-**What was traced:**
+**What drew it: Wilds' water look (`data/look.wgsl`), its guess at the game's water past its map.**
 
-- **Wilds' water look** (waves, shoreline, surface pass, `water.wgsl`)
-  - It draws only where its water map is wet (`render.rs` `waves_not_drawn`). Lava is classed as lava, never as water (`scan.rs`).
-  - James's RC1 log shows the water map "wet false" on entering the Nether (15:05:40) and the End.
-  - Wilds has no fluid-colour hook, and no injection into the engine's mesher or LOD.
-- **Ranges** has three fluid and far-terrain hooks:
-  - `flow_neighbour` (fluid mesher) changes only still water sources by a river (`flow.rs` `lower`); lava is returned untouched.
-  - `far_column` (LOD columns) stops at once outside a Continents overworld (`terrain.rs` `far_wet`: `dimension == OVERWORLD`).
-  - `far_trees` only places trees.
-- **Big Skies** has no fluid or LOD code. Outside the overworld it stops drawing and turns the game's own fog, clouds and weather back on. The log shows "back on" at 15:05:40, when James entered the Nether.
-- **Horizon fdc87ae itself:**
-  - The far-terrain LOD has no dimension check, so it builds the Nether's far terrain too (`game.rs` `prepare_lod`, `levels.rs` `lod_source_in`).
-  - Its mesher draws `minecraft:lava` as one opaque flat face per column top, textured with `block/lava_still` and untinted (`horizon-client-render/src/lod/mesh.rs` `material`). Seen from far off, that is a flat orange plane.
-  - The engine's default `lodDistance` is 0. The pack's `tools/setup_home.py` (and `skies/tools/build.py`) sets it to 512, so James's playtest homes have far terrain on. In the Nether that draws the lava sea out to 512 blocks, past where the near chunks and the Nether's fog end. The dark edges fit where the far plane meets the near chunks and the fog.
+- **The guess.** The look pass shades "every water pixel" over the game's picture. Where it has no map of the water (past the map's edge, or with no map at all), it assumes the game's water by height. Any upward-facing top that sits 8/9 up its block (the game's water height) is taken for water (`past_map`), unless the far map says otherwise. The pass then draws deep still water over it (`still_water`): dark blue, mirroring a dim sky.
+- **Why the Nether had no protection.** There is no water there, so:
+  - the water map is not wet (the RC1 log: "wet false" in the Nether);
+  - the far map has no water, so it was not uploaded (`render.rs`: `f.water > 0`).
 
-**What James should test to confirm:**
+  Nothing was known anywhere, so every lava top that came out at 8/9 of a block was painted as deep dark water. Lava sources have the same 8/9 top as water. The tolerance is tight (0.006 of a block) and flat lava is depth-quantised, so it caught the sea's edges and shorelines most: a dark rim.
+- **Not the senses map.** Wilds reading Ranges' overworld map in the Nether (below) fed only sounds and the stream-current field. The current field is only used where the water map has water, which the Nether's never does. It drew nothing. The shore darkening, depth tint, foam, waves and moving surface all need the water map to be wet, so none of them ran either.
 
-1. In the same world's Nether, set Options > Video > LOD Distance to 0 (`lodDistance:0`). The plane should go.
-2. If it is still there: turn off all three mods (Options > Mods) and visit a vanilla world's Nether with LOD Distance 512. If it looks the same, it is Horizon's own behaviour.
+**The fix (`render.rs`, `lib.rs`).**
 
-**If the plane is the LOD, the choices are:**
+- **The new flag.** `Frame` has a new field, `overworld`, set each frame from the player's biome. It uses the biome being glided to, so it switches at once through a portal. The Nether's biomes (nether wastes, crimson, warped, soul sand, basalt) and the End's are not the overworld.
+- **What it turns off.** Outside the overworld, `draw` treats the waves and the water's look as off. Wilds then draws no water at all in the Nether or the End: no waves, look, far map, foam or shore. Only the undergrowth and motes, which never touch fluids, still draw.
 
-- leave it (it is Horizon's own look with far terrain on);
-- have `setup_home.py` not turn LOD on;
-- have a glue hook turn LOD off outside the overworld, as Skies already does with fog. That changes an engine setting per dimension, so it is James's call. Nothing is done here.
+**New GPU test `nothing_is_drawn_over_the_nethers_lava`** (`render.rs`).
 
-**Side fix found on the way (sound only).** Ranges' `senses(x, z)` has no dimension check. Wilds' `read_land` used it everywhere, so in the Nether you could hear the overworld map's sea, rivers and springs at the same x and z. `read_land` now reads the map only in the overworld (`lib.rs`).
+- **Setup.** The test world's ground is raised so its top sits 8/9 up its block, like a lava top. There is no water map, and the waves and the look are both on.
+- **Overworld.** The guess redraws 555,461 pixels as deep water. This is the old fault, and it stays in the overworld, where the guess is meant for real water past the map.
+- **Nether flag.** The picture is unchanged: 0 pixels differ from the frame with the water off.
+- **Renders.** The test writes `frame-lava-guessed.png` (a dark sea over the lawn) and `frame-lava-nether.png` (untouched).
+- **The GPU.** It ran on the RTX 3080. With no GPU the test skips, like the existing frame test.
+
+**Also checked:**
+
+- **Ranges:** its fluid-mesher hook changes only still water sources by a river (`flow.rs` `lower`). Its far-terrain hook stops outside a Continents overworld (`terrain.rs` `far_wet`).
+- **Big Skies:** it has no fluid code, and it hands fog back to the game outside the overworld.
+- **The orange sheet:** Horizon's own lava, drawn by the near mesher and, past the near chunks, by the far terrain (`lod/mesh.rs`: an opaque face textured `block/lava_still`). This is unchanged.
+
+**Overworld lava.** The same guess could darken overworld lava tops in an area with no water within render distance. There the far map, which counts lava as land, was built but never uploaded (`f.water > 0`). It is now uploaded whenever the look is on, so the guess is made only past the far map's edge.
+
+**Sound fix found on the way.** Ranges' `senses(x, z)` has no dimension check. Wilds' `read_land` used it everywhere, so in the Nether you could hear the overworld map's sea, rivers and springs at the same x and z. `read_land` now reads the map only in the overworld (`lib.rs`).
 
 ## Proof
 
-- Wilds dev tests: 127 passed, 2 ignored (`engine_check`, `render_the_cave_river`).
+- Wilds dev tests: 128 passed, 2 ignored (`engine_check`, `render_the_cave_river`), including the GPU test above.
 - Wilds preview tests: 93 passed, 1 ignored.
 - Full build (`--probe --server-tick`): see the commit message or report. It was run after this doc was written.
 
@@ -121,4 +125,4 @@ The vents keep the same balance against the cave's sound, so the vent test's fig
   - A bare hole dug into a hillside, with nothing built in it, still counts as a cave mouth.
   - A house dug more than about 20 blocks into a mountain counts as a cave.
 - **Copper caves.** Ranges' copper machinery near the surface (cut copper, bulbs) counts as built. Copper caves are deep, so this should not matter.
-- **RC8 is not fixed here.** It is traced to the engine's LOD, not the mods. James's LOD-distance-0 check would confirm it.
+- **The Nether fix is not seen in game.** It is proven by the GPU test, and James should check the lava sea's edges.
