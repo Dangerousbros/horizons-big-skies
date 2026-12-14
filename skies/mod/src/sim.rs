@@ -48,6 +48,8 @@ const SPAWN_MAX: f64 = 34_000.0;
 /// Storms are born nearer than other systems, within sight: a tower building on the horizon in the morning comes over
 /// by evening.
 const STORM_SPAWN_MAX: f64 = 22_000.0;
+/// Showers build nearer too: a shower born within a few kilometres may grow over the player.
+const SHOWER_SPAWN_MIN: f64 = 2_500.0;
 
 /// Weather seconds a game second at `/skies speed 1`. A Minecraft day is twenty minutes, so weather at the clock's
 /// own pace took days of them to change; three times as fast, a storm seen building in the morning arrives by evening
@@ -131,32 +133,35 @@ impl Regime {
         REGIMES.iter().position(|&r| r == self).unwrap() as u8
     }
     /// What tomorrow is likely to be, as weights over REGIMES: weather keeps to its course for a while, fronts bring
-    /// rain, rain clears to showers, settled spells build to thunder.
+    /// rain, rain clears to showers, settled spells build to thunder. (Clear spells are short and showers common: a
+    /// world's sky should rarely be empty, and rain should come by often enough to be met. Thunder stays special.)
     fn next(self) -> [u32; 6] {
         match self {
-            Regime::Clear => [40, 35, 5, 5, 10, 5],
-            Regime::Fair => [20, 35, 15, 15, 10, 5],
-            Regime::Showery => [15, 30, 25, 10, 10, 10],
-            Regime::Thundery => [10, 25, 25, 20, 5, 15],
-            Regime::Overcast => [5, 15, 10, 5, 35, 30],
-            Regime::Rainy => [5, 10, 40, 5, 15, 25],
+            Regime::Clear => [25, 40, 15, 5, 8, 7],
+            Regime::Fair => [10, 33, 24, 13, 8, 12],
+            Regime::Showery => [8, 27, 30, 10, 9, 16],
+            Regime::Thundery => [6, 25, 30, 17, 6, 16],
+            Regime::Overcast => [4, 12, 14, 4, 30, 36],
+            Regime::Rainy => [4, 10, 40, 5, 14, 27],
         }
     }
     /// How many systems of each kind (KINDS order) the sky round the player holds on such a day.
     fn targets(self) -> [f32; 5] {
         match self {
-            Regime::Clear => [3.0, 0.0, 0.0, 0.0, 0.0],
-            Regime::Fair => [14.0, 1.0, 0.0, 0.0, 0.0],
-            Regime::Showery => [10.0, 9.0, 1.0, 0.0, 0.0],
+            // (a clear day still has a few fair-weather cumulus on the horizon)
+            Regime::Clear => [6.0, 0.0, 0.0, 0.0, 0.0],
+            // (and a fair one the odd shower in the distance)
+            Regime::Fair => [14.0, 3.0, 0.0, 0.0, 0.0],
+            Regime::Showery => [10.0, 11.0, 1.0, 0.0, 0.0],
             Regime::Thundery => [8.0, 5.0, 5.0, 0.0, 0.0],
             Regime::Overcast => [3.0, 0.0, 0.0, 0.0, 3.0],
-            Regime::Rainy => [2.0, 3.0, 0.0, 2.0, 2.0],
+            Regime::Rainy => [2.0, 3.0, 0.0, 3.0, 2.0],
         }
     }
     /// The thin scattered cloud everywhere: coverage, and how high cumulus bases sit (dry air lifts them).
     fn background(self) -> (f32, f32) {
         match self {
-            Regime::Clear => (0.02, 1500.0),
+            Regime::Clear => (0.05, 1500.0),
             Regime::Fair => (0.14, 1150.0),
             Regime::Showery => (0.18, 900.0),
             Regime::Thundery => (0.12, 1000.0),
@@ -644,7 +649,8 @@ impl Sim {
             convection: 1.0,
             climate: Climate::default(),
             spawn_wait: [0.0; 5],
-            chain: vec![Regime::Fair],
+            // a new world's first day is showery: fair cumulus and showers in sight from its first minutes
+            chain: vec![Regime::Showery],
         }
     }
 
@@ -721,6 +727,11 @@ impl Sim {
             Some([_, wet, _]) => (0.5 * wet + 0.5 * air).clamp(0.0, 1.0),
             None => air,
         }
+    }
+
+    /// How much of the land at `x, z` is arid country (deserts, badlands), 0..1: where the terrain mod has said.
+    fn arid(&self, x: f64, z: f64) -> f32 {
+        self.climate.land_at(x, z).map_or(0.0, |l| l.arid)
     }
 
     /// The air's warmth over `x, z` in vanilla's biome temperature (snow below 0.15, plains 0.8, desert 2), and how
@@ -835,11 +846,16 @@ impl Sim {
         let n = a.targets()[i] * (1.0 - t) + b.targets()[i] * t;
         // heaped cloud grows with the day's heating and sinks away at night
         let heat = match kind {
-            Kind::Fair => 0.25 + 0.75 * self.convection,
+            // (fewer by night, not none: the day's cumulus thin to scattered stratocumulus)
+            Kind::Fair => 0.45 + 0.55 * self.convection,
             Kind::Shower => 0.35 + 0.65 * self.convection,
             Kind::Storm => 0.3 + 0.7 * self.convection,
             _ => 1.0,
         };
+        // (a new world's first day has showers but no thunder: a storm should be met, not shown on arrival)
+        if kind == Kind::Storm && self.regime_fix.is_none() && self.day < 1.0 {
+            return 0;
+        }
         (n * heat).round() as usize
     }
 
@@ -853,7 +869,12 @@ impl Sim {
         } else {
             self.rng.range(0.0, std::f32::consts::TAU) as f64
         };
-        let lo = if kind == Kind::Fair { 3000.0 } else { SPAWN_MIN };
+        // (cumulus and showers also build near at hand, so a shower now and then rains on the player)
+        let lo = match kind {
+            Kind::Fair => 3000.0,
+            Kind::Shower => SHOWER_SPAWN_MIN,
+            _ => SPAWN_MIN,
+        };
         let hi = if kind == Kind::Storm { STORM_SPAWN_MAX } else { SPAWN_MAX };
         let d = lo + (hi - lo) * (self.rng.f() as f64).sqrt();
         (px + ang.cos() * d, pz + ang.sin() * d)
@@ -873,7 +894,12 @@ impl Sim {
                 let lo = if matches!(kind, Kind::Storm | Kind::Front) { 12_000.0 } else { 0.0 };
                 let d = lo + (32_000.0 - lo) * (self.rng.f() as f64).sqrt();
                 let phase = self.rng.range(0.2, 0.65);
-                self.add(kind, px + ang.cos() * d, pz + ang.sin() * d, phase);
+                let (x, z) = (px + ang.cos() * d, pz + ang.sin() * d);
+                // (fewer showers and storms over the arid country, as when they are born later)
+                if matches!(kind, Kind::Shower | Kind::Storm) && self.rng.f() < 0.7 * self.arid(x, z) {
+                    continue;
+                }
+                self.add(kind, x, z, phase);
             }
         }
     }
@@ -937,12 +963,14 @@ impl Sim {
                     let h = self.humidity(x, z);
                     let (t, sea) = self.air(x, z);
                     let cold = 1.0 - smooth(0.0, 0.5, t);
+                    let arid = self.arid(x, z);
                     let want = match kind {
                         Kind::Fair => (0.5 + 0.5 * (1.0 - h)) * (1.0 - 0.5 * cold),
                         Kind::Front => 0.6 + 0.4 * h,
                         Kind::Deck => ((0.6 + 0.4 * h) * (0.7 + 0.6 * cold + 0.5 * sea)).min(1.0),
-                        Kind::Storm => smooth(0.2, 0.75, h) * smooth(0.15, 0.7, t),
-                        Kind::Shower => smooth(0.2, 0.75, h),
+                        // (and the arid country keeps its high, fair skies)
+                        Kind::Storm => smooth(0.2, 0.75, h) * smooth(0.15, 0.7, t) * (1.0 - 0.7 * arid),
+                        Kind::Shower => smooth(0.2, 0.75, h) * (1.0 - 0.7 * arid),
                     };
                     if self.rng.f() < want {
                         self.add(kind, x, z, 0.0);
@@ -1000,7 +1028,7 @@ impl Sim {
             }
         }
         // the scattered cumulus everywhere else: more in wet air and by day
-        let day = 0.3 + 0.7 * self.convection;
+        let day = 0.45 + 0.55 * self.convection;
         for j in ja..jb {
             for i in 0..G {
                 let x = ox + (i as f64 + 0.5) * c;
