@@ -694,6 +694,28 @@ The widening can't see the next chunk's fluids, so within 2 blocks of a chunk's 
 fluid, and it doesn't widen at all at or below y -50. That is a guess at the cause of the lava fall in screenshot 50,
 which it doesn't prove.
 
+### Proof (engine build of cc28adc): the deep rivers' water by structures
+
+The rivers' water keeps off a structure's **pieces** (and is turned to deepslate within `DRY_OF_STRUCTURES`, 2, of
+one: a mineshaft refuses a piece with liquid within 1 of it). Everything else keeps off the start's **whole box**,
+including the rivers' own air and bed, and the regions, hearts and rifts. A mineshaft's posts, plank pillars, rails
+and cobwebs take their shape from the rock just outside its pieces. With river air carved inside the whole box, two
+corridors on seed 20261115 (chunks -90,-309 and -90,-310) came out differently. Before, with whole boxes for
+everything, a mineshaft's box (some 150 blocks across) took 29% of a river's water.
+
+- Deep rivers: **3,649 planned water blocks, 60 not as planned (1.6%): 0 inside a structure piece, 0 within 2 of
+  one.** 0 fluid ticks on them. Preview `rivers_get_all_their_water`: 65,450 planned, 4,503 kept dry by a piece,
+  0 missed.
+- `features_probe` 24/24. Ticks, 40 s at spawn and the four region centres: worst 9.2 ms, 0 over 50 ms.
+- Structure lists: 1,080 chunks the same caves off and on (20 seeds).
+- Structures' own blocks: 232 decorated chunks (round two trial chambers, and three river crossings of a structure,
+  4 seeds), 411,065 blocks inside their pieces. **Not one structure block differs** (plank, fence, rail, torch,
+  cobweb, log). 10 mineshaft chunks differ only in lush growth (184 blocks of moss, cave vines, grass, azalea,
+  dripleaf and clay) in the corridors' air and on the rock about them. That is vanilla's lush-caves decoration, which
+  runs in a lush region's biome as it does over any mineshaft in vanilla's own lush caves.
+- Ancient cities are in the checked set (one, with a trial chamber). The probe has no stronghold finder, so no
+  stronghold's blocks are checked.
+
 ### Proof (engine build of 9c56f15)
 
 - `features_probe` 24/24. No tick over 50 ms: the worst is 4.1 ms, at the four region centres.
