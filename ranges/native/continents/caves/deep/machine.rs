@@ -2,11 +2,13 @@
 //! their rock. Denser near the trial chamber, sparse far out.
 //!
 //! - **Gears.** Wheels laid flat on a wall, a vault or a floor: a rim of cut copper with teeth, spokes of copper, a
-//!   chiseled copper hub (a lit bulb in the bigger ones), and grate panels in every other sector near the chamber.
+//!   lit copper bulb at the hub (in a chiseled copper boss on the bigger ones), and grate panels in every other
+//!   sector near the chamber. A wheel is always the bright (exposed) copper, and lights itself.
 //! - **Conduits.** Lightning rods standing from floor to vault against a wall, a grate collar every fourth block.
 //! - **Bulbs.** A few copper bulbs set in the walls, lit or dark.
-//! - **Steam vents.** A copper grate in the floor with a magma block under it. Wilds can find a vent by that pair
-//!   alone: no other part of the caves sets a grate over magma.
+//! - **Steam vents.** An aged (exposed, weathered or oxidized) waxed copper grate in the floor, a magma block under
+//!   it and air over it. Wilds can find a vent by that alone: a trial chamber's own grates over magma are unaged and
+//!   walled in under tuff bricks.
 //! - **Redstone.** Veins of redstone blocks in the rock, and broken mechanisms on the floor: a run of dust ending in
 //!   a repeater, a lone lit redstone torch. Nothing that powers anything: no dust, repeater or bulb lies within
 //!   QUIET of a redstone block or torch, so no block changes when its neighbours update.
@@ -224,6 +226,8 @@ pub(super) fn machinery(
 /// floor's. Laid only where nearly all of it finds rock within three blocks behind the face.
 #[allow(clippy::too_many_arguments)]
 fn wheel(pen: &mut Pen, seed: u64, p: [i32; 3], [wx, wz]: [i32; 2], d: [i32; 3], rad: i32, stage: usize, panels: bool) -> bool {
+    // a wheel keeps the bright copper wherever it is (weathered green is lost against the tuff)
+    let stage = stage.min(1);
     let (u_ax, v_ax) = plane(d);
     let teeth = (std::f64::consts::TAU * f64::from(rad) / 2.2).round();
     let turn = hash3(seed, wx, p[1], wz, 0xD6);
@@ -236,11 +240,8 @@ fn wheel(pen: &mut Pen, seed: u64, p: [i32; 3], [wx, wz]: [i32; 2], d: [i32; 3],
             let tooth = (ang * teeth / std::f64::consts::TAU).rem_euclid(1.0) < 0.5;
             let spoke = u == 0 || v == 0 || rad >= 4 && u.abs() == v.abs();
             let block = if rho < 0.8 {
-                if rad >= 4 {
-                    state(format!("{}[lit=true,powered=false]", copper("copper_bulb", 1, true)))
-                } else {
-                    copper("chiseled_copper", stage, true)
-                }
+                // every hub a lit bulb: the wheel shows in the dark
+                state(format!("{}[lit=true,powered=false]", copper("copper_bulb", 1, true)))
             } else if rad >= 4 && rho < 1.6 {
                 copper("chiseled_copper", stage, true)
             } else if rho <= f64::from(rad) + 0.4 && rho > f64::from(rad) - 0.8 {
@@ -319,7 +320,7 @@ fn mechanism(pen: &mut Pen, seed: u64, [x, y, z]: [i32; 3], [wx, wz]: [i32; 2]) 
     }
     let along_x = h(0xD8) < 0.5;
     let step = if along_x { [1, 0, 0] } else { [0, 0, 1] };
-    let len = 2 + (h(0xD9) * 4.0) as i32;
+    let len = 1 + (h(0xD9) * 4.0) as i32;
     let cells: Vec<[i32; 3]> = (0..=len).map(|k| add([x, y + 1, z], step, k)).collect();
     // the floor under every cell, and air over it
     if !cells.iter().all(|c| pen.vol.free(c[0], c[1], c[2]) && pen.vol.at(c[0], c[1] - 1, c[2]) == Cell::Solid) {
