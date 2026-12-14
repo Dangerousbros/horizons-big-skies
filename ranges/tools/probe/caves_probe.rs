@@ -330,6 +330,76 @@ fn main() -> Result<(), Error> {
         }
     }
 
+    // the nearest oasis's and its desert caves' biomes: the engine's against the upper tier's bands
+    {
+        use rc::caves::upper::desert;
+        let map = rc::world(seed);
+        let mut w = cont.worker();
+        let mut near = desert::oases_near(&map, 0, 0, 6000);
+        near.sort_by(|a, b| a.x.hypot(a.z).total_cmp(&b.x.hypot(b.z)));
+        match near.first() {
+            None => println!("oases: none within 6000 blocks"),
+            Some(o) => {
+                let t = Instant::now();
+                // (oasis, desert caves): quarts in the band, not its biome; and each biome's quarts outside its band
+                let (mut owned, mut wrong, mut leak) = ([0usize; 2], [0usize; 2], [0usize; 2]);
+                let mut seen: BTreeMap<String, usize> = BTreeMap::new();
+                let mut lines = String::new();
+                let reach = (o.r as i32 + 96) >> 4;
+                let (cx, cz) = ((o.x as i32) >> 4, (o.z as i32) >> 4);
+                for qz in cz - reach..=cz + reach {
+                    for qx in cx - reach..=cx + reach {
+                        let p = w.generate_proto(ChunkPos::new(qx, qz))?;
+                        for lz in (0..16i32).step_by(4) {
+                            for lx in (0..16i32).step_by(4) {
+                                let (x, z) = (qx * 16 + lx, qz * 16 + lz);
+                                let c = map.cached_column(x, z);
+                                let (oasis, dry) = desert::bands(&map, x, z, &c);
+                                let ice = rc::caves::upper::ice_cavern_band(&map, x, z, &c);
+                                for y in (-64..320).step_by(4) {
+                                    if y as f32 >= c.ground - rc::ecology::SURFACE_DEPTH {
+                                        break;
+                                    }
+                                    let name = p.biome_at(lx, y, lz).to_owned();
+                                    let within = |b: Option<(i32, i32)>| b.is_some_and(|(lo, hi)| y >= lo && y <= hi);
+                                    let k = if within(ice) {
+                                        None
+                                    } else if within(oasis) {
+                                        Some(0)
+                                    } else if within(dry) {
+                                        Some(1)
+                                    } else {
+                                        None
+                                    };
+                                    let ids = ["ranges:oasis_caves", "ranges:desert_caves"];
+                                    if let Some(k) = k {
+                                        owned[k] += 1;
+                                        wrong[k] += usize::from(name != ids[k]);
+                                    }
+                                    for (j, id) in ids.iter().enumerate() {
+                                        leak[j] += usize::from(name == *id && k != Some(j));
+                                    }
+                                    if y % 8 == 0 {
+                                        *seen.entry(name.clone()).or_default() += 1;
+                                        lines.push_str(&format!("{x} {z} {y} {name}\n"));
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                println!(
+                    "oasis at {:.0} {:.0}: {} quarts in its band, {} not ranges:oasis_caves, {} ranges:oasis_caves outside it; desert caves about it: {} quarts in their band, {} not ranges:desert_caves, {} ranges:desert_caves outside it ({:.0} s); seen {seen:?}",
+                    o.x, o.z, owned[0], wrong[0], leak[0], owned[1], wrong[1], leak[1], t.elapsed().as_secs_f64()
+                );
+                if let Ok(dir) = std::env::var("CAVES_DUMP") {
+                    std::fs::create_dir_all(&dir)?;
+                    std::fs::write(Path::new(&dir).join("desert-biome.txt"), lines)?;
+                }
+            }
+        }
+    }
+
     // 3. the rivers' water after generation
     let map = rc::world(seed);
     let sites = deep::sites_in(&map, -8192, -8192, 8192, 8192);

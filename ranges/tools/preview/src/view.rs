@@ -40,6 +40,30 @@ fn look(name: &str) -> ([f32; 3], u8, bool, f32) {
         "gravel" => (c(131.0, 127.0, 126.0), 0, false, 0.0),
         "dirt" | "coarse_dirt" => (c(134.0, 96.0, 67.0), 0, false, 0.0),
         "grass_block" => (c(95.0, 140.0, 60.0), 0, false, 0.0),
+        "sand" => (c(219.0, 207.0, 163.0), 0, false, 0.0),
+        "red_sand" => (c(190.0, 102.0, 33.0), 0, false, 0.0),
+        "sandstone" | "cut_sandstone" | "chiseled_sandstone" => (c(216.0, 201.0, 150.0), 0, false, 0.0),
+        "smooth_sandstone" => (c(224.0, 212.0, 166.0), 0, false, 0.0),
+        "red_sandstone" => (c(186.0, 99.0, 29.0), 0, false, 0.0),
+        "terracotta" => (c(152.0, 94.0, 67.0), 0, false, 0.0),
+        "orange_terracotta" => (c(161.0, 83.0, 37.0), 0, false, 0.0),
+        "yellow_terracotta" => (c(186.0, 133.0, 35.0), 0, false, 0.0),
+        "brown_terracotta" => (c(77.0, 51.0, 35.0), 0, false, 0.0),
+        "red_terracotta" => (c(143.0, 61.0, 46.0), 0, false, 0.0),
+        "white_terracotta" => (c(209.0, 178.0, 161.0), 0, false, 0.0),
+        "light_gray_terracotta" => (c(135.0, 106.0, 97.0), 0, false, 0.0),
+        "clay" => (c(160.0, 166.0, 179.0), 0, false, 0.0),
+        "mud" => (c(60.0, 57.0, 60.0), 0, false, 0.0),
+        "podzol" => (c(91.0, 63.0, 24.0), 0, false, 0.0),
+        "moss_block" => (c(89.0, 109.0, 45.0), 0, false, 0.0),
+        "bone_block" => (c(229.0, 225.0, 207.0), 0, false, 0.0),
+        "cactus" => (c(85.0, 127.0, 43.0), 0, true, 0.0),
+        "dead_bush" => (c(107.0, 79.0, 41.0), 0, true, 0.0),
+        "sugar_cane" => (c(148.0, 192.0, 101.0), 0, true, 0.0),
+        "lily_pad" => (c(32.0, 128.0, 48.0), 0, true, 0.0),
+        "azalea" | "flowering_azalea" => (c(101.0, 124.0, 47.0), 0, true, 0.0),
+        "jungle_log" => (c(85.0, 67.0, 25.0), 0, false, 0.0),
+        "jungle_leaves" => (c(48.0, 118.0, 28.0), 0, true, 0.0),
         "pointed_dripstone" => (c(130.0, 100.0, 80.0), 0, true, 0.0),
         "dripstone_block" => (c(134.0, 107.0, 92.0), 0, false, 0.0),
         "basalt" | "smooth_basalt" => (c(72.0, 72.0, 78.0), 0, false, 0.0),
@@ -88,6 +112,23 @@ impl Volume {
         let mut v = Volume { o, n, ids, names, light: Vec::new() };
         v.light_up();
         v
+    }
+
+    /// Torches set at the given spots (where there is air), and the light worked out again: for the views of caves
+    /// that no daylight reaches, as a player with torches sees them.
+    fn torches(&mut self, at: &[[i32; 3]]) {
+        let id = self.names.iter().position(|n| n == "minecraft:torch").unwrap_or_else(|| {
+            self.names.push("minecraft:torch".to_owned());
+            self.names.len() - 1
+        }) as u16;
+        for &p in at {
+            if let Some(i) = self.idx(p)
+                && look(&self.names[self.ids[i] as usize]).3 >= 1.0
+            {
+                self.ids[i] = id;
+            }
+        }
+        self.light_up();
     }
 
     /// Block light and daylight, each spread a level a block through what lets light by.
@@ -557,6 +598,7 @@ pub fn run(args: &[&str]) -> Result<(), Box<dyn Error>> {
             render(&v, [f64::from(x) + 0.5, f64::from(y) + 0.5, f64::from(z) + 0.5], num(yaw)?.into(), num(pitch)?.into(), Path::new(out))?;
         }
         ["tour", seed, x, z, prefix] => tour(&continents::world(seed.parse::<i64>()?), num(x)?, num(z)?, prefix)?,
+        ["desert", seed, x, z, prefix] => desert_tour(&continents::world(seed.parse::<i64>()?), num(x)?, num(z)?, prefix)?,
         ["old-icing", seed, dump, out] => old_icing(&continents::world(seed.parse::<i64>()?), Path::new(dump), Path::new(out))?,
         _ => return Err(USAGE.into()),
     }
@@ -566,4 +608,107 @@ pub fn run(args: &[&str]) -> Result<(), Box<dyn Error>> {
 pub const USAGE: &str = "ranges-preview inside SEED X Y Z YAW PITCH OUT.png   (in the map's blocks; the eye moved to the roomiest spot near)
 ranges-preview inside dump DUMP.txt X Y Z YAW PITCH OUT.png
 ranges-preview inside tour SEED X Z OUT_PREFIX   (the nearest ice cavern's showpieces)
-ranges-preview inside old-icing SEED DUMP.txt OUT.txt";
+ranges-preview inside old-icing SEED DUMP.txt OUT.txt
+ranges-preview inside desert SEED X Z OUT_PREFIX   (the nearest desert caves: oasis, cactus pit, dune chamber, gallery)";
+
+/// Views of the desert caves nearest x z (docs/caves-upper.md 0d): the nearest oasis (from its bank, over the pool
+/// to the palms, and up at its skylight), cactus pit (from its rim), dune chamber and sandy gallery.
+fn desert_tour(world: &Arc<World>, x: i32, z: i32, prefix: &str) -> Result<(), Box<dyn Error>> {
+    use caves::upper::desert;
+    let yaw_to = |e: [f64; 3], t: [f64; 2]| (t[1] - e[2]).atan2(t[0] - e[0]).to_degrees();
+    // (torches: on the floor a step behind the eye and along the way it looks, every 8 blocks, as a player lights a
+    // cave; none for the views lit by daylight)
+    let lights = |e: [f64; 3], yaw: f64| -> Vec<[i32; 3]> {
+        let (dx, dz) = (yaw.to_radians().cos(), yaw.to_radians().sin());
+        [-1.0, 8.0, 16.0, 24.0, 32.0].iter().map(|&t| [(e[0] + dx * t) as i32, e[1] as i32 - 1, (e[2] + dz * t) as i32]).collect()
+    };
+    let shot = |name: &str, e: [f64; 3], yaw: f64, pitch: f64, torch: bool| -> Result<(), Box<dyn Error>> {
+        let (ex, ey, ez) = (e[0] as i32, e[1] as i32, e[2] as i32);
+        let mut v = map_volume(world, [ex - 72, ey - 40, ez - 72], [144, 96, 144]);
+        if torch {
+            v.torches(&lights(e, yaw));
+        }
+        let out = format!("{prefix}{name}.png");
+        println!("{name}: eye {:.1} {:.1} {:.1} yaw {yaw:.0} pitch {pitch:.0} -> {out}", e[0], e[1], e[2]);
+        render(&v, e, yaw, pitch, Path::new(&out))
+    };
+    let near = |a: f64, b: f64| (a - f64::from(x)).hypot(b - f64::from(z));
+    if let Some(o) = desert::oases_near(world, x, z, 4000).into_iter().min_by(|a, b| near(a.x, a.z).total_cmp(&near(b.x, b.z))) {
+        println!("oasis at {:.0} {:.0}: radius {:.0}, height {:.0}, floor {}, pool {:.0} {:.0} r {:.1}, skylight {:.0} {:.0}, {} palms",
+            o.x, o.z, o.r, o.h, o.floor, o.pool[0], o.pool[1], o.pool[2], o.sky[0], o.sky[1], o.palms.len());
+        // from the dome's side, square to the line from the pool to the skylight: the pool, the palms and the light
+        let (ax, az) = (o.sky[0] - o.pool[0], o.sky[1] - o.pool[1]);
+        let l = ax.hypot(az).max(1.0);
+        let (px, pz) = (-az / l, ax / l);
+        let e = [o.pool[0] + px * (o.pool[2] + 2.5), o.floor + 2.6, o.pool[1] + pz * (o.pool[2] + 2.5)];
+        shot("oasis", e, yaw_to(e, [o.pool[0], o.pool[1]]), -12.0, false)?;
+        let e2 = [o.pool[0] - ax / l * (o.pool[2] + 4.0), o.floor + 2.0, o.pool[1] - az / l * (o.pool[2] + 4.0)];
+        shot("oasis-sky", e2, yaw_to(e2, [o.sky[0], o.sky[1]]), 30.0, false)?;
+    }
+    if let Some(p) = desert::pits_near(world, x, z, 4000).into_iter().min_by(|a, b| near(a.x, a.z).total_cmp(&near(b.x, b.z))) {
+        println!("cactus pit at {:.0} {:.0}: radius {:.1}, depth {:.1}, ground {:.0}", p.x, p.z, p.r, p.depth, p.ground);
+        let e = [p.x + p.r + 3.0, p.ground + 3.0, p.z + 0.5];
+        shot("pit", e, 180.0, -28.0, false)?;
+    }
+    let mut best: Option<desert::Chamber> = None;
+    let (ci, cj) = (x.div_euclid(desert::CHAMBER_CELL), z.div_euclid(desert::CHAMBER_CELL));
+    for r in 0..40 {
+        for j in cj - r..=cj + r {
+            for i in ci - r..=ci + r {
+                if (i - ci).abs().max((j - cj).abs()) != r {
+                    continue;
+                }
+                if let Some(c) = desert::chamber_in(world, i, j)
+                    && best.is_none_or(|b| c.r > b.r)
+                {
+                    best = Some(c);
+                }
+            }
+        }
+        if best.is_some_and(|b| b.r > 12.0) {
+            break;
+        }
+    }
+    if let Some(c) = best {
+        println!("dune chamber at {:.0} {:.0}: radius {:.1}, height {:.1}, floor {}", c.x, c.z, c.r, c.h, c.floor);
+        let e = [c.x - c.r * 0.75, c.floor + 3.5, c.z + 0.5];
+        shot("dunes", e, 0.0, -4.0, true)?;
+        // the gallery: from the chamber, the nearest column of a gallery's middle (its air the most of the level's)
+        let mut g: Option<(i32, [f64; 3])> = None;
+        for dz in (-160..=160).step_by(3) {
+            for dx in (-160..=160).step_by(3) {
+                let (gx, gz) = (c.x as i32 + dx, c.z as i32 + dz);
+                if (f64::from(gx) - c.x).hypot(f64::from(gz) - c.z) < c.r + 6.0 {
+                    continue;
+                }
+                let lvl = desert::level(world, gx, gz) as i32;
+                let tall = caves::upper::column(world, gx, gz)
+                    .iter()
+                    .filter(|s| s.kind == caves::Kind::Desert && s.mode == caves::upper::Mode::Cut && s.lo == lvl)
+                    .map(|s| s.hi - s.lo)
+                    .max()
+                    .unwrap_or(0);
+                if tall >= 6 && g.is_none_or(|(t, _)| tall > t) {
+                    g = Some((tall, [f64::from(gx) + 0.5, f64::from(lvl) + 2.6, f64::from(gz) + 0.5]));
+                }
+            }
+        }
+        if let Some((_, e)) = g {
+            // (looking along the gallery: the way with the most air ahead)
+            let mut v = map_volume(world, [e[0] as i32 - 72, e[1] as i32 - 40, e[2] as i32 - 72], [144, 96, 144]);
+            let open = |p: [i32; 3]| v.idx(p).is_some_and(|i| look(&v.names[v.ids[i] as usize]).3 >= 1.0);
+            let yaw = (0..16)
+                .map(|k| f64::from(k) * 22.5)
+                .max_by_key(|&a| {
+                    let (dx, dz) = (a.to_radians().cos(), a.to_radians().sin());
+                    (1..40).take_while(|&t| open([(e[0] + dx * f64::from(t)) as i32, e[1] as i32, (e[2] + dz * f64::from(t)) as i32])).count()
+                })
+                .unwrap_or(0.0);
+            let out = format!("{prefix}gallery.png");
+            println!("gallery: eye {:.1} {:.1} {:.1} yaw {yaw:.0} -> {out}", e[0], e[1], e[2]);
+            v.torches(&lights(e, yaw));
+            render(&v, e, yaw, -3.0, Path::new(&out))?;
+        }
+    }
+    Ok(())
+}

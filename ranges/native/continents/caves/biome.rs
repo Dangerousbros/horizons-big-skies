@@ -17,8 +17,11 @@
 //!   dripstone, with its own water colour. No vanilla biome fits them: lush caves' decoration would cover the crystal
 //!   and copper with moss, dripstone caves' with dripstone, and the mushroom fields spawn no monsters at all.
 //!
-//! The bands come in an order, the first holding a y winning: the upper tier's ice caverns, its sulfur caves (and the
-//! plain band under a volcano's cone), then the deep regions.
+//! - the upper tier's desert caves and oases: `ranges:desert_caves` and `ranges:oasis_caves`, copies of the
+//!   dripstone caves too (their cave mobs, no husks), dry and sandy in their colours, the oasis's water green.
+//!
+//! The bands come in an order, the first holding a y winning: the upper tier's ice caverns, its oases and desert
+//! caves, its sulfur caves (and the plain band under a volcano's cone), then the deep regions.
 
 use super::super::{Column, World};
 use super::deep::region::{self, Style};
@@ -30,6 +33,9 @@ pub const LUSH_CODE: f32 = 7.6;
 pub const CRYSTAL_CODE: f32 = 7.65;
 pub const MUSHROOM_CODE: f32 = 7.7;
 pub const COPPER_CODE: f32 = 7.75;
+/// The upper tier's desert caves and oases (upper/desert.rs).
+pub const DESERT_CODE: f32 = 7.8;
+pub const OASIS_CODE: f32 = 7.85;
 
 /// The deep regions' biomes, by kind.
 pub fn deep_biome(style: Style) -> (&'static str, f32) {
@@ -43,18 +49,22 @@ pub fn deep_biome(style: Style) -> (&'static str, f32) {
 
 /// The upper tier's ice caverns' biome.
 pub const ICE: (&str, f32) = ("ranges:ice_caves", ICE_CODE);
+/// The upper tier's desert caves' biomes: its galleries' and dune chambers' level under the province, and its oases.
+pub const DESERT: (&str, f32) = ("ranges:desert_caves", DESERT_CODE);
+pub const OASIS: (&str, f32) = ("ranges:oasis_caves", OASIS_CODE);
 
 /// The cave biomes the caves choose, and their codes (for the biome source: terrain.rs `own_biomes`).
 pub fn cave_biomes() -> impl Iterator<Item = (&'static str, f32)> {
     let deep = super::on("deep").then(|| [Style::Lush, Style::Crystal, Style::Mushroom, Style::Copper].map(deep_biome)).into_iter().flatten();
-    super::upper::cave_biomes().chain(super::on("upper").then_some(ICE)).chain(deep)
+    let upper = super::on("upper").then_some([ICE, DESERT, OASIS]).into_iter().flatten();
+    super::upper::cave_biomes().chain(upper).chain(deep)
 }
 
 /// A column's cave biome bands: (code, lowest y, highest y), the first holding a y winning.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Bands {
     n: usize,
-    b: [(f32, i32, i32); 3],
+    b: [(f32, i32, i32); 4],
 }
 
 impl Bands {
@@ -98,6 +108,13 @@ pub fn bands(world: &Arc<World>, x: i32, z: i32, c: &Column) -> Bands {
     if super::on("upper") {
         if let Some((lo, hi)) = ice_band(world, x, z, c) {
             out.push((ICE_CODE, lo, hi));
+        }
+        let (oasis, desert) = super::upper::desert::bands(world, x, z, c);
+        if let Some((lo, hi)) = oasis {
+            out.push((OASIS_CODE, lo, hi));
+        }
+        if let Some((lo, hi)) = desert {
+            out.push((DESERT_CODE, lo, hi));
         }
         if let Some(band) = super::upper::cave_biome(world, x, z, c) {
             out.push(band);

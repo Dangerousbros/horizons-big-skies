@@ -4,6 +4,143 @@ Branch `claude/ranges-caves-upper`, cut from `claude/modpack-synergy` at e6ba224
 merged in. Phase 1 (sections 1–8 below) was the design. James approved it as *"Approve with your picks"*, and phase 2
 built it. Section 0 says what was built and where it differs from the design. Section 7 has the proof.
 
+## 0d. Desert caves: sandy galleries, dune chambers, cactus pits and oases
+
+Branch `claude/ranges-desert-caves`, from `claude/modpack-synergy` 4da012c. James asked for this:
+
+> we dont have any underground desert biomes, would be cool to have sandy caves with dry winds and cacti pits.
+> Underground oasis' and such also.
+
+The design is in `research/biome-synergy.md` part B. The code is in `native/continents/caves/upper/desert.rs` and
+`upper/support.rs`. The changes to existing files are a few lines: the module, `Kind::Desert` and three new wall
+materials in `upper/mod.rs` and `caves/mod.rs`, and the two biome bands in `caves/biome.rs`.
+
+### Where they are
+
+The desert caves lie under a regional share of the arid country (`desert::province`). That share is about a third of
+the desert and badlands columns on the test seed. They keep away from water, rivers and the sea, and from volcanoes.
+
+### The four kinds
+
+- **Sandy galleries.**
+  - A wind-cut network of passages about 30 blocks under the ground, 4 to 9 wide and 3 to 6 high.
+  - Sand drifts up their sides on a sand floor laid over sandstone.
+  - Walls and roof are sandstone in level bands of plain, smooth and cut sandstone, with a rare chiseled block.
+  - Under badlands they are red sandstone and terracotta bands instead.
+  - Hollows (tafoni) are weathered into the walls' feet.
+- **Dune chambers.**
+  - Domes 16 to 30 blocks across, in about half of the 80-block cells.
+  - Ridged dunes up to about 4 blocks high, each a sandstone core under a 2-block skin of sand.
+  - Each chamber takes its palette from its middle, so none comes out half red and half yellow.
+- **Cactus pits.**
+  - Sunken sandy bowls open to the sky, 12 to 24 blocks across and 4 to 8 deep.
+  - They take the karst sinkholes' rim rules: dry, gentle ground, no water within 16 blocks, the sea at least 64 away.
+  - Cacti sit on a 4-block grid, so no two ever touch, each with air on all four sides.
+  - Also dead bushes and bone blocks.
+  - Sandstone is lined 9 blocks deep under them.
+- **Oases.** Under the desert only, never badlands.
+  - A dome 30 to 48 blocks across, at least 12 blocks under the ground.
+  - A sealed pool 2 to 4 deep, with a skylight straight over it. Daylight falls on the water and the banks, and
+    anyone who drops in lands in water.
+  - A spring falls into the pool from a notch in the wall, the same settled fall the springs use.
+  - Grass, coarse dirt, podzol and moss on the banks, with short grass, ferns and azalea.
+  - Sugar cane only where its block has water beside it; lily pads on the pool.
+  - 3 to 7 palms of jungle log, 5 to 9 tall, each stepping once toward the water, with a crown of persistent
+    jungle leaves.
+
+All blocks are vanilla, with no chests, loot, spawners or mobs.
+
+### Biomes
+
+| Biome | Code | Where |
+|---|---|---|
+| `ranges:desert_caves` | 7.8 | the province's cave level: from 7 under the galleries' floor to 14 over it |
+| `ranges:oasis_caves` | 7.85 | the oasis dome, from 3 under the pool's bed to 3 over the roof |
+
+- Both are copies of `minecraft:dripstone_caves`, made the same way as the deep caves' biomes: dripstone removed,
+  large copper ore swapped for ordinary. So they spawn vanilla cave mobs and no husks. Only the water colour differs.
+- They come after the ice band and before the sulfur band in `caves/biome.rs` `bands()`, which now holds 4 bands.
+- The deep regions lie below y −8 and don't overlap them.
+- These ids go to the Wilds session for the dry winds and blown sand. Wilds does that work, not this branch.
+
+### Sand never hangs
+
+James: "No floating sand or gravel: everything that falls needs support."
+
+1. **When cut:** floors are sand over sandstone, dunes are sandstone cores, and roofs and walls are sandstone.
+   Where two shapes overlap in one column, sand that would hang over the other's air becomes sandstone or is left
+   out (`desert::support`).
+2. **At decoration, after the whole tier** (`upper/support.rs`): vanilla's caves and carvers can open under the
+   tier's blocks after the fill. Any sand, red sand or gravel of the desert, karst or hall spans left over air, water
+   or lava then becomes sandstone, red sandstone or andesite, working upward.
+
+### Proof
+
+- **Off-game** (`tests/caves.rs`, `desert_caves_hold_their_sand_and_water`): on 4 seeds, every block of the desert
+  caves about each oasis and pit was checked.
+  - Every sand block rests on something.
+  - Every water block has rock on its sides and below.
+  - Every cut near the surface is a pit or a skylight.
+  - Per seed: 0 to 4 oases, 1 to 8 pits and 29 to 136 dune chambers within 4 km.
+- **The cover test** (`caves_keep_their_cover_but_at_their_entrances`) has a desert arm: pits and skylights are the
+  only entrances.
+- **Engine build of d0f4137:**
+  - `features_probe` 24/24 identical;
+  - no tick over 50 ms anywhere, including at the oasis (−2058 2789) and at a cactus pit (−2381 2738), max 3.2 ms;
+  - desert pyramids 3, desert villages 3 and desert ruined portals 3 within 12 chunks of the caves, all the same
+    with caves off and on (no trail ruins near them; desert wells are a feature, which the probe can't name);
+  - biomes at the nearest oasis: 472 oasis and 7438 desert-cave quarts in their bands, 0 wrong and 0 outside;
+  - no `ranges:*` biome in vanilla worlds;
+  - cacti and sugar cane that can't stand: 0;
+  - ores −3.5% against caves off, as before.
+- **Floating sand and gravel** (cave_probe, the c809902 build):
+  - The d0f4137 build had more with caves on in the pit chunks (39 vs 28) and the sinkhole chunks (51 vs 34). The
+    support pass and the deeper pit lining fixed the desert classes:
+
+    | Class | On | Off |
+    |---|---|---|
+    | cactus pit | 27 | 28 |
+    | dunes | 9 | 11 |
+    | gallery | 46 | 46 |
+    | oasis | 17 | 18 |
+
+  - Across all classes: 1447 on, 1496 off.
+  - Blocks that float only with caves on: 107, against 156 only with caves off. Every one of the 40 listed is gravel,
+    none is sand.
+  - The gravel comes in small clusters at the roofs and walls of the other upper caves (caverns, halls, karst,
+    island tubes). It reads as vanilla's gravel ore blobs exposed where a cave opens beside them.
+  - Sinkhole (43 vs 34), spring, sea, land and hall chunks still have a few more with caves on.
+  - Decoration sees gravel as solid rock, like stone, so the support pass can't find it. That needs a way to tell
+    loose blocks apart in the shared `Cell` (see Gaps).
+- **That build otherwise:**
+  - `features_probe` 24/24;
+  - no tick over 50 ms (max 4.0 ms at the oasis);
+  - the structures and the biome counts as above;
+  - the stale-build check clean;
+  - a decorated region costs 1.43 times caves off (1.42 before the support pass).
+
+### Renders
+
+The renders are in `docs/caves-upper/desert/`, made with `ranges-preview inside desert SEED X Z PREFIX`. The dune
+chamber and gallery views are lit by torches, set in the view as a player would set them. The oasis and pit views
+are lit by daylight only.
+
+- `s1-gallery.png`: a sandy gallery.
+- `s1-dunes.png`: a dune chamber.
+- `s1-pit.png`: a cactus pit from its rim.
+- `s1-oasis.png`: the oasis pool from its bank.
+- `s1-oasis-sky.png`: the oasis, up toward its skylight.
+
+### Gaps
+
+- **Vanilla gravel left hanging:** some of vanilla's gravel blobs exposed by the other upper caves still hang over air
+  with caves on, a few per class. A `Cell::Loose` in the shared cell map would let the support pass set them in
+  stone: a follow-up for the next round (Hydrology, on c809902).
+- **The preview's look:** it draws water almost clear, plants as cubes, and the ground over the caves as stone, not
+  the desert's sand.
+- **The oasis is dim** away from its skylight, as any skylit cave is in the game without shaders.
+- **Not built:** the "if time allows" items, dry riverbeds below ground and buried ruins or fossil walls.
+
 ## 0c. The ice caverns, round 3: no meltable ice, lit by daylight (James on 84daa99)
 
 James played 84daa99: *"Glacier caves are completely broken as the sea lanterns melt the normal ice block. Why not
