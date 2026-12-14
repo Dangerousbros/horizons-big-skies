@@ -1,5 +1,12 @@
 # World scale: should the map's cell shrink from 250 blocks?
 
+> **Out of date (corrected 2026-12-14).** This study was written on 2026-11-14, when the map was `N = 1024` cells of
+> `CELL = 250` blocks (a 256 km tile) with `EDGE` 3,000 and `BLEND` 6,000. The map has since been rebuilt at a finer
+> scale: today a tile is `N = 512` cells of `CELL = 32` blocks, **16,384 blocks (about 16 km) square**
+> (`tile.rs`), with `EDGE` **300** and `BLEND` **500** blocks of open sea where tiles join (`mod.rs`; land keeps
+> `MARGIN` 900 blocks from a tile's edge). So the map continues as sea between 16 km tiles, out to vanilla's world
+> border. The numbers below are the study's, kept as it measured them.
+
 The Continents map (`ranges/native/continents/tile.rs`) is a grid of `N = 1024` cells of `CELL = 250` blocks: a
 256 km tile. The playtest on seed 20261112 found biomes 5 to 25 km across, and asked whether the cell should shrink to
 about 100–125 blocks. This note says what that would change, measured with the preview tool where possible.

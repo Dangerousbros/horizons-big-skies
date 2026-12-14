@@ -94,6 +94,16 @@ fn reading_only() -> bool {
     READ_ONLY.get()
 }
 
+/// Logs `what` to stderr the first time each message is seen in this process: for the rare fallbacks that skip a
+/// piece of the map rather than panic (a seed the tests never met), so they are seen without flooding the log.
+pub fn warn_once(what: &str) {
+    static SEEN: OnceLock<Mutex<std::collections::HashSet<String>>> = OnceLock::new();
+    let mut seen = SEEN.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner());
+    if seen.insert(what.to_string()) {
+        eprintln!("[ranges] {what}");
+    }
+}
+
 /// How many times this thread, reading only, met a tile not built (or one being built).
 pub fn misses() -> u64 {
     MISSES.get()
@@ -384,9 +394,56 @@ pub fn world(seed: i64) -> Arc<World> {
     all.entry(seed).or_insert_with(new).clone()
 }
 
+/// The map of a seed let go (freed once no one holds it): for the tests that go through many seeds. The game never
+/// calls it.
+pub fn forget(seed: i64) {
+    WORLDS.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner()).remove(&seed);
+}
+
 /// The best place to start, as a point of tile 0 0: the land cell nearest the tile's centre that is low (4 to 45
 /// blocks up), some way from the sea, temperate and not on a stream. Failing that, the nearest land of any kind.
-fn find_home(t: &Tile) -> [f64; 2] {
+/// A tile 0 0 with no land at all (the tests have never met one) looks to the eight tiles round it the same way, the
+/// best of them nearest tile 0 0's centre, rather than start a player on the open sea; only with no land in any of
+/// the nine is it the centre.
+fn find_home(world: &World, t: &Tile) -> [f64; 2] {
+    let (best, any) = home_cells(t);
+    if let Some((_, p)) = best.or(any) {
+        return p;
+    }
+    let mut found: [Option<(i64, [f64; 2])>; 2] = [None, None];
+    for tz in -1..=1 {
+        for tx in -1..=1 {
+            if (tx, tz) == (0, 0) {
+                continue;
+            }
+            let cell = world.tile(tx, tz);
+            let Some(near) = cell.get() else { continue };
+            let (b, a) = home_cells(near);
+            let shift = |(_, [x, z]): (i64, [f64; 2])| {
+                let (x, z) = (x + f64::from(tx) * SIZE, z + f64::from(tz) * SIZE);
+                ((x * x + z * z) as i64, [x, z])
+            };
+            for (slot, hit) in found.iter_mut().zip([b.map(shift), a.map(shift)]) {
+                if hit.is_some_and(|h| slot.is_none_or(|s| h.0 < s.0)) {
+                    *slot = hit;
+                }
+            }
+        }
+    }
+    match found[0].or(found[1]) {
+        Some((_, p)) => {
+            warn_once("home: no land in tile 0 0; the world starts on a neighbouring tile's land");
+            p
+        }
+        None => {
+            warn_once("home: no land in tile 0 0 or the tiles round it; the world starts on the open sea");
+            [0.0, 0.0]
+        }
+    }
+}
+
+/// The best and the nearest land cells of a tile, as (squared distance in cells, point from the tile's centre).
+fn home_cells(t: &Tile) -> (Option<(i64, [f64; 2])>, Option<(i64, [f64; 2])>) {
     let n = N as i64;
     let mut best = (i64::MAX, n / 2, n / 2);
     let mut any = (i64::MAX, n / 2, n / 2);
@@ -409,8 +466,10 @@ fn find_home(t: &Tile) -> [f64; 2] {
             }
         }
     }
-    let (_, i, j) = if best.0 < i64::MAX { best } else { any };
-    [(j - n / 2) as f64 * tile::CELL, (i - n / 2) as f64 * tile::CELL]
+    let point = |(d2, i, j): (i64, i64, i64)| {
+        (d2 < i64::MAX).then(|| (d2, [(j - n / 2) as f64 * tile::CELL, (i - n / 2) as f64 * tile::CELL]))
+    };
+    (point(best), point(any))
 }
 
 pub fn smooth(a: f64, b: f64, x: f64) -> f64 {
@@ -578,8 +637,27 @@ impl World {
 
     /// The point of the map at the world's origin (see `find_home`), so vanilla's spawn search, which starts at 0 0,
     /// starts there.
+    ///
+    /// Never panics. A thread reading only (`read_only`) builds nothing and waits for nothing, so before worldgen
+    /// has placed the world it gets the tile's centre (0 0), not kept, and a miss counted, so its read is thrown away
+    /// like any other that met an unbuilt tile. Every other thread builds tile 0 0 if it must and gets the home point.
     pub fn home(&self) -> [f64; 2] {
-        *self.home.get_or_init(|| find_home(self.tile(0, 0).get().expect("tile 0 0")))
+        if let Some(home) = self.home.get() {
+            return *home;
+        }
+        if reading_only() {
+            MISSES.set(MISSES.get() + 1);
+            return [0.0, 0.0];
+        }
+        let cell = self.tile(0, 0);
+        match cell.get() {
+            Some(t) => *self.home.get_or_init(|| find_home(self, t)),
+            // (cannot happen: `tile` off a reading thread always builds; kept, not panicked on, and not cached)
+            None => {
+                warn_once("home: tile 0 0 not built; using its centre for now");
+                [0.0, 0.0]
+            }
+        }
     }
 
     /// A map direction `v` at the world point `x z` (home added), turned into the world's through the inverse of the

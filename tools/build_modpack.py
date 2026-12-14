@@ -98,6 +98,7 @@ PROBES = {
     "caves_probe": HERE / "ranges" / "tools" / "probe" / "caves_probe.rs",
     "server_tick": HERE / "tools" / "modpack" / "probe" / "server_tick.rs",
     "cave_probe": HERE / "ranges" / "tools" / "probe" / "cave_probe.rs",
+    "heightmap_probe": HERE / "ranges" / "tools" / "probe" / "heightmap_probe.rs",
 }
 PROBE_MODULES = [HERE / "ranges" / "tools" / "probe" / "vanilla_hash.rs"]
 TESTS = HERE / "tools" / "modpack" / "tests"
@@ -120,6 +121,8 @@ ap.add_argument("--server-tick", nargs="?", const=60, type=int, metavar="SECONDS
 ap.add_argument("--tick-at", action="append", default=[], metavar="X,Z",
                 help="with --server-tick: also run it (new) generating round block X,Z instead of spawn")
 ap.add_argument("--water-probe", action="store_true", help="also run Ranges' water_probe")
+ap.add_argument("--heightmap-probe", action="store_true",
+                help="also run Ranges' heightmap_probe (worldgen heightmaps true to the blocks after fill_proto)")
 ap.add_argument("--cave-probe", nargs="?", const="", metavar="DIR",
                 help="also run Ranges' cave_probe (caves on, off and vanilla; sections into DIR if given)")
 ap.add_argument("--caves-probe", action="store_true", help="also run Ranges' caves_probe (CAVES_DUMP=DIR for volumes)")
@@ -647,7 +650,8 @@ def main():
             hashes = hashes_of(fresh)
         probes = [n for n, wanted in (("features_probe", args.probe), ("server_tick", args.server_tick),
                                       ("water_probe", args.water_probe), ("caves_probe", args.caves_probe),
-                                      ("cave_probe", args.cave_probe is not None)) if wanted]
+                                      ("cave_probe", args.cave_probe is not None),
+                                      ("heightmap_probe", args.heightmap_probe)) if wanted]
         exes = {}
         take_lock()
         try:
@@ -735,6 +739,8 @@ def main():
             run([exes["cave_probe"], RESOURCES, *out], cwd=scratch)
         if args.caves_probe:
             run([exes["caves_probe"], RESOURCES], cwd=scratch)
+        if args.heightmap_probe:
+            run([exes["heightmap_probe"], RESOURCES], cwd=scratch)
         if "skies_frames" in exes:
             run([exes["skies_frames"], Path(args.frames).resolve()], cwd=scratch)
         if args.install:
