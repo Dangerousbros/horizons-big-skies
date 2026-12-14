@@ -463,8 +463,13 @@ pub fn scan_chunk<W: World>(
                     cave_sum[1] += f64::from(y) + 1.0;
                     cave_sum[2] += f64::from(z) + 0.5;
                 }
-                if c == GRATE && above1 == AIR && info.vents.len() < MAX_VENTS && class_at([x, y - 1, z]) == MAGMA {
-                    info.vents.push([x, y, z]);
+                // (a vent's top grate: over none to two more aged grates, its chimney (Ranges RC3, caves.md 11), over
+                // magma; the steam rises from the top)
+                if c == GRATE && above1 == AIR && info.vents.len() < MAX_VENTS {
+                    let under = (1..=3).map(|d| class_at([x, y - d, z])).find(|&u| u != GRATE);
+                    if under == Some(MAGMA) {
+                        info.vents.push([x, y, z]);
+                    }
                 }
                 if is_water(c) {
                     if top_water && c == FLOWING && above1 == FLOWING {
@@ -732,10 +737,20 @@ mod tests {
         put([5, 63, 12], 8, 7); // a trial chamber's: unaged
         put([12, 63, 12], 6, 4); // an aged grate over stone
         put([7, 69, 7], 6, 7); // an aged grate over magma with the roof over it
+        // chimneys (Ranges RC3): two and three grates tall, found at their tops; four tall is no vent
+        put([4, 65, 8], 6, 6);
+        put([4, 64, 8], 6, 7);
+        put([11, 66, 9], 6, 6);
+        put([11, 65, 9], 6, 6);
+        put([11, 64, 9], 6, 7);
+        put([13, 67, 2], 6, 6);
+        put([13, 66, 2], 6, 6);
+        put([13, 65, 2], 6, 6);
+        put([13, 64, 2], 6, 7);
         let info = scan_chunk(&world, &classes, &classes, [0, 0], &mut plains, 7);
         let mut found = info.vents.clone();
         found.sort();
-        assert_eq!(found, vec![[2, 63, 2], [9, 63, 4]]);
+        assert_eq!(found, vec![[2, 63, 2], [4, 65, 8], [9, 63, 4], [11, 66, 9]]);
     }
 
     /// Water under a roof is a cave's (the soundscape's river under the rock), counted apart from the water under

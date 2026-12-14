@@ -17,6 +17,38 @@ pub fn vent_heard(d: f32) -> f32 {
     1.0 / (1.0 + (d / 9.0) * (d / 9.0))
 }
 
+/// How hard a copper cave's vent (the grate at block `g`) bursts at `seconds`, 0 to 1. James (1.0): "steam vents
+/// could be more dramatic". Each vent keeps its own beat, a burst every 9 to 16 seconds: a rush up in a quarter of a
+/// second, held a second, dying away over a second and a half.
+pub fn vent_burst(g: [f64; 3], seconds: f64) -> f32 {
+    let h = crate::scan::hash3(g[0] as i32, g[1] as i32, g[2] as i32, 0xB0257);
+    let period = 9.0 + 7.0 * f64::from(h & 0xFFFF) / 65535.0;
+    let phase = period * f64::from(h >> 16) / 65535.0;
+    let t = (seconds + phase).rem_euclid(period) as f32;
+    if t < 0.25 {
+        t / 0.25
+    } else if t < 1.25 {
+        1.0
+    } else {
+        1.0 - smoothstep(1.25, 2.75, t)
+    }
+}
+
+/// The nearest vents' bursts (`Env::grates`) at `env.clock`, from `eye`: heard (each as much as it is heard, over
+/// all of them heard), and the hardest of them (for the steam).
+pub fn vent_bursts(env: &Env, eye: [f64; 3]) -> (f32, f32) {
+    let (mut heard, mut sum, mut hardest) = (0.0f32, 0.0f32, 0.0f32);
+    for g in env.grates.iter().take(usize::from(env.grate_count)) {
+        let b = vent_burst(*g, env.clock);
+        let d = ((g[0] + 0.5 - eye[0]).powi(2) + (g[1] + 1.0 - eye[1]).powi(2) + (g[2] + 0.5 - eye[2]).powi(2)).sqrt() as f32;
+        let w = vent_heard(d);
+        heard += b * w;
+        sum += w;
+        hardest = hardest.max(b);
+    }
+    (if sum > 0.0 { heard / sum } else { 0.0 }, hardest)
+}
+
 /// The running water blocks heard (by `heard`) that make `Env::running` 1: a big river at hand.
 pub const RUNNING: f32 = 220.0;
 
@@ -125,6 +157,15 @@ pub struct Env {
     pub grate_dir: [f32; 2],
     pub grates: [[f64; 3]; 4],
     pub grate_count: u8,
+    /// The vents' bursts (`vent_burst`): heard (the nearest grates' bursts, each as much as it is heard, over their
+    /// hiss: 0 to 1), and seen (the hardest any of them is bursting: more steam, rising higher).
+    pub vent_burst: f32,
+    pub vent_bursting: f32,
+    /// The slag (slag.rs: the copper caves' lava) heard, 0 to 1, and the way to it.
+    pub slag: f32,
+    pub slag_dir: [f32; 2],
+    /// A clock for what keeps its own time (the vents' bursts), seconds; it runs only while the game does.
+    pub clock: f64,
     /// The nearest volcano's crater (the middle of its lava's surface) and how wide its lava is across (0: none near,
     /// volcano.rs): smoke drifts off it and embers rise from its lava.
     pub volcano: [f64; 3],
@@ -230,6 +271,11 @@ impl Default for Env {
             grate_dir: [0.0, 0.0],
             grates: [[0.0; 3]; 4],
             grate_count: 0,
+            vent_burst: 0.0,
+            vent_bursting: 0.0,
+            slag: 0.0,
+            slag_dir: [0.0, 0.0],
+            clock: 0.0,
             volcano: [0.0; 3],
             volcano_size: 0.0,
             volcano_active: false,

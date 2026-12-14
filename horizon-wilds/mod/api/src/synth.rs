@@ -98,6 +98,11 @@ pub struct Scene {
     /// A copper cave's steam vents hissing (`Env::grate_hiss`), and where.
     pub vent_hiss: f32,
     pub vent_pan: f32,
+    /// The vents bursting (`Env::vent_burst`, 0 to 1): their hiss the louder and a little higher.
+    pub vent_burst: f32,
+    /// Slag (the copper caves' lava, slag.rs) heard, and where: a slow thick bubbling and a soft hiss.
+    pub slag: f32,
+    pub slag_pan: f32,
     /// A geyser's roar as it plays, and where.
     pub geyser: f32,
     pub geyser_pan: f32,
@@ -615,6 +620,15 @@ mod gain {
     pub const VENT_HISS: f32 = 0.51;
     pub const SPRING_BUBBLES: f32 = 0.39;
     pub const MUD: f32 = 0.22;
+    /// Slag at hand (`Scene::slag` 1): the mud's bubbling pitched down to a slow thick glop, and a soft hiss over
+    /// it, both under a copper cave's vents.
+    pub const SLAG: f32 = 0.3;
+    pub const SLAG_HISS: f32 = 0.1;
+    /// How much louder a vent bursting hisses (James 1.0: "more dramatic"): twice, +6 dB, at its height; and the
+    /// geyser's roar, higher, as its rush (by how much the vent is heard: only near it is it loud). Between bursts the
+    /// vents are as they were.
+    pub const VENT_BURST: f32 = 1.0;
+    pub const VENT_ROAR: f32 = 0.85;
     pub const GEYSER: f32 = 0.7;
     pub const BURST: f32 = 0.8;
     pub const ICE: f32 = 0.08;
@@ -883,9 +897,13 @@ impl Sampled {
         let hot = now.springs * (0.5 + 0.5 * open);
         // (or a copper cave's steam vents, the louder: the same hiss through a grate, from where the vents are but
         // never in one ear alone, echoing round the cave)
-        let vents = now.vent_hiss * gain::VENT_HISS;
-        plays[SPRING_HISS] = if vents > hot * gain::SPRING_HISS {
-            Play { send: echo + 0.45, ..from(vents, now.vent_pan * CAVE_WIDTH, now.vent_hiss) }
+        let vents = now.vent_hiss * gain::VENT_HISS * (1.0 + gain::VENT_BURST * now.vent_burst);
+        // (and slag's soft hiss, lower, where no vent or spring is louder)
+        let slag_hiss = now.slag * gain::SLAG_HISS;
+        plays[SPRING_HISS] = if vents > hot * gain::SPRING_HISS && vents >= slag_hiss {
+            Play { send: echo + 0.45, pitch: 1.0 + 0.06 * now.vent_burst, ..from(vents, now.vent_pan * CAVE_WIDTH, now.vent_hiss) }
+        } else if slag_hiss > hot * gain::SPRING_HISS {
+            Play { send: echo + 0.35, pitch: 0.8, ..from(slag_hiss, now.slag_pan * CAVE_WIDTH, now.slag) }
         } else {
             from(hot * gain::SPRING_HISS, now.springs_pan, now.springs)
         };
@@ -893,7 +911,17 @@ impl Sampled {
         // (and in a cave of giant mushrooms, all round, softly)
         let mud_cave = now.enclosed * cave.mud;
         plays[MUD] = if mud_cave > hot { Play { wide: CAVE_WIDE, ..around(mud_cave * gain::MUD) } } else { from(hot * gain::MUD, now.springs_pan, now.springs) };
+        // (or slag's, the louder: the same bubbling slowed to a thick molten glop, from where the slag is)
+        let slag = now.slag * gain::SLAG;
+        if slag > mud_cave.max(hot) * gain::MUD {
+            plays[MUD] = Play { send: echo + 0.3, pitch: 0.62, ..from(slag, now.slag_pan * CAVE_WIDTH, now.slag) };
+        }
         plays[GEYSER] = from(now.geyser * gain::GEYSER * (0.45 + 0.55 * open), now.geyser_pan, now.geyser.max(0.3));
+        // (a vent bursting: the geyser's roar, higher and thinner, rushing up out of the grate, from where it is)
+        let roar = now.vent_hiss * now.vent_burst * gain::VENT_ROAR;
+        if roar > now.geyser * gain::GEYSER {
+            plays[GEYSER] = Play { send: echo + 0.45, pitch: 1.25, ..from(roar, now.vent_pan * CAVE_WIDTH, now.vent_hiss) };
+        }
         plays[ICE] = around(now.creak * gain::ICE);
         // insects: crickets keep time by the warmth (a warm night's chirp is quicker, and a little higher); the
         // jungle has its own night; cicadas in the heat of the day
@@ -1234,6 +1262,8 @@ impl Synth {
             (&mut n.springs_pan, scene.springs_pan),
             (&mut n.vent_hiss, scene.vent_hiss),
             (&mut n.vent_pan, scene.vent_pan),
+            (&mut n.slag, scene.slag),
+            (&mut n.slag_pan, scene.slag_pan),
             (&mut n.geyser_pan, scene.geyser_pan),
             (&mut n.creak, scene.creak),
             (&mut n.patter_leaves, scene.patter_leaves),
@@ -1251,6 +1281,7 @@ impl Synth {
         n.underwater += (scene.underwater - n.underwater) * quick;
         n.gust += (scene.gust - n.gust) * quick;
         n.geyser += (scene.geyser - n.geyser) * quick;
+        n.vent_burst += (scene.vent_burst - n.vent_burst) * quick;
         n.birdsong = scene.birdsong;
         n.cave = scene.cave;
         n.right = scene.right;
@@ -1587,6 +1618,37 @@ mod tests {
         }
         let (l, r) = energy(&still);
         assert!(l + r < 1e-3 * (cl + cr), "no vent, no hiss");
+    }
+
+    /// A vent bursting hisses louder (by the copper cave's own sound: within its quieter mix); slag bubbles low from
+    /// where it is, under the cave's air and under a vent at hand.
+    #[test]
+    fn a_vent_bursts_louder_and_slag_bubbles_low() {
+        let energy = |s: &Scene| {
+            let out = play(s, 6.0);
+            out[48_000 * 2 * 2..].chunks_exact(2).fold((0.0f32, 0.0f32), |(l, r), f| (l + f[0] * f[0], r + f[1] * f[1]))
+        };
+        let still = Scene { master: 1.0, temp: 0.5, right: [1.0, 0.0], ..Scene::default() };
+        let (cl, cr) = energy(&Scene { enclosed: 1.0, cave: Cave::Copper, ..still });
+        let db = |(l, r): (f32, f32)| 10.0 * ((l + r) / (cl + cr)).log10();
+        let at = |d: f32, burst: f32| db(energy(&Scene { vent_hiss: crate::env::vent_heard(d), vent_pan: 1.0, vent_burst: burst, ..still }));
+        let (calm, burst) = (at(4.0, 0.0), at(4.0, 1.0));
+        let (calm8, burst8) = (at(8.0, 0.0), at(8.0, 1.0));
+        let far = at(24.0, 1.0);
+        let (lo, ro) = energy(&Scene { slag: 0.8, slag_pan: -1.0, ..still });
+        let slag = db((lo, ro));
+        println!(
+            "a vent on the copper cave's own sound: 4 blocks off {calm:+.1} dB, bursting {burst:+.1} dB; 8 off {calm8:+.1} \
+             dB, bursting {burst8:+.1} dB; 24 off bursting {far:+.1} dB; slag at hand to the left {slag:+.1} dB, the left \
+             ear {:.2} times the right",
+            (lo / ro).sqrt()
+        );
+        // (a burst clearly heard within 8 blocks: some 8 dB up, over the cave's own sound; far off, faint)
+        assert!(burst - calm > 7.0 && burst8 - calm8 > 7.0, "{calm:.1} -> {burst:.1}; {calm8:.1} -> {burst8:.1}");
+        assert!(burst8 > 2.0 && burst < 12.0, "over the cave's sound at 8 blocks, never a blast at hand: {burst8:+.1} / {burst:+.1}");
+        assert!(far < -8.0, "far off, faint: {far:+.1}");
+        assert!(slag < calm && slag > -12.0, "slag heard, under a vent at hand: {slag:+.1}");
+        assert!(lo > ro, "from the left");
     }
 
     fn forest() -> Scene {

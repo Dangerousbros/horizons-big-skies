@@ -428,13 +428,16 @@ fn activity_open(kind: Kind, env: &Env) -> f32 {
     }
 }
 
-/// Steam off a copper cave's vents (`Env::grates`): the more of the nearest within reach, a thin breath each, the
-/// thicker the stiller and the colder the air (never under half: a cave's air is damp and still).
+/// Steam off a copper cave's vents (`Env::grates`): the more of the nearest within reach, a plume each, the thicker
+/// the stiller and the colder the air (never under half: a cave's air is damp and still), and the whole of the
+/// steam's share while one bursts (`Env::vent_bursting`, James 1.0: "more dramatic"). Never more than the steam's
+/// budget (`budget`: 150 wisps), however many vents burst.
 fn grate_steam(env: &Env) -> f32 {
     if env.grate_count == 0 {
         return 0.0;
     }
-    (0.35 * f32::from(env.grate_count)).min(1.0) * env.steam_density().max(0.5)
+    let breath = (0.5 * f32::from(env.grate_count)).min(1.0) * env.steam_density().max(0.6);
+    (breath * (0.55 + 0.45 * env.vent_bursting) + 0.6 * env.vent_bursting).min(1.0)
 }
 
 /// One of the columns of hot water the vent's rising steam comes off (`k`, one of a score, the same every time): a
@@ -958,9 +961,18 @@ impl Motes {
             rng.unit() * (pool + grate_steam(env)) < grate_steam(env)
         };
         if off_grate {
-            // a thin wisp breathing up through one of the nearest grates (its open top), rising and curling as a
-            // spring's steam does
-            let g = env.grates[(rng.next() % u32::from(env.grate_count)) as usize];
+            // a wisp breathing up through one of the nearest grates (its open top), rising and curling as a spring's
+            // steam does; a bursting vent's the more often, jetting up hard and high, bigger
+            let n = usize::from(env.grate_count);
+            let bursts: Vec<f32> = env.grates[..n].iter().map(|g| crate::env::vent_burst(*g, env.clock)).collect();
+            let total: f32 = bursts.iter().map(|b| 0.3 + 2.5 * b).sum();
+            let mut pick = rng.unit() * total;
+            let mut k = 0;
+            while k + 1 < n && pick > 0.3 + 2.5 * bursts[k] {
+                pick -= 0.3 + 2.5 * bursts[k];
+                k += 1;
+            }
+            let (g, burst) = (env.grates[k], bursts[k]);
             let foot = [g[0] + 0.5, g[1] + 1.0, g[2] + 0.5];
             let (j, jd) = (rng.unit() * std::f32::consts::TAU, rng.range(0.0, 0.4));
             let pos = [foot[0] + f64::from(j.cos() * jd), foot[1] + f64::from(rng.range(0.0, 0.2)), foot[2] + f64::from(j.sin() * jd)];
@@ -968,11 +980,12 @@ impl Motes {
             if off[0] * off[0] + off[1] * off[1] + off[2] * off[2] > RADIUS * RADIUS {
                 return false;
             }
-            let strength = rng.range(0.45, 0.75);
-            let life = rng.range(2.5, 4.5);
-            let (size, seed) = (rng.range(0.5, 0.8), rng.next());
+            // (a taller, denser plume than a breath: some five blocks high, and a burst's twice that)
+            let strength = rng.range(0.6, 0.95) + 0.75 * burst;
+            let life = rng.range(3.5, 6.0) * (1.0 + 0.35 * burst);
+            let (size, seed) = (rng.range(0.6, 0.95) * (1.0 + 0.6 * burst), rng.next());
             let spin = rng.range(-0.35, 0.35);
-            self.list.push(new(kind, pos, [0.0, 0.8, 0.0], foot, life, size, seed, [spin, strength]));
+            self.list.push(new(kind, pos, [0.0, 1.0 + 2.6 * burst, 0.0], foot, life, size, seed, [spin, strength]));
             return true;
         }
         if kind == Kind::Steam {
@@ -1518,8 +1531,8 @@ mod tests {
         assert!(steam.len() > 6, "{} wisps", steam.len());
         // (each off one of the grates: from its top up, within a few blocks of it across)
         for m in &steam {
-            let near = cave.grates[..2].iter().any(|g| (m.pos[0] - g[0] - 0.5).hypot(m.pos[2] - g[2] - 0.5) < 4.0);
-            assert!(near && m.pos[1] >= 64.0 && m.pos[1] < 72.0, "a wisp at {:?}", m.pos);
+            let near = cave.grates[..2].iter().any(|g| (m.pos[0] - g[0] - 0.5).hypot(m.pos[2] - g[2] - 0.5) < 6.0);
+            assert!(near && m.pos[1] >= 64.0 && m.pos[1] < 80.0, "a wisp at {:?}", m.pos);
         }
         assert!(steam.iter().any(|m| m.pos[1] > 65.5), "risen");
         assert!(drawn.iter().any(|d| d.sprite == sprite::PLUME) && drawn.iter().all(|d| d.color.iter().all(|c| (0.0..=1.0).contains(c))));
@@ -1527,6 +1540,68 @@ mod tests {
         assert_eq!(motes.list.iter().filter(|m| tops.contains(&m.kind)).count(), 0, "nothing of the land's top, deep in a cave");
         let (motes, _) = run(&Env { grate_count: 0, ..cave }, &Lawn(class::SOLID, false), 6.0);
         assert_eq!(count(&motes, Kind::Steam), 0, "no grate, no steam");
+    }
+
+    /// James (1.0): "steam vents could be more dramatic". Two vents, a minute of their beats: steady plumes some
+    /// blocks high between bursts; on a burst more steam, rising twice as high; never more wisps than the steam's
+    /// budget, whatever the motes setting (up to its 3).
+    #[test]
+    fn a_vent_bursts_now_and_then() {
+        let mut cave = Env {
+            habitat: habitat("ranges:copper_caves"),
+            under: 1.0,
+            enclosed: 1.0,
+            grates: [[3.0, 63.0, 2.0], [-4.0, 63.0, 5.0], [0.0; 3], [0.0; 3]],
+            grate_count: 2,
+            ..Env::default()
+        };
+        let eye = [0.5, 65.6, 0.5];
+        let mut motes = Motes::new();
+        // (how many wisps there are, between bursts and in one; and how high each wisp has got as it dies, a
+        // burst's, `strength` over 1, or not)
+        let (mut calm, mut bursting) = ((0usize, 0u32), (0usize, 0u32));
+        let (mut calm_tops, mut burst_tops) = (Vec::new(), Vec::new());
+        let mut most = 0usize;
+        for step in 0..60 * 60 {
+            cave.clock = f64::from(step) / 60.0;
+            (cave.vent_burst, cave.vent_bursting) = crate::env::vent_bursts(&cave, eye);
+            motes.step(1.0 / 60.0, eye, [0.0, 0.0, 1.0], &cave, 1.0, &Lawn(class::SOLID, false));
+            let steam: Vec<&Mote> = motes.list.iter().filter(|m| m.kind == Kind::Steam).collect();
+            most = most.max(steam.len());
+            for m in steam.iter().filter(|m| m.age + 1.0 / 60.0 >= m.life) {
+                let top = m.pos[1] - 64.0;
+                if m.more[1] > 1.0 { burst_tops.push(top) } else { calm_tops.push(top) }
+            }
+            if step < 60 * 10 {
+                continue;
+            }
+            let slot = if cave.vent_bursting > 0.9 { &mut bursting } else if cave.vent_bursting == 0.0 { &mut calm } else { continue };
+            slot.0 += steam.len();
+            slot.1 += 1;
+        }
+        let mean_n = |s: (usize, u32)| s.0 as f64 / f64::from(s.1.max(1));
+        let mean = |v: &[f64]| v.iter().sum::<f64>() / v.len().max(1) as f64;
+        let (calm_n, burst_n, calm_top, burst_top) = (mean_n(calm), mean_n(bursting), mean(&calm_tops), mean(&burst_tops));
+        println!(
+            "vents (motes setting 1): between bursts {calm_n:.0} wisps, each dying {calm_top:.1} blocks up; bursting \
+             {burst_n:.0} wisps, a burst's dying {burst_top:.1} up ({} frames of bursts); the most at once {most}",
+            bursting.1
+        );
+        assert!(bursting.1 > 60, "a burst or more in the minute");
+        assert!(calm_top > 3.5, "a plume between bursts: {calm_top:.1}");
+        assert!(burst_n > 1.3 * calm_n && burst_top > 1.4 * calm_top, "{calm_n:.0} {calm_top:.1} / {burst_n:.0} {burst_top:.1}");
+        assert!(most as f32 <= budget(Kind::Steam).0 + 1.0, "{most}");
+        // (and at the motes setting's most, 3, never more than its three budgets)
+        let mut motes = Motes::new();
+        let mut most = 0usize;
+        for step in 0..60 * 40 {
+            cave.clock = f64::from(step) / 60.0;
+            (cave.vent_burst, cave.vent_bursting) = crate::env::vent_bursts(&cave, eye);
+            motes.step(1.0 / 60.0, eye, [0.0, 0.0, 1.0], &cave, 3.0, &Lawn(class::SOLID, false));
+            most = most.max(count(&motes, Kind::Steam));
+        }
+        println!("vents (motes setting 3): the most at once {most}");
+        assert!(most as f32 <= budget(Kind::Steam).0 * 3.0 + 1.0, "{most}");
     }
 
     #[test]
