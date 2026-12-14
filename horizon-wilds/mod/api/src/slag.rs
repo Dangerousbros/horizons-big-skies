@@ -54,8 +54,9 @@ impl SlagMap {
     /// whose block there is in a slag biome (`slag_biome`, by the world's biome id), its height by how full it is
     /// (`amount`: a block state's lava, 8 a source, 1 to 7 running, as the game fills it: its top that many ninths
     /// up). Only Ranges' slag streams (caves.md 11): lava banked by their rim (`rim`: smooth basalt, blackstone)
-    /// beside it, or joined to lava that is (a pool's middle); the crust drifting away from the stream's head (the
-    /// magma fissure beside its first lava) toward its pool.
+    /// beside it, or with the stream's head (the magma fissure in the floor) beside it, and the lava joined to
+    /// either (a pool's middle, a stretch banked by tuff where the rim fell away); the crust drifting away from the
+    /// head toward the pool.
     pub fn build<W: World + ?Sized>(
         world: &W,
         classes: &[u8],
@@ -98,9 +99,11 @@ impl SlagMap {
                 }
             }
         }
-        // only the streams: the banked lava, and the lava joined to it (across, a step up or down at most)
+        // only the streams: the banked lava and the lava at a fissure, and the lava joined to them (across, a step up
+        // or down at most)
         let mut kept = vec![false; SIDE * SIDE];
-        let mut queue: std::collections::VecDeque<usize> = (0..SIDE * SIDE).filter(|&c| banked[c] && level[c] > NONE).collect();
+        let mut queue: std::collections::VecDeque<usize> =
+            (0..SIDE * SIDE).filter(|&c| (banked[c] || head[c]) && level[c] > NONE).collect();
         for &c in &queue {
             kept[c] = true;
         }
@@ -338,6 +341,24 @@ mod tests {
         }
         let map = SlagMap::build(&cave, &classes(), &amount, &rim, &|b| b == 1, [0, 61, 0]);
         assert_eq!(map.count, 40 * 3 + 4);
+    }
+
+    /// A stream whose rim is tuff where it was cut (no smooth basalt, no blackstone beside it: two of the 34 in the
+    /// RC3 cross-check): found by its fissure. Lava with neither a rim nor a fissure: left alone.
+    #[test]
+    fn a_tuff_banked_stream_is_found_by_its_fissure() {
+        let mut cave = channel(true);
+        for (_, id) in cave.lava.iter_mut() {
+            if *id == 4 {
+                *id = 1;
+            }
+        }
+        let map = SlagMap::build(&cave, &classes(), &amount, &rim, &|b| b == 1, [0, 61, 0]);
+        assert_eq!(map.count, 40 * 3, "the whole stream, from its fissure");
+        assert!((-15..15).all(|x| map.at(x, 1).unwrap()[1] > 0.9), "drifting away from the fissure");
+        cave.lava.remove(&[-21, 59, 1]);
+        let map = SlagMap::build(&cave, &classes(), &amount, &rim, &|b| b == 1, [0, 61, 0]);
+        assert_eq!(map.count, 0, "no rim, no fissure: the game's own lava");
     }
 
     #[test]
