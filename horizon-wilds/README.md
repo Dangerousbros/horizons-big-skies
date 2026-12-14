@@ -48,7 +48,9 @@ files, cut and credited in `mod/api/data/sounds/NOTICE.md`), looped without a se
   cicadas in bursts in the heat, a chorus at dusk and dawn, crickets and a katydid at night, and now and then a whole
   night on the Serengeti, an elephant's rumble in it).
 - *Caves*: the open-air layers fall away as rock closes overhead, the cave's own air takes their place, drops fall,
-  and what is left echoes. Under water everything goes dull.
+  and what is left echoes. Only the land's own rock and soil make a cave: under trees, or in a house built into a
+  hillside near the open, you keep the surface sounds. The echo follows the room's size in steps you can't hear,
+  never bending its pitch. Under water everything goes dull.
 - Rain hushes the birds and the crickets; a pause silences it all.
 
 **Undergrowth.** Grass tufts, ferns, bushes, dry grass, mushrooms and patches of wildflowers on ground vanilla

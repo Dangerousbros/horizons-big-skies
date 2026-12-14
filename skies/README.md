@@ -21,7 +21,15 @@ storm seen building on the horizon in the morning arrives by evening, and a day 
   multiple scattering. The clouds have flat grey bases and bright billowing tops, and they cast shadows on the ground.
 - **Weather that hangs together.** Each day has a character (clear, fair, showery, thundery, overcast or rainy), drawn
   from the day before. Night carries on the day's weather. Overcast and rainy days are grey from end to end. The wind
-  backs and veers with the weather. A rainbow follows a shower if the sun is low behind you.
+  backs and veers with the weather. A rainbow follows a shower if the sun is low behind you. Some weather is nearly
+  always in view: even a clear day keeps a few cumulus on the horizon, cloud thins at night rather than vanishing,
+  and a new world's first day is showery (without a thunderstorm). Deserts and badlands keep high, fair skies.
+- **Each world its own weather.** Every world keeps its own sky. A singleplayer or LAN-hosted world keeps it in its own
+  folder (`<world>/big_skies/sky.dat`), so it goes with the world's backups; a server elsewhere is kept in the mod's
+  data folder (`worlds/<key>/`), and nothing is written to your saves for it. A new world starts with a fresh sky, and
+  `/skies` changes stay in the world they were made in. Sky quality and vanilla weather sync are yours, kept in the
+  mod's `settings` file, and apply everywhere. A server without Big Skies can't say which world it is, so all such
+  servers share one sky.
 - **Thunder that depends on distance.** Thunder is only heard within about 12 km of a storm. From far away it is a soft,
   low rumble. Close in it is louder and sharper, and directly under the storm you get the crack. The sound arrives
   after the flash at the speed of sound.
@@ -80,7 +88,7 @@ the sub-commands below as you type, as it does for vanilla's commands.
 | `/skies bolt [m]` | Strikes lightning where you look (default 2,000 m), with its thunder. |
 | `/skies sync on\|off` | Sets whether vanilla rain follows the sky overhead (default on). |
 | `/skies quality low\|medium\|high` | Sets the number of cloud steps (default medium). |
-| `/skies on\|off\|reset` | Pauses the mod, resumes it, or starts a fresh sky. |
+| `/skies on\|off\|reset` | Pauses the mod, resumes it, or starts a fresh sky for this world. |
 
 ## Performance
 

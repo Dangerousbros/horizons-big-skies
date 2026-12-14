@@ -70,6 +70,12 @@ Skies stops.
 
 - **LOD Distance: 512 or more**, so the far terrain reaches the haze. Lower it if the game runs slowly.
 
+**Each world keeps its own weather.** Big Skies saves a singleplayer or LAN-hosted world's sky in that world's folder
+(`<world>/big_skies/sky.dat`), so it goes with the world's backups. For a server elsewhere it keeps the sky in its own
+data folder (`worlds/<key>/`) and writes nothing to your saves. A new world starts with a fresh sky, and `/skies`
+changes stay in the world where you made them. Sky quality and vanilla weather sync are your own settings and apply
+everywhere.
+
 Other settings are in **Options > Mods**, one page per mod: Big Skies (weather, wind, speed, vanilla weather sync,
 sky quality), Horizon Wilds (sound volume, motes, undergrowth, reach, wind in plants, beach finds). If Big Skies is
 slow on your machine, set **Sky quality: Low** (or `/skies quality low`).
@@ -109,7 +115,9 @@ Hydrology 1.0 is the first release. These are known:
 
 - **Multiplayer has no shared sky.** Each player runs their own sky and weather and hears their own birds, so two
   players can see different weather. Treat Hydrology as a singleplayer pack for now. (Ranges terrain is made by the
-  server and is the same for everyone.)
+  server and is the same for everyone.) Servers without Big Skies all share one sky on your side.
+- **A house dug more than about 20 blocks into a mountain still sounds like a cave.** Under trees, or in a house
+  nearer the open, you keep the surface sounds.
 - **New terrain only in new worlds.** See above.
 - **Ranges tiles take seconds to generate** the first time you go somewhere. Rivers in the far terrain are drawn dry
   from a distance, and the far terrain shows none of the small plants or undercuts.
@@ -120,7 +128,7 @@ Hydrology 1.0 is the first release. These are known:
   or heard in the real game. If a sound is too loud, set `/wilds sound 0-100` lower and tell us.
 - **Wilds keeps its sound bank in memory**, about 200 MB, once sound is on.
 - **No echo yet on the game's own sounds** (footsteps, mobs) in caves; Wilds' own sounds do echo.
-- **Nether and End** are the game's own, with Big Skies resting and Wilds nearly silent. They have not been tested
+- **Nether and End** are the game's own, with Big Skies resting and Wilds nearly silent (it draws no water there). They have not been tested
   much with the mods on.
 - **Heat haze is off on purpose**: the desert gets dust, not shimmer.
 - **Environment variables named `RANGES_*`** (for example `RANGES_CAVES`, `RANGES_GROUND`) change terrain for the

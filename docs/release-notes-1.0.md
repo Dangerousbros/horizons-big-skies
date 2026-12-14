@@ -46,6 +46,13 @@ New worlds of the Default type become Ranges worlds while the mod is on.
   and lightning, and thunder that grows from a far rumble to a crack by distance.
 - Valley fog on calm mornings, rainbows after rain, mist and spray rainbows at waterfalls, the northern lights on clear
   cold nights, snow on the peaks while it rains in the valleys.
+- Weather in view most of the time: a few cumulus on the horizon even on a clear day, cloud that thins at night rather
+  than vanishing, more showers and rainy days, and a showery first day in a new world. Deserts and badlands keep their
+  high, fair skies.
+- Each world keeps its own weather. A singleplayer or LAN-hosted world keeps its sky in its own save folder
+  (`<world>/big_skies/sky.dat`), so it goes with the world's backups; a server elsewhere is kept in the mod's own data
+  folder (`worlds/<key>/`). A new world starts with a fresh sky, and `/skies` changes stay in the world they were made
+  in. Sky quality and vanilla weather sync are yours and follow you everywhere.
 - It turns the game's own clouds, fog and rain off itself while the sky draws, and back on when it stops. Weather-changing commands need operator level 2.
 - With Ranges, clouds follow the climate under them; on its own it works over any terrain.
 
@@ -56,12 +63,19 @@ New worlds of the Default type become Ranges worlds while the mod is on.
   creaks and underground rivers.
 - Undergrowth (grass, ferns, bushes, flowers) drawn on bare ground that bends with the wind and parts for your feet,
   and drifting life: pollen, fireflies, butterflies, leaves, dust.
+- Caves sound like caves only under the land's own rock: standing under trees, or in a house built into a hillside,
+  keeps the surface sounds. A cave echo that follows the room's size without bending pitch, and copper caves a little
+  quieter (−4.4 dB).
 - Waves and surf on shores, a water look that works without shaders, and shells, starfish and driftwood on beaches.
+  The water look stays out of the Nether and the End, so the lava sea's edges are the game's own, and the overworld's
+  map of rivers and sea is no longer heard there.
 - With Big Skies the wind that bends the grass is the sky's wind; with Ranges the sounds follow the real map.
 
 ## Known issues
 
-- No shared sky in multiplayer: each player runs their own weather and hears their own birds.
+- No shared sky in multiplayer: each player runs their own weather and hears their own birds. Servers without Big
+  Skies all share one sky on your side.
+- A house dug more than about 20 blocks into a mountain still sounds like a cave.
 - New terrain only in new worlds; saved chunks never change.
 - Ranges tiles take a few seconds to generate the first time; the far terrain shows rivers dry and none of the small
   plants.
