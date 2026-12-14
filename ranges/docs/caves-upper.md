@@ -135,7 +135,7 @@ are lit by daylight only.
 
 - **Vanilla gravel left hanging:** some of vanilla's gravel blobs exposed by the other upper caves still hang over air
   with caves on, a few per class. A `Cell::Loose` in the shared cell map would let the support pass set them in
-  stone. Hydrology has been asked whether to do it here or as a follow-up.
+  stone: a follow-up for the next round (Hydrology, on c809902).
 - **The preview's look:** it draws water almost clear, plants as cubes, and the ground over the caves as stone, not
   the desert's sand.
 - **The oasis is dim** away from its skylight, as any skylit cave is in the game without shaders.
