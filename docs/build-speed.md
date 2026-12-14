@@ -601,6 +601,96 @@ The full run's server tick, 60 s a mode, had no ticks over 50 ms:
 The machine was at 7–16% CPU with no cargo or rustc running (`load-5682-fix.txt`). The probe call took 2 s in every
 run. With the fix, every `features_probe` run gave 24/24, which makes 35 of 35 across Phase 2.
 
+### 5.7 Stale builds after a lock wait (found 2026-12-14, fixed)
+
+**The fault.** It came with change 2 (5.0), which moved horizon-mixins before the lock:
+
+1. horizon-mixins writes its output into the scratch folder before the lock, so the files get that moment's time.
+2. The build waits for the lock while another session's tree compiles in the stage. That compile is later than the
+   scratch files.
+3. `sync()` copied the changed files with `shutil.copy2`, which keeps the source's time. The new files landed in the
+   stage older than the crates compiled from the other tree.
+4. Cargo goes by times, so it kept those crates. The game "built" with the other session's code. Only a probe that
+   used something new failed. The upper caves session hit this: `no desert in ranges_continents::caves::upper`.
+5. The record then said the stage matched, so the next builds skipped the sync, and the stale crates stayed until a
+   later build changed one of their files.
+
+Before change 2, horizon-mixins ran under the lock seconds before the sync, so a scratch file was never older than a
+compile.
+
+**The fix** (`tools/build_modpack.py`):
+
+- **Fresh times:** `sync()` copies with `shutil.copyfile`, so every file written into the stage gets the time it is
+  written, under the lock.
+- **Record what was compiled:** `stage-features/.modpack-compiled.json` holds the tree (stage path and SHA-1 of every
+  file: horizon-mixins' output, the generated packages, `Cargo.toml`, `Cargo.lock`) the game was last compiled from.
+  - It is written only after the game's cargo call and its check succeed.
+  - Before cargo, every file whose hash differs from it is touched, whatever the stage's record says.
+  - If it is missing, every file counts: an older script's sync deletes it, and so does a stale stop. That costs one
+    rebuild of the workspace's own 50 crates: 46–105 s of cargo, measured. Third-party crates stay built.
+  - The log says `tree: N of 5795 files differ from the last compiled tree, touched`.
+- **Self-check:** the game's cargo call now runs with `--message-format=json-render-diagnostics`. For every unit cargo
+  calls fresh, the script reads rustc's dep-info beside its output. If the unit was built from a stage file that
+  changed since the recorded compile, cargo didn't rebuild what changed. The build then stops with
+  `stale build: ... horizon_core: crates/horizon-core/src/lib.rs`, deletes `.modpack-compiled.json` so the next build
+  rebuilds everything, and nothing is installed or probed. A good build says
+  `checked: N units rebuilt, M fresh, none fresh with a changed source`.
+- **One tree per build:** the probe, test and frames sources are now read from the worktree with the bundles, before
+  the lock. Before this, they were read after the wait, so an edit made in the worktree during the wait went into the
+  probes but not into the bundles.
+
+**The test** (scratch drivers; three trees that differ in `ranges/native/continents/scree.rs`; tree B adds
+`stale_test_marker()`, which B's `features_probe` calls):
+
+Each race went like this:
+
+1. B starts, runs horizon-mixins before the lock, then waits on a lock held by the test.
+2. A, with the test's lock, compiles tree A into the stage after B's horizon-mixins has finished.
+3. The lock is released and B goes on.
+
+| Race | B's script | What happened to B |
+|---|---|---|
+| s7 | old (4da012c) | Waited 214 s while A compiled `horizon-core` (1 min 08 s), then synced 2 files. cargo: `Finished ... in 1.33s`, nothing compiled. The probe failed: `cannot find function stale_test_marker in module rc::scree`. **The fault, reproduced.** |
+| s3 | new, with `copy2` and the touch switched off (test copy only) | Same race. cargo: `Finished ... in 1.33s`. The self-check stopped it: `stale build: ... horizon_core: crates/horizon-core/src/lib.rs`. |
+| s2 | new | Synced 2 files, `tree: 2 of 5795 files differ ..., touched`. cargo rebuilt `horizon-core` and 18 more units: `checked: 19 units rebuilt, 329 fresh, none fresh with a changed source`. features_probe 24/24. |
+| s10 | new, with B's probe calling the marker | **Not run** (stopped to unblock builds). s2 shows the rebuild; s7 shows the
+probe that would have caught it. |
+
+The other new-script builds in the test:
+
+- **First build** (no compiled tree recorded yet): `tree: 5795 of 5795 files differ`, 50 units rebuilt. cargo took
+  1 min 45 s; the whole build took 163 s.
+- **Heal after the stale stop:** 50 units rebuilt, cargo 46 s, the whole build 120 s, 24/24.
+- **No change:** the whole build took 43 s, with the lock held 12 s. `tree: 0 of 5795`, `checked: 0 units rebuilt,
+  348 fresh`, 24/24. The check adds about 1 s.
+- **Full with `--server-tick`, after the old script's stale state:** every file touched, 50 units rebuilt; the whole
+  build took 321 s, with the lock held 57 s.
+  - 24/24, and no tick over 50 ms: `off` max 0.04 ms, `new` max 4.09 ms.
+  - The `--tick-at 56,82` run was not done.
+- **No change after that:** 40 s, with the lock held 11 s, and 24/24.
+
+**Was the playtest exe 4da012c (SHA-1 7eb6016c) fresh? Yes.**
+
+- After the heal, every stage file had been touched and all 50 workspace units rebuilt from tree 4da012c. That exe
+  differs from `ranges-playtest-5\bin\horizon-client.exe` (7eb6016c, 142,414,848 bytes) in only 24 bytes.
+- Those 24 bytes are the link stamps and the PDB ID, which differ between any two builds (5.6).
+- The sizes, every section and the HORIZON_WORLD_SOURCES key are identical. So 7eb6016c holds exactly the code of
+  4da012c.
+
+**Which earlier builds may be stale:** a read-only audit of the build logs since bcbd856 found 70 runs (the list is
+in the session's report).
+
+- **At risk (8 runs):** these applied horizon-mixins before the lock, then waited more than 30 s while another tree
+  compiled. Two failed to compile and six passed:
+  - caves-upper builds 4, 6, 19 and 22;
+  - wilds-visuals 43 and its first try;
+  - ranges-caves build 1, which failed with `rc::caves::deep::Deep`;
+  - desert-caves build 26, which failed with `no desert`.
+- **Possibly stale too:** some runs reused a stage that was at risk before them without syncing: caves-upper build 7,
+  ranges-caves builds 8 and 9, wilds-visuals 43's second try.
+- **Not affected:** the modpack-synergy session's builds, which waited 1–2 s each. That includes the 4da012c playtest,
+  which is proven above.
+
 ## 6. For `AGENTS.md` (Codex) and the other sessions: what changed in the build
 
 - **The same command.** `python tools/build_modpack.py --probe --server-tick --session NAME --wait 60` is unchanged.
@@ -618,6 +708,11 @@ run. With the fix, every `features_probe` run gave 24/24, which makes 35 of 35 a
     game's packages, so both calls share one feature set and one cache. The second call takes about 2 s.
   - `cargo build --example features_probe -p horizon-world` is no longer how the pack builds them. Don't use it: it
     builds a second `horizon-world` with dev-dependency features.
+- **Builds check themselves (5.7).** A build that cargo didn't rebuild from the current tree stops with
+  `stale build: ...` before any probe or install. Run it again: the next build rebuilds the workspace's crates.
+  Use the script from this fix or later. Earlier scripts since e6ba224 can build stale after a lock wait.
+- **There is a new file, `stage-features/.modpack-compiled.json`:** the tree the game was last compiled from. Don't
+  edit it; deleting it costs one rebuild of the workspace's crates (about 1–2 min of cargo).
 - **There is a new file, `stage-features/.modpack-stage.json`:** the stage's record.
   - Don't edit it.
   - Any change to the stage by anything else (an older `build_modpack.py`, a manual `horizon-mixins --out`) is noticed
