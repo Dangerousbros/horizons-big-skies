@@ -252,7 +252,7 @@ fn disc(u: i32, v: i32, rad: i32, stage: usize, panels: bool, turn: f64) -> Opti
 }
 
 /// A gear wheel of radius `rad` standing on the floor at local p, half sunk in it, as if the cave grew round it: its
-/// plane upright, across x or z. Set only in the air; its lower part stays in the rock, which holds it. Only where
+/// plane upright, across x or z, lit at its hub and in its upper rim. Set only in the air; its lower part stays in the rock, which holds it. Only where
 /// the air over the floor takes nearly all its upper half.
 #[allow(clippy::too_many_arguments)]
 fn standing(pen: &mut Pen, seed: u64, p: [i32; 3], [wx, wz]: [i32; 2], rad: i32, stage: usize, panels: bool) -> bool {
@@ -279,6 +279,17 @@ fn standing(pen: &mut Pen, seed: u64, p: [i32; 3], [wx, wz]: [i32; 2], rad: i32,
                 // the upper half meets something that is neither air nor rock (or kept clear): no wheel here
                 return false;
             }
+        }
+    }
+    // lit bulbs in the upper rim too (three on a big wheel, one at the top of a small one), so the whole wheel shows
+    // across a hall
+    let bulb = state(format!("{}[lit=true,powered=false]", copper("copper_bulb", 1, true)));
+    let angles: &[f64] = if rad >= 4 { &[35.0, 90.0, 145.0] } else { &[90.0] };
+    for a in angles {
+        let (u, v) = ((f64::from(rad) * a.to_radians().cos()).round() as i32, (f64::from(rad) * a.to_radians().sin()).round() as i32);
+        let q = add(add(hub, across, u), [0, 1, 0], v);
+        if let Some(e) = plan.iter_mut().find(|(r, b)| *r == q && b.contains("cut_copper")) {
+            e.1 = bulb;
         }
     }
     // nearly all the upper half in the air, the hub in it, and the rock holding the rest
