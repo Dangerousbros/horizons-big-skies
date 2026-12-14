@@ -34,6 +34,35 @@ struct Stage {
     // where it is from the camera, and (facing the camera) which way its corner is: the vapour's shape
     @location(4) at: vec3<f32>,
     @location(5) corner: vec2<f32>,
+    // (vapour in a cave) the light about it, gathered once for the whole of it (`caught`)
+    @location(6) @interpolate(flat) caught: vec3<f32>,
+}
+
+// The light round a wisp of vapour in a cave (James 1.0, the vents' steam catching the copper bulbs' light): the
+// picture about it, out to a little past its edge, its brightest the most; once for the whole wisp, so it takes the
+// light's colour and never the pattern of what lies behind it.
+fn caught_light(at: vec3<f32>, size: f32) -> vec3<f32> {
+    let clip = g.view_proj * vec4<f32>(at, 1.0);
+    if clip.w <= 0.05 {
+        return vec3<f32>(0.0);
+    }
+    let ndc = clip.xy / clip.w;
+    let middle = vec2<f32>(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
+    let reach = clamp(1.2 * size / clip.w, 0.01, 0.2);
+    var gathered = vec3<f32>(0.0);
+    var weight = 0.001;
+    for (var k = 0; k < 16; k++) {
+        let a = f32(k) * 2.39996;
+        let r = reach * sqrt((f32(k) + 0.5) / 16.0);
+        let uv = clamp(middle + vec2<f32>(cos(a), sin(a) * g.screen.x / g.screen.y) * r, vec2<f32>(0.0), vec2<f32>(1.0));
+        let near = textureSampleLevel(scene, scene_sampler, uv, 0.0).rgb;
+        let l = dot(near, vec3<f32>(0.3, 0.6, 0.1));
+        gathered += near * l;
+        weight += l;
+    }
+    // (the brightest-weighted colour, as bright as the light round it is on the whole)
+    let mean = weight / 16.0;
+    return gathered / weight * min(2.0 * mean / max(dot(gathered / weight, vec3<f32>(0.3, 0.6, 0.1)), 0.001), 1.0);
 }
 
 @vertex fn vs_main(@builtin(vertex_index) index: u32, mote: Mote) -> Stage {
@@ -63,6 +92,11 @@ struct Stage {
     out.away = length(p);
     out.at = mote.at.xyz;
     out.corner = (corner - 0.5) * 2.0;
+    out.caught = vec3<f32>(0.0);
+    let mode = mote.more.y;
+    if mode > 1.5 && mode < 2.5 && mode - floor(mode + 0.5) > 0.0 {
+        out.caught = caught_light(mote.at.xyz, mote.at.w);
+    }
     return out;
 }
 
@@ -134,7 +168,10 @@ fn vapour_light(at: vec3<f32>, corner: vec2<f32>) -> vec3<f32> {
     } else if mode > 1.5 {
         // vapour, by the sun and the sky; dimmed a little where the picture is in shadow
         let shade = mix(1.0, clamp(bright * 3.0, 0.45, 1.0), 0.35);
-        let lit = mix(min(vapour_light(in.at, in.corner) * shade, vec3<f32>(1.1)), vec3<f32>(clamp(0.02 + 1.5 * bright, 0.0, 1.0)), cave);
+        // (in a cave, the light round it caught in it: a copper bulb's warm glow, a torch's, `caught_light`; never
+        // much darker than what is just behind it)
+        let in_cave = clamp(vec3<f32>(0.02) + 1.6 * max(in.caught, vec3<f32>(0.5 * bright)), vec3<f32>(0.0), vec3<f32>(1.2));
+        let lit = mix(min(vapour_light(in.at, in.corner) * shade, vec3<f32>(1.1)), in_cave, cave);
         color = texel.rgb * in.color.rgb * lit;
     } else if mode > 0.5 {
         color = texel.rgb * in.color.rgb;

@@ -110,6 +110,9 @@ pub fn scene(env: &Env, volume: f32, yaw: f32) -> Scene {
         springs_pan: pan(env.springs_dir, right),
         vent_hiss: env.grate_hiss,
         vent_pan: pan(env.grate_dir, right),
+        vent_burst: env.vent_burst,
+        slag: env.slag,
+        slag_pan: pan(env.slag_dir, right),
         geyser: env.geyser * surface,
         geyser_pan: pan(env.geyser_dir, right),
         // (a glacier's ice, out in the open; an ice cavern's, all round)

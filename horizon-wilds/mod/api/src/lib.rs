@@ -28,6 +28,7 @@ mod synth;
 mod volcano;
 mod cave;
 mod room;
+mod slag;
 mod watch;
 mod water;
 mod wind;
@@ -281,6 +282,19 @@ fn heard_classes_of(states: &BlockStates) -> Vec<u8> {
     classes
 }
 
+/// Each block state's lava: how full (8 a source, 1 to 7 running), 0 for none.
+fn lava_of(states: &BlockStates) -> Vec<u8> {
+    let mut lava = vec![0u8; states.len()];
+    for (id, facts) in states.iter() {
+        if matches!(facts.fluid.kind(), FluidKind::Lava | FluidKind::FlowingLava)
+            && let Some(slot) = lava.get_mut(id.0 as usize)
+        {
+            *slot = facts.fluid.amount().max(1);
+        }
+    }
+    lava
+}
+
 /// Each block state: the land's own rock or soil (`cave::natural`), by its id.
 fn natural_of(states: &BlockStates) -> Vec<bool> {
     let mut natural = vec![false; states.len()];
@@ -438,6 +452,15 @@ struct State {
     volcano_checked: Option<[f64; 3]>,
     far_version: u64,
     far_snapshot: Option<NativeClientChunks>,
+    /// The slag round the player (slag.rs), its job, where and how long ago it was made, its version for the frame;
+    /// and each block state's lava (its amount, 0 for none) to make it by.
+    slag: Option<Arc<slag::SlagMap>>,
+    slag_job: Option<std::sync::mpsc::Receiver<slag::SlagMap>>,
+    slag_at: Option<[i32; 3]>,
+    slag_age: f32,
+    slag_version: u64,
+    slag_snapshot: Option<NativeClientChunks>,
+    lava: Arc<Vec<u8>>,
     /// Chunks the scan has read that have changed since, not yet read again (so a change is never lost to the scan's
     /// pace: it reads only so many chunks at a time, and none while it is still reading the same one).
     dirty: HashSet<[i32; 2]>,
@@ -612,6 +635,13 @@ impl Default for State {
             volcano_checked: None,
             far_version: 0,
             far_snapshot: None,
+            slag: None,
+            slag_job: None,
+            slag_at: None,
+            slag_age: 0.0,
+            slag_version: 0,
+            slag_snapshot: None,
+            lava: Arc::new(Vec::new()),
             water_snapshot: None,
             dirty: HashSet::new(),
             motes: motes::Motes::new(),
@@ -709,6 +739,10 @@ impl State {
         self.far_job = None;
         self.far_origin = None;
         self.far_snapshot = None;
+        self.slag = None;
+        self.slag_job = None;
+        self.slag_at = None;
+        self.slag_snapshot = None;
         self.dirty.clear();
         if let Ok(mut frame) = render::FRAME.lock() {
             frame.water = None;
@@ -731,6 +765,7 @@ impl State {
         self.classes = Arc::new(classes_of(&states));
         self.heard = Arc::new(heard_classes_of(&states));
         self.natural = natural_of(&states);
+        self.lava = Arc::new(lava_of(&states));
         self.breeze.read_blocks(states.len(), states.iter().map(|(id, facts)| (id.0 as usize, &*facts.name)));
         let names: Vec<&str> = SPECIES.iter().map(|s| s.texture).collect();
         for (layer, sprite) in self.layers.iter_mut().zip(host.texture_sprites(&names)) {
@@ -1787,6 +1822,9 @@ impl Hooks for Wilds {
         // (a paused game holds still)
         let dt = if state.stopped > 10 { 0.0 } else { event.elapsed.as_secs_f32().min(0.1) };
         state.seconds += dt;
+        // (the vents' bursts, by a clock of their own that never jumps: heard and seen, `env::vent_bursts`)
+        state.env.clock += f64::from(dt);
+        (state.env.vent_burst, state.env.vent_bursting) = env::vent_bursts(&state.env, camera.position);
         let wet = state.water.as_ref().is_some_and(|m| m.wet);
         (state.seconds, state.noise_anchor) =
             rebase_unseen(state.seconds, state.noise_anchor, state.water.as_ref().map(|m| m.origin), state.stopped > 10 || !wet);
@@ -2003,6 +2041,59 @@ impl Hooks for Wilds {
             state.far_origin = None;
             new_far = true;
         }
+        // (and the slag round the player, in the overworld's caves: made again when the player has moved a few blocks,
+        // or every two seconds while chunks under it change; none outside the overworld, none with the look off)
+        state.slag_age += event.elapsed.as_secs_f32().min(1.0);
+        let mut new_slag = false;
+        if let Some(job) = &state.slag_job {
+            match job.try_recv() {
+                Ok(map) => {
+                    state.slag = Some(Arc::new(map));
+                    state.slag_version += 1;
+                    state.slag_job = None;
+                    new_slag = true;
+                }
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => state.slag_job = None,
+                Err(std::sync::mpsc::TryRecvError::Empty) => {}
+            }
+        }
+        let overworld = state.habitat_to.as_ref().unwrap_or(&state.env.habitat).overworld();
+        if settings.look && overworld && state.env.under > 0.3 {
+            let here = [player.x.floor() as i32, (player.y + 1.62).floor() as i32, player.z.floor() as i32];
+            let moved = state.slag_at.is_none_or(|a| (0..3).any(|i| (a[i] - here[i]).abs() >= 4));
+            let changed = || state.slag_snapshot.as_ref().is_none_or(|s| !host.client_chunks_changed(s).is_empty());
+            let due = moved || (state.slag_age >= 2.0 && changed());
+            if due && state.slag_job.is_none() && !state.classes.is_empty() {
+                let origin = slag::SlagMap::origin_for([here[0], here[2]]);
+                let span = slag::SIDE as i32;
+                let snapshot = host.client_chunks([origin[0] >> 4, origin[1] >> 4], [(origin[0] + span - 1) >> 4, (origin[1] + span - 1) >> 4]).ok();
+                if let (Some(snapshot), Some(biomes)) = (snapshot, host.client_biomes()) {
+                    state.slag_snapshot = Some(snapshot.clone());
+                    let (classes, lava) = (state.classes.clone(), state.lava.clone());
+                    let (send, receive) = std::sync::mpsc::channel();
+                    let started = std::thread::Builder::new().name("wilds slag".to_owned()).spawn(move || {
+                        let slag_biome = |b: u16| biomes.name(NativeBiomeId(b)) == slag::BIOME;
+                        let amount = |id: u32| lava.get(id as usize).copied().unwrap_or(0);
+                        let _ = send.send(slag::SlagMap::build(&Snapshot(&snapshot), &classes, &amount, &slag_biome, here));
+                    });
+                    if started.is_ok() {
+                        state.slag_job = Some(receive);
+                        (state.slag_at, state.slag_age) = (Some(here), 0.0);
+                    }
+                }
+            }
+        } else if state.slag.is_some() || state.slag_job.is_some() {
+            state.slag = None;
+            state.slag_job = None;
+            state.slag_at = None;
+            new_slag = true;
+        }
+        // (heard: the slag bubbling, from where it is)
+        let (slag_heard, slag_way) = state.slag.as_ref().map_or((0.0, [0.0, 0.0]), |m| m.heard(camera.position));
+        state.env.slag += (slag_heard - state.env.slag) * 0.1;
+        if slag_heard > 0.01 {
+            state.env.slag_dir = slag_way;
+        }
         state.motes.draw(camera.position, &state.env, &mut state.drawn);
         if settings.wind {
             state.breeze.leaves.draw(camera.position, &mut state.drawn);
@@ -2054,6 +2145,10 @@ impl Hooks for Wilds {
             if new_far {
                 frame.far = state.far.clone();
                 frame.far_version = state.far_version;
+            }
+            if new_slag {
+                frame.slag = state.slag.clone();
+                frame.slag_version = state.slag_version;
             }
             // what moves the water: the wind and the storm (Big Skies', or the game's own weather), the sea near
             // (Ranges'), the fall near; and the camera under the water, where none is drawn

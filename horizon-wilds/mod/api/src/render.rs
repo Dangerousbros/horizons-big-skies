@@ -149,6 +149,10 @@ pub struct Frame {
     /// water is drawn: the waves, the water's look and its far map are all the overworld's (RC8: the look's guess at
     /// the game's water past its map, a top 8/9 up a block, took the Nether's lava sea's edges for water).
     pub overworld: bool,
+    /// The slag round the player (the lava of the overworld's copper caves, slag.rs), uploaded again when
+    /// `slag_version` changes: drawn as molten metal with the water's look on (slag.wgsl), only in the overworld.
+    pub slag: Option<Arc<crate::slag::SlagMap>>,
+    pub slag_version: u64,
 }
 
 pub static FRAME: Mutex<Frame> = Mutex::new(Frame {
@@ -174,6 +178,8 @@ pub static FRAME: Mutex<Frame> = Mutex::new(Frame {
     noise_anchor: None,
     cave_tint: [0.0; 4],
     overworld: true,
+    slag: None,
+    slag_version: 0,
 });
 
 pub const COMMON: &str = include_str!("../data/common.wgsl");
@@ -185,6 +191,14 @@ pub const WATER: &str = include_str!("../data/water.wgsl");
 pub const SEA: &str = include_str!("../data/sea.wgsl");
 pub const MESH: &str = include_str!("../data/mesh.wgsl");
 pub const LOOK: &str = include_str!("../data/look.wgsl");
+pub const SLAG: &str = include_str!("../data/slag.wgsl");
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct SlagUniform {
+    map: [f32; 4],
+    world: [f32; 4],
+}
 /// The water's passes counting what they draw (binding 7), and the same `tally` doing nothing, for a device whose
 /// pixel shaders may not write to a buffer.
 pub const COUNTED: &str = include_str!("../data/seen.wgsl");
@@ -346,6 +360,11 @@ struct Gpu {
     sea: wgpu::RenderPipeline,
     look: wgpu::RenderPipeline,
     water_uniform: wgpu::Buffer,
+    /// The slag's pass (slag.wgsl): its bindings, its uniform, its map as last uploaded (its version).
+    slag_layout: wgpu::BindGroupLayout,
+    slag: wgpu::RenderPipeline,
+    slag_uniform: wgpu::Buffer,
+    slag_map: Option<(u64, wgpu::TextureView)>,
     /// What the water's passes draw, counted (None where they cannot count), and the frames drawn so far.
     counted: Option<Counted>,
     frame: u64,
@@ -576,6 +595,16 @@ impl Gpu {
             one("Wilds no water d", [0.0; 4]),
         );
         let no_far = one("Wilds no far water", [-1.0e4, 0.0, 0.0, 0.0]);
+        let slag_entries: Vec<wgpu::BindGroupLayoutEntry> = base
+            .iter()
+            .copied()
+            .chain([
+                texture(4, map, wgpu::TextureViewDimension::D2),
+                entry(6, wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None }),
+            ])
+            .collect();
+        let slag_layout = layout("Wilds slag", &slag_entries);
+        let slag = pipeline("Wilds slag", &slag_layout, SLAG, &[], None, Some(false));
         let flora = pipeline(
             "Wilds undergrowth",
             &flora_layout,
@@ -655,6 +684,15 @@ impl Gpu {
                 usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
                 mapped_at_creation: false,
             }),
+            slag_layout,
+            slag,
+            slag_uniform: device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("Wilds slag"),
+                size: size_of::<SlagUniform>() as u64,
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            }),
+            slag_map: None,
             water_map: None,
             no_map,
             far_map: None,
@@ -935,6 +973,32 @@ impl Gpu {
             gpu.far_map = Some((frame.far_version, texture.create_view(&Default::default())));
         }
         let far_drawn = far.is_some() && gpu.far_map.is_some();
+        // the slag (the overworld's copper caves' lava, nowhere else's): its map uploaded when it changes
+        let slag = frame.slag.as_ref().filter(|m| frame_look && m.count > 0);
+        if let Some(map) = slag
+            && gpu.slag_map.as_ref().is_none_or(|m| m.0 != frame.slag_version)
+        {
+            let side = crate::slag::SIDE as u32;
+            let extent = wgpu::Extent3d { width: side, height: side, depth_or_array_layers: 1 };
+            let texture = device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("Wilds slag"),
+                size: extent,
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba32Float,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                view_formats: &[],
+            });
+            queue.write_texture(
+                texture.as_image_copy(),
+                bytemuck::cast_slice(&map.cells),
+                wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(side * 16), rows_per_image: None },
+                extent,
+            );
+            gpu.slag_map = Some((frame.slag_version, texture.create_view(&Default::default())));
+        }
+        let slag = slag.filter(|_| gpu.slag_map.is_some());
         // the moving surface over the map's still water; the water's look (and the waves' far off, and on running
         // water) over every water pixel, the map's or not
         let waves = frame_waves && !frame.sea.under && water.is_some_and(|m| m.wet) && gpu.water_map.is_some();
@@ -950,7 +1014,7 @@ impl Gpu {
                 seen.unfound_since = None;
             }
         }
-        if gpu.plants_count == 0 && motes.is_empty() && shimmer < 0.01 && !looked {
+        if gpu.plants_count == 0 && motes.is_empty() && shimmer < 0.01 && !looked && slag.is_none() {
             return;
         }
 
@@ -1028,6 +1092,18 @@ impl Gpu {
             };
             queue.write_buffer(&gpu.water_uniform, 0, bytemuck::bytes_of(&uniform));
         }
+        if let Some(map) = slag {
+            let uniform = SlagUniform {
+                map: [
+                    (f64::from(map.origin[0]) - camera.x) as f32,
+                    (f64::from(map.origin[1]) - camera.z) as f32,
+                    crate::slag::SIDE as f32,
+                    frame.seconds,
+                ],
+                world: [map.origin[0].rem_euclid(1024) as f32, map.origin[1].rem_euclid(1024) as f32, camera.y as f32, 0.0],
+            };
+            queue.write_buffer(&gpu.slag_uniform, 0, bytemuck::bytes_of(&uniform));
+        }
 
         // the picture as it is now, to read, and a depth of the passes' own
         let size = world.size;
@@ -1099,7 +1175,7 @@ impl Gpu {
             pass.draw(0..3, 0..1);
         }
         let plants = if world.sprites.is_none() { 0 } else { gpu.plants_count };
-        if plants == 0 && motes.is_empty() && !looked {
+        if plants == 0 && motes.is_empty() && !looked && slag.is_none() {
             return;
         }
         if plants > 0 {
@@ -1137,6 +1213,12 @@ impl Gpu {
             }
             device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("Wilds water"), layout: &gpu.water_layout, entries: &entries })
         });
+        let slag_group = slag.and(gpu.slag_map.as_ref()).map(|(_, view)| {
+            let mut entries = base.to_vec();
+            entries.push(wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(view) });
+            entries.push(wgpu::BindGroupEntry { binding: 6, resource: gpu.slag_uniform.as_entire_binding() });
+            device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("Wilds slag"), layout: &gpu.slag_layout, entries: &entries })
+        });
         if water_group.is_some()
             && let Some(counted) = &gpu.counted
         {
@@ -1165,6 +1247,13 @@ impl Gpu {
                 let cells = (crate::water::SIDE * 2) as u32;
                 pass.draw(0..cells * cells * 6, 0..1);
             }
+        }
+        if let Some(group) = &slag_group {
+            // the slag over the game's lava, and the air over it shimmering (after the water: its look never takes
+            // the slag for water)
+            pass.set_bind_group(0, group, &[]);
+            pass.set_pipeline(&gpu.slag);
+            pass.draw(0..3, 0..1);
         }
         if let Some(group) = &flora_group {
             pass.set_pipeline(&gpu.flora);
@@ -1247,6 +1336,7 @@ mod tests {
             ("shimmer", SHIMMER),
             ("light", LIGHT),
             ("sea", &sea),
+            ("slag", SLAG),
             ("look", &look),
             ("sea (uncounted)", &sea_uncounted),
             ("look (uncounted)", &look_uncounted),
@@ -1343,6 +1433,34 @@ mod tests {
 
     /// `draw`, the world's ground `rise` up its block (the camera as far over it as ever).
     fn draw_at(device: &wgpu::Device, queue: &wgpu::Queue, gpu: &mut Gpu, frame: &Frame, rise: f64) -> Vec<u8> {
+        draw_in(device, queue, gpu, frame, rise, WORLD)
+    }
+
+    /// The stand-in world as a dark cave: the lawn and the wall rock, lit only by a copper bulb's warm glow hung
+    /// over the lawn at (-0.8, 2.5, 10) (as the camera sees it).
+    const CAVE: &str = r#"
+        struct U { view_proj: mat4x4<f32> }
+        @group(0) @binding(0) var<uniform> u: U;
+        struct V { @builtin(position) p: vec4<f32>, @location(0) at: vec3<f32>, @location(1) kind: f32 }
+        @vertex fn vs(@location(0) pos: vec4<f32>) -> V {
+            var o: V;
+            o.p = u.view_proj * vec4<f32>(pos.xyz, 1.0);
+            o.at = pos.xyz;
+            o.kind = pos.w;
+            return o;
+        }
+        @fragment fn fs(i: V) -> @location(0) vec4<f32> {
+            let texel = floor(i.at.xz * 16.0 + i.at.y * 16.0);
+            let grain = 0.85 + 0.3 * fract(sin(dot(texel, vec2<f32>(12.9898, 78.233))) * 43758.5453);
+            let d = length(i.at - vec3<f32>(-0.8, 0.9, 10.0));
+            let bulb = 3.5 / (1.0 + d * d * 0.09);
+            let rock = vec3<f32>(0.34, 0.31, 0.29) * grain;
+            return vec4<f32>(rock * (vec3<f32>(0.04) + bulb * vec3<f32>(1.0, 0.62, 0.3)), 1.0);
+        }
+    "#;
+
+    /// `draw_at`, the world drawn by `world` (a shader of `WORLD`'s shape).
+    fn draw_in(device: &wgpu::Device, queue: &wgpu::Queue, gpu: &mut Gpu, frame: &Frame, rise: f64, world: &str) -> Vec<u8> {
         let format = wgpu::TextureFormat::Rgba8Unorm;
         let extent = wgpu::Extent3d { width: SIZE[0], height: SIZE[1], depth_or_array_layers: 1 };
         let texture = |label, format, usage| {
@@ -1379,7 +1497,7 @@ mod tests {
         };
         let vertex_buffer = buffer("world", wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST, bytemuck::cast_slice(&vertices));
         let uniform = buffer("world", wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, bytemuck::cast_slice(&view_proj.to_cols_array()));
-        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: None, source: wgpu::ShaderSource::Wgsl(WORLD.into()) });
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: None, source: wgpu::ShaderSource::Wgsl(world.into()) });
         let attributes = wgpu::vertex_attr_array![0 => Float32x4];
         let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: None,
@@ -1421,7 +1539,10 @@ mod tests {
                     view: &color_view,
                     depth_slice: None,
                     resolve_target: None,
-                    ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color { r: 0.5, g: 0.69, b: 0.95, a: 1.0 }), store: wgpu::StoreOp::Store },
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(if world == CAVE { wgpu::Color { r: 0.012, g: 0.01, b: 0.01, a: 1.0 } } else { wgpu::Color { r: 0.5, g: 0.69, b: 0.95, a: 1.0 } }),
+                        store: wgpu::StoreOp::Store,
+                    },
                 })],
                 depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
                     view: &depth_view,
@@ -1569,6 +1690,8 @@ mod tests {
             noise_anchor: None,
             cave_tint: [0.0; 4],
             overworld: true,
+            slag: None,
+            slag_version: 0,
         }
     }
 
@@ -1624,6 +1747,159 @@ mod tests {
         eprintln!("the overworld's look over a top 8/9 up: {by_the_guess} pixels; the Nether's: {}", changed(&bare, &nether));
         assert!(by_the_guess > 1000, "the guess (the overworld's, kept) is drawn: {by_the_guess}");
         assert_eq!(changed(&bare, &nether), 0, "nothing over the Nether's lava");
+    }
+
+    /// A slag channel (slag.rs) on the stand-in lawn, raised to a lava source's top: a strip 6 blocks wide running
+    /// away from the camera, its middle the hottest.
+    fn slag_channel() -> crate::slag::SlagMap {
+        use crate::slag::{SIDE, SlagMap};
+        let mut map = SlagMap::empty([-32, -8]);
+        for z in 1..48 {
+            for x in -3..3 {
+                let heat = 1.0 - (x as f32 + 0.5).abs() / 3.0;
+                map.cells[(z + 8) as usize * SIDE + (x + 32) as usize] = [8.0 / 9.0, 0.0, 1.0, heat];
+                map.count += 1;
+            }
+        }
+        map.middle = [0.0, 8.0 / 9.0, 10.0];
+        map
+    }
+
+    /// James (1.0): "lava (slag metal) streams ... the same shader tech for the water". The copper caves' lava drawn
+    /// as molten metal, in the overworld, with the look on; and nothing at all drawn for the Nether's lava, for the
+    /// overworld's lava elsewhere (no slag map, or a map with none) or with the look off: pixel for pixel as before.
+    /// Saves `frame-slag.png` and a second a second later (the crust drifting).
+    #[test]
+    fn slag_is_drawn_only_on_the_copper_caves_lava() {
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        let Ok(adapter) = pollster::block_on(instance.request_adapter(&Default::default())) else {
+            eprintln!("no GPU here: the frame was not drawn");
+            return;
+        };
+        let (device, queue) = pollster::block_on(adapter.request_device(&Default::default())).unwrap();
+        let mut gpu = Gpu::new(&device, &queue, wgpu::TextureFormat::Rgba8Unorm).expect("the pipelines");
+        let top = 8.0 / 9.0;
+        let channel = Arc::new(slag_channel());
+        let none = Arc::new(crate::slag::SlagMap::empty([-32, -8]));
+        let mut version = 0;
+        let mut frame = |look: bool, overworld: bool, slag: Option<&Arc<crate::slag::SlagMap>>, seconds: f32| {
+            version += 1;
+            Frame {
+                plants: Vec::new(),
+                motes: Vec::new(),
+                plants_version: 9,
+                look,
+                overworld,
+                slag: slag.cloned(),
+                slag_version: version,
+                seconds,
+                ..meadow(0.0)
+            }
+        };
+        let mut at = |f: Frame| draw_at(&device, &queue, &mut gpu, &f, top);
+        let looked = at(frame(true, true, None, 12.0));
+        let slag = at(frame(true, true, Some(&channel), 12.0));
+        let later = at(frame(true, true, Some(&channel), 13.0));
+        let plain = at(frame(true, true, Some(&none), 12.0));
+        let bare = at(frame(false, false, None, 12.0));
+        let nether = at(frame(true, false, Some(&channel), 12.0));
+        let off = at(frame(false, true, Some(&channel), 12.0));
+        let bare_overworld = at(frame(false, true, None, 12.0));
+        png("frame-slag.png", &slag);
+        png("frame-slag-later.png", &later);
+        let changed = |a: &[u8], b: &[u8]| a.chunks(4).zip(b.chunks(4)).filter(|(a, b)| a != b).count();
+        let drawn = changed(&looked, &slag);
+        // (its colours: the glowing seams bright and orange, the crust dark)
+        let (mut glow, mut crust) = (0, 0);
+        for (a, b) in looked.chunks(4).zip(slag.chunks(4)) {
+            if a != b {
+                let (r, g, bl) = (f32::from(b[0]), f32::from(b[1]), f32::from(b[2]));
+                if r > 200.0 && r > g * 1.2 && g > bl {
+                    glow += 1;
+                } else if r + g + bl < 150.0 {
+                    crust += 1;
+                }
+            }
+        }
+        eprintln!(
+            "slag: {drawn} pixels drawn ({glow} glowing seam, {crust} dark crust), {} moved a second later; plain overworld \
+             lava {}, the Nether's {}, the look off {}",
+            changed(&slag, &later),
+            changed(&looked, &plain),
+            changed(&bare, &nether),
+            changed(&bare_overworld, &off)
+        );
+        assert!(drawn > 20_000, "the channel drawn: {drawn}");
+        assert!(glow > 1000 && crust > 1000, "seams glowing over a dark crust: {glow} / {crust}");
+        assert!(changed(&slag, &later) > 2000, "the crust drifts");
+        assert_eq!(changed(&looked, &plain), 0, "the overworld's lava elsewhere: nothing drawn");
+        assert_eq!(changed(&bare, &nether), 0, "the Nether's lava: nothing drawn");
+        assert_eq!(changed(&bare_overworld, &off), 0, "the look off: nothing drawn");
+    }
+
+    /// James (1.0): "steam vents could be more dramatic". Two copper-cave vents a minute into their beats, drawn
+    /// in a dark cave lit by a copper bulb's warm light: steady plumes, and one bursting. Saves `frame-vent-calm.png`
+    /// and `frame-vent-burst.png`; prints the wisps drawn.
+    #[test]
+    fn a_vent_burst_is_drawn() {
+        use crate::env::Env;
+        use crate::motes::Motes;
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        let Ok(adapter) = pollster::block_on(instance.request_adapter(&Default::default())) else {
+            eprintln!("no GPU here: the frame was not drawn");
+            return;
+        };
+        let (device, queue) = pollster::block_on(adapter.request_device(&Default::default())).unwrap();
+        let mut gpu = Gpu::new(&device, &queue, wgpu::TextureFormat::Rgba8Unorm).expect("the pipelines");
+        // (the stand-in lawn's ground is world y 0 here: the grates' tops at 0, the camera's eye 1.62 over it; a
+        // cave's roof 20 blocks up)
+        struct Floor;
+        impl crate::motes::Terrain for Floor {
+            fn column(&self, _x: i32, _z: i32) -> Option<crate::motes::Column> {
+                Some(crate::motes::Column { ground_top: 20, ground: crate::scan::class::SOLID, water: false, flowing: false })
+            }
+        }
+        let mut cave = Env {
+            habitat: crate::habitat::habitat("ranges:copper_caves"),
+            under: 1.0,
+            enclosed: 1.0,
+            grates: [[-3.0, -1.0, 9.0], [1.0, -1.0, 11.0], [0.0; 3], [0.0; 3]],
+            grate_count: 2,
+            ..Env::default()
+        };
+        let eye = [0.0, EYE, 0.0];
+        let burst_at = |g: [f64; 3]| (0..6000).map(|k| f64::from(k) * 0.01).find(|&t| t > 14.0 && crate::env::vent_burst(g, t) >= 1.0).unwrap();
+        // (a calm moment, all quiet; and two seconds into the first vent's burst)
+        let first = burst_at(cave.grates[0]);
+        let calm = (0..6000)
+            .map(|k| f64::from(k) * 0.01)
+            .find(|&t| t > 8.0 && cave.grates[..2].iter().all(|g| crate::env::vent_burst(*g, t) == 0.0))
+            .unwrap();
+        let shoot = |cave: &mut Env, until: f64| {
+            let mut motes = Motes::new();
+            let start = until - 12.0;
+            for k in 0..(12 * 60) {
+                cave.clock = start + f64::from(k) / 60.0;
+                (cave.vent_burst, cave.vent_bursting) = crate::env::vent_bursts(cave, eye);
+                motes.step(1.0 / 60.0, eye, [0.0, -0.2, 1.0], cave, 1.0, &Floor);
+            }
+            let mut drawn = Vec::new();
+            motes.draw(eye, cave, &mut drawn);
+            drawn
+        };
+        let burst = shoot(&mut cave, first + 2.0);
+        let still = shoot(&mut cave, calm);
+        // (in a dark cave lit by a copper bulb between the vents: the steam catches its light)
+        let mut picture = |drawn: Vec<Drawn>| {
+            let frame = Frame { plants: Vec::new(), motes: drawn, plants_version: 9, sun: [0.5, 0.8, 0.3, 0.0], ..meadow(0.0) };
+            draw_in(&device, &queue, &mut gpu, &frame, 0.0, CAVE)
+        };
+        let (n_burst, n_still) = (burst.len(), still.len());
+        let tall = |d: &[Drawn]| d.iter().map(|m| m.pos[1]).fold(0.0f64, f64::max);
+        eprintln!("vent drawn: calm {n_still} wisps, up to {:.1} blocks; bursting {n_burst} wisps, up to {:.1}", tall(&still), tall(&burst));
+        png("frame-vent-calm.png", &picture(still));
+        png("frame-vent-burst.png", &picture(burst));
+        assert!(n_burst > n_still, "{n_burst} / {n_still}");
     }
 
     #[test]
