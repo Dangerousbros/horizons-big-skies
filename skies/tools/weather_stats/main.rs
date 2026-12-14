@@ -224,7 +224,7 @@ struct Tally {
     by_regime: [[f64; 4]; 6],
 }
 
-fn run(b: &Biome, seeds: u32, days: f64, table: &[f32; 256]) -> Tally {
+fn run(b: &Biome, seeds: u32, days: f64, any_time: bool, table: &[f32; 256]) -> Tally {
     let mut t = Tally::default();
     let mut words = vec![0u32; NOISE_AT];
     for s in 0..seeds {
@@ -233,10 +233,11 @@ fn run(b: &Biome, seeds: u32, days: f64, table: &[f32; 256]) -> Tally {
         let pz = ((hash(seed ^ 2) % 2_000_000) as f64) - 1_000_000.0;
         let mut sim = Sim::new(seed);
         sim.climate = climate(b, px, pz);
-        // a new world: 6:00 on the first day, as the mod's first run sets it up (lib.rs)
-        let mut day_time: u64 = 0;
-        sim.day = 0.0;
-        sim.convection = convection(0);
+        // a new world: 6:00 on the first day, as the mod's first run sets it up (lib.rs); or (any_time) a world Big
+        // Skies has never seen, joined on any day at any hour
+        let mut day_time: u64 = if any_time { u64::from(hash(seed ^ 3) % (60 * 24000)) } else { 0 };
+        sim.day = day_time as f64 / 24000.0;
+        sim.convection = convection(day_time);
         sim.populate(px, pz);
         let mut first = [None; 4];
         // one game second a step (the game steps a twentieth of one; spawns and drift don't mind), a look every
@@ -305,6 +306,8 @@ fn main() {
     let args: Vec<String> = std::env::args().collect();
     let seeds: u32 = args.get(1).and_then(|s| s.parse().ok()).unwrap_or(48);
     let days: f64 = args.get(2).and_then(|s| s.parse().ok()).unwrap_or(6.0);
+    // "any": the sky begun in a world already played (any day, any hour) rather than a new one
+    let any_time = args.get(3).is_some_and(|s| s == "any");
     let cap = (days * 20.0) as f32;
     let table = cloud_table();
     println!("drawn cloud share by cover: {}", [0.05, 0.1, 0.2, 0.3, 0.5, 0.7, 1.0].map(|c| format!("{c:.2}->{:.2}", table[(c * 255.0) as usize])).join("  "));
@@ -322,10 +325,11 @@ fn main() {
         "days (2000 seeds x 60): {}",
         sim::REGIMES.iter().zip(counts).map(|(r, c)| format!("{} {:.0}%", r.name(), 100.0 * c as f32 / total as f32)).collect::<Vec<_>>().join(", ")
     );
-    println!("{seeds} new worlds a biome, {days} days each (minutes are real time; a day is 20)\n");
+    let what = if any_time { "worlds never seen by Big Skies, joined at any day and hour" } else { "new worlds" };
+    println!("{seeds} {what} a biome, {days} days each (minutes are real time; a day is 20)\n");
 
     let results: Vec<(usize, Tally)> = std::thread::scope(|sc| {
-        let hs: Vec<_> = BIOMES.iter().enumerate().map(|(i, b)| { let table = &table; sc.spawn(move || (i, run(b, seeds, days, table))) }).collect();
+        let hs: Vec<_> = BIOMES.iter().enumerate().map(|(i, b)| { let table = &table; sc.spawn(move || (i, run(b, seeds, days, any_time, table))) }).collect();
         hs.into_iter().map(|h| h.join().unwrap()).collect()
     });
     println!(

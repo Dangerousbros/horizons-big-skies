@@ -1,0 +1,28 @@
+drawn cloud share by cover: 0.05->0.01  0.10->0.03  0.20->0.12  0.30->0.23  0.50->0.46  0.70->0.68  1.00->0.96
+days (2000 seeds x 60): clear 18%, fair 28%, showery 18%, thundery 10%, overcast 13%, rainy 12%
+32 worlds never seen by Big Skies, joined at any day and hour a biome, 2 days each (minutes are real time; a day is 20)
+
+biome              1st cloud  1st rain seen  1st rain here      1st storm |  noCloud noCl-day rainSeen rainHere  stormSn  sky-day near-day | hr1 none hr1 rain
+               med / p90 min  med / p90 min  med / p90 min  med / p90 min |
+plains             0.0 / 8.2     0.0 / 22.0      >40 / >40     24.7 / >40 |      22%      18%      53%       4%      24%      27%      29% |      22%      53%
+forest             0.0 / 6.5     0.0 / 15.8      >40 / >40     25.0 / >40 |      16%      14%      53%       3%      26%      26%      28% |      16%      53%
+taiga              0.0 / 6.3     0.0 / 21.0      >40 / >40     28.2 / >40 |      17%      14%      53%       4%      22%      24%      25% |      17%      53%
+snowy_plains       0.0 / 2.0     0.0 / 29.8      >40 / >40      >40 / >40 |      24%      19%      47%       3%       4%      22%      22% |      24%      47%
+jungle             0.0 / 6.3     0.0 / 21.0      >40 / >40     25.0 / >40 |      16%      13%      52%       3%      25%      26%      28% |      16%      52%
+swamp              0.0 / 6.3     0.0 / 21.0      >40 / >40     25.0 / >40 |      16%      13%      52%       3%      25%      26%      28% |      16%      52%
+ocean              0.0 / 6.5     0.0 / 15.8      >40 / >40     25.0 / >40 |      17%      15%      54%       3%      27%      27%      28% |      17%      54%
+savanna*          0.0 / 10.0     0.0 / 35.7      >40 / >40     35.5 / >40 |      35%      28%      39%       4%      16%      21%      23% |      35%      39%
+desert*           0.0 / 12.0     0.0 / 35.7      >40 / >40     35.5 / >40 |      40%      36%      39%       4%      16%      20%      22% |      40%      39%
+badlands*         0.0 / 12.0     0.0 / 35.7      >40 / >40     35.5 / >40 |      40%      36%      39%       4%      16%      20%      22% |      40%      39%
+
+by the day's character, green biomes (share of time; no cloud in view / rain in view / rain overhead):
+  clear       16% of the time:   68%   17%    1%
+  fair        33% of the time:   13%   28%    0%
+  showery     25% of the time:    7%   89%    1%
+  thundery     9% of the time:    9%   94%    0%
+  overcast     8% of the time:    0%   10%    0%
+  rainy       10% of the time:    0%   91%   31%
+
+* dry biomes. noCloud: time with under 2% of the low sky (2-30 degrees up) cloud; -day: 6:00-18:00.
+rainSeen: a shaft within 25 km; rainHere: vanilla's rain overhead; stormSn: a storm within 25 km;
+sky-day: mean share of that low sky that is cloud, by day; near-day: share of the sky within 8 km that is drawn cloud, by day; hr1: a new world's first hour.

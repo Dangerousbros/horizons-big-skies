@@ -477,12 +477,9 @@ pub(super) fn from_server(game: &mut Game<'_>, channel: &str, data: &[u8]) {
             13 => {
                 // which world this is: its folder, when its server runs in this game; else one of the mod's own
                 let key = r.str()?;
-                if key.is_empty() || !key.bytes().all(|b| b.is_ascii_hexdigit()) {
-                    return None;
-                }
+                let local = WORLDS.lock().ok().and_then(|w| w.get(&key).cloned());
+                let dir = super::skies_commands::world_folder(&key, local, &game.native_data_dir(ID))?;
                 c.world_asked = None;
-                let dir = WORLDS.lock().ok().and_then(|w| w.get(&key).cloned());
-                let dir = dir.unwrap_or_else(|| game.native_data_dir(ID).join("worlds").join(&key));
                 host::with(|s| s.world = Some((key, dir)));
             }
             _ => {}

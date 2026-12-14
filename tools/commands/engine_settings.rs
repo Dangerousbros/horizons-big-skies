@@ -257,6 +257,47 @@ fn each_world_keeps_its_own_weather() {
     assert_eq!(sky::state().quality, "high", "the player's settings are kept for every world");
 }
 
+/// A server elsewhere (a LAN or online world): its key names a folder in the mod's own, never one in the player's saves,
+/// and a key that is not one (a server may send anything) names none.
+#[test]
+fn a_server_elsewhere_keeps_its_sky_in_the_mods_folder() {
+    let data = Path::new("mods-data/big_skies");
+    let local = PathBuf::from("saves/World/big_skies");
+    assert_eq!(skies_commands::world_folder("00ab12cd34ef5678", Some(local.clone()), data), Some(local), "a world of this game: its own folder");
+    assert_eq!(skies_commands::world_folder("00ab12cd34ef5678", None, data), Some(data.join("worlds").join("00ab12cd34ef5678")));
+    for bad in ["", "../../saves/World", "..", "C:\\x", "zz", "0123456789abcdef0123456789abcdef0"] {
+        assert_eq!(skies_commands::world_folder(bad, None, data), None, "{bad:?} is not a key");
+    }
+}
+
+/// A world whose folder can't be written (read-only, a full disk) keeps its sky, unsaved; a sky file it can't read (a
+/// broken one, or another version's) gives a fresh sky rather than an error.
+#[test]
+fn a_world_that_cant_be_written_or_read_still_has_a_sky() {
+    let dir = folder("unwritable");
+    sky::start(&dir);
+    // (the sky's file can't be put in place: a folder stands where it goes)
+    let locked = dir.join("saves/locked/big_skies");
+    std::fs::create_dir_all(locked.join("sky.dat")).unwrap();
+    sky::enter(Some(("00000000000000d1", &locked)));
+    assert_eq!(sky::state().weather, "auto");
+    sky::run("weather rainy").expect("the weather still changes");
+    assert_eq!(sky::state().weather, "rainy");
+    sky::enter(None);
+    sky::enter(Some(("00000000000000d1", &locked)));
+    assert_eq!(sky::state().weather, "rainy", "kept in memory for the session");
+
+    for (name, bytes) in [("broken", b"SKY2\x01\x02".to_vec()), ("another-version", b"SKY9 a later format".to_vec()), ("empty", Vec::new())] {
+        let world = dir.join("saves").join(name).join("big_skies");
+        std::fs::create_dir_all(&world).unwrap();
+        std::fs::write(world.join("sky.dat"), &bytes).unwrap();
+        sky::enter(Some(("00000000000000d2", &world)));
+        assert_eq!(sky::state().weather, "auto", "{name}: a fresh sky");
+        sky::run("weather fair").expect("and it runs");
+        sky::enter(Some(("00000000000000d3", &dir.join("saves/other/big_skies"))));
+    }
+}
+
 #[test]
 fn every_click_is_a_command_the_chat_completes() {
     // the buttons run only commands the command tree offers (command_trees.rs checks the tree itself)

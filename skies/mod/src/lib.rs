@@ -258,8 +258,10 @@ impl Skies {
             // (written beside, then moved over, so a crash mid-write keeps the last whole one)
             let (file, part) = (dir.join(WORLD_FILE), dir.join(format!("{WORLD_FILE}.part")));
             let ok = std::fs::create_dir_all(dir).and_then(|_| std::fs::write(&part, &b)).and_then(|_| std::fs::rename(&part, &file));
+            // (a world that can't be written, read-only or on a full disk: the sky runs on unsaved, said once)
             if let Err(e) = ok {
-                horizon_mod_sdk::warn(&format!("the weather was not saved in {}: {e}", dir.display()));
+                static SAID: std::sync::Once = std::sync::Once::new();
+                SAID.call_once(|| horizon_mod_sdk::warn(&format!("the weather was not saved in {}: {e}", dir.display())));
             }
         }
         #[cfg(not(feature = "native"))]
