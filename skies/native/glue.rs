@@ -43,6 +43,15 @@ thread_local! {
 const VANILLA_SKY: &str = "vanilla-sky.txt";
 /// `/skies …` heard on the server thread (`horizon-ctl command`): the mod runs on the window's.
 static SERVER_COMMANDS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+/// The worlds whose server runs in this game (singleplayer, a LAN host), by the key the server half gives them: the
+/// folder in each where the sky is kept (`<world>/big_skies`). The window takes its world's folder from here; a key
+/// not here is a server elsewhere, whose sky the window keeps in the mod's own folder (`worlds/<key>`).
+static WORLDS: Mutex<BTreeMap<String, std::path::PathBuf>> = Mutex::new(BTreeMap::new());
+/// Ticks the window waits for the server half to say which world it is before taking it for a server without Big
+/// Skies (whose sky is then kept under one key for all such servers).
+const WORLD_WAIT: u64 = 200;
+/// That key.
+const NO_SERVER_HALF: &str = "server-without-big-skies";
 
 /// With Ranges in the game: how the server half reads the world's generator at a column without building any of
 /// Ranges' map (`ranges::read_built`, set by Big Skies' `[api]` at start: api/src/lib.rs). In a Continents world it
@@ -64,6 +73,8 @@ struct Client {
     climate: BTreeMap<u32, Climate>,
     /// The client level last loaded (`client_level_load`).
     level: Option<String>,
+    /// The tick the window asked the server half which world this is, until it answered.
+    world_asked: Option<u64>,
 }
 
 /// A column read coming back in pieces.
@@ -463,6 +474,17 @@ pub(super) fn from_server(game: &mut Game<'_>, channel: &str, data: &[u8]) {
                     });
                 }
             }
+            13 => {
+                // which world this is: its folder, when its server runs in this game; else one of the mod's own
+                let key = r.str()?;
+                if key.is_empty() || !key.bytes().all(|b| b.is_ascii_hexdigit()) {
+                    return None;
+                }
+                c.world_asked = None;
+                let dir = WORLDS.lock().ok().and_then(|w| w.get(&key).cloned());
+                let dir = dir.unwrap_or_else(|| game.native_data_dir(ID).join("worlds").join(&key));
+                host::with(|s| s.world = Some((key, dir)));
+            }
             _ => {}
         }
         Some(())
@@ -551,6 +573,15 @@ pub(super) fn level_tick(game: &mut Game<'_>, dimension: &str) {
     SERVER.with(|s| s.borrow_mut().answers.retain(|_, q| !q.is_empty()));
 }
 
+/// A world's key: its seed and its folder, hashed (FNV-1a, 64 bits), in hex.
+fn world_key(seed: i64, dir: &std::path::Path) -> String {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in seed.to_le_bytes().into_iter().chain(dir.to_string_lossy().bytes()) {
+        h = (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3);
+    }
+    format!("{h:016x}")
+}
+
 fn answer(player: u128, message: Vec<u8>) {
     SERVER.with(|s| s.borrow_mut().answers.entry(player).or_default().push_back(message));
 }
@@ -567,6 +598,20 @@ fn weather_command(line: &str) -> bool {
 fn serve(game: &mut Game<'_>, player: u128, host_player: bool, dimension: &str, request: &[u8]) -> Option<()> {
     let mut r = Reader(request);
     match r.u8()? {
+        7 => {
+            // which world this is: a key from its seed and folder (a new world in an old one's folder is another
+            // world), and its folder for a window in this game
+            let (Some(seed), Some(dir)) = (game.native_world_seed(), game.native_world_dir()) else {
+                return Some(());
+            };
+            let key = world_key(seed, &dir);
+            if let Ok(mut w) = WORLDS.lock() {
+                w.insert(key.clone(), dir.join(ID));
+            }
+            let mut w = Writer::new(13);
+            w.str(&key);
+            answer(player, w.0);
+        }
         0 => {
             // the world's weather, as the console runs it: the host's only, and only weather
             for line in r.strs()? {
@@ -762,6 +807,26 @@ pub(super) fn tick(game: &mut Game<'_>) {
         t.set(t.get() + 1);
         t.get()
     });
+    // the world asked of the server half on joining (client_level_load); a server without it never says
+    let unanswered = CLIENT.with(|c| {
+        let mut c = c.borrow_mut();
+        match c.world_asked {
+            // (asked on joining, timed from this tick)
+            Some(0) => {
+                c.world_asked = Some(ticks);
+                false
+            }
+            Some(at) if c.level.is_some() && ticks > at + WORLD_WAIT => {
+                c.world_asked = None;
+                true
+            }
+            _ => false,
+        }
+    });
+    if unanswered && host::with(|s| s.world.is_none()) {
+        let dir = game.native_data_dir(ID).join("worlds").join(NO_SERVER_HALF);
+        host::with(|s| s.world = Some((NO_SERVER_HALF.to_owned(), dir)));
+    }
     (horizon_skies::__EXPORTS.tick)(ticks);
     show_output(game);
     flush_work(game);
@@ -1078,7 +1143,14 @@ pub(super) fn register_commands(game: &mut Game<'_>, commands: &mut Vec<crate::m
 
 /// The `client_level_load` hook.
 pub(super) fn client_level_load(_game: &mut Game<'_>, dimension: &str) {
-    CLIENT.with(|c| c.borrow_mut().level = Some(dimension.to_owned()));
+    CLIENT.with(|c| {
+        let mut c = c.borrow_mut();
+        c.level = Some(dimension.to_owned());
+        // (the tick it was asked is set by the next tick: 0 for now)
+        c.world_asked = Some(0);
+    });
+    // which world this is, from the server half (answer 13)
+    send(Writer::new(7).0);
 }
 
 /// The `client_level_unload` hook: leaving the world, the pass stops and the work waiting is dropped (the mod saves
@@ -1092,9 +1164,15 @@ pub(super) fn client_level_unload(game: &mut Game<'_>, dimension: &str) {
             c.out.clear();
             c.columns.clear();
             c.climate.clear();
+            c.world_asked = None;
         }
         left
     });
+    if left {
+        // out of the world: the mod saves its weather there and stops the sky (lib.rs `follow_world`); the next
+        // world (or this one, after another dimension) is asked for on joining
+        host::with(|s| s.world = None);
+    }
     if left && game.native_window() {
         horizon_client_render::skies_post::set(None);
     }

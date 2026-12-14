@@ -107,6 +107,10 @@ fn main() {
         s.id = "big_skies".to_owned();
         s.name = "Big Skies".to_owned();
         s.data_dir = std::env::temp_dir().join("skies-frames-data");
+        // (the world the frames are drawn in, as the glue learns it from the server half: one, begun afresh each run)
+        let world = std::env::temp_dir().join("skies-frames-world");
+        let _ = std::fs::remove_dir_all(&world);
+        s.world = Some(("00000000f4a3e500".to_owned(), world));
     });
     (horizon_skies::__EXPORTS.init)().expect("Big Skies starts");
     let mut ticks = 0u64;

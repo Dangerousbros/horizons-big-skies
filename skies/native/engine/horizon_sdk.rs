@@ -52,6 +52,12 @@ pub mod game {
     pub fn get_clock() -> Option<Clock> {
         super::__host::with(|s| s.snapshot.clock)
     }
+    /// The world the player is in, as the glue learnt it from the server half: a key naming it, and the folder its
+    /// mod data is kept in (in the world's own folder when its server runs in this game; else one in the mod's data
+    /// folder, by the key). None out of a world, and until the server half has said.
+    pub fn get_world() -> Option<(String, std::path::PathBuf)> {
+        super::__host::with(|s| s.world.clone())
+    }
     /// Whether the local player flies (creative flight, or a spectator).
     pub fn player_flying() -> bool {
         super::__host::with(|s| s.snapshot.flying)
@@ -910,6 +916,8 @@ pub mod __host {
         /// The land under the sky, and the grids of it the mod wants (world::with_land, world::ask_land).
         pub land: world::Land,
         pub land_asks: (Option<world::LandAsk>, Option<world::LandAsk>),
+        /// The world the player is in (game::get_world), set and cleared by the glue.
+        pub world: Option<(String, PathBuf)>,
     }
 
     thread_local! {
