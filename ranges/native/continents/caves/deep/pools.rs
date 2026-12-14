@@ -57,16 +57,18 @@ pub(super) fn pools(
         }
         let p = floors[i];
         let (wx, wz) = (x0 + p[0], z0 + p[2]);
-        let r = 3 + i32::from(hash3(seed, wx, p[1], wz, 0xE002) < 0.5);
-        let depth = 7 + (hash3(seed, wx, p[1], wz, 0xE003) * 4.0) as i32;
-        if pool(pen, p, r, depth.min(MAX_DEPTH)) {
+        let depth = (7 + (hash3(seed, wx, p[1], wz, 0xE003) * 4.0) as i32).min(MAX_DEPTH);
+        // the biggest that fits there
+        if (2..=MAX_R).rev().any(|r| pool(pen, p, r, depth)) {
             made += 1;
         }
     }
     made
 }
 
-/// A pool of radius r and depth `depth` whose brim is the floor block at local p (its top water level is p's y).
+/// A pool of radius r and depth `depth` whose top water level is the floor block at local p's y. A dip in the floor
+/// inside it (air at the top level over rock) fills with water too; where the floor round it falls a block, a lip of
+/// clay is built up on the rock, so the water stays in.
 fn pool(pen: &mut Pen, p: [i32; 3], r: i32, depth: i32) -> bool {
     let [px, yf, pz] = p;
     // wholly inside the chunk, its rim too, two blocks from the sides
@@ -76,33 +78,40 @@ fn pool(pen: &mut Pen, p: [i32; 3], r: i32, depth: i32) -> bool {
     let inside = |u: i32, v: i32| u * u + v * v <= r * r;
     let rim = |u: i32, v: i32| !inside(u, v) && u * u + v * v <= (r + 1) * (r + 1) + 1;
     let (mut cells, mut open) = (0, 0);
+    let mut lip: Vec<[i32; 3]> = Vec::new();
     for v in -r - 1..=r + 1 {
         for u in -r - 1..=r + 1 {
             let (x, z) = (px + u, pz + v);
             if inside(u, v) {
                 cells += 1;
-                // rock from the brim to under the bed
-                for y in yf - depth..=yf {
-                    if !holds(pen, [x, y, z]) {
-                        return false;
-                    }
+                // the top: rock, or a dip (air over rock); rock from under it to under the bed
+                let top = holds(pen, [x, yf, z]) || pen.vol.free(x, yf, z) && holds(pen, [x, yf - 1, z]);
+                if !top || !(yf - depth..yf).all(|y| holds(pen, [x, y, z])) {
+                    return false;
                 }
                 if pen.vol.air(x, yf + 1, z) {
                     open += 1;
                 }
             } else if rim(u, v) {
-                // and rock all round, to the brim
-                for y in yf - depth..=yf {
-                    if !holds(pen, [x, y, z]) {
+                // rock all round under the top; at the top rock, or a lip to build on rock
+                if !(yf - depth..yf).all(|y| holds(pen, [x, y, z])) {
+                    return false;
+                }
+                if !holds(pen, [x, yf, z]) {
+                    if !pen.vol.free(x, yf, z) {
                         return false;
                     }
+                    lip.push([x, yf, z]);
                 }
             }
         }
     }
-    // a pool to see: most of its top open to the cave
-    if open * 10 < cells * 7 {
+    // a pool to see: half its top open to the cave at least, and not all lip
+    if open * 2 < cells || lip.len() * 3 > cells {
         return false;
+    }
+    for q in lip {
+        pen.put(q[0], q[1], q[2], "minecraft:clay", Cell::Solid);
     }
     for v in -r..=r {
         for u in -r..=r {
