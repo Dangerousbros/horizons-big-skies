@@ -128,9 +128,41 @@ clear days are now 7% of the time. Every other kind of day is empty ≤ 2% of th
 - `python tools/commands/run_tests.py`: 9 + 8 passed, the new `each_world_keeps_its_own_weather` among them. It
   compiles Skies' own `lib.rs` natively.
 
-### Build, probes, renders
+### Worlds Big Skies has never seen
 
-(filled in after the build turn)
+These are worlds joined at a random day and hour (the harness's `any` mode, 32 worlds per biome, 2 days each;
+`stats-any-before.txt` and `stats-any-after.txt`). The figures are for green biomes.
+
+- **First cloud in view:** at once. The 90th percentile is 0 min, against 2–8 min before.
+- **First rain in view:** the median is at once, and the 90th percentile is 13–14 min, against 16–30 min before.
+- **Time with no cloud in view:** 1–5%, against 16–24% before.
+
+### Joining another server, a read-only world, an unreadable sky file
+
+These are tested off-game in `tools/commands/engine_settings.rs`.
+
+- `a_server_elsewhere_keeps_its_sky_in_the_mods_folder`: the server half's key picks the folder (`world_folder` in
+  `skies/native/commands.rs`, which the glue uses). The world's own folder is used only when its server runs in this
+  game. Otherwise the mod's own `worlds/<key>` is used, so nothing is written to the player's saves. A key that isn't
+  1–32 hex digits (`../../saves/World`, `..`, a drive path) is refused.
+- `a_world_that_cant_be_written_or_read_still_has_a_sky`: a world whose sky file can't be written keeps its weather
+  in memory, warns once and does not fail. A sky file that is broken, from another version or empty gives a fresh sky.
+
+### Build (`--probe --server-tick --frames --wait 60`, no install)
+
+| Check | Result |
+|---|---|
+| `features_probe` | 24/24 vanilla chunks the same in two generators |
+| Server tick, `new` (as shipped) | 1165 ticks in 60 s, 0 over 50 ms; Skies' work peaks at 3.7 ms in one tick (p99 0.83 ms) |
+| Server tick, `off` | 0 over 50 ms |
+| Server tick, `old` | stalls, as it always has: the probe's reference for the climate read Skies replaced |
+| `stage.lock` held | 972 s for build 1 (frames only, the old weather code, a full game recompile); 422 s for build 2 |
+
+**Renders.** The frames example's new scenes show a new world at 1, 4, 8 and 12 minutes, from the same place, with
+the same seed and Ranges' land. They are in `docs/skies-weather-rc2/frames-before` and `frames-after`, and side by
+side in `new-world-before-after.png` (left before, right after). After the change there are more cumulus at every
+time, of the same look, and cloud is still on the horizon at dusk. In the after frames `/skies status` lists 3–5
+showers 8–29 km away, but none lies in the frames' view, so no rain shaft shows.
 
 ## Gaps
 
