@@ -174,7 +174,8 @@ const CAVE_MIX: [CaveMix; CAVES] = {
         mix(0.55, 0.72, 0.85, 2.5,  0.9,  [0.08, 0.0, 0.0], 0.0,  0.0,  0.0), // Dark
         mix(0.9,  1.08, 1.6,  0.9,  0.95, [0.45, 0.0, 0.0], 0.0,  1.0,  0.0), // Crystal
         mix(0.8,  0.92, 0.78, 0.8,  0.5,  [0.1, 0.0, 0.8],  0.35, 0.0,  0.0), // Mushroom
-        mix(1.0,  0.85, 0.95, 1.3,  0.6,  [0.3, 0.0, 0.0],  0.0,  0.0,  1.0), // Copper
+        // (James, RC3: "a tad too loud": its room tone, drips bed and metal 0.6 of what they were, -4.4 dB)
+        mix(0.6,  0.85, 0.95, 1.3,  0.6,  [0.18, 0.0, 0.0], 0.0,  0.0,  0.6), // Copper
         mix(0.9,  1.05, 1.2,  1.4,  0.7,  [0.2, 0.0, 0.0],  0.0,  0.0,  0.0), // Ice
         mix(0.6,  1.0,  1.0,  1.6,  0.6,  [0.2, 0.0, 0.0],  0.0,  0.0,  0.0), // River
     ]
@@ -296,6 +297,17 @@ impl Echo {
             lens: ms.map(|ms| ms / 1000.0 * rate),
         }
     }
+    /// Becomes a copy of `other` (its lines, where they are and what they hold): the tail goes on in this one.
+    fn copy_from(&mut self, other: &Echo) {
+        for (a, b) in self.combs.iter_mut().zip(&other.combs) {
+            a.line.copy_from_slice(&b.line);
+            (a.at, a.damp) = (b.at, b.damp);
+        }
+        for (a, b) in self.passes.iter_mut().zip(&other.passes) {
+            a.line.copy_from_slice(&b.line);
+            a.at = b.at;
+        }
+    }
     /// `feedback` each comb's, for its length (`Reverb::feedbacks`).
     fn run(&mut self, x: f32, scale: f32, feedback: &[f32; 8], dark: f32) -> f32 {
         let mut sum = 0.0;
@@ -310,16 +322,38 @@ impl Echo {
     }
 }
 
+/// How far the room may drift from the combs' length before they are set again (`Reverb::glide`), and how long the
+/// old combs and the new cross over (s).
+const ROOM_STEP: f32 = 0.08;
+const ROOM_FADE: f32 = 1.0;
+
 /// The echo: the first reflection's wait, then a side of combs and all-passes for each ear, its room gliding (over
 /// two and a half seconds: from a tunnel into a great cavern, the tail opens out without a step).
+///
+/// The combs' lengths never move while they ring: a delay that changes inside a loop bends the pitch of everything
+/// going round it a little more each time, so a river's rush in a cavern, the room measured afresh as the player
+/// walks, came out as tones forever sliding up or down (James at the deep cave river, RC2: "a weird whirring
+/// Shepard's tone"). The room's size is followed by sets: when it has drifted ROOM_STEP from the length the combs
+/// are at, a second set takes over at the new length, a copy of the first (its tail goes on), the two crossing over
+/// ROOM_FADE. How long it rings and how dark follow smoothly, as they bend nothing.
 pub(crate) struct Reverb {
     rate: f32,
     pre: Vec<f32>,
     at: usize,
     sides: [Echo; 2],
+    /// The combs' length now (the room's scale they were set at), and their feedback for it.
+    set: f32,
+    /// The set taking over, its length, and how far through the crossing (0 to 1); None between.
+    next: [Echo; 2],
+    next_set: f32,
+    fading: Option<f32>,
+    next_feedback: [f32; 8],
     /// The room as heard now, gliding to the one given.
     pub(crate) now: Echoing,
     feedback: [f32; 8],
+    /// The tests' only: the combs gliding with the room, as they did before RC2 (to hear what it was).
+    #[cfg(test)]
+    pub(crate) bending: bool,
 }
 
 impl Reverb {
@@ -330,17 +364,28 @@ impl Reverb {
             pre: vec![0.0; (PRE_MAX * rate) as usize + 2],
             at: 0,
             sides: [Echo::new(rate, 0.0), Echo::new(rate, 0.9)],
+            set: room.scale,
+            next: [Echo::new(rate, 0.0), Echo::new(rate, 0.9)],
+            next_set: room.scale,
+            fading: None,
+            next_feedback: [0.0; 8],
             now: room,
             feedback: [0.0; 8],
+            #[cfg(test)]
+            bending: false,
         };
         r.feedbacks();
         r
     }
-    /// Each comb's feedback for the tail to fall 60 dB in `ring` seconds, at its length now.
+    /// Each comb's feedback for the tail to fall 60 dB in `ring` seconds, at its length (both sets').
     fn feedbacks(&mut self) {
-        for (g, len) in self.feedback.iter_mut().zip(self.sides[0].lens) {
-            let seconds = len * self.now.scale / self.rate;
-            *g = 10f32.powf(-3.0 * seconds / self.now.ring.max(0.05)).min(0.97);
+        let ring = self.now.ring.max(0.05);
+        let lens = self.sides[0].lens;
+        for (set, feedback) in [(self.set, &mut self.feedback), (self.next_set, &mut self.next_feedback)] {
+            for (g, len) in feedback.iter_mut().zip(lens) {
+                let seconds = len * set / self.rate;
+                *g = 10f32.powf(-3.0 * seconds / ring).min(0.97);
+            }
         }
     }
     /// Glide toward `to` over `dt` seconds (once a block).
@@ -351,6 +396,18 @@ impl Reverb {
         n.ring += (to.ring - n.ring) * k;
         n.dark += (to.dark - n.dark) * k;
         n.pre += (to.pre - n.pre) * k;
+        #[cfg(test)]
+        if self.bending {
+            (self.set, self.fading) = (n.scale, None);
+        }
+        // (the room has drifted from the combs' length: a new set at the new length, a copy of the old, takes over)
+        if self.fading.is_none() && (n.scale / self.set - 1.0).abs() > ROOM_STEP {
+            self.next_set = n.scale;
+            let [a, b] = &mut self.next;
+            a.copy_from(&self.sides[0]);
+            b.copy_from(&self.sides[1]);
+            self.fading = Some(0.0);
+        }
         self.feedbacks();
     }
     /// One frame: the echo of `input` for each ear.
@@ -362,9 +419,23 @@ impl Reverb {
         let f = back - i as f32;
         let x = self.pre[i % n] * (1.0 - f) + self.pre[(i + 1) % n] * f;
         self.at = (self.at + 1) % n;
-        let Echoing { scale, dark, .. } = self.now;
-        let feedback = self.feedback;
-        [self.sides[0].run(x, scale, &feedback, dark), self.sides[1].run(x, scale, &feedback, dark)]
+        let dark = self.now.dark;
+        let (set, feedback) = (self.set, self.feedback);
+        let old = [self.sides[0].run(x, set, &feedback, dark), self.sides[1].run(x, set, &feedback, dark)];
+        let Some(u) = self.fading else { return old };
+        let (set, feedback) = (self.next_set, self.next_feedback);
+        let new = [self.next[0].run(x, set, &feedback, dark), self.next[1].run(x, set, &feedback, dark)];
+        let u = u + 1.0 / (ROOM_FADE * self.rate);
+        let a = u.min(1.0) * std::f32::consts::FRAC_PI_2;
+        let out = [old[0] * a.cos() + new[0] * a.sin(), old[1] * a.cos() + new[1] * a.sin()];
+        if u >= 1.0 {
+            std::mem::swap(&mut self.sides, &mut self.next);
+            (self.set, self.feedback) = (self.next_set, self.next_feedback);
+            self.fading = None;
+        } else {
+            self.fading = Some(u);
+        }
+        out
     }
 }
 
@@ -540,8 +611,8 @@ mod gain {
     pub const RAIN_ROCK: f32 = 0.09;
     pub const SPRING_HISS: f32 = 0.46;
     /// A copper cave's steam vents, one at hand: about as loud as the cave's own sound round it (its room tone and
-    /// its metal), one 27 blocks off far under it.
-    pub const VENT_HISS: f32 = 0.85;
+    /// its metal), one 27 blocks off far under it. (RC3: down 0.6 with the cave's own beds, -4.4 dB: `CAVE_MIX`)
+    pub const VENT_HISS: f32 = 0.51;
     pub const SPRING_BUBBLES: f32 = 0.39;
     pub const MUD: f32 = 0.22;
     pub const GEYSER: f32 = 0.7;
@@ -1596,6 +1667,100 @@ mod tests {
             birds: 1.6, crickets: 1.0, cicadas: 1.0, frogs: 1.0, owls: 1.0, temp: 0.6, right: [1.0, 0.0],
             ..Scene::default()
         }
+    }
+
+    /// The echo never bends the pitch of what rings in it, however the room changes round the listener (James at the
+    /// deep cave river, RC2: "a weird whirring Shepard's tone"): a 1 kHz tone rung into a great cavern's echo, the
+    /// room then growing and shrinking as a walk along the river would make it, still rings at 1 kHz.
+    #[test]
+    fn the_echo_never_bends_pitch() {
+        let rate = 48_000.0;
+        // how much of the tail's 700..1300 Hz is still at 1 kHz, 1.5 s to 3 s in, the room swinging by `swing`
+        let held = |swing: f32| {
+            let mut echo = Reverb::new(rate);
+            let big = Echoing { scale: 2.0, ring: 4.0, dark: 0.2, pre: 0.02 };
+            echo.now = big;
+            echo.glide(big, 0.0);
+            let (mut l, mut t) = (Vec::new(), 0usize);
+            // the tone for a third of a second, then the tail while the room changes
+            for block in 0..(3.0 * rate / 64.0) as usize {
+                let secs = block as f32 * 64.0 / rate;
+                let scale = 2.0 + swing * (TAU * secs / 2.0).sin();
+                echo.glide(Echoing { scale, ..big }, 64.0 / rate);
+                for _ in 0..64 {
+                    let x = if t < (0.33 * rate) as usize { (TAU * 1000.0 * t as f32 / rate).sin() } else { 0.0 };
+                    l.push(echo.run(x)[0]);
+                    t += 1;
+                }
+            }
+            let tail = &l[(1.5 * rate) as usize..];
+            let power = |f: f32| {
+                let (mut c, mut s) = (0.0f64, 0.0f64);
+                for (i, v) in tail.iter().enumerate() {
+                    let a = (TAU as f64) * f as f64 * i as f64 / rate as f64;
+                    c += *v as f64 * a.cos();
+                    s += *v as f64 * a.sin();
+                }
+                c * c + s * s
+            };
+            let total: f64 = (350..650).map(|k| power(k as f32 * 2.0)).sum();
+            power(1000.0) / total
+        };
+        let (still, walked) = (held(0.0), held(0.4));
+        println!("1 kHz holds {:.0}% of the tail in a still room, {:.0}% in one that changes", 100.0 * still, 100.0 * walked);
+        assert!(walked > 0.8 * still, "the echo bent a 1 kHz tone: {walked} of it left at 1 kHz against {still}");
+    }
+
+    /// The deep cave river (James's rc-river, -34 under the land): its rush and roar in a hard cavern, the room
+    /// measured larger and smaller as he walks, written to WILDS_WAV (a 16-bit stereo WAV) to listen to and to read
+    /// as a spectrogram (`cargo test render_the_cave_river -- --ignored`).
+    #[test]
+    #[ignore]
+    fn render_the_cave_river() {
+        let path = std::env::var("WILDS_WAV").expect("WILDS_WAV: where to write the WAV");
+        crate::bank::get();
+        let rate = 48_000.0;
+        let mut synth = Synth::new(rate);
+        // WILDS_BENDING: the echo as it was before RC2, its combs gliding with the room
+        synth.echo.bending = std::env::var("WILDS_BENDING").is_ok();
+        let base = Scene {
+            master: 0.4, enclosed: 1.0, cave: Cave::River, cave_water: 1.0, brook: 0.6, drips: 0.5, room_size: 40.0,
+            room_hard: 1.0, room_open: 0.0, temp: 0.5, right: [1.0, 0.0], ..Scene::default()
+        };
+        // WILDS_DRIPS: the river quieter and the drips up, the room changing faster (the cavern 20 to 90 across
+        // over six seconds), so the echo's tails, which ring as tones, stand out of the rush
+        let drips = std::env::var("WILDS_DRIPS").is_ok();
+        let base = if drips { Scene { cave_water: 0.3, brook: 0.2, drips: 1.0, ..base } } else { base };
+        let (middle, swing, period) = if drips { (55.0, 35.0, 6.0) } else { (45.0, 20.0, 12.0) };
+        let seconds = 30.0;
+        let mut out = Vec::new();
+        let mut block = vec![0.0f32; 2 * 480];
+        for n in 0..(seconds * 100.0) as usize {
+            let secs = n as f32 / 100.0;
+            // (walking along the river: the cavern measured larger and smaller, back and forth)
+            let scene = Scene { room_size: middle + swing * (TAU * secs / period).sin(), ..base };
+            synth.render(&scene, &mut block);
+            out.extend_from_slice(&block);
+        }
+        let mut wav = Vec::new();
+        let data = (out.len() * 2) as u32;
+        wav.extend_from_slice(b"RIFF");
+        wav.extend_from_slice(&(36 + data).to_le_bytes());
+        wav.extend_from_slice(b"WAVEfmt ");
+        wav.extend_from_slice(&16u32.to_le_bytes());
+        wav.extend_from_slice(&1u16.to_le_bytes());
+        wav.extend_from_slice(&2u16.to_le_bytes());
+        wav.extend_from_slice(&48_000u32.to_le_bytes());
+        wav.extend_from_slice(&(48_000u32 * 4).to_le_bytes());
+        wav.extend_from_slice(&4u16.to_le_bytes());
+        wav.extend_from_slice(&16u16.to_le_bytes());
+        wav.extend_from_slice(b"data");
+        wav.extend_from_slice(&data.to_le_bytes());
+        for s in out {
+            wav.extend_from_slice(&((s.clamp(-1.0, 1.0) * 32767.0) as i16).to_le_bytes());
+        }
+        std::fs::write(&path, wav).unwrap();
+        println!("wrote {path}");
     }
 
     /// The mix keeps well ahead of the sound card with every layer playing, a callback's worth at a time, as the

@@ -145,6 +145,10 @@ pub struct Frame {
     /// map's tint (which is the surface's), so a crystal cave's lavender lake or a copper cave's verdigris one is
     /// toned as the cave's water.
     pub cave_tint: [f32; 4],
+    /// The player is in the overworld (by its biome: `Habitat::overworld`). Elsewhere, the Nether and the End, no
+    /// water is drawn: the waves, the water's look and its far map are all the overworld's (RC8: the look's guess at
+    /// the game's water past its map, a top 8/9 up a block, took the Nether's lava sea's edges for water).
+    pub overworld: bool,
 }
 
 pub static FRAME: Mutex<Frame> = Mutex::new(Frame {
@@ -169,6 +173,7 @@ pub static FRAME: Mutex<Frame> = Mutex::new(Frame {
     breeze: NO_BREEZE,
     noise_anchor: None,
     cave_tint: [0.0; 4],
+    overworld: true,
 });
 
 pub const COMMON: &str = include_str!("../data/common.wgsl");
@@ -867,7 +872,9 @@ impl Gpu {
         let shimmer = frame.shimmer;
         // the map, for the waves (not under the water) and the water's look (anywhere)
         // (and for the look, a map with no water but its land's ground: water deep in a cave under it, `land_over`)
-        let water = frame.water.as_ref().filter(|m| m.wet && (frame.waves && !frame.sea.under || frame.look) || m.caved && frame.look);
+        // (no water drawn outside the overworld: `Frame::overworld`)
+        let (frame_waves, frame_look) = (frame.waves && frame.overworld, frame.look && frame.overworld);
+        let water = frame.water.as_ref().filter(|m| m.wet && (frame_waves && !frame.sea.under || frame_look) || m.caved && frame_look);
         if let Some(map) = water
             && gpu.water_map.as_ref().is_none_or(|m| m.0 != frame.water_version)
         {
@@ -901,7 +908,9 @@ impl Gpu {
             ));
         }
         // the water out to the render distance, coarsely, for the look past the map
-        let far = frame.far.as_ref().filter(|f| frame.look && f.water > 0);
+        // (even with no water in it: where it knows the land, lava's tops included, the look's guess at the game's
+        // water by its height, 8/9 up a block, is never made; RC8)
+        let far = frame.far.as_ref().filter(|_| frame_look);
         if let Some(map) = far
             && gpu.far_map.as_ref().is_none_or(|m| m.0 != frame.far_version)
         {
@@ -928,8 +937,8 @@ impl Gpu {
         let far_drawn = far.is_some() && gpu.far_map.is_some();
         // the moving surface over the map's still water; the water's look (and the waves' far off, and on running
         // water) over every water pixel, the map's or not
-        let waves = frame.waves && !frame.sea.under && water.is_some_and(|m| m.wet) && gpu.water_map.is_some();
-        let looked = frame.look || waves;
+        let waves = frame_waves && !frame.sea.under && water.is_some_and(|m| m.wet) && gpu.water_map.is_some();
+        let looked = frame_look || waves;
         let mapped = water.is_some() && gpu.water_map.is_some();
         if let Ok(mut seen) = SEEN.lock() {
             seen.not_drawn = waves_not_drawn(frame);
@@ -1002,7 +1011,7 @@ impl Gpu {
                     (sea.fall[2] - camera.z) as f32,
                     sea.fall[3] as f32,
                 ],
-                more: [sea.pool, if frame.waves && mapped && water.is_some_and(|m| m.wet) { 1.0 } else { 0.0 }, frame.sun[3], if frame.look { 1.0 } else { 0.0 }],
+                more: [sea.pool, if frame_waves && mapped && water.is_some_and(|m| m.wet) { 1.0 } else { 0.0 }, frame.sun[3], if frame_look { 1.0 } else { 0.0 }],
                 look: [if frame.sea.under { sea.under_by.max(0.001) } else { 0.0 }, sea.rain, sea.cover, (camera.y.rem_euclid(1.0)) as f32],
                 tint: [tint[0], tint[1], tint[2], sea_level],
                 // (the far map's corner from the camera, its cell, its side; none: side 0)
@@ -1329,6 +1338,11 @@ mod tests {
 
     /// Draws the stand-in world, then `frame` over it with the mod's own passes, and gives back the picture.
     fn draw(device: &wgpu::Device, queue: &wgpu::Queue, gpu: &mut Gpu, frame: &Frame) -> Vec<u8> {
+        draw_at(device, queue, gpu, frame, 0.0)
+    }
+
+    /// `draw`, the world's ground `rise` up its block (the camera as far over it as ever).
+    fn draw_at(device: &wgpu::Device, queue: &wgpu::Queue, gpu: &mut Gpu, frame: &Frame, rise: f64) -> Vec<u8> {
         let format = wgpu::TextureFormat::Rgba8Unorm;
         let extent = wgpu::Extent3d { width: SIZE[0], height: SIZE[1], depth_or_array_layers: 1 };
         let texture = |label, format, usage| {
@@ -1467,7 +1481,7 @@ mod tests {
                 depth: &depth_view,
                 depth_size: SIZE,
                 view_proj,
-                camera: glam::DVec3::new(0.0, EYE, 0.0),
+                camera: glam::DVec3::new(0.0, EYE + rise, 0.0),
                 sprites: Some((&tuft_view, &nearest)),
             },
         );
@@ -1554,6 +1568,7 @@ mod tests {
             breeze: NO_BREEZE,
             noise_anchor: None,
             cave_tint: [0.0; 4],
+            overworld: true,
         }
     }
 
@@ -1581,6 +1596,34 @@ mod tests {
         assert!(changed > (SIZE[0] * SIZE[1] / 50) as usize, "{changed} pixels changed");
         let sky_changed = bare.chunks(4).zip(full.chunks(4)).take((SIZE[0] * 40) as usize).filter(|(a, b)| a != b).count();
         assert_eq!(sky_changed, 0, "nothing is drawn in the sky");
+    }
+
+    /// RC8: James saw a black void along the edges of the Nether's lava sea. Past its map (and with no map at all,
+    /// as in the Nether) the water's look takes any top 8/9 up a block, the game's water's height, for the game's
+    /// water and draws deep water over it: so it did over the lava's tops there. Outside the overworld it draws
+    /// nothing, the waves and the look both on.
+    #[test]
+    fn nothing_is_drawn_over_the_nethers_lava() {
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        let Ok(adapter) = pollster::block_on(instance.request_adapter(&Default::default())) else {
+            eprintln!("no GPU here: the frame was not drawn");
+            return;
+        };
+        let (device, queue) = pollster::block_on(adapter.request_device(&Default::default())).unwrap();
+        let mut gpu = Gpu::new(&device, &queue, wgpu::TextureFormat::Rgba8Unorm).expect("the pipelines");
+        // (a flat top 8/9 up its block: a lava sea's, a lava pool's; no map of any water)
+        let top = 8.0 / 9.0;
+        let frame = |look: bool, overworld: bool| Frame { plants: Vec::new(), motes: Vec::new(), plants_version: 9, waves: look, look, overworld, ..meadow(0.0) };
+        let bare = draw_at(&device, &queue, &mut gpu, &frame(false, true), top);
+        let guessed = draw_at(&device, &queue, &mut gpu, &frame(true, true), top);
+        let nether = draw_at(&device, &queue, &mut gpu, &frame(true, false), top);
+        png("frame-lava-guessed.png", &guessed);
+        png("frame-lava-nether.png", &nether);
+        let changed = |a: &[u8], b: &[u8]| a.chunks(4).zip(b.chunks(4)).filter(|(a, b)| a != b).count();
+        let by_the_guess = changed(&bare, &guessed);
+        eprintln!("the overworld's look over a top 8/9 up: {by_the_guess} pixels; the Nether's: {}", changed(&bare, &nether));
+        assert!(by_the_guess > 1000, "the guess (the overworld's, kept) is drawn: {by_the_guess}");
+        assert_eq!(changed(&bare, &nether), 0, "nothing over the Nether's lava");
     }
 
     #[test]

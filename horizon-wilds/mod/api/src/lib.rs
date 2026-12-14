@@ -281,6 +281,17 @@ fn heard_classes_of(states: &BlockStates) -> Vec<u8> {
     classes
 }
 
+/// Each block state: the land's own rock or soil (`cave::natural`), by its id.
+fn natural_of(states: &BlockStates) -> Vec<bool> {
+    let mut natural = vec![false; states.len()];
+    for (id, facts) in states.iter() {
+        if let Some(slot) = natural.get_mut(id.0 as usize) {
+            *slot = facts.collides && cave::natural(&facts.name);
+        }
+    }
+    natural
+}
+
 /// The water map's land, read straight from the client's chunks (water.rs), and how the water runs (Ranges' flow).
 struct Shore<'a> {
     read: &'a water::Read,
@@ -377,6 +388,8 @@ struct State {
     classes: Arc<Vec<u8>>,
     /// The classes the soundscape hears the water by (`heard_classes_of`).
     heard: Arc<Vec<u8>>,
+    /// Each block state: the land's own rock or soil, a cave's roof (`cave::natural`)?
+    natural: Vec<bool>,
     layers: [Option<u32>; SPECIES.len()],
     albedo: [[f32; 3]; Ground::COUNT],
     // the land
@@ -566,6 +579,7 @@ impl Default for State {
             resources: None,
             classes: Arc::new(Vec::new()),
             heard: Arc::new(Vec::new()),
+            natural: Vec::new(),
             layers: [None; SPECIES.len()],
             albedo: [[0.5; 3]; Ground::COUNT],
             chunks: HashMap::new(),
@@ -716,6 +730,7 @@ impl State {
         let states = host.block_states();
         self.classes = Arc::new(classes_of(&states));
         self.heard = Arc::new(heard_classes_of(&states));
+        self.natural = natural_of(&states);
         self.breeze.read_blocks(states.len(), states.iter().map(|(id, facts)| (id.0 as usize, &*facts.name)));
         let names: Vec<&str> = SPECIES.iter().map(|s| s.texture).collect();
         for (layer, sprite) in self.layers.iter_mut().zip(host.texture_sprites(&names)) {
@@ -856,7 +871,8 @@ impl State {
     fn read_land(&mut self, host: &dyn Host, eye: [f64; 3], seconds: f64) {
         let e = &mut self.env;
         let k = 0.1;
-        let Some(s) = ranges::senses(eye[0], eye[2]) else {
+        // (the map is the overworld's: in the Nether or the End its sea and rivers at the same x z aren't there)
+        let Some(s) = e.habitat.overworld().then(|| ranges::senses(eye[0], eye[2])).flatten() else {
             for v in [&mut e.sea, &mut e.foam, &mut e.white, &mut e.breakers, &mut e.far_falls, &mut e.surf, &mut e.springs, &mut e.geyser, &mut e.ice, &mut e.exposure, &mut e.arid, &mut e.salt, &mut e.still] {
                 *v *= 1.0 - k;
             }
@@ -1009,25 +1025,42 @@ impl State {
         let classes = &self.heard;
         let class_at = |pos: [i32; 3]| classes.get(world.block(pos).0 as usize).copied().unwrap_or(class::SOLID);
         let head = [eye[0].floor() as i32, eye[1].floor() as i32, eye[2].floor() as i32];
-        // straight up from nine points round the head: leaves, rock, or sky?
-        let (mut canopy, mut roof, mut weight) = (0.0f32, 0.0f32, 0.0f32);
+        let natural = &self.natural;
+        let natural_at = |pos: [i32; 3]| natural.get(world.block(pos).0 as usize).copied().unwrap_or(false);
+        // straight up from nine points round the head: leaves, a roof, or sky? And a roof, how much of the land's own
+        // rock over it (a cave's) or none (a house's: its first block built): `cave::ray_cover`
+        let (mut canopy, mut cover, mut weight) = (0.0f32, 0.0f32, 0.0f32);
         for dz in [-3, 0, 3] {
             for dx in [-3, 0, 3] {
                 let (x, z) = (head[0] + dx, head[2] + dz);
                 let top = world.section_top([x, z]).min(head[1] + 48);
                 let w = if dx == 0 && dz == 0 { 3.0 } else { 1.0 };
                 weight += w;
+                let mut first = None;
+                let mut rock = 0u32;
                 for y in head[1] + 1..top {
                     let c = class_at([x, y, z]);
-                    if class::is_leaves(c) || c == class::LOG {
-                        canopy += w;
-                        break;
+                    if first.is_none() {
+                        if class::is_leaves(c) || c == class::LOG {
+                            canopy += w;
+                            break;
+                        }
+                        if c < class::SOLID {
+                            continue;
+                        }
+                        first = Some(natural_at([x, y, z]));
+                        if first == Some(false) {
+                            break;
+                        }
                     }
-                    if c >= class::SOLID {
-                        roof += w;
-                        break;
+                    if c >= class::SOLID && natural_at([x, y, z]) {
+                        rock += 1;
+                        if rock >= cave::THICK {
+                            break;
+                        }
                     }
                 }
+                cover += w * cave::ray_cover(first == Some(true), rock);
             }
         }
         let (mut leaves, mut water, mut flowing, mut falling) = (0.0f32, 0.0f32, 0.0f32, 0.0f32);
@@ -1112,7 +1145,35 @@ impl State {
             let top = info.sky_top[info.column(x, z)];
             (top != scan::NO_Y).then(|| f32::from(top) + 1.0)
         };
-        let under = cave::cave(&land, eye);
+        // (the land's own tops for it: the ground's, not a tree's crown, which `land`'s sky_top is)
+        let ground = |x: i32, z: i32| {
+            let info = chunks.get(&[x >> 4, z >> 4])?;
+            let top = info.ground_top[info.column(x, z)];
+            (top != scan::NO_Y).then(|| f32::from(top) + 1.0)
+        };
+        // (and under only with the land's own rock thick over the head: never under trees or a roof, `underground`)
+        // (what is round the head, near: the land's own rock, or someone's house, built of planks or logs, glass, a
+        // door, a chest; rays out to the first thing each meets, leaves passed over)
+        let (mut built, mut met) = (0u32, 0u32);
+        for d in [-1i32, 0, 1].iter().flat_map(|&x| [-1i32, 0, 1].iter().flat_map(move |&y| [-1i32, 0, 1].map(move |z| [x, y, z]))) {
+            if d == [0, 0, 0] {
+                continue;
+            }
+            let n = f64::from(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+            for step in 1..=12 {
+                let t = f64::from(step) * 0.5 / n;
+                let p = [(eye[0] + f64::from(d[0]) * t).floor() as i32, (eye[1] + f64::from(d[1]) * t).floor() as i32, (eye[2] + f64::from(d[2]) * t).floor() as i32];
+                let c = class_at(p);
+                if c == class::LOG || c >= class::SOLID {
+                    met += 1;
+                    built += u32::from(!(natural_at(p) || c == class::GRATE || c == class::MAGMA));
+                    break;
+                }
+            }
+        }
+        let built = if met == 0 { 0.0 } else { built as f32 / met as f32 };
+        let house = cave::house(built, cave::from_open(&ground, eye));
+        let (under, enclosed) = cave::underground(cave::cave(&ground, eye), cover / weight, house);
         // (a cave's water, as much as the head is under the land: none heard through the land from its top)
         water += cave_water * under;
         flowing += cave_flowing * under;
@@ -1139,7 +1200,6 @@ impl State {
         // (going under, quickly, so the birds and the wind don't follow the player into a cave; coming out as slowly)
         let k_in = |now: f32, target: f32| if target > now { 0.5 } else { k };
         e.under += (under - e.under) * k_in(e.under, under);
-        let enclosed = (roof / weight).max(under);
         e.enclosed += (enclosed - e.enclosed) * k_in(e.enclosed, enclosed);
         e.trees += ((leaves / 1500.0).min(1.0) - e.trees) * k;
         e.water += ((water / 45.0).min(1.0) - e.water) * k;
@@ -1985,6 +2045,8 @@ impl Hooks for Wilds {
             frame.shimmer = 0.0;
             frame.waves = settings.waves;
             frame.look = settings.look;
+            // (the water's drawing is the overworld's: by where the biome is going, at once on a portal's far side)
+            frame.overworld = state.habitat_to.as_ref().unwrap_or(&env.habitat).overworld();
             if new_water {
                 frame.water = state.water.clone();
                 frame.water_version = state.water_version;

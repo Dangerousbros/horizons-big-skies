@@ -390,8 +390,8 @@ mod tests {
         let pit = |x: i32, z: i32| Some(if (-15..15).contains(&x) && (-15..15).contains(&z) { 60.0 } else { 90.0 });
         let day = Env { habitat: habitat("minecraft:forest"), sun: 1.0, wind_speed: 0.7, trees: 0.9, rain: 0.3, ..Env::default() };
         let at = |land: &dyn Fn(i32, i32) -> Option<f32>, p: [f64; 3], roof: f32| {
-            let under = crate::cave::cave(land, p);
-            (under, scene(&Env { under, enclosed: roof.max(under), ..day }, 1.0, 0.0))
+            let (under, enclosed) = crate::cave::underground(crate::cave::cave(land, p), roof, 0.0);
+            (under, scene(&Env { under, enclosed, ..day }, 1.0, 0.0))
         };
         let (_, floor) = at(&pit, [0.5, 61.6, 0.5], 0.0);
         assert!(floor.birds > 0.1 && floor.wind > 0.3, "the pit's floor is under the sky: {floor:?}");
@@ -409,8 +409,8 @@ mod tests {
         let skylit = |x: i32, z: i32| Some(if (-6..6).contains(&x) && (-6..6).contains(&z) { 60.0 } else { 80.0 });
         let lush = Env { habitat: habitat("ranges:deep_lush_caves"), ..day };
         let lit = |p: [f64; 3], roof: f32| {
-            let under = crate::cave::cave(&skylit, p);
-            (under, scene(&Env { under, enclosed: roof.max(under).max(0.5), ..lush }, 1.0, 0.0))
+            let (under, enclosed) = crate::cave::underground(crate::cave::cave(&skylit, p), roof, 0.0);
+            (under, scene(&Env { under, enclosed: enclosed.max(0.5), ..lush }, 1.0, 0.0))
         };
         let (u, below) = lit([0.5, 61.6, 0.5], 0.0);
         assert!(below.birds > 0.0 && below.wind > 0.05, "under the skylight: under {u}: {below:?}");
