@@ -826,9 +826,10 @@ The engine's rules (fdc87ae `mobs/spawn_rules.rs`, `spawn_selection.rs`) and van
 
 ### The pools (`deep/pools.rs`)
 
-Deep round pools sunk in the deep lush regions' floors, about one in two chunks:
+Deep round pools sunk in the deep lush regions' floors, tried in most chunks:
 
-- radius 3 or 4, **7 to 10 deep**, with a **clay bed**;
+- radius 2 to 4 and **5 to 10 deep** (the biggest and deepest that fits), with a **clay bed**; a dip in the top
+  fills too, and a clay lip is built where the floor round it falls a block;
 - light falls by one a block (through water as through air), so the lower water is dark wherever the top is lit 7 or
   less: the glow squid's water;
 - the water stays in: rock all round and under every pool, to its brim; wholly inside its chunk, two blocks from the
@@ -893,3 +894,13 @@ vent is a **bed of magma**.
   plants, nothing floating. `copper_machine`: 64 chunks near a chamber with 123 vents, 177 chimney grates,
   477 magma blocks in beds and fissures, 358 lava blocks in streams and 12 raw blocks at their ends; every lava block
   has rock or lava beside and under it and air or rock over it; everything else as before (52 gears).
+- **Game build** (bd56c88, seed 20261112): vanilla 24 of 24; ticks over 50 ms 0 (worst 6.7 ms at the copper cave
+  232,120, 3.9 ms at deep lush 863,345); floating 0 / 0; strongholds 0 of 172 chunks differ; structures' own blocks
+  only the same 10 lush mineshaft chunks as before; 1,080 structure chunks the same. Probe copper chunks: lava beside
+  air or water 0, fluid ticks 0.
+- **Deep lush dump** (y -64 to -9, spots by the engine's rules, light by a block-light flood from the emitters),
+  d20c4d0 then bd56c88: water 14,831 / 15,982; axolotl spots 3,114 in 63 chunks / 4,571 in 73; glow squid spots
+  (dark water) 304 in 29 chunks / 510 in 34; sniffer spots 385 in 48 / 254 in 46 (pools and plants take floor).
+  Real floors are rougher than the test's halls: pools formed in fewer chunks than the test's 61 of 87.
+- **Copper dump**: 96 slag lava blocks, none flowing, none beside or over air or water, no water touching; within
+  lava's fire reach (3 aside, 4 up) one glow lichen and nothing else that burns; 1 raw block.
