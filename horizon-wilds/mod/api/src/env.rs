@@ -12,6 +12,11 @@ use crate::habitat::{Habitat, Kind, habitat};
 
 /// How much of the water `d` blocks off is heard (1 at hand, a half at 10 blocks): `Env::water` sums a chunk's water
 /// blocks by it, over 45.
+/// How much of a copper cave's steam vent `d` blocks off is heard (1 at hand, a half at 9 blocks, a tenth at 27).
+pub fn vent_heard(d: f32) -> f32 {
+    1.0 / (1.0 + (d / 9.0) * (d / 9.0))
+}
+
 /// The running water blocks heard (by `heard`) that make `Env::running` 1: a big river at hand.
 pub const RUNNING: f32 = 220.0;
 
@@ -114,6 +119,12 @@ pub struct Env {
     /// Whether it has a tall column of steam rising off its pool (a geyser's, a big spring's: `COLUMN_POOL`); every
     /// hot pool has its low haze.
     pub vent_column: bool,
+    /// A copper cave's steam vents (scan.rs `class::GRATE`, the blocks'): their hiss within earshot and where, and the
+    /// grates nearest (the block's corner; `grate_count` of them) the steam rises from.
+    pub grate_hiss: f32,
+    pub grate_dir: [f32; 2],
+    pub grates: [[f64; 3]; 4],
+    pub grate_count: u8,
     /// The nearest volcano's crater (the middle of its lava's surface) and how wide its lava is across (0: none near,
     /// volcano.rs): smoke drifts off it and embers rise from its lava.
     pub volcano: [f64; 3],
@@ -215,6 +226,10 @@ impl Default for Env {
             vent: [0.0; 3],
             vent_size: 0.0,
             vent_column: false,
+            grate_hiss: 0.0,
+            grate_dir: [0.0, 0.0],
+            grates: [[0.0; 3]; 4],
+            grate_count: 0,
             volcano: [0.0; 3],
             volcano_size: 0.0,
             volcano_active: false,

@@ -95,6 +95,9 @@ pub struct Scene {
     /// Hot springs and steam vents hissing and bubbling, and where.
     pub springs: f32,
     pub springs_pan: f32,
+    /// A copper cave's steam vents hissing (`Env::grate_hiss`), and where.
+    pub vent_hiss: f32,
+    pub vent_pan: f32,
     /// A geyser's roar as it plays, and where.
     pub geyser: f32,
     pub geyser_pan: f32,
@@ -518,6 +521,9 @@ mod gain {
     pub const RAIN_LEAVES: f32 = 0.14;
     pub const RAIN_ROCK: f32 = 0.09;
     pub const SPRING_HISS: f32 = 0.46;
+    /// A copper cave's steam vents, one at hand: about as loud as the cave's own sound round it (its room tone and
+    /// its metal), one 27 blocks off far under it.
+    pub const VENT_HISS: f32 = 0.85;
     pub const SPRING_BUBBLES: f32 = 0.39;
     pub const MUD: f32 = 0.22;
     pub const GEYSER: f32 = 0.7;
@@ -786,7 +792,14 @@ impl Sampled {
         plays[RAIN_LEAVES] = around(now.patter_leaves * gain::RAIN_LEAVES * open);
         plays[RAIN_ROCK] = around(now.patter_rock * gain::RAIN_ROCK * open);
         let hot = now.springs * (0.5 + 0.5 * open);
-        plays[SPRING_HISS] = from(hot * gain::SPRING_HISS, now.springs_pan, now.springs);
+        // (or a copper cave's steam vents, the louder: the same hiss through a grate, from where the vents are but
+        // never in one ear alone, echoing round the cave)
+        let vents = now.vent_hiss * gain::VENT_HISS;
+        plays[SPRING_HISS] = if vents > hot * gain::SPRING_HISS {
+            Play { send: echo + 0.45, ..from(vents, now.vent_pan * CAVE_WIDTH, now.vent_hiss) }
+        } else {
+            from(hot * gain::SPRING_HISS, now.springs_pan, now.springs)
+        };
         plays[SPRING_BUBBLES] = from(hot * gain::SPRING_BUBBLES, now.springs_pan, now.springs);
         // (and in a cave of giant mushrooms, all round, softly)
         let mud_cave = now.enclosed * cave.mud;
@@ -1124,6 +1137,8 @@ impl Synth {
             (&mut n.storm_pan, scene.storm_pan),
             (&mut n.springs, scene.springs),
             (&mut n.springs_pan, scene.springs_pan),
+            (&mut n.vent_hiss, scene.vent_hiss),
+            (&mut n.vent_pan, scene.vent_pan),
             (&mut n.geyser_pan, scene.geyser_pan),
             (&mut n.creak, scene.creak),
             (&mut n.patter_leaves, scene.patter_leaves),
@@ -1394,6 +1409,36 @@ mod tests {
         assert!(big.rush.gain > 0.75 * open_bank && big.roar.gain > 0.1, "a big river at hand under the rock: {big:?} (an open mid river's bank {open_bank})");
         assert!(at(30.0, 25.0, 1.0).rush.gain < 0.5 * big.rush.gain, "a little water far off: a little rush");
         assert_eq!(at(200.0, 4.0, 0.0).rush.gain, 0.0, "in the open, the brook's");
+    }
+
+    /// A copper cave's steam vents hiss (the springs' recording) from where they are, never in one ear alone, and as
+    /// much as they are heard (`env::vent_heard`: none where there are none).
+    #[test]
+    fn a_copper_caves_vents_hiss_from_where_they_are() {
+        use crate::env::vent_heard;
+        let energy = |s: &Scene| {
+            let out = play(s, 6.0);
+            out[48_000 * 2 * 2..].chunks_exact(2).fold((0.0f32, 0.0f32), |(l, r), f| (l + f[0] * f[0], r + f[1] * f[1]))
+        };
+        // (the vent alone, in still air; and the copper cave's own sound round it, its room tone and its metal)
+        let still = Scene { master: 1.0, temp: 0.5, right: [1.0, 0.0], ..Scene::default() };
+        let (cl, cr) = energy(&Scene { enclosed: 1.0, cave: Cave::Copper, ..still });
+        let mut last = f32::MAX;
+        for d in [2.0, 9.0, 27.0] {
+            let (l, r) = energy(&Scene { vent_hiss: vent_heard(d), vent_pan: 1.0, ..still });
+            println!(
+                "a vent {d} blocks off to the right: {:+.1} dB on the copper cave's own sound, the right ear {:.2} times the left",
+                10.0 * ((l + r) / (cl + cr)).log10(),
+                (r / l).sqrt()
+            );
+            assert!(l + r < last, "nearer, louder: {} at {d}", l + r);
+            let db = 10.0 * ((l + r) / (cl + cr)).log10();
+            assert!(if d < 3.0 { db > -2.0 } else if d > 20.0 { db < -12.0 } else { true }, "{db:.1} dB at {d}");
+            assert!(r > l && (r / l).sqrt() < 1.8, "from the right, never in one ear alone: {:.2}", (r / l).sqrt());
+            last = l + r;
+        }
+        let (l, r) = energy(&still);
+        assert!(l + r < 1e-3 * (cl + cr), "no vent, no hiss");
     }
 
     fn forest() -> Scene {

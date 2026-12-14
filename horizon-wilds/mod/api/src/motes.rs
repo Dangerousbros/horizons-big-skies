@@ -415,7 +415,7 @@ fn activity_open(kind: Kind, env: &Env) -> f32 {
         Kind::Sand => env.sand(),
         Kind::Dust => env.dust(),
         Kind::Spindrift => env.spindrift(),
-        Kind::Steam => env.steam() * env.steam_density() * (env.vent_size > 0.0 && env.vent_column) as u8 as f32,
+        Kind::Steam => (env.steam() * env.steam_density() * (env.vent_size > 0.0 && env.vent_column) as u8 as f32).max(grate_steam(env)),
         Kind::Haze => env.steam() * env.steam_density() * (env.vent_size > 0.0) as u8 as f32,
         // (a dormant volcano: a faint wisp, no embers)
         Kind::Smoke => (env.volcano_size > 0.0) as u8 as f32 * if env.volcano_active { 1.0 } else { 0.12 },
@@ -426,6 +426,15 @@ fn activity_open(kind: Kind, env: &Env) -> f32 {
         Kind::Swell => env.sea * (0.45 + 0.55 * env.wind_speed.min(1.0)),
         Kind::Whitecap => env.sea * crate::env::smoothstep(0.3, 0.85, env.wind_speed),
     }
+}
+
+/// Steam off a copper cave's vents (`Env::grates`): the more of the nearest within reach, a thin breath each, the
+/// thicker the stiller and the colder the air (never under half: a cave's air is damp and still).
+fn grate_steam(env: &Env) -> f32 {
+    if env.grate_count == 0 {
+        return 0.0;
+    }
+    (0.35 * f32::from(env.grate_count)).min(1.0) * env.steam_density().max(0.5)
 }
 
 /// One of the columns of hot water the vent's rising steam comes off (`k`, one of a score, the same every time): a
@@ -943,6 +952,28 @@ impl Motes {
                 return true;
             }
             return false;
+        }
+        let off_grate = kind == Kind::Steam && grate_steam(env) > 0.0 && {
+            let pool = env.steam() * env.steam_density() * (env.vent_size > 0.0 && env.vent_column) as u8 as f32;
+            rng.unit() * (pool + grate_steam(env)) < grate_steam(env)
+        };
+        if off_grate {
+            // a thin wisp breathing up through one of the nearest grates (its open top), rising and curling as a
+            // spring's steam does
+            let g = env.grates[(rng.next() % u32::from(env.grate_count)) as usize];
+            let foot = [g[0] + 0.5, g[1] + 1.0, g[2] + 0.5];
+            let (j, jd) = (rng.unit() * std::f32::consts::TAU, rng.range(0.0, 0.4));
+            let pos = [foot[0] + f64::from(j.cos() * jd), foot[1] + f64::from(rng.range(0.0, 0.2)), foot[2] + f64::from(j.sin() * jd)];
+            let off = [(pos[0] - eye[0]) as f32, (pos[1] - eye[1]) as f32, (pos[2] - eye[2]) as f32];
+            if off[0] * off[0] + off[1] * off[1] + off[2] * off[2] > RADIUS * RADIUS {
+                return false;
+            }
+            let strength = rng.range(0.45, 0.75);
+            let life = rng.range(2.5, 4.5);
+            let (size, seed) = (rng.range(0.5, 0.8), rng.next());
+            let spin = rng.range(-0.35, 0.35);
+            self.list.push(new(kind, pos, [0.0, 0.8, 0.0], foot, life, size, seed, [spin, strength]));
+            return true;
         }
         if kind == Kind::Steam {
             // rising from one of the vent's own pool's columns of water (the same few every time, each as strong as
@@ -1467,6 +1498,35 @@ mod tests {
             motes.step(1.0 / 60.0, [0.5, 65.6, 0.5], [0.0, 0.0, 1.0], &day, 0.0, &Lawn(grass, false));
         }
         assert!(motes.is_empty());
+    }
+
+    /// A copper cave's steam vents (`Env::grates`, the blocks' grates over magma): thin wisps breathing up off each
+    /// grate's top, deep under the land (none of the land's top's motes there), drawn with the game's own sprites (no
+    /// shaders); none where no grate is.
+    #[test]
+    fn steam_breathes_up_off_a_copper_caves_vents() {
+        let cave = Env {
+            habitat: habitat("ranges:copper_caves"),
+            under: 1.0,
+            enclosed: 1.0,
+            grates: [[3.0, 63.0, 2.0], [-4.0, 63.0, 5.0], [0.0; 3], [0.0; 3]],
+            grate_count: 2,
+            ..Env::default()
+        };
+        let (motes, drawn) = run(&cave, &Lawn(class::SOLID, false), 8.0);
+        let steam: Vec<&Mote> = motes.list.iter().filter(|m| m.kind == Kind::Steam).collect();
+        assert!(steam.len() > 6, "{} wisps", steam.len());
+        // (each off one of the grates: from its top up, within a few blocks of it across)
+        for m in &steam {
+            let near = cave.grates[..2].iter().any(|g| (m.pos[0] - g[0] - 0.5).hypot(m.pos[2] - g[2] - 0.5) < 4.0);
+            assert!(near && m.pos[1] >= 64.0 && m.pos[1] < 72.0, "a wisp at {:?}", m.pos);
+        }
+        assert!(steam.iter().any(|m| m.pos[1] > 65.5), "risen");
+        assert!(drawn.iter().any(|d| d.sprite == sprite::PLUME) && drawn.iter().all(|d| d.color.iter().all(|c| (0.0..=1.0).contains(c))));
+        let tops = [Kind::Pollen, Kind::Fluff, Kind::Firefly, Kind::Butterfly, Kind::Gnat, Kind::Mist, Kind::Glint, Kind::Sand, Kind::Spindrift];
+        assert_eq!(motes.list.iter().filter(|m| tops.contains(&m.kind)).count(), 0, "nothing of the land's top, deep in a cave");
+        let (motes, _) = run(&Env { grate_count: 0, ..cave }, &Lawn(class::SOLID, false), 6.0);
+        assert_eq!(count(&motes, Kind::Steam), 0, "no grate, no steam");
     }
 
     #[test]

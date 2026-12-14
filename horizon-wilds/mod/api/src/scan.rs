@@ -23,6 +23,10 @@ pub mod class {
     pub const PLANT: u8 = 9;
     pub const FLOWER: u8 = 10;
     pub const SOLID: u8 = 11;
+    /// An aged (exposed, weathered or oxidized) waxed copper grate: with magma under it and air over it, a copper
+    /// cave's steam vent (Ranges' deep caves, machine.rs; a trial chamber's grates are unaged, under tuff). Solid.
+    pub const GRATE: u8 = 12;
+    pub const MAGMA: u8 = 13;
     /// A ground a plant can stand on: `GROUND + Ground as u8`.
     pub const GROUND: u8 = 16;
 
@@ -49,6 +53,8 @@ pub mod class {
             PLANT => "plant".to_owned(),
             FLOWER => "flower".to_owned(),
             SOLID => "solid".to_owned(),
+            GRATE => "aged waxed copper grate".to_owned(),
+            MAGMA => "magma".to_owned(),
             _ if c >= GROUND => format!("ground ({:?})", crate::habitat::Ground::from_index(c - GROUND)),
             _ => format!("class {c}"),
         }
@@ -123,6 +129,12 @@ pub fn classify_why(name: &str, air: bool, water: Option<bool>, lava: bool, coll
         } else {
             (PLANT, "nothing collides with it")
         };
+    }
+    if matches!(path, "waxed_exposed_copper_grate" | "waxed_weathered_copper_grate" | "waxed_oxidized_copper_grate") {
+        return (GRATE, "an aged waxed copper grate (a steam vent's, over magma)");
+    }
+    if path == "magma_block" {
+        return (MAGMA, "magma");
     }
     let ground = match path {
         "grass_block" => Ground::Grass,
@@ -265,6 +277,14 @@ pub struct ChunkInfo {
     pub drop_tallest: u32,
     /// The mean position of the open water's surface, for where its sound comes from.
     pub water_center: [f32; 3],
+    /// Water under a roof (a cave's): the columns whose water has air over it and rock over that, of them those where
+    /// it runs, and the middle of it (the soundscape's river under the rock: lib.rs `sense`).
+    pub cave_water_count: u32,
+    pub cave_flowing_count: u32,
+    pub cave_water_center: [f32; 3],
+    /// Steam vents: an aged waxed copper grate with magma under it and air over it (`class::GRATE`), the grate's
+    /// block, a few at most.
+    pub vents: Vec<[i32; 3]>,
 }
 
 impl ChunkInfo {
@@ -278,6 +298,7 @@ pub const MAX_DENSITY: f32 = 2.0;
 const MAX_LEAVES: usize = 32;
 const MAX_WIND_LEAVES: usize = 48;
 const MAX_EDGES: usize = 24;
+const MAX_VENTS: usize = 8;
 const MAX_FLOWERS: usize = 16;
 /// Open ground a column may have, one above another (the surface, then cave floors).
 const MAX_SURFACES: u32 = 4;
@@ -346,6 +367,10 @@ pub fn scan_chunk<W: World>(
         drop_center: [0.0; 3],
         drop_tallest: 0,
         water_center: [0.0; 3],
+        cave_water_count: 0,
+        cave_flowing_count: 0,
+        cave_water_center: [0.0; 3],
+        vents: Vec::new(),
     };
     let (x0, z0) = (chunk[0] * 16, chunk[1] * 16);
     let bottom = world.bottom();
@@ -354,6 +379,7 @@ pub fn scan_chunk<W: World>(
     let mut wind_seen = 0u32;
     let mut water_sum = [0.0f64; 3];
     let mut drop_sum = [0.0f64; 3];
+    let mut cave_sum = [0.0f64; 3];
     for dz in 0..16 {
         for dx in 0..16 {
             let (x, z) = (x0 + dx, z0 + dz);
@@ -428,6 +454,17 @@ pub fn scan_chunk<W: World>(
                 }
                 if !is_water(c) && info.flags[column] & COLUMN_WATER != 0 && info.bed[column] == NO_Y {
                     info.bed[column] = y as i16;
+                }
+                // (water under a roof, its surface: a cave's pool or river)
+                if is_water(c) && above1 == AIR && over == 2 {
+                    info.cave_water_count += 1;
+                    info.cave_flowing_count += u32::from(c == FLOWING);
+                    cave_sum[0] += f64::from(x) + 0.5;
+                    cave_sum[1] += f64::from(y) + 1.0;
+                    cave_sum[2] += f64::from(z) + 0.5;
+                }
+                if c == GRATE && above1 == AIR && info.vents.len() < MAX_VENTS && class_at([x, y - 1, z]) == MAGMA {
+                    info.vents.push([x, y, z]);
                 }
                 if is_water(c) {
                     if top_water && c == FLOWING && above1 == FLOWING {
@@ -560,6 +597,10 @@ pub fn scan_chunk<W: World>(
         let n = f64::from(info.water_count);
         info.water_center = [(water_sum[0] / n) as f32, (water_sum[1] / n) as f32, (water_sum[2] / n) as f32];
     }
+    if info.cave_water_count > 0 {
+        let n = f64::from(info.cave_water_count);
+        info.cave_water_center = [(cave_sum[0] / n) as f32, (cave_sum[1] / n) as f32, (cave_sum[2] / n) as f32];
+    }
     if info.drop_count > 0 {
         let n = f64::from(info.drop_count);
         info.drop_center = [(drop_sum[0] / n) as f32, (drop_sum[1] / n) as f32, (drop_sum[2] / n) as f32];
@@ -656,6 +697,73 @@ mod tests {
     }
     fn plains(_: u16, _: [i32; 2]) -> BiomeFacts {
         BiomeFacts { habitat: habitat::habitat("minecraft:plains"), grass: 0x91_BD_59, foliage: 0x77_AB_2F }
+    }
+
+    /// Ranges' copper caves' steam vents (machine.rs): an aged waxed copper grate with magma under it and air over it.
+    /// Only those: not a trial chamber's unaged grate over magma, not an aged grate under rock, not one over stone,
+    /// not a waterlogged one.
+    #[test]
+    fn a_copper_caves_vents_are_found_and_nothing_else() {
+        let class = |name: &str, water: Option<bool>| classify(&format!("minecraft:{name}"), false, water, false, true);
+        for aged in ["waxed_exposed_copper_grate", "waxed_weathered_copper_grate", "waxed_oxidized_copper_grate"] {
+            assert_eq!(class(aged, None), class::GRATE, "{aged}");
+        }
+        for not in ["copper_grate", "waxed_copper_grate", "exposed_copper_grate", "oxidized_copper_grate"] {
+            assert_eq!(class(not, None), class::SOLID, "{not}");
+        }
+        assert_eq!(class("waxed_oxidized_copper_grate", Some(true)), class::WATER, "waterlogged: its water");
+        assert_eq!(class("magma_block", None), class::MAGMA);
+        // states: 0 air, 1 grass, 2 water, 3 leaves, 4 stone, 5 poppy, 6 aged grate, 7 magma, 8 an unaged grate
+        let mut classes = classes();
+        classes.extend([class::GRATE, class::MAGMA, class::SOLID]);
+        let mut world = Flat { floor: 4, blocks: HashMap::new() };
+        // a roof over the whole chunk at 70: a cave from 64 to 69
+        for x in 0..16 {
+            for z in 0..16 {
+                world.blocks.insert([x, 70, z], 4);
+            }
+        }
+        let mut put = |p: [i32; 3], grate: u32, under: u32| {
+            world.blocks.insert(p, grate);
+            world.blocks.insert([p[0], p[1] - 1, p[2]], under);
+        };
+        put([2, 63, 2], 6, 7); // a vent
+        put([9, 63, 4], 6, 7); // another
+        put([5, 63, 12], 8, 7); // a trial chamber's: unaged
+        put([12, 63, 12], 6, 4); // an aged grate over stone
+        put([7, 69, 7], 6, 7); // an aged grate over magma with the roof over it
+        let info = scan_chunk(&world, &classes, &classes, [0, 0], &mut plains, 7);
+        let mut found = info.vents.clone();
+        found.sort();
+        assert_eq!(found, vec![[2, 63, 2], [9, 63, 4]]);
+    }
+
+    /// Water under a roof is a cave's (the soundscape's river under the rock), counted apart from the water under
+    /// the sky, with how much of it runs; the sky's water is not a cave's.
+    #[test]
+    fn water_under_a_roof_is_a_caves() {
+        // states: 0 air, 1 grass, 2 water, 3 leaves, 4 stone, 5 poppy, 6 running water
+        let mut classes = classes();
+        classes.push(class::FLOWING);
+        let mut world = Flat { floor: 4, blocks: HashMap::new() };
+        for x in 0..16 {
+            for z in 0..16 {
+                // a roof over the western half; a channel of water down the chunk at 63, running in the cave
+                if x < 8 {
+                    world.blocks.insert([x, 70, z], 4);
+                }
+            }
+        }
+        for z in 0..16 {
+            for x in [3, 4, 11, 12] {
+                world.blocks.insert([x, 63, z], if x < 8 && z < 10 { 6 } else { 2 });
+            }
+        }
+        let info = scan_chunk(&world, &classes, &classes, [0, 0], &mut plains, 7);
+        assert_eq!(info.cave_water_count, 32, "the western channel, under the roof");
+        assert_eq!(info.cave_flowing_count, 20, "of it, the running stretch");
+        assert!((info.cave_water_center[0] - 4.0).abs() < 0.01 && (info.cave_water_center[1] - 64.0).abs() < 0.01);
+        assert_eq!(info.water_count, 32, "the sky's water: the eastern channel alone");
     }
 
     #[test]
