@@ -210,7 +210,7 @@ fn main() -> Result<(), Error> {
                 .collect()
         };
         let (off, on) = (mach(&text), mach(&text_on));
-        let sum = |m: &BTreeMap<String, Vec<usize>>| m.values().fold(vec![0usize; 12], |mut a, v| {
+        let sum = |m: &BTreeMap<String, Vec<usize>>| m.values().fold(vec![0usize; 16], |mut a, v| {
             for (k, n) in v.iter().enumerate() {
                 a[k] += n;
             }
@@ -220,8 +220,10 @@ fn main() -> Result<(), Error> {
         println!(
             "the copper regions' old machine in {} decorated chunks (9 a region): gears' cut copper {}, bulbs {}, grates {}, rods {}, vents {}, \
              redstone blocks {}, dust {}, repeaters {}, torches {}; within {} of a power source: {} (off {}); block ticks {} (off {}), \
-             post-processing marks {} (off {})",
-            on.len(), n[0], n[1], n[2], n[3], n[4], n[5], n[6], n[7], n[8], deep::machine::QUIET, n[9], o[9], n[10], o[10], n[11], o[11]
+             post-processing marks {} (off {}); slag streams' lava {} (off {}), lava beside or over air or water {} (off {}), raw blocks {} \
+             (off {}), fluid ticks {} (off {})",
+            on.len(), n[0], n[1], n[2], n[3], n[4], n[5], n[6], n[7], n[8], deep::machine::QUIET, n[9], o[9], n[10], o[10], n[11], o[11],
+            n[12], o[12], n[15], o[15], n[13], o[13], n[14], o[14]
         );
     }
     // the structures' own blocks, decorated, caves off and on
@@ -965,7 +967,7 @@ fn machine(g: &OverworldGenerator, seed: i64, state_of: &dyn Fn(BlockStateId) ->
             let region = decorated(&mut w, ChunkPos::new(cx, cz))?;
             let p = &region[4];
             let (x0, z0) = (cx * 16, cz * 16);
-            let mut n = [0usize; 12];
+            let mut n = [0usize; 16];
             let mut names: std::collections::HashMap<[i32; 3], String> = std::collections::HashMap::new();
             for y in deep::FLOOR - 6..=deep::TOP {
                 for lz in 0..16 {
@@ -984,6 +986,23 @@ fn machine(g: &OverworldGenerator, seed: i64, state_of: &dyn Fn(BlockStateId) ->
                         };
                         if k == 2 && y > -64 && base(&state_of(p.terrain.block(lx, y - 1, lz))) == "magma_block" {
                             n[4] += 1;
+                        }
+                        // the slag streams: their lava, the raw blocks at their ends, and lava that could flow (air or
+                        // water beside or under it, inside the chunk)
+                        if b == "lava" {
+                            n[12] += 1;
+                            for d in [[1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1], [0, -1, 0]] {
+                                let (qx, qy, qz) = (lx + d[0], y + d[1], lz + d[2]);
+                                if (0..16).contains(&qx) && (0..16).contains(&qz) {
+                                    let o = base(&state_of(p.terrain.block(qx, qy, qz)));
+                                    if matches!(o.as_str(), "air" | "cave_air" | "water") {
+                                        n[15] += 1;
+                                    }
+                                }
+                            }
+                        }
+                        if b == "raw_copper_block" || b == "raw_iron_block" {
+                            n[13] += 1;
                         }
                         if k != usize::MAX {
                             n[k] += 1;
@@ -1007,6 +1026,7 @@ fn machine(g: &OverworldGenerator, seed: i64, state_of: &dyn Fn(BlockStateId) ->
             }
             n[10] = p.terrain.block_ticks().pack(0).len();
             n[11] = p.terrain.postprocessing().iter().map(|l| l.len()).sum();
+            n[14] = p.terrain.fluid_ticks().pack(0).len();
             out.push((format!("copper:{x0},{z0}"), n.iter().map(|v| v.to_string()).collect::<Vec<_>>().join(" ")));
         }
     }

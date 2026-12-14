@@ -16,10 +16,12 @@
 
 pub mod cavern;
 pub mod machine;
+pub mod pools;
 pub mod region;
 pub mod river;
 pub mod rooms;
 pub mod settle;
+pub mod slag;
 pub mod variants;
 
 use super::super::{World, ops};
