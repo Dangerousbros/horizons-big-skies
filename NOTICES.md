@@ -55,9 +55,9 @@ the launcher builds.
 - **horizon-mixins**, which the launcher uses to apply Ranges and Big Skies to the game: MIT, Copyright (c) 2026 levzzz
   (https://github.com/horizon-rust/horizon-mixins).
 
-## Authorship
+## AI disclosure
 
-The code and the tooling were written with Claude (Anthropic), directed and tested by James Vickers.
+The code and the tooling were written with Claude (Anthropic), directed and tested by James Vickers. The project is AI-friendly.
 
 Hydrology is unofficial and not affiliated with Mojang or Microsoft; playing needs your own copy of Minecraft: Java
 Edition. Minecraft is a trademark of Mojang Synergies AB. No Minecraft assets are included.

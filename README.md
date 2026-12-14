@@ -149,3 +149,5 @@ file by file in
 published techniques and the other third-party notices are in [NOTICES.md](NOTICES.md). Horizon is by Ludovic Marie
 and the Horizon contributors (MIT). Hydrology is unofficial and not affiliated with Mojang or Microsoft; Minecraft is
 a trademark of Mojang Synergies AB.
+
+**AI disclosure.** The code, tools and documentation in Hydrology were written with Claude (Anthropic), directed, tested and played by James Vickers. The project welcomes AI-assisted contributions.

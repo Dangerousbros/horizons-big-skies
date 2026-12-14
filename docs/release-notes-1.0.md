@@ -70,4 +70,6 @@ New worlds of the Default type become Ranges worlds while the mod is on.
 By James Vickers, MIT licence. Sounds: 138 CC0 recordings from Freesound and OpenGameArt, credited file by file in
 `horizon-wilds/mod/api/data/sounds/NOTICE.md`. Libraries (cpal, symphonia, bytemuck, glam, log, pollster), the sky's
 published techniques and Orbital Laser's native glue (Stink-O, MIT) are in `NOTICES.md`. Built on Horizon by Ludovic
-Marie and the Horizon contributors (MIT), and on horizon-mixins (levzzz, MIT). Written with Claude (Anthropic).
+Marie and the Horizon contributors (MIT), and on horizon-mixins (levzzz, MIT).
+
+**AI disclosure.** The code, tools and documentation in Hydrology were written with Claude (Anthropic), directed, tested and played by James Vickers. The project welcomes AI-assisted contributions.
