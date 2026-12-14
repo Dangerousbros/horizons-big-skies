@@ -48,6 +48,8 @@ pub enum Kind {
     Hall,
     /// Water the water table set (upper tier).
     Table,
+    /// The upper tier's desert caves: sandy galleries, dune chambers, cactus pits, oases.
+    Desert,
     /// The deep tier's own kinds (its numbering).
     Deep(u8),
 }

@@ -16,6 +16,7 @@ use super::{Cell, Chunk, Kind, Sense, Site};
 
 pub mod blend;
 pub mod cavern;
+pub mod desert;
 pub mod halls;
 pub mod ice;
 pub mod karst;
@@ -61,6 +62,12 @@ pub enum Mat {
     IcePillar,
     /// Its frozen falls: packed ice and blue ice in long vertical runs down the wall.
     FrozenFall,
+    /// A desert cave's walls and roof: sandstone in level bands, smooth and cut, a chiseled block here and there.
+    SandWall,
+    /// The same under badlands: red sandstone and the terracotta's bands, as the mesas' faces have them.
+    RedWall,
+    /// An oasis pool's bed: sand, clay and mud.
+    PoolBed,
 }
 
 impl Mat {
@@ -101,6 +108,35 @@ impl Mat {
                 let run = ops::perlin(seed ^ 0x1CE9, (f64::from(x) + f64::from(z)) / 2.5, f64::from(y) / 18.0);
                 if run > 0.25 { "minecraft:blue_ice" } else { "minecraft:packed_ice" }
             }
+            Mat::SandWall => {
+                let band = (f64::from(y) / 1.7 + 1.8 * ops::perlin(seed ^ 0xDE01, f64::from(x) / 31.0, f64::from(z) / 31.0)).sin();
+                match u() {
+                    v if v < 0.004 => "minecraft:chiseled_sandstone",
+                    _ if band > 0.55 => "minecraft:smooth_sandstone",
+                    _ if band < -0.85 => "minecraft:cut_sandstone",
+                    _ => "minecraft:sandstone",
+                }
+            }
+            Mat::RedWall => {
+                const BANDS: [&str; 8] = [
+                    "minecraft:terracotta",
+                    "minecraft:orange_terracotta",
+                    "minecraft:red_sandstone",
+                    "minecraft:yellow_terracotta",
+                    "minecraft:brown_terracotta",
+                    "minecraft:red_terracotta",
+                    "minecraft:white_terracotta",
+                    "minecraft:light_gray_terracotta",
+                ];
+                let warp = 2.5 * ops::perlin(seed ^ 0xDE02, f64::from(x) / 47.0, f64::from(z) / 47.0);
+                let i = ((f64::from(y) + warp) / 2.0).floor() as i64;
+                BANDS[(unit(seed, i, 0, 0xDE03) * BANDS.len() as f64) as usize]
+            }
+            Mat::PoolBed => match u() {
+                v if v < 0.5 => "minecraft:sand",
+                v if v < 0.8 => "minecraft:clay",
+                _ => "minecraft:mud",
+            },
             Mat::Rubble => match u() {
                 v if v < 0.45 => "minecraft:cobblestone",
                 v if v < 0.75 => "minecraft:gravel",
@@ -222,6 +258,7 @@ pub struct Prep {
     pub halls: halls::Near,
     pub karst: karst::Near,
     pub caverns: cavern::Near,
+    pub desert: desert::Near,
 }
 
 impl Prep {
@@ -232,6 +269,7 @@ impl Prep {
             halls: halls::near(world, x0, z0),
             karst: karst::near(world, x0, z0),
             caverns: cavern::near(world, x0, z0),
+            desert: desert::near(world, x0, z0),
         }
     }
 
@@ -242,6 +280,7 @@ impl Prep {
         tubes::column(world, &self.tubes, x, z, c, out);
         sea::column(world, &self.sea, x, z, c, out);
         cavern::column(world, &self.caverns, x, z, c, out);
+        desert::column(world, &self.desert, x, z, c, out);
     }
 }
 
@@ -453,6 +492,7 @@ pub fn decorate(
     ice::decorate(world, x0, z0, look, plan);
     karst::decorate(world, x0, z0, look, plan);
     cavern::decorate(world, x0, z0, look, plan);
+    desert::decorate(world, x0, z0, look, plan);
     blend::decorate(world, x0, z0, look, plan);
 }
 
@@ -464,6 +504,7 @@ pub fn sites_near(world: &Arc<World>, x: i32, z: i32, r: i32) -> Vec<Site> {
     karst::sites_near(world, x, z, r, &mut out);
     sea::sites_near(world, x, z, r, &mut out);
     cavern::sites_near(world, x, z, r, &mut out);
+    desert::sites_near(world, x, z, r, &mut out);
     out
 }
 
@@ -475,4 +516,5 @@ pub fn sense(world: &Arc<World>, x: i32, z: i32, sense: &mut Sense) {
     sea::sense(world, x, z, r, sense);
     springs::sense(world, x, z, r, sense);
     cavern::sense(world, x, z, r, sense);
+    desert::sense(world, x, z, r, sense);
 }

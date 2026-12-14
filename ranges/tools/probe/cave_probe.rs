@@ -48,6 +48,10 @@ struct Tally {
     boxed_open: Vec<String>,
     /// chunks by class: (class, count)
     classes: BTreeMap<String, usize>,
+    /// by class: sand, red sand, gravel and concrete powder over air or a fluid (it falls once updated), and plants
+    /// that can't stand where they are (a cactus beside a block or off sand, sugar cane with no water by its ground)
+    floating: BTreeMap<String, usize>,
+    unrooted: BTreeMap<String, usize>,
 }
 
 impl Tally {
@@ -56,7 +60,8 @@ impl Tally {
             "cave_water": self.cave_water, "cave_lava": self.cave_lava, "dry_columns": self.dry_columns,
             "open_columns": self.open_columns, "openings": self.openings, "large": self.large,
             "structures": self.structures, "classes": self.classes, "flowing": self.flowing, "falling": self.falling,
-            "unsettled": self.unsettled, "fluid_ticks": self.fluid_ticks, "marks": self.marks, "boxed": [self.boxed.0, self.boxed.1], "boxed_open": self.boxed_open})
+            "unsettled": self.unsettled, "fluid_ticks": self.fluid_ticks, "marks": self.marks, "boxed": [self.boxed.0, self.boxed.1], "boxed_open": self.boxed_open,
+            "floating": self.floating, "unrooted": self.unrooted})
     }
     fn from_json(v: &Value) -> Tally {
         let n = |k: &str| v[k].as_u64().unwrap_or(0) as usize;
@@ -73,6 +78,8 @@ impl Tally {
             large: n("large"),
             structures: v["structures"].as_object().map(|o| o.iter().map(|(k, c)| (k.clone(), c.as_u64().unwrap() as usize)).collect()).unwrap_or_default(),
             classes: BTreeMap::new(),
+            floating: serde_json::from_value(v["floating"].clone()).unwrap_or_default(),
+            unrooted: serde_json::from_value(v["unrooted"].clone()).unwrap_or_default(),
             flowing: n("flowing"),
             falling: n("falling"),
             unsettled: n("unsettled"),
@@ -103,7 +110,7 @@ fn open(name: &str) -> bool {
 
 /// The chunks the probe reads, by class.
 fn chunks(map: &Arc<rc::World>) -> Vec<(&'static str, ChunkPos)> {
-    use rc::caves::upper::{halls, ice, karst, sea, tubes};
+    use rc::caves::upper::{desert, halls, ice, karst, sea, tubes};
     let mut out: Vec<(&'static str, ChunkPos)> = Vec::new();
     let mut push = |class: &'static str, x: i32, z: i32, out: &mut Vec<(&'static str, ChunkPos)>| {
         let p = ChunkPos::new(x >> 4, z >> 4);
@@ -230,6 +237,49 @@ fn chunks(map: &Arc<rc::World>) -> Vec<(&'static str, ChunkPos)> {
     for s in sites.iter().take(10) {
         push("sea", (s.min[0] + s.max[0]) / 2, (s.min[2] + s.max[2]) / 2, &mut out);
     }
+    // the desert caves: the oases (their pools and their domes' far sides), cactus pits, dune chambers and galleries
+    let mut oases = desert::oases_near(map, 0, 0, 6000);
+    oases.sort_by(|a, b| a.x.hypot(a.z).total_cmp(&b.x.hypot(b.z)));
+    for o in oases.iter().take(3) {
+        push("oasis", o.pool[0] as i32, o.pool[1] as i32, &mut out);
+        push("oasis", (2.0 * o.x - o.pool[0]) as i32, (2.0 * o.z - o.pool[1]) as i32, &mut out);
+    }
+    let mut pits = desert::pits_near(map, 0, 0, 6000);
+    pits.sort_by(|a, b| a.x.hypot(a.z).total_cmp(&b.x.hypot(b.z)));
+    for p in pits.iter().take(5) {
+        push("cactus pit", p.x as i32, p.z as i32, &mut out);
+    }
+    let (mut dunes, mut galleries) = (0, 0);
+    'dunes: for r in 0..60 {
+        for j in -r..=r {
+            for i in -r..=r {
+                if i.abs().max(j.abs()) != r {
+                    continue;
+                }
+                if let Some(ch) = desert::chamber_in(map, i, j) {
+                    if dunes < 5 {
+                        push("dunes", ch.x as i32, ch.z as i32, &mut out);
+                        dunes += 1;
+                    }
+                    // a gallery near it: a column whose desert cut stands on the galleries' level
+                    for (dx, dz) in [(40, 0), (-40, 0), (0, 40), (0, -40), (60, 30), (-60, -30)] {
+                        let (x, z) = (ch.x as i32 + dx, ch.z as i32 + dz);
+                        let lvl = desert::level(map, x, z) as i32;
+                        if galleries < 5
+                            && rc::caves::upper::column(map, x, z).iter().any(|s| s.kind == rc::caves::Kind::Desert && s.lo == lvl)
+                        {
+                            push("gallery", x, z, &mut out);
+                            galleries += 1;
+                            break;
+                        }
+                    }
+                }
+                if dunes >= 5 && galleries >= 5 {
+                    break 'dunes;
+                }
+            }
+        }
+    }
     let mut n = 0;
     for j in -30..30 {
         for i in -30..30 {
@@ -260,6 +310,38 @@ fn structure_chunks(data: &Arc<GeneratorData>) -> Result<Vec<(&'static str, Chun
             }
         }
     }
+    Ok(out)
+}
+
+/// Chunks that hold a desert pyramid's, trail ruins' (or any desert structure's) start within 12 chunks of the desert
+/// caves' chunks: up to 4 of each kind. (A desert well is a feature, not a structure: the decorated chunks hold any.)
+fn desert_structure_chunks(data: &Arc<GeneratorData>, list: &[(&'static str, ChunkPos)]) -> Result<Vec<(&'static str, ChunkPos)>, Error> {
+    let g = OverworldGenerator::for_world_with_settings(data.clone(), SEED, "minecraft:normal", "minecraft:overworld", true, Some(&stem("ranges:continents")))?;
+    let mut worker = g.worker();
+    let mut kinds: BTreeMap<String, usize> = BTreeMap::new();
+    let mut out: Vec<(&'static str, ChunkPos)> = Vec::new();
+    let mut done = std::collections::BTreeSet::new();
+    for (_, c) in list.iter().filter(|(k, _)| matches!(*k, "oasis" | "cactus pit" | "dunes" | "gallery")) {
+        for cz in c.z - 12..=c.z + 12 {
+            for cx in c.x - 12..=c.x + 12 {
+                if !done.insert((cx, cz)) {
+                    continue;
+                }
+                for start in worker.structure_starts(ChunkPos::new(cx, cz)) {
+                    let n = start.name.as_str();
+                    if !(n.contains("desert") || n.contains("trail_ruins") || n.contains("village_desert")) {
+                        continue;
+                    }
+                    let k = kinds.entry(start.name.clone()).or_default();
+                    if *k < 4 && !out.iter().any(|(_, q)| *q == start.chunk) {
+                        *k += 1;
+                        out.push(("desert structure", start.chunk));
+                    }
+                }
+            }
+        }
+    }
+    println!("desert structures within 12 chunks of the desert caves: {kinds:?}");
     Ok(out)
 }
 
@@ -328,6 +410,38 @@ fn measure(data: &Arc<GeneratorData>, settings: &str, list: &[(&'static str, Chu
                 for y in -63..=top {
                     let id = c.terrain.block(lx, y, lz);
                     let n = name_of(id);
+                    let below = || name_of(c.terrain.block(lx, y - 1, lz));
+                    let fluid_or_air = |b: &str| open(b) || b == "minecraft:water" || b == "minecraft:lava";
+                    if matches!(n, "minecraft:sand" | "minecraft:red_sand" | "minecraft:gravel" | "minecraft:suspicious_sand" | "minecraft:suspicious_gravel")
+                        || n.ends_with("_concrete_powder")
+                    {
+                        let b = below();
+                        if fluid_or_air(b) && !b.contains("snow") {
+                            *t.floating.entry(class.to_string()).or_default() += 1;
+                        }
+                    } else if n == "minecraft:cactus" || n == "minecraft:sugar_cane" {
+                        // (inside the chunk only: its edge's neighbours are in the next chunk's)
+                        let side = |dx: i32, dz: i32| {
+                            let (ax, az) = (lx + dx, lz + dz);
+                            ((0..16).contains(&ax) && (0..16).contains(&az)).then(|| name_of(c.terrain.block(ax, y, az)))
+                        };
+                        let ways = [(1, 0), (-1, 0), (0, 1), (0, -1)];
+                        let b = below();
+                        let bad = if n == "minecraft:cactus" {
+                            !matches!(b, "minecraft:sand" | "minecraft:red_sand" | "minecraft:cactus")
+                                || ways.iter().any(|&(dx, dz)| side(dx, dz).is_some_and(|s| !open(s) && s != "minecraft:water"))
+                        } else {
+                            b != "minecraft:sugar_cane"
+                                && !ways.iter().any(|&(dx, dz)| {
+                                    let (ax, az) = (lx + dx, lz + dz);
+                                    !((0..16).contains(&ax) && (0..16).contains(&az))
+                                        || matches!(name_of(c.terrain.block(ax, y - 1, az)), "minecraft:water" | "minecraft:frosted_ice")
+                                })
+                        };
+                        if bad {
+                            *t.unrooted.entry(class.to_string()).or_default() += 1;
+                        }
+                    }
                     if n == "minecraft:water" {
                         match level_of(id) {
                             Some(1..=7) => t.flowing += 1,
@@ -660,6 +774,8 @@ fn main() -> Result<(), Error> {
     }
     let mut list = chunks(&map);
     list.extend(structure_chunks(&data)?);
+    let desert = desert_structure_chunks(&data, &list)?;
+    list.extend(desert);
     if std::env::var("CAVE_PROBE_CHILD").is_ok() {
         let t = measure(&data, "ranges:continents", &list, true)?;
         println!("RESULT {}", t.to_json());
@@ -717,6 +833,8 @@ fn main() -> Result<(), Error> {
     }
     println!("structures reaching the chunks: on {:?}\n                                off {:?}\n                                vanilla {:?}", on.structures, off.structures, vanilla.structures);
     println!("structures {} (on and off)", if on.structures == off.structures { "the same" } else { "DIFFER" });
+    println!("sand and gravel over air or a fluid, by class: on {:?}\n                                          off {:?}", on.floating, off.floating);
+    println!("cacti and sugar cane that can't stand, by class: on {:?}\n                                          off {:?}", on.unrooted, off.unrooted);
     println!("ms a decorated region: on {:.1}, off {:.1}, vanilla {:.1}", on.ms / n as f64, off.ms / n as f64, vanilla.ms / n as f64);
     skylights(&data, &map)?;
     if let Some(dir) = args.get(2) {

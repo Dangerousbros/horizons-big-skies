@@ -57,6 +57,7 @@ fn caves_keep_their_cover_but_at_their_entrances() {
                     Kind::Karst => karst::near(&world, x & !15, z & !15).sinks.iter().any(|k| (k.x - f64::from(x)).hypot(k.z - f64::from(z)) < k.r + 1.5),
                     Kind::Tube => true,
                     Kind::Sea => true,
+                    Kind::Desert => desert_entrance(&world, x, z),
                     _ => false,
                 };
                 assert!(ok, "{:?} cut to y {} at {x} {z}, ground {ground:.1}", s.kind, s.hi);
@@ -64,6 +65,15 @@ fn caves_keep_their_cover_but_at_their_entrances() {
         });
     }
     assert!(checked > 0, "no entrance or tube in the windows");
+}
+
+/// Whether x z is in a desert cave's entrance: a cactus pit (out to its softened rim) or an oasis's skylight (out to
+/// its funnel).
+fn desert_entrance(world: &std::sync::Arc<continents::World>, x: i32, z: i32) -> bool {
+    use continents::caves::upper::desert;
+    let (fx, fz) = (f64::from(x) + 0.5, f64::from(z) + 0.5);
+    desert::pits_near(world, x, z, 40).iter().any(|p| (fx - p.x).hypot(fz - p.z) < (p.r + 2.0) / 0.85 + 0.5)
+        || desert::oases_near(world, x, z, 60).iter().any(|o| (fx - o.sky[0]).hypot(fz - o.sky[1]) < (o.sky[2] + 3.0) / 0.85 + 0.5)
 }
 
 #[test]
@@ -550,5 +560,90 @@ fn ice_caverns_keep_over_the_deep_dark() {
         }
         println!("seed {seed}: {} caverns, {cols} columns, the band at least {least} over the deep dark", caverns.len());
         assert!(!caverns.is_empty());
+    }
+}
+
+/// The desert caves (James: "sandy caves with dry winds and cacti pits. Underground oasis' and such also"): on four
+/// seeds, how much of the arid country they lie under, their dune chambers, cactus pits and oases; and, in the
+/// blocks the tier makes about each oasis, pit and a run of galleries, no sand or gravel over air and no water open
+/// beside air (the pool sealed and still).
+#[test]
+fn desert_caves_hold_their_sand_and_water() {
+    use continents::caves::upper::desert;
+    let falls = |b: &str| matches!(b.split('[').next().unwrap_or(b), "minecraft:sand" | "minecraft:red_sand" | "minecraft:gravel");
+    for seed in [SEED, 777, 4242, -90210] {
+        let world = continents::world(seed);
+        // the province's share of the arid country, on a grid
+        let (mut arid, mut under) = (0, 0);
+        for j in -60..60 {
+            for i in -60..60 {
+                let (x, z) = (i * 64, j * 64);
+                let c = world.cached_column(x, z);
+                if continents::ecology::arid(&c) && c.water <= DRY {
+                    arid += 1;
+                    under += usize::from(desert::province(&world, x, z, &c) > 0.5);
+                }
+            }
+        }
+        let oases = desert::oases_near(&world, 0, 0, 4000);
+        let pits = desert::pits_near(&world, 0, 0, 4000);
+        let mut chambers = 0;
+        for j in -50..50 {
+            for i in -50..50 {
+                chambers += usize::from(desert::chamber_in(&world, i, j).is_some());
+            }
+        }
+        println!("seed {seed}: arid columns {arid}, under the desert caves {under}; within 4 km: {} oases, {} pits, {chambers} dune chambers",
+            oases.len(), pits.len());
+        // the blocks about each oasis and pit (and a gallery run beside them)
+        let mut places: Vec<(i32, i32, i32)> = oases.iter().take(3).map(|o| (o.x as i32, o.z as i32, o.r as i32 + 8)).collect();
+        places.extend(pits.iter().take(4).map(|p| (p.x as i32, p.z as i32, p.r as i32 + 4)));
+        let (mut blocks, mut sand, mut water) = (0usize, 0usize, 0usize);
+        for &(cx, cz, r) in &places {
+            let (lo, hi) = (0, 200);
+            let mut cols = std::collections::HashMap::new();
+            for z in cz - r - 1..=cz + r + 1 {
+                for x in cx - r - 1..=cx + r + 1 {
+                    cols.insert((x, z), upper::column_blocks(&world, x, z, lo, hi));
+                }
+            }
+            // (a block the tier leaves alone is the ground's: solid under the map's ground, air over it)
+            let at = |x: i32, y: i32, z: i32| -> &'static str {
+                let g = world.cached_column(x, z).ground;
+                match cols.get(&(x, z)).and_then(|v| v.get((y - lo) as usize).copied().flatten()) {
+                    Some((b, _)) => b,
+                    None if (y as f32) < g => "minecraft:stone",
+                    None => "minecraft:air",
+                }
+            };
+            for z in cz - r..=cz + r {
+                for x in cx - r..=cx + r {
+                    let g = f64::from(world.cached_column(x, z).ground);
+                    for s in upper::column(&world, x, z) {
+                        if s.kind == Kind::Desert && s.mode == Mode::Cut && f64::from(s.hi) > g - COVER {
+                            assert!(desert_entrance(&world, x, z), "seed {seed}: the desert cave cut to {} at {x} {z}, ground {g:.1}", s.hi);
+                        }
+                    }
+                    for y in lo + 1..hi - 1 {
+                        let Some(Some((b, Kind::Desert))) = cols[&(x, z)].get((y - lo) as usize).copied() else { continue };
+                        blocks += 1;
+                        if falls(b) {
+                            sand += 1;
+                            assert!(at(x, y - 1, z) != "minecraft:air", "seed {seed}: {b} over air at {x} {y} {z}");
+                        }
+                        if b == "minecraft:water" {
+                            water += 1;
+                            for (dx, dy, dz) in [(1, 0, 0), (-1, 0, 0), (0, 0, 1), (0, 0, -1), (0, -1, 0)] {
+                                let n = at(x + dx, y + dy, z + dz);
+                                assert!(n != "minecraft:air" && !falls(n) || n == "minecraft:sand" && dy == -1,
+                                    "seed {seed}: the oasis's water at {x} {y} {z} beside {n} ({dx} {dy} {dz})");
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        println!("  {blocks} blocks of the desert caves checked: {sand} sand and gravel all resting on ground, {water} water all held");
+        assert!(under > 0 && !pits.is_empty(), "seed {seed}: no desert caves");
     }
 }

@@ -1,0 +1,1 @@
+{"copy_of":"minecraft:dripstone_caves","chosen":"cave","remove":["minecraft:large_dripstone","minecraft:dripstone_cluster","minecraft:pointed_dripstone"],"swap":{"minecraft:ore_copper_large":"minecraft:ore_copper"},"merge":{"effects":{"water_color":"#4fa6a0"}}}
