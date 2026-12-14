@@ -451,7 +451,8 @@ fn shapes(world: &Arc<World>, near: &Near, x: i32, z: i32, c: &Column, out: &mut
         let top = (pt.ground - sag).min(ground).floor();
         out.extend(Span::new(top, ground + OVERCUT, Mode::Cut, AIR, k));
         out.extend(Span::new(top - 1.0, top, Mode::Line, sand, k));
-        out.extend(Span::new(top - 4.0, top - 1.0, Mode::Line, sandstone, k));
+        // (sandstone 9 deep: the surface's sand is painted on stone, and none is left under the pit to hang)
+        out.extend(Span::new(top - 10.0, top - 1.0, Mode::Line, sandstone, k));
     }
     // the oases
     for o in &near.oases {
@@ -481,7 +482,7 @@ fn oasis_column(seed: u64, o: &Oasis, x: i32, z: i32, fx: f64, fz: f64, ground: 
         let top = (ground - 2.5 * (1.0 - t)).floor();
         out.extend(Span::new(top, ground + OVERCUT, Mode::Cut, AIR, k));
         out.extend(Span::new(top - 1.0, top, Mode::Line, sand, k));
-        out.extend(Span::new(top - 4.0, top - 1.0, Mode::Line, sandstone, k));
+        out.extend(Span::new(top - 10.0, top - 1.0, Mode::Line, sandstone, k));
     }
     if ds >= sr && ds < sr + 1.6 {
         // (the throat's rock: sandstone, so no sand hangs in it)
@@ -603,17 +604,8 @@ pub fn decorate(world: &Arc<World>, x0: i32, z0: i32, look: &mut dyn FnMut([i32;
             if spans.is_empty() {
                 continue;
             }
+            // (sand over a hole is set in sandstone by support.rs, after all the tier's decoration)
             let red = spans.iter().any(|s| s.mat == Mat::RedWall || s.mat == Mat::Block("minecraft:red_sand"));
-            // sand over air: sandstone (from the lowest up, so the sand over it rests on it)
-            let mut fixed: Vec<i32> = Vec::new();
-            for s in spans.iter().filter(|s| matches!(s.mat, Mat::Block("minecraft:sand" | "minecraft:red_sand"))) {
-                for y in s.lo..s.hi {
-                    if air(look([x, y - 1, z])) && !fixed.contains(&(y - 1)) && look([x, y, z]) == Cell::Solid {
-                        plan.push(([x, y, z], if red { "minecraft:red_sandstone" } else { "minecraft:sandstone" }));
-                        fixed.push(y);
-                    }
-                }
-            }
             // the pits' and the dunes' plants and bones: on a sand floor, open over it
             let pit = near.pits.iter().find(|p| (f64::from(x) + 0.5 - p.x).hypot(f64::from(z) + 0.5 - p.z) < p.r * 0.85);
             let dune = near.chambers.iter().any(|ch| (f64::from(x) + 0.5 - ch.x).hypot(f64::from(z) + 0.5 - ch.z) < ch.r * 0.8);

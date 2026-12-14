@@ -22,6 +22,7 @@ pub mod ice;
 pub mod karst;
 pub mod sea;
 pub mod springs;
+pub mod support;
 pub mod table;
 pub mod tubes;
 use std::sync::Arc;
@@ -494,6 +495,7 @@ pub fn decorate(
     cavern::decorate(world, x0, z0, look, plan);
     desert::decorate(world, x0, z0, look, plan);
     blend::decorate(world, x0, z0, look, plan);
+    support::decorate(world, x0, z0, look, plan);
 }
 
 /// The tier's cave volumes within r blocks of x z.

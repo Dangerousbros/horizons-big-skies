@@ -52,6 +52,8 @@ struct Tally {
     /// that can't stand where they are (a cactus beside a block or off sand, sugar cane with no water by its ground)
     floating: BTreeMap<String, usize>,
     unrooted: BTreeMap<String, usize>,
+    /// the floating blocks, as "class x y z name" (to find those on only)
+    floating_at: Vec<String>,
 }
 
 impl Tally {
@@ -61,7 +63,7 @@ impl Tally {
             "open_columns": self.open_columns, "openings": self.openings, "large": self.large,
             "structures": self.structures, "classes": self.classes, "flowing": self.flowing, "falling": self.falling,
             "unsettled": self.unsettled, "fluid_ticks": self.fluid_ticks, "marks": self.marks, "boxed": [self.boxed.0, self.boxed.1], "boxed_open": self.boxed_open,
-            "floating": self.floating, "unrooted": self.unrooted})
+            "floating": self.floating, "unrooted": self.unrooted, "floating_at": self.floating_at})
     }
     fn from_json(v: &Value) -> Tally {
         let n = |k: &str| v[k].as_u64().unwrap_or(0) as usize;
@@ -80,6 +82,7 @@ impl Tally {
             classes: BTreeMap::new(),
             floating: serde_json::from_value(v["floating"].clone()).unwrap_or_default(),
             unrooted: serde_json::from_value(v["unrooted"].clone()).unwrap_or_default(),
+            floating_at: serde_json::from_value(v["floating_at"].clone()).unwrap_or_default(),
             flowing: n("flowing"),
             falling: n("falling"),
             unsettled: n("unsettled"),
@@ -418,6 +421,7 @@ fn measure(data: &Arc<GeneratorData>, settings: &str, list: &[(&'static str, Chu
                         let b = below();
                         if fluid_or_air(b) && !b.contains("snow") {
                             *t.floating.entry(class.to_string()).or_default() += 1;
+                            t.floating_at.push(format!("{class} {x} {y} {z} {n}"));
                         }
                     } else if n == "minecraft:cactus" || n == "minecraft:sugar_cane" {
                         // (inside the chunk only: its edge's neighbours are in the next chunk's)
@@ -835,6 +839,15 @@ fn main() -> Result<(), Error> {
     println!("structures {} (on and off)", if on.structures == off.structures { "the same" } else { "DIFFER" });
     println!("sand and gravel over air or a fluid, by class: on {:?}\n                                          off {:?}", on.floating, off.floating);
     println!("cacti and sugar cane that can't stand, by class: on {:?}\n                                          off {:?}", on.unrooted, off.unrooted);
+    {
+        let (a, b): (std::collections::BTreeSet<&String>, std::collections::BTreeSet<&String>) =
+            (on.floating_at.iter().collect(), off.floating_at.iter().collect());
+        let only: Vec<&&String> = a.difference(&b).collect();
+        println!("floating blocks with the caves on only: {} (off only: {})", only.len(), b.difference(&a).count());
+        for p in only.iter().take(40) {
+            println!("  on only: {p}");
+        }
+    }
     println!("ms a decorated region: on {:.1}, off {:.1}, vanilla {:.1}", on.ms / n as f64, off.ms / n as f64, vanilla.ms / n as f64);
     skylights(&data, &map)?;
     if let Some(dir) = args.get(2) {
