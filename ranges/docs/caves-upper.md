@@ -93,9 +93,31 @@ James: "No floating sand or gravel: everything that falls needs support."
   - no `ranges:*` biome in vanilla worlds;
   - cacti and sugar cane that can't stand: 0;
   - ores −3.5% against caves off, as before.
-- **Floating sand** in the d0f4137 build was higher with caves on in the pit chunks (39 vs 28) and in the sinkhole
-  chunks (51 vs 34). The support pass and the deeper pit lining (50fe869) are the fix. Its build is waiting for the
-  build script's stale-stage fix (see Gaps).
+- **Floating sand and gravel** (cave_probe, the c809902 build):
+  - The d0f4137 build had more with caves on in the pit chunks (39 vs 28) and the sinkhole chunks (51 vs 34). The
+    support pass and the deeper pit lining fixed the desert classes:
+
+    | Class | On | Off |
+    |---|---|---|
+    | cactus pit | 27 | 28 |
+    | dunes | 9 | 11 |
+    | gallery | 46 | 46 |
+    | oasis | 17 | 18 |
+
+  - Across all classes: 1447 on, 1496 off.
+  - Blocks that float only with caves on: 107, against 156 only with caves off. Every one of the 40 listed is gravel,
+    none is sand.
+  - The gravel comes in small clusters at the roofs and walls of the other upper caves (caverns, halls, karst,
+    island tubes). It reads as vanilla's gravel ore blobs exposed where a cave opens beside them.
+  - Sinkhole (43 vs 34), spring, sea, land and hall chunks still have a few more with caves on.
+  - Decoration sees gravel as solid rock, like stone, so the support pass can't find it. That needs a way to tell
+    loose blocks apart in the shared `Cell` (see Gaps).
+- **That build otherwise:**
+  - `features_probe` 24/24;
+  - no tick over 50 ms (max 4.0 ms at the oasis);
+  - the structures and the biome counts as above;
+  - the stale-build check clean;
+  - a decorated region costs 1.43 times caves off (1.42 before the support pass).
 
 ### Renders
 
@@ -111,9 +133,9 @@ are lit by daylight only.
 
 ### Gaps
 
-- **Unconfirmed in the engine:** the floating-sand counts after 50fe869, and the list of blocks that float only with
-  caves on. A build hit a build-script bug: the stage was copied with old file times after waiting for the lock, so
-  cargo built the previous session's code. The fix belongs to the build-infrastructure session.
+- **Vanilla gravel left hanging:** some of vanilla's gravel blobs exposed by the other upper caves still hang over air
+  with caves on, a few per class. A `Cell::Loose` in the shared cell map would let the support pass set them in
+  stone. Hydrology has been asked whether to do it here or as a follow-up.
 - **The preview's look:** it draws water almost clear, plants as cubes, and the ground over the caves as stone, not
   the desert's sand.
 - **The oasis is dim** away from its skylight, as any skylit cave is in the game without shaders.
