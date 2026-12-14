@@ -31,6 +31,14 @@ What keeps a build quick (docs/build-speed.md):
 - the lock is released once everything is built: the probes, the server-tick runs, the frames and the install run
   from copies in the scratch folder. (--test still runs under the lock: cargo test builds and runs in one.)
 
+What keeps a build right (cargo rebuilds a file only if its time is newer than the crate's last compile):
+- every file written into the stage gets the time it is written, under the lock (horizon-mixins runs before the lock,
+  and a copy that kept its scratch time could be older than another session's compile during the wait: built stale);
+- `stage-features/.modpack-compiled.json` records the tree (a hash of every stage file) the game was last compiled
+  from. Before cargo, every file whose hash differs from it is touched, whatever the stage's record says;
+- after the game's cargo call, every crate that cargo reports as fresh is checked against its dep-info: one that
+  lists a file that changed since the recorded compile was not rebuilt, and the build stops ("stale build").
+
 --probe also builds and runs Ranges' features_probe (vanilla worlds unchanged: 24 of 24).
 --server-tick also builds and runs tools/modpack/probe/server_tick.rs: the server thread's tick while a new Continents
 world generates round spawn, with Big Skies' server half off, as it was and as it is (each a process of its own,
@@ -66,6 +74,11 @@ RESOURCES = Path(os.environ["APPDATA"]) / "horizon-launcher" / "versions" / "nig
 # What the stage was last built from, and how it was left (see `stage_unchanged`).
 RECORD = STAGE / ".modpack-stage.json"
 RECORD_VERSION = 2
+# The tree (stage path: SHA-1) the game was last compiled from: what cargo's artifacts hold, not what was synced.
+# Kept apart from RECORD (which a build drops while it changes the stage) and deleted by older scripts' syncs, so a
+# stage built by anything else counts as compiled from nothing.
+COMPILED = STAGE / ".modpack-compiled.json"
+SELF = (RECORD.name, RECORD.with_suffix(".tmp").name, COMPILED.name)
 # The stage's folders this script generates (not horizon-mixins): a sync from horizon-mixins' output leaves them be.
 GENERATED = ("native-api/", "crates/native-game/", "crates/native-probes/")
 # (the root manifest and lock are horizon-mixins' with the generated members added: written here, not synced)
@@ -87,6 +100,17 @@ PROBES = {
     "cave_probe": HERE / "ranges" / "tools" / "probe" / "cave_probe.rs",
 }
 PROBE_MODULES = [HERE / "ranges" / "tools" / "probe" / "vanilla_hash.rs"]
+TESTS = HERE / "tools" / "modpack" / "tests"
+FRAMES = HERE / "tools" / "modpack" / "examples" / "skies_frames.rs"
+# The worktree's files the generated packages copy, read with the bundles before the lock: a build that waits for the
+# lock still builds the tree it started from, whatever happens in the worktree meanwhile.
+HERE_FILES = {}
+
+
+def read_here_files():
+    for p in [*PROBES.values(), *PROBE_MODULES, *sorted(TESTS.glob("*.rs")), FRAMES]:
+        if p.is_file():
+            HERE_FILES[p] = p.read_bytes()
 
 ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
 ap.add_argument("--without", default="", help="mods to leave out, by id (comma-separated)")
@@ -105,9 +129,8 @@ ap.add_argument("--install", metavar="DIR", help="copy the game into DIR/bin (DI
 ap.add_argument("--session", default="modpack-synergy (combined client)", help="the name written in stage.lock")
 ap.add_argument("--wait", type=float, default=0.0, help="minutes to wait for another session's lock (default: none)")
 ap.add_argument("--cargo-timings", action="store_true", help="pass --timings to cargo's builds (reports in the cache)")
-args = ap.parse_args()
-left_out = {m for m in args.without.split(",") if m}
-mods = [(i, c) for i, c in MODS if i not in left_out]
+args = None
+mods = []
 START = time.time()
 
 
@@ -127,6 +150,29 @@ def cargo(command, *cargs, env=None):
     e = dict(os.environ, CARGO_TARGET_DIR=str(TARGET), **(env or {}))
     timings = ["--timings"] if args.cargo_timings and command == "build" else []
     run(["cmd", "/c", str(CARGO), command, *timings, *cargs], env=e, cwd=STAGE)
+
+
+def cargo_artifacts(*cargs):
+    """`cargo build` with JSON messages: its compiler-artifact messages (one per unit, each saying if it was fresh).
+    Diagnostics and progress still go to the console as usual."""
+    e = dict(os.environ, CARGO_TARGET_DIR=str(TARGET))
+    timings = ["--timings"] if args.cargo_timings else []
+    cmd = ["cmd", "/c", str(CARGO), "build", *timings, "--message-format=json-render-diagnostics", *cargs]
+    say(" ".join(cmd))
+    out = []
+    with subprocess.Popen(cmd, env=e, cwd=STAGE, stdout=subprocess.PIPE, text=True, encoding="utf-8",
+                          errors="replace") as p:
+        for line in p.stdout:
+            try:
+                msg = json.loads(line)
+            except ValueError:
+                print(line, end="", flush=True)
+                continue
+            if msg.get("reason") == "compiler-artifact":
+                out.append(msg)
+    if p.returncode:
+        sys.exit(f"failed ({p.returncode}): cargo build")
+    return out
 
 
 # ---- the lock ----
@@ -234,12 +280,12 @@ def mixin_key(mixins):
 
 
 def listing():
-    """Every file in the stage (but the record) with its size and time: what cargo would see."""
+    """Every file in the stage (but this script's records) with its size and time: what cargo would see."""
     out = {}
     for root, _, files in os.walk(STAGE):
         for f in files:
             p = Path(root) / f
-            if p == RECORD:
+            if root == str(STAGE) and f in SELF:
                 continue
             st = p.stat()
             out[p.relative_to(STAGE).as_posix()] = [st.st_size, st.st_mtime_ns]
@@ -285,6 +331,84 @@ def hashes_of(fresh):
     return out
 
 
+def sha1(data):
+    return hashlib.sha1(data).hexdigest()
+
+
+def tree_of(hashes, files):
+    """The stage's tree as cargo will build it: horizon-mixins' files (their hashes), the generated packages and the
+    root manifest and lock (as they stand in the stage), each with a SHA-1."""
+    tree = dict(hashes)
+    tree.update((rel, sha1(data)) for rel, data in files.items())
+    for n in ROOT_FILES:
+        if (STAGE / n).is_file():
+            tree[n] = sha1((STAGE / n).read_bytes())
+    return tree
+
+
+def read_compiled():
+    try:
+        return json.loads(COMPILED.read_text(encoding="utf-8")).get("tree", {})
+    except (FileNotFoundError, ValueError):
+        return {}
+
+
+def write_compiled(tree):
+    tmp = COMPILED.with_suffix(".tmp")
+    tmp.write_text(json.dumps({"session": args.session, "time": f"{datetime.datetime.now():%Y-%m-%d %H:%M:%S}",
+                               "tree": tree}), encoding="utf-8")
+    os.replace(tmp, COMPILED)
+
+
+def touch_uncompiled(tree, compiled):
+    """Every stage file whose bytes the last compile didn't have, given the time now: cargo goes by times, and a file
+    can hold new bytes under an old time (a copy that kept its time, a build stopped before its compile)."""
+    changed = sorted(rel for rel, h in tree.items() if compiled.get(rel) != h)
+    for rel in changed:
+        if (STAGE / rel).is_file():
+            os.utime(STAGE / rel)
+    say(f"tree: {len(changed)} of {len(tree)} files differ from the last compiled tree"
+        + (" (none recorded: all)" if not compiled else "") + (", touched" if changed else ""))
+    return set(changed)
+
+
+def dep_info_sources(unit):
+    """The stage files (as tree paths) a compiled unit was built from, from rustc's dep-info beside its output."""
+    for name in unit.get("filenames", []):
+        out = Path(name)
+        if out.parent.name != "deps":
+            continue
+        for stem in (out.stem, out.stem.removeprefix("lib")):
+            d = out.with_name(stem + ".d")
+            if d.is_file():
+                first = d.read_text(encoding="utf-8", errors="replace").splitlines()[0]
+                paths = [s.replace("\\ ", " ") for s in re.split(r"(?<!\\) ", first.split(": ", 1)[1]) if s]
+                rels = []
+                for s in paths:
+                    p = Path(s)
+                    if p.is_absolute():
+                        try:
+                            p = p.relative_to(STAGE)
+                        except ValueError:
+                            continue
+                    rels.append(p.as_posix())
+                return rels
+    return None
+
+
+def stale_units(units, changed):
+    """The units cargo called fresh although a stage file they were built from has changed since the last compile."""
+    stale = []
+    for unit in units:
+        if not unit.get("fresh") or not changed:
+            continue
+        sources = dep_info_sources(unit)
+        hit = sorted(set(sources or ()) & changed)
+        if hit:
+            stale.append((unit["target"]["name"], hit))
+    return stale
+
+
 def apply_mixins(mixins, fresh):
     # (horizon-mixins writes only a fresh folder on Windows: into the scratch one, then the changed files into the stage)
     run([MIXINS, "apply", "--workspace", SOURCE, "--mods", mixins, "--out", fresh])
@@ -302,7 +426,7 @@ def write_if_changed(path, data):
 
 
 def ours(rel):
-    return rel.startswith(GENERATED) or rel in ROOT_FILES
+    return rel.startswith(GENERATED) or rel in ROOT_FILES or rel in SELF
 
 
 def sync(src, dest, hashes, known):
@@ -325,12 +449,14 @@ def sync(src, dest, hashes, known):
             if r in same and same[r] == hashes.get(r):
                 continue
             if not b.is_file() or a.stat().st_size != b.stat().st_size or not filecmp.cmp(a, b, shallow=False):
-                shutil.copy2(a, b)
+                # (copyfile, not copy2: the copy gets the time now. horizon-mixins wrote `a` before the lock, and
+                # another session may have compiled since: an older time would leave its crate unbuilt)
+                shutil.copyfile(a, b)
                 changed += 1
     for root, dirs, files in os.walk(dest, topdown=False):
         for f in files:
             b = Path(root) / f
-            if b not in seen and b != RECORD and not ours(b.relative_to(dest).as_posix()):
+            if b not in seen and not ours(b.relative_to(dest).as_posix()):
                 b.unlink()
                 removed += 1
         if not any(Path(root).iterdir()) and Path(root) != dest:
@@ -417,11 +543,10 @@ def generated_files(bundles, staged):
             "fn main() {\n    std::hint::black_box(&MOD_API_LEVEL);\n    let mods: horizon_client::mod_api::Mods = vec![\n"
             f"{hooks}    ].into();\n{naming}    horizon_client::entry::main_with(mods);\n}}\n").encode()
         # (staged whether or not this build runs them: cargo only builds them when asked, and kept, they stay built)
-        for f in sorted((HERE / "tools" / "modpack" / "tests").glob("*.rs")):
-            files[f"crates/native-game/tests/{f.name}"] = f.read_bytes()
+        for f in sorted(p for p in HERE_FILES if p.parent == TESTS):
+            files[f"crates/native-game/tests/{f.name}"] = HERE_FILES[f]
         if {"ranges", "big_skies"} <= set(order):
-            f = HERE / "tools" / "modpack" / "examples" / "skies_frames.rs"
-            files[f"crates/native-game/examples/{f.name}"] = f.read_bytes()
+            files[f"crates/native-game/examples/{FRAMES.name}"] = HERE_FILES[FRAMES]
         members += [f"native-api/{m}" for m in order] + ["crates/native-game"]
     if "ranges" in staged:
         # (normal dependencies only, on crates the game builds with these features: built in the game's own cargo call,
@@ -435,9 +560,9 @@ def generated_files(bundles, staged):
             + '[dependencies]\nhorizon-core = { path = "../horizon-core" }\nhorizon-world = { path = "../horizon-world" }\n'
             'serde_json = { version = "1.0.151", features = ["raw_value"] }\n').encode()
         for n, f in PROBES.items():
-            files[f"crates/native-probes/src/{n}.rs"] = f.read_bytes()
+            files[f"crates/native-probes/src/{n}.rs"] = HERE_FILES[f]
         for f in PROBE_MODULES:
-            files[f"crates/native-probes/src/{f.name}"] = f.read_bytes()
+            files[f"crates/native-probes/src/{f.name}"] = HERE_FILES[f]
         members.append("crates/native-probes")
     return order, files, members
 
@@ -495,6 +620,7 @@ def main():
     try:
         for mod_id, cmd in mods:
             run([*cmd, str(bundles), "--out", str(scratch / f"{mod_id}.hnmod")])
+        read_here_files()
         # the bundles with injections, as horizon-mixins reads them
         mixins = scratch / "mixins"
         with_injections = []
@@ -543,10 +669,22 @@ def main():
             stage_generated(files)
             stage_root(base, members)
             write_record(key, base, hashes)
+            # Whatever the record says, a file the last compile didn't have gets the time now, so cargo rebuilds it.
+            compiled = read_compiled()
+            changed = touch_uncompiled(tree_of(hashes, files), compiled)
             game = (["-p", "horizon-native-game"] if order else ["--locked", "-p", "horizon-client"]) + ["-p", "horizon-client-lib"]
             # The game alone, in the same cargo call as ever: features are unified over the packages a call builds, so
             # nothing the probes ask for can reach the game.
-            cargo("build", "--offline", "--profile", "fast", *game, "--bin", "horizon-client", "--bin", "horizon-ctl")
+            units = cargo_artifacts("--offline", "--profile", "fast", *game, "--bin", "horizon-client", "--bin", "horizon-ctl")
+            stale = stale_units(units, changed)
+            if stale:
+                COMPILED.unlink(missing_ok=True)  # (the next build touches every file)
+                sys.exit("stale build: cargo kept these crates although files they are built from changed since the "
+                         "last compile:\n" + "\n".join(f"  {n}: {', '.join(h[:3])}{' ...' if len(h) > 3 else ''}"
+                                                       for n, h in stale))
+            write_compiled(tree_of(hashes, files))  # (with Cargo.lock as cargo left it)
+            say(f"checked: {sum(not u.get('fresh') for u in units)} units rebuilt, {sum(bool(u.get('fresh')) for u in units)} fresh, "
+                f"none fresh with a changed source")
             exe = TARGET / "fast" / "horizon-client.exe"
             say(f"built {exe} ({exe.stat().st_size:,} bytes) with {', '.join(m for m, _ in mods)}")
             runs = scratch / "run"
@@ -564,7 +702,7 @@ def main():
                 cargo("build", "--offline", "--profile", "fast", *game, "-p", "horizon-native-probes",
                       *[a for n in probes for a in ("--bin", n)])
             if args.test and order:
-                names = [a for f in sorted((HERE / "tools" / "modpack" / "tests").glob("*.rs")) for a in ("--test", f.stem)]
+                names = [a for f in sorted(p for p in HERE_FILES if p.parent == TESTS) for a in ("--test", f.stem)]
                 # (with the build's own packages, so cargo unifies the same features and reuses what it built)
                 cargo("test", "--offline", "--profile", "fast", "-p", "horizon-native-game", "-p", "horizon-client-lib", *names,
                       "--", "--nocapture")
@@ -611,4 +749,8 @@ def main():
         shutil.rmtree(scratch, ignore_errors=True)
 
 
-main()
+if __name__ == "__main__":
+    args = ap.parse_args()
+    left_out = {m for m in args.without.split(",") if m}
+    mods = [(i, c) for i, c in MODS if i not in left_out]
+    main()
