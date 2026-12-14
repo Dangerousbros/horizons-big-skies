@@ -14,6 +14,8 @@ const ABOVE: i32 = 10;
 const BELOW: i32 = 28;
 /// A column without slag.
 pub const NONE: f32 = -1.0e4;
+/// The four sides of a column.
+const SIDES: [[i32; 2]; 4] = [[1, 0], [-1, 0], [0, 1], [0, -1]];
 /// The biome whose lava is slag.
 pub const BIOME: &str = "ranges:copper_caves";
 
@@ -51,11 +53,14 @@ impl SlagMap {
     /// The slag round `centre` (the head, a block) in `world`: lava (`classes`) with no lava over it, in a column
     /// whose block there is in a slag biome (`slag_biome`, by the world's biome id), its height by how full it is
     /// (`amount`: a block state's lava, 8 a source, 1 to 7 running, as the game fills it: its top that many ninths
-    /// up).
+    /// up). Only Ranges' slag streams (caves.md 11): lava banked by their rim (`rim`: smooth basalt, blackstone)
+    /// beside it, or joined to lava that is (a pool's middle); the crust drifting away from the stream's head (the
+    /// magma fissure beside its first lava) toward its pool.
     pub fn build<W: World + ?Sized>(
         world: &W,
         classes: &[u8],
         amount: &dyn Fn(u32) -> u8,
+        rim: &dyn Fn(u32) -> bool,
         slag_biome: &dyn Fn(u16) -> bool,
         centre: [i32; 3],
     ) -> Self {
@@ -63,6 +68,9 @@ impl SlagMap {
         let mut map = Self::empty(origin);
         let class_of = |id: u32| classes.get(id as usize).copied().unwrap_or(class::SOLID);
         let mut level = vec![NONE; SIDE * SIDE];
+        // (each slag column's: banked by a rim beside it; a stream's head, the fissure beside it)
+        let mut banked = vec![false; SIDE * SIDE];
+        let mut head = vec![false; SIDE * SIDE];
         for j in 0..SIDE {
             for i in 0..SIDE {
                 let (x, z) = (origin[0] + i as i32, origin[1] + j as i32);
@@ -77,11 +85,60 @@ impl SlagMap {
                         if world.biome([x, y, z]).is_some_and(slag_biome) {
                             let full = f32::from(amount(id).clamp(1, 8));
                             level[j * SIDE + i] = y as f32 + full / 9.0;
+                            for [dx, dz] in SIDES {
+                                let beside = world.block([x + dx, y, z + dz]);
+                                banked[j * SIDE + i] |= rim(beside);
+                                head[j * SIDE + i] |= class_of(beside) == class::MAGMA;
+                            }
                         }
                         break;
                     }
                     above_lava = lava;
                     y -= 1;
+                }
+            }
+        }
+        // only the streams: the banked lava, and the lava joined to it (across, a step up or down at most)
+        let mut kept = vec![false; SIDE * SIDE];
+        let mut queue: std::collections::VecDeque<usize> = (0..SIDE * SIDE).filter(|&c| banked[c] && level[c] > NONE).collect();
+        for &c in &queue {
+            kept[c] = true;
+        }
+        fn joined(c: usize, level: &[f32]) -> Vec<usize> {
+            let (i, j) = ((c % SIDE) as i32, (c / SIDE) as i32);
+            SIDES
+                .into_iter()
+                .filter_map(|[di, dj]| {
+                    let (ni, nj) = (i + di, j + dj);
+                    ((0..SIDE as i32).contains(&ni) && (0..SIDE as i32).contains(&nj)).then(|| nj as usize * SIDE + ni as usize)
+                })
+                .filter(|&n| level[n] > NONE && (level[n] - level[c]).abs() <= 1.0)
+                .collect()
+        }
+        while let Some(c) = queue.pop_front() {
+            for n in joined(c, &level) {
+                if !kept[n] {
+                    kept[n] = true;
+                    queue.push_back(n);
+                }
+            }
+        }
+        for c in 0..SIDE * SIDE {
+            if !kept[c] {
+                level[c] = NONE;
+            }
+        }
+        // (how far along its stream from the head, columns: the crust drifts away from it)
+        let mut along = vec![u32::MAX; SIDE * SIDE];
+        let mut queue: std::collections::VecDeque<usize> = (0..SIDE * SIDE).filter(|&c| head[c] && level[c] > NONE).collect();
+        for &c in &queue {
+            along[c] = 0;
+        }
+        while let Some(c) = queue.pop_front() {
+            for n in joined(c, &level) {
+                if along[n] == u32::MAX {
+                    along[n] = along[c] + 1;
+                    queue.push_back(n);
                 }
             }
         }
@@ -95,6 +152,8 @@ impl SlagMap {
                 // the channel's way: the long axis of the slag round it (its spread's main axis), down its slope
                 let (mut xx, mut xz, mut zz) = (0.0f32, 0.0f32, 0.0f32);
                 let (mut gx, mut gz) = (0.0f32, 0.0f32);
+                let (mut hx, mut hz) = (0.0f32, 0.0f32);
+                let from_head = along[j as usize * SIDE + i as usize];
                 let mut near = 0u32;
                 for dj in -3..=3 {
                     for di in -3..=3 {
@@ -105,6 +164,12 @@ impl SlagMap {
                         zz += fz * fz;
                         gx += fx * (there - here);
                         gz += fz * (there - here);
+                        let far = along[(j + dj) as usize * SIDE + (i + di) as usize];
+                        if from_head != u32::MAX && far != u32::MAX {
+                            let d = far as f32 - from_head as f32;
+                            hx += fx * d;
+                            hz += fz * d;
+                        }
                         if di.abs() <= 1 && dj.abs() <= 1 {
                             near += 1;
                         }
@@ -113,9 +178,16 @@ impl SlagMap {
                 // (the main axis of [[xx, xz], [xz, zz]])
                 let angle = 0.5 * (2.0 * xz).atan2(xx - zz);
                 let (mut wx, mut wz) = (angle.cos(), angle.sin());
-                // (down the slope where it has one; else one way for every channel, so its crust drifts all one way)
+                // (away from the stream's head; or down the slope where it has one; else one way for every channel, so
+                // its crust drifts all one way)
+                let onward = wx * hx + wz * hz;
                 let slope = wx * gx + wz * gz;
-                if slope > 0.05 || slope.abs() <= 0.05 && wx * 1.0 + wz * 0.37 < 0.0 {
+                let back = if onward.abs() > 0.05 {
+                    onward < 0.0
+                } else {
+                    slope > 0.05 || slope.abs() <= 0.05 && wx * 1.0 + wz * 0.37 < 0.0
+                };
+                if back {
                     (wx, wz) = (-wx, -wz);
                 }
                 let heat = ((near as f32 - 3.0) / 6.0).clamp(0.0, 1.0);
@@ -192,9 +264,12 @@ mod tests {
             -64
         }
     }
-    // the states: 0 air, 1 rock, 2 a lava source, 3 lava running (amount 6)
+    // the states: 0 air, 1 rock, 2 a lava source, 3 lava running (amount 6), 4 smooth basalt (a rim), 5 magma
     fn classes() -> Vec<u8> {
-        vec![class::AIR, class::GROUND, class::LAVA, class::LAVA]
+        vec![class::AIR, class::GROUND, class::LAVA, class::LAVA, class::SOLID, class::MAGMA]
+    }
+    fn rim(id: u32) -> bool {
+        id == 4
     }
     fn amount(id: u32) -> u8 {
         match id {
@@ -204,7 +279,8 @@ mod tests {
         }
     }
 
-    /// A channel three wide running east along z 0..3, its surface at y 59 (sunk a block into the rock), two deep.
+    /// A slag stream (Ranges' caves.md 11) three wide running east along z 0..3, its surface at y 59 (sunk a block
+    /// into the rock), two deep, its rim smooth basalt either side, welling up at a fissure (magma) at its west end.
     pub(crate) fn channel(copper: bool) -> Cave {
         let mut lava = HashMap::new();
         for x in -20..20 {
@@ -212,21 +288,25 @@ mod tests {
                 lava.insert([x, 59, z], 2);
                 lava.insert([x, 58, z], 2);
             }
+            lava.insert([x, 59, -1], 4);
+            lava.insert([x, 59, 3], 4);
         }
+        lava.insert([-21, 59, 1], 5);
         Cave { lava, copper }
     }
 
     #[test]
     fn a_copper_caves_lava_is_slag() {
-        let map = SlagMap::build(&channel(true), &classes(), &amount, &|b| b == 1, [0, 61, 0]);
+        let map = SlagMap::build(&channel(true), &classes(), &amount, &rim, &|b| b == 1, [0, 61, 0]);
         // (sixty-four columns of the channel's forty in the map, three wide)
         assert_eq!(map.count, 40 * 3);
         let mid = map.at(0, 1).unwrap();
         assert!((mid[0] - (59.0 + 8.0 / 9.0)).abs() < 1e-4, "its top 8/9 up: {mid:?}");
         // (along the channel, east or west, all one way; hottest in its middle row)
         assert!(mid[1].abs() > 0.95 && mid[2].abs() < 0.3, "{mid:?}");
+        // (east: away from the fissure at its west end, all along it)
         let ways: Vec<f32> = (-15..15).map(|x| map.at(x, 1).unwrap()[1]).collect();
-        assert!(ways.iter().all(|w| w.signum() == ways[0].signum()), "{ways:?}");
+        assert!(ways.iter().all(|w| *w > 0.9), "{ways:?}");
         assert!(mid[3] > map.at(0, 0).unwrap()[3]);
         assert_eq!(map.at(0, 5).unwrap()[0], NONE);
         // heard: a channel at hand
@@ -237,10 +317,27 @@ mod tests {
     #[test]
     fn lava_anywhere_else_is_left_alone() {
         // the same channel outside a copper cave: no slag, nothing heard
-        let map = SlagMap::build(&channel(false), &classes(), &amount, &|b| b == 1, [0, 61, 0]);
+        let map = SlagMap::build(&channel(false), &classes(), &amount, &rim, &|b| b == 1, [0, 61, 0]);
         assert_eq!(map.count, 0);
         assert!(map.cells.iter().all(|c| c[0] == NONE));
         assert_eq!(map.heard([0.5, 61.6, 4.5]).0, 0.0);
+    }
+
+    #[test]
+    fn lava_without_a_slag_rim_is_left_alone() {
+        // a copper cave's lava pool in the bare rock (no basalt, no blackstone beside it): the game's own lava
+        let mut cave = channel(true);
+        cave.lava.retain(|_, id| *id == 2);
+        let map = SlagMap::build(&cave, &classes(), &amount, &rim, &|b| b == 1, [0, 61, 0]);
+        assert_eq!(map.count, 0);
+        // (and a stream's pool: lava with lava either side, joined to its banked lava, is slag too)
+        let mut cave = channel(true);
+        for x in 10..14 {
+            cave.lava.insert([x, 59, -1], 2);
+            cave.lava.insert([x, 59, -2], 4);
+        }
+        let map = SlagMap::build(&cave, &classes(), &amount, &rim, &|b| b == 1, [0, 61, 0]);
+        assert_eq!(map.count, 40 * 3 + 4);
     }
 
     #[test]
@@ -252,7 +349,7 @@ mod tests {
                 cave.lava.insert([x, 59, z], 3);
             }
         }
-        let map = SlagMap::build(&cave, &classes(), &amount, &|b| b == 1, [0, 61, 0]);
+        let map = SlagMap::build(&cave, &classes(), &amount, &rim, &|b| b == 1, [0, 61, 0]);
         let at = map.at(0, 1).unwrap();
         assert!(at[1] > 0.9, "east, down the step: {at:?}");
         assert!((map.at(5, 1).unwrap()[0] - (59.0 + 6.0 / 9.0)).abs() < 1e-4);

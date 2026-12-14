@@ -461,6 +461,8 @@ struct State {
     slag_version: u64,
     slag_snapshot: Option<NativeClientChunks>,
     lava: Arc<Vec<u8>>,
+    /// Each block state: a slag stream's rim (smooth basalt, blackstone: Ranges' caves.md 11)?
+    slag_rim: Arc<Vec<bool>>,
     /// Chunks the scan has read that have changed since, not yet read again (so a change is never lost to the scan's
     /// pace: it reads only so many chunks at a time, and none while it is still reading the same one).
     dirty: HashSet<[i32; 2]>,
@@ -642,6 +644,7 @@ impl Default for State {
             slag_version: 0,
             slag_snapshot: None,
             lava: Arc::new(Vec::new()),
+            slag_rim: Arc::new(Vec::new()),
             water_snapshot: None,
             dirty: HashSet::new(),
             motes: motes::Motes::new(),
@@ -766,6 +769,16 @@ impl State {
         self.heard = Arc::new(heard_classes_of(&states));
         self.natural = natural_of(&states);
         self.lava = Arc::new(lava_of(&states));
+        let mut rim = vec![false; states.len()];
+        for (id, facts) in states.iter() {
+            let path = facts.name.rsplit(':').next().unwrap_or("");
+            if matches!(path, "smooth_basalt" | "blackstone")
+                && let Some(slot) = rim.get_mut(id.0 as usize)
+            {
+                *slot = true;
+            }
+        }
+        self.slag_rim = Arc::new(rim);
         self.breeze.read_blocks(states.len(), states.iter().map(|(id, facts)| (id.0 as usize, &*facts.name)));
         let names: Vec<&str> = SPECIES.iter().map(|s| s.texture).collect();
         for (layer, sprite) in self.layers.iter_mut().zip(host.texture_sprites(&names)) {
@@ -2069,12 +2082,13 @@ impl Hooks for Wilds {
                 let snapshot = host.client_chunks([origin[0] >> 4, origin[1] >> 4], [(origin[0] + span - 1) >> 4, (origin[1] + span - 1) >> 4]).ok();
                 if let (Some(snapshot), Some(biomes)) = (snapshot, host.client_biomes()) {
                     state.slag_snapshot = Some(snapshot.clone());
-                    let (classes, lava) = (state.classes.clone(), state.lava.clone());
+                    let (classes, lava, rim) = (state.classes.clone(), state.lava.clone(), state.slag_rim.clone());
                     let (send, receive) = std::sync::mpsc::channel();
                     let started = std::thread::Builder::new().name("wilds slag".to_owned()).spawn(move || {
                         let slag_biome = |b: u16| biomes.name(NativeBiomeId(b)) == slag::BIOME;
                         let amount = |id: u32| lava.get(id as usize).copied().unwrap_or(0);
-                        let _ = send.send(slag::SlagMap::build(&Snapshot(&snapshot), &classes, &amount, &slag_biome, here));
+                        let rim = |id: u32| rim.get(id as usize).copied().unwrap_or(false);
+                        let _ = send.send(slag::SlagMap::build(&Snapshot(&snapshot), &classes, &amount, &rim, &slag_biome, here));
                     });
                     if started.is_ok() {
                         state.slag_job = Some(receive);
