@@ -1,0 +1,16 @@
+[package]
+name = "skies-weather-stats"
+version = "0.1.0"
+edition = "2024"
+description = "Big Skies' weather schedule run off-game over many seeds and biomes: what a player sees of it."
+publish = false
+
+# On its own, outside any workspace; no dependencies, so it builds offline.
+[workspace]
+
+[[bin]]
+name = "weather_stats"
+path = "main.rs"
+
+[profile.release]
+opt-level = 3

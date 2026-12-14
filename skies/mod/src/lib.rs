@@ -42,6 +42,10 @@ const RAINBOW_FOR: f32 = 150.0;
 /// minute). Short, so a world left while it rains (the game quit, the mod off) does not keep the rain for hours.
 const VANILLA_FOR: u64 = 2400;
 const VANILLA_RENEW: u64 = 1200;
+/// The weather's file in a world's folder (game::get_world), and the player's own settings' in the mod's.
+#[cfg(feature = "native")]
+const WORLD_FILE: &str = "sky.dat";
+const SETTINGS: &str = "settings";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Vanilla {
@@ -66,6 +70,12 @@ struct Skies {
     on: bool,
     pass_live: bool,
     started: bool,
+    /// The world whose weather this is (game::get_world: its key and folder), and whether the player is in it now
+    /// (native only; elsewhere there is one weather for every world). The weather belongs to a world: it is saved in
+    /// that world's folder, kept when the player leaves, and another world's is loaded, or a fresh sky begun, when
+    /// they join it.
+    world: Option<(String, std::path::PathBuf)>,
+    here: bool,
     vanilla: Option<Vanilla>,
     /// Keep vanilla's weather in step with the sky overhead.
     sync: bool,
@@ -166,6 +176,54 @@ impl Skies {
         if f < 0.62 { smooth(0.04, 0.3, f) * (1.0 - smooth(0.48, 0.62, f)) } else { 0.0 }
     }
 
+    /// A mod with nothing in hand: no world, no weather yet, the settings at their defaults; `words` the shader's
+    /// data (the noise volume already in it).
+    fn blank(words: Vec<u32>) -> Skies {
+        Skies {
+            sim: Sim::new(1),
+            words,
+            origin: (0.0, 0.0),
+            raster_at: 0.0,
+            pending: None,
+            ticks: 0,
+            since_tick: 0.0,
+            jitter: 0,
+            on: true,
+            pass_live: false,
+            started: false,
+            world: None,
+            here: false,
+            vanilla: None,
+            sync: true,
+            player: None,
+            day_time: 0,
+            fog: (0.0, 0.0),
+            fog_forced: None,
+            aurora_forced: None,
+            aurora: 0.0,
+            quality: 1,
+            rainbow: 0.0,
+            snowy: 0.0,
+            climate_asked: None,
+            climate_at: 0,
+            climate_partial: false,
+            falls: falls::Falls::default(),
+            cover_asked: None,
+            cover_at: None,
+            lit: None,
+            #[cfg(feature = "native")]
+            land_grids: 0,
+            #[cfg(feature = "native")]
+            floors: None,
+            #[cfg(feature = "native")]
+            map_falls: Vec::new(),
+            #[cfg(feature = "native")]
+            vents_sent: Vec::new(),
+            #[cfg(feature = "native")]
+            heard: Vec::new(),
+        }
+    }
+
     fn save(&self) {
         let s = &self.sim;
         let mut b = Vec::with_capacity(64 + s.systems.len() * 52);
@@ -195,10 +253,42 @@ impl Skies {
             }
             b.extend_from_slice(&y.seed.to_le_bytes());
         }
+        #[cfg(feature = "native")]
+        if let (true, Some((_, dir))) = (self.here, &self.world) {
+            // (written beside, then moved over, so a crash mid-write keeps the last whole one)
+            let (file, part) = (dir.join(WORLD_FILE), dir.join(format!("{WORLD_FILE}.part")));
+            let ok = std::fs::create_dir_all(dir).and_then(|_| std::fs::write(&part, &b)).and_then(|_| std::fs::rename(&part, &file));
+            // (a world that can't be written, read-only or on a full disk: the sky runs on unsaved, said once)
+            if let Err(e) = ok {
+                static SAID: std::sync::Once = std::sync::Once::new();
+                SAID.call_once(|| horizon_mod_sdk::warn(&format!("the weather was not saved in {}: {e}", dir.display())));
+            }
+        }
+        #[cfg(not(feature = "native"))]
         let _ = storage::set("state", &b);
+        self.save_settings();
     }
 
-    fn load(&mut self, b: &[u8]) -> Option<()> {
+    /// The player's own settings, the same in every world: the sky's quality and whether vanilla's weather follows it.
+    fn save_settings(&self) {
+        let mut b = b"SET1".to_vec();
+        b.extend_from_slice(&self.quality.to_le_bytes());
+        b.push(self.sync as u8);
+        let _ = storage::set(SETTINGS, &b);
+    }
+
+    fn load_settings(&mut self, b: &[u8]) -> Option<()> {
+        if b.len() != 9 || &b[..4] != b"SET1" {
+            return None;
+        }
+        self.quality = u32::from_le_bytes(b[4..8].try_into().ok()?).min(2);
+        self.sync = b[8] != 0;
+        Some(())
+    }
+
+    /// The weather saved in `b`, into the sim; the quality and sync saved with it (kept with the weather before the
+    /// settings had a file of their own).
+    fn load(&mut self, b: &[u8]) -> Option<(u32, bool)> {
         let mut at = 0usize;
         let mut take = |n: usize| -> Option<&[u8]> {
             let s = b.get(at..at + n)?;
@@ -255,9 +345,45 @@ impl Skies {
         }
         sim.rng = noise::Rng(hash(sim.seed ^ sim.time as u32) | 1);
         self.sim = sim;
-        self.quality = quality.min(2);
-        self.sync = sync;
-        Some(())
+        Some((quality.min(2), sync))
+    }
+
+    /// Follows the player from world to world (native: the glue says which world, game::get_world). Out of a world,
+    /// the weather is saved and the sky stops; in another world than the one in hand, its own weather is loaded from
+    /// its folder, or a fresh sky is begun. True while the player is in the world whose weather this is.
+    #[cfg(feature = "native")]
+    fn follow_world(&mut self) -> bool {
+        let Some(now) = game::get_world() else {
+            if self.here {
+                self.save();
+                self.here = false;
+                self.stop_pass();
+            }
+            return false;
+        };
+        if self.world.as_ref() != Some(&now) {
+            if self.here {
+                self.save();
+            }
+            self.stop_pass();
+            self.enter_world(now);
+        }
+        self.here = true;
+        true
+    }
+
+    /// Everything of the last world dropped (its weather, the grid, the land, the fog and lights forced), the
+    /// player's own settings kept, and `world`'s weather loaded; none saved there yet: a fresh sky, as a first run.
+    #[cfg(feature = "native")]
+    fn enter_world(&mut self, world: (String, std::path::PathBuf)) {
+        let mut fresh = Skies::blank(std::mem::take(&mut self.words));
+        fresh.words[..NOISE_AT].fill(0);
+        fresh.words[FALLS_AT..].fill(0);
+        (fresh.on, fresh.quality, fresh.sync, fresh.jitter, fresh.ticks) = (self.on, self.quality, self.sync, self.jitter, self.ticks);
+        *self = fresh;
+        let saved = std::fs::read(world.1.join(WORLD_FILE)).ok().and_then(|b| self.load(&b));
+        self.started = saved.is_some();
+        self.world = Some(world);
     }
 
     fn start_pass(&mut self) {
@@ -828,55 +954,25 @@ impl Skies {
 
 impl Mod for Skies {
     fn init() -> Result<(Self, Registration), String> {
-        let mut m = Skies {
-            sim: Sim::new(1),
-            words: vec![0; DATA],
-            origin: (0.0, 0.0),
-            raster_at: 0.0,
-            pending: None,
-            ticks: 0,
-            since_tick: 0.0,
-            jitter: 0,
-            on: true,
-            pass_live: false,
-            started: false,
-            vanilla: None,
-            sync: true,
-            player: None,
-            day_time: 0,
-            fog: (0.0, 0.0),
-            fog_forced: None,
-            aurora_forced: None,
-            aurora: 0.0,
-            quality: 1,
-            rainbow: 0.0,
-            snowy: 0.0,
-            climate_asked: None,
-            climate_at: 0,
-            climate_partial: false,
-            falls: falls::Falls::default(),
-            cover_asked: None,
-            cover_at: None,
-            lit: None,
-            #[cfg(feature = "native")]
-            land_grids: 0,
-            #[cfg(feature = "native")]
-            floors: None,
-            #[cfg(feature = "native")]
-            map_falls: Vec::new(),
-            #[cfg(feature = "native")]
-            vents_sent: Vec::new(),
-            #[cfg(feature = "native")]
-            heard: Vec::new(),
-        };
+        let mut m = Skies::blank(vec![0; DATA]);
         let vol = noise::volume(0x5C1E_5C1E);
         m.words[NOISE_AT..FALLS_AT].copy_from_slice(&vol);
-        let loaded = storage::get("state").and_then(|b| m.load(&b));
-        if loaded.is_none() {
+        // the player's settings; the first time, from the state of an older install (which kept them with the weather)
+        let old = storage::get("state");
+        if storage::get(SETTINGS).and_then(|b| m.load_settings(&b)).is_none() {
+            if let Some((quality, sync)) = old.as_deref().and_then(|b| Skies::blank(Vec::new()).load(b)) {
+                (m.quality, m.sync) = (quality, sync);
+            }
+        }
+        // the weather: on native Horizon, the world's own, once the player is in one (follow_world); elsewhere one
+        // for every world, kept in the mod's folder
+        #[cfg(not(feature = "native"))]
+        if old.as_deref().and_then(|b| m.load(b)).is_some() {
+            m.started = true;
+        }
+        if !m.started {
             let seed = game::get_clock().map(|c| c.game_time as u32).unwrap_or(0) ^ 0x5EED_5C1E;
             m.sim = Sim::new(hash(seed));
-        } else {
-            m.started = true;
         }
         // what the chat suggests after /skies
         let usages = [
@@ -906,6 +1002,10 @@ impl Mod for Skies {
     fn tick(&mut self, _tick: u64) {
         self.ticks += 1;
         self.since_tick = 0.0;
+        #[cfg(feature = "native")]
+        if !self.follow_world() {
+            return;
+        }
         let p = game::get_player();
         let overworld = p.as_ref().is_some_and(|p| p.dimension == "minecraft:overworld");
         self.player = p.map(|p| (p.x, p.y, p.z));
@@ -996,6 +1096,11 @@ impl Mod for Skies {
         let sub = it.next().unwrap_or("status");
         // `parse` takes "nan" and "inf", which would poison the saved weather
         let num = |s: Option<&str>| s.and_then(|v| v.parse::<f64>().ok()).filter(|v| v.is_finite());
+        // the weather is a world's: out of one, only the player's own settings change
+        #[cfg(feature = "native")]
+        if !self.here && !matches!(sub, "status" | "forecast" | "state" | "quality" | "sync" | "on" | "off") {
+            return Err("The weather belongs to a world: join one first".into());
+        }
         let r: Result<String, String> = match sub {
             "status" | "forecast" => Ok(self.status()),
             "storm" | "shower" | "front" | "fair" | "overcast" | "deck" => {

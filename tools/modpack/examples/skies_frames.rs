@@ -35,13 +35,22 @@ struct Scene {
     land: bool,
     /// The biome the stand-in server answers Big Skies' climate reads with: name, temperature, downfall
     biome: (&'static str, f32, f32),
+    /// Ticks the clock then runs on after the commands, the weather with it (a new world's first minutes), before
+    /// the frame is drawn at `day_time + run`
+    run: u64,
 }
 
 const SCENES: &[Scene] = &[
-    Scene { name: "valley-fog-trough", at: [1000.0, 108.0, -2200.0, 90.0, 18.0], day_time: 23350, commands: &["clear", "fog"], land: true, biome: ("minecraft:taiga", 0.25, 0.8) },
-    Scene { name: "valley-fog-without-ranges", at: [1000.0, 108.0, -2200.0, 90.0, 18.0], day_time: 23350, commands: &["clear", "fog"], land: false, biome: ("minecraft:taiga", 0.25, 0.8) },
-    Scene { name: "steam-plume-geyser", at: [-2290.0, 112.0, -870.0, 36.0, 15.0], day_time: 5000, commands: &["clear"], land: true, biome: ("minecraft:plains", 0.8, 0.4) },
-    Scene { name: "desert-haze", at: [5800.0, 124.0, 4000.0, 180.0, 4.0], day_time: 6500, commands: &["clear"], land: true, biome: ("minecraft:desert", 2.0, 0.0) },
+    Scene { name: "valley-fog-trough", at: [1000.0, 108.0, -2200.0, 90.0, 18.0], day_time: 23350, commands: &["clear", "fog"], land: true, biome: ("minecraft:taiga", 0.25, 0.8), run: 0 },
+    Scene { name: "valley-fog-without-ranges", at: [1000.0, 108.0, -2200.0, 90.0, 18.0], day_time: 23350, commands: &["clear", "fog"], land: false, biome: ("minecraft:taiga", 0.25, 0.8), run: 0 },
+    Scene { name: "steam-plume-geyser", at: [-2290.0, 112.0, -870.0, 36.0, 15.0], day_time: 5000, commands: &["clear"], land: true, biome: ("minecraft:plains", 0.8, 0.4), run: 0 },
+    // a new world's sky as the weather leaves it (no command but `reset`, which seeds a fresh sky as a first run
+    // does): a minute in, four, eight and twelve
+    Scene { name: "new-world-1min", at: [-2290.0, 150.0, -870.0, 210.0, -7.0], day_time: 0, commands: &["reset"], land: true, biome: ("minecraft:plains", 0.8, 0.4), run: 1200 },
+    Scene { name: "new-world-4min", at: [-2290.0, 150.0, -870.0, 210.0, -7.0], day_time: 0, commands: &["reset"], land: true, biome: ("minecraft:plains", 0.8, 0.4), run: 4800 },
+    Scene { name: "new-world-8min", at: [-2290.0, 150.0, -870.0, 210.0, -7.0], day_time: 0, commands: &["reset"], land: true, biome: ("minecraft:plains", 0.8, 0.4), run: 9600 },
+    Scene { name: "new-world-12min", at: [-2290.0, 150.0, -870.0, 210.0, -7.0], day_time: 0, commands: &["reset"], land: true, biome: ("minecraft:plains", 0.8, 0.4), run: 14400 },
+    Scene { name: "desert-haze", at: [5800.0, 124.0, 4000.0, 180.0, 4.0], day_time: 6500, commands: &["clear"], land: true, biome: ("minecraft:desert", 2.0, 0.0), run: 0 },
 ];
 
 /// The game as the bridge sees it: the player and the clock; the geysers' sulfur says they erupt.
@@ -98,6 +107,10 @@ fn main() {
         s.id = "big_skies".to_owned();
         s.name = "Big Skies".to_owned();
         s.data_dir = std::env::temp_dir().join("skies-frames-data");
+        // (the world the frames are drawn in, as the glue learns it from the server half: one, begun afresh each run)
+        let world = std::env::temp_dir().join("skies-frames-world");
+        let _ = std::fs::remove_dir_all(&world);
+        s.world = Some(("00000000f4a3e500".to_owned(), world));
     });
     (horizon_skies::__EXPORTS.init)().expect("Big Skies starts");
     let mut ticks = 0u64;
@@ -157,15 +170,21 @@ fn main() {
                 std::thread::sleep(Duration::from_millis(20));
             }
         }
+        for _ in 0..scene.run {
+            tick(&mut game, &mut ticks);
+        }
+        let day_time = scene.day_time + scene.run;
         for _ in 0..400 {
             tick(&mut game, &mut ticks);
-            game.day_time = scene.day_time as i64;
+            game.day_time = day_time as i64;
         }
         let (source, params, data) = host::with(|s| (s.post_source.clone(), s.post_params, s.post_data.clone()));
         let (Some((source, version)), Some(params)) = (source, params) else {
             panic!("{}: Big Skies gave no pass", scene.name);
         };
         let land = world::with_land(|l| (l.here.is_some(), l.vents.len(), l.floors.is_some(), l.climate.is_some()));
+        let status = (horizon_skies::__EXPORTS.command)("skies", "status");
+        println!("  /skies status: {status:?}");
         println!("{}: land here {} vents {} floors {} climate {} ({:.0} s)", scene.name, land.0, land.1, land.2, land.3, started.elapsed().as_secs_f32());
         assert!(post.prepare(&device, version, &source, false), "{}: the pass does not build", scene.name);
         post.set_data(&device, &queue, data.as_ref().map(|(d, v)| (&d[..], *v)));
@@ -175,8 +194,8 @@ fn main() {
         let view = camera::view_matrix(yaw, pitch);
         let aspect = SIZE[0] as f32 / SIZE[1] as f32;
         let projection = glam::Mat4::perspective_rh(FOV.to_radians(), aspect, FAR, 0.05);
-        let day = (scene.day_time % 24000) as f32 / 24000.0;
-        let sun_angle = celestial(scene.day_time) * std::f32::consts::TAU;
+        let day = (day_time % 24000) as f32 / 24000.0;
+        let sun_angle = celestial(day_time) * std::f32::consts::TAU;
         let sun = glam::Vec3::new(0.0, sun_angle.cos(), -sun_angle.sin());
         let ground = Ground::read(x, z);
         let (color, depth) = ground.draw([x, y, z], view, projection, sun);

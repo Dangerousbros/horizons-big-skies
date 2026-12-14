@@ -26,14 +26,23 @@ mod sky {
     use super::*;
     use horizon_skies::{__EXPORTS as MOD, horizon_sdk::__host};
 
-    /// The mod starts (or starts again, as after a restart) with its data folder set.
+    /// The mod starts (or starts again, as after a restart) with its data folder set, and the player joins a world
+    /// (its folder `world` in the data folder's).
     pub fn start(dir: &Path) {
         __host::with(|s| {
             s.id = "big_skies".into();
             s.name = "Big Skies".into();
             s.data_dir = dir.to_path_buf();
+            s.world = None;
         });
         (MOD.init)().expect("Big Skies starts");
+        enter(Some(("00000000000000aa", &dir.join("world"))));
+    }
+    /// The player joins the world of `key` kept in `folder` (as the glue says it, from the server half's answer), or
+    /// leaves the world (None); the mod's tick follows.
+    pub fn enter(world: Option<(&str, &Path)>) {
+        __host::with(|s| s.world = world.map(|(k, d)| (k.to_owned(), d.to_path_buf())));
+        (MOD.tick)(1);
     }
     pub fn run(args: &str) -> Result<Option<String>, String> {
         (MOD.command)("skies", args)
@@ -200,6 +209,93 @@ fn every_setting_is_kept_for_the_next_start() {
     sky::run("wind auto").unwrap();
     sky::start(&dir);
     assert_eq!((sky::state().weather, sky::state().wind), ("auto".to_owned(), None));
+}
+
+/// James, on RC1: a new world or another save kept the old one's weather, and a change in one world reached the next.
+/// Each world now keeps its own weather (in its own folder), a new world starts a fresh sky, and only the player's own
+/// settings (quality, sync) are the same everywhere.
+#[test]
+fn each_world_keeps_its_own_weather() {
+    let dir = folder("worlds");
+    let (a, b, c) = (dir.join("saves/a/big_skies"), dir.join("saves/b/big_skies"), dir.join("saves/c/big_skies"));
+    sky::start(&dir);
+    sky::enter(Some(("000000000000000a", &a)));
+    sky::run("weather rainy").unwrap();
+    sky::run("wind south 20").unwrap();
+    sky::run("speed 2").unwrap();
+    sky::run("quality high").unwrap();
+    sky::run("sync off").unwrap();
+    let in_a = sky::state();
+    assert_eq!(in_a, skies_commands::State { weather: "rainy".into(), wind: Some((90.0, 20.0)), speed: 2.0, sync: false, quality: "high".into() });
+    assert!(a.join("sky.dat").exists(), "world A's weather is in A's folder");
+
+    // leaving A and joining B: B's own sky, fresh; the player's settings come along
+    sky::enter(None);
+    assert!(sky::run("weather clear").is_err(), "out of a world, the weather can't be set");
+    sky::enter(Some(("000000000000000b", &b)));
+    let fresh = skies_commands::State { weather: "auto".into(), wind: None, speed: 1.0, sync: false, quality: "high".into() };
+    assert_eq!(sky::state(), fresh, "a world joined after A has none of A's weather");
+    sky::run("weather clear").unwrap();
+    sky::run("wind north 5").unwrap();
+
+    // back in A: A's weather, untouched by what was done in B
+    sky::enter(None);
+    sky::enter(Some(("000000000000000a", &a)));
+    assert_eq!(sky::state(), in_a, "world A's weather comes back with A, and B's commands did not reach it");
+
+    // straight from A to a new world C, without a tick between: C fresh, and A saved on the way out
+    sky::run("speed 3").unwrap();
+    sky::enter(Some(("000000000000000c", &c)));
+    assert_eq!(sky::state(), fresh, "a new world starts a fresh sky");
+
+    // and after a restart of the game, each world's own again
+    sky::start(&dir);
+    sky::enter(Some(("000000000000000b", &b)));
+    assert_eq!((sky::state().weather, sky::state().wind), ("clear".to_owned(), Some((270.0, 5.0))));
+    sky::enter(Some(("000000000000000a", &a)));
+    assert_eq!(sky::state(), skies_commands::State { speed: 3.0, ..in_a });
+    assert_eq!(sky::state().quality, "high", "the player's settings are kept for every world");
+}
+
+/// A server elsewhere (a LAN or online world): its key names a folder in the mod's own, never one in the player's saves,
+/// and a key that is not one (a server may send anything) names none.
+#[test]
+fn a_server_elsewhere_keeps_its_sky_in_the_mods_folder() {
+    let data = Path::new("mods-data/big_skies");
+    let local = PathBuf::from("saves/World/big_skies");
+    assert_eq!(skies_commands::world_folder("00ab12cd34ef5678", Some(local.clone()), data), Some(local), "a world of this game: its own folder");
+    assert_eq!(skies_commands::world_folder("00ab12cd34ef5678", None, data), Some(data.join("worlds").join("00ab12cd34ef5678")));
+    for bad in ["", "../../saves/World", "..", "C:\\x", "zz", "0123456789abcdef0123456789abcdef0"] {
+        assert_eq!(skies_commands::world_folder(bad, None, data), None, "{bad:?} is not a key");
+    }
+}
+
+/// A world whose folder can't be written (read-only, a full disk) keeps its sky, unsaved; a sky file it can't read (a
+/// broken one, or another version's) gives a fresh sky rather than an error.
+#[test]
+fn a_world_that_cant_be_written_or_read_still_has_a_sky() {
+    let dir = folder("unwritable");
+    sky::start(&dir);
+    // (the sky's file can't be put in place: a folder stands where it goes)
+    let locked = dir.join("saves/locked/big_skies");
+    std::fs::create_dir_all(locked.join("sky.dat")).unwrap();
+    sky::enter(Some(("00000000000000d1", &locked)));
+    assert_eq!(sky::state().weather, "auto");
+    sky::run("weather rainy").expect("the weather still changes");
+    assert_eq!(sky::state().weather, "rainy");
+    sky::enter(None);
+    sky::enter(Some(("00000000000000d1", &locked)));
+    assert_eq!(sky::state().weather, "rainy", "kept in memory for the session");
+
+    for (name, bytes) in [("broken", b"SKY2\x01\x02".to_vec()), ("another-version", b"SKY9 a later format".to_vec()), ("empty", Vec::new())] {
+        let world = dir.join("saves").join(name).join("big_skies");
+        std::fs::create_dir_all(&world).unwrap();
+        std::fs::write(world.join("sky.dat"), &bytes).unwrap();
+        sky::enter(Some(("00000000000000d2", &world)));
+        assert_eq!(sky::state().weather, "auto", "{name}: a fresh sky");
+        sky::run("weather fair").expect("and it runs");
+        sky::enter(Some(("00000000000000d3", &dir.join("saves/other/big_skies"))));
+    }
 }
 
 #[test]

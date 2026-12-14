@@ -223,3 +223,14 @@ pub fn click(state: &State, held: &mut Held, button: usize) -> Option<String> {
         _ => return None,
     })
 }
+
+/// Where the sky of the world named `key` (the server half's answer) is kept: `local`, the world's own folder, when its
+/// server runs in this game (singleplayer, a LAN host); else `worlds/<key>` in the mod's own folder (`data_dir`), for a
+/// server elsewhere, so nothing is ever written to the player's own saves for it. None for a key that is not one
+/// (1 to 32 hex digits): a server elsewhere may send anything, and the key becomes a folder's name.
+pub fn world_folder(key: &str, local: Option<std::path::PathBuf>, data_dir: &std::path::Path) -> Option<std::path::PathBuf> {
+    if key.is_empty() || key.len() > 32 || !key.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    Some(local.unwrap_or_else(|| data_dir.join("worlds").join(key)))
+}
