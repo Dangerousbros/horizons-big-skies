@@ -339,3 +339,41 @@ fn rivers_get_all_their_water() {
     assert!(planned > 5000, "too few rivers: {planned}");
     assert_eq!(missed, 0, "{missed} of {planned} planned water blocks missing");
 }
+
+/// The caves' sense gives a deep river's running water (Wilds' rush): beside a river, course points every RIVER_STEP
+/// blocks within SENSE_REACH, on the water's top, with the channel's width and a current; far from every river, none.
+#[test]
+fn the_sense_gives_a_rivers_course() {
+    use continents::caves::{RIVER_STEP, SENSE_REACH};
+    let mut checked = 0;
+    for seed in SEEDS {
+        let (world, sites) = sites(seed);
+        for s in sites.iter().filter(|s| s.ty == Type::River).take(3) {
+            let Plan::River(r) = &s.plan else { continue };
+            let p = r.points()[r.points().len() / 3];
+            let (x, z) = (p[0] as i32, p[1] as i32);
+            let sense = continents::caves::sense(&world, x, z);
+            assert!(!sense.rivers.is_empty(), "seed {seed}: no course points beside the river at {x} {z}");
+            let reach = f64::from(SENSE_REACH);
+            // the stretch through the place, a point every RIVER_STEP: some 2 * reach / step of them at least
+            assert!(sense.rivers.len() as f64 >= reach / RIVER_STEP, "seed {seed}: only {} course points at {x} {z}", sense.rivers.len());
+            for &(q, width, speed) in &sense.rivers {
+                let d = f64::from(q[0] - x as f32).hypot(f64::from(q[2] - z as f32));
+                assert!(d <= reach + 1.0, "a course point {d:.0} blocks off");
+                assert!(width > 0.0 && speed > 0.0, "width {width}, speed {speed} at {q:?}");
+                // on the water's top: the channel's water under it
+                let level = q[1] as i32 - 1;
+                assert!(deep::current(&world, q[0].floor() as i32, level, q[2].floor() as i32).is_some(), "no channel water under {q:?}");
+            }
+            checked += 1;
+        }
+        // far from every river: a place with no river site within twice the reach
+        let far = (-R..R).step_by(512).flat_map(|x| (-R..R).step_by(512).map(move |z| (x, z))).find(|&(x, z)| {
+            let m = 2 * SENSE_REACH;
+            !deep::sites_in(&world, x - m, z - m, x + m, z + m).iter().any(|s| s.ty == Type::River)
+        });
+        let (x, z) = far.expect("nowhere free of rivers");
+        assert!(continents::caves::sense(&world, x, z).rivers.is_empty(), "seed {seed}: course points at {x} {z}, far from every river");
+    }
+    assert!(checked >= 6, "only {checked} rivers checked");
+}
