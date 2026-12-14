@@ -16,7 +16,13 @@ three files below in an instance's `horizon-native-mods/` folder and build. Step
 | `big_skies.hnmod` | Big Skies | 1.0.0 |
 | `wilds.hnmod` | Horizon Wilds | 1.0.0 |
 
-SHA-256 of each file: *(fill in from the final build: see `docs/release-checklist.md`)*
+SHA-256 of each file:
+
+| File | SHA-256 |
+|---|---|
+| `ranges.hnmod` | `dc76b4471c562988f51661450f5c38783c3eda8d4914c21e3a832768e36bec5e` |
+| `big_skies.hnmod` | `be0db069e062b6be386571d166b5d3a01932995f77b040399742cf640e4af180` |
+| `wilds.hnmod` | `464ad12d1b9a882e3f94737988c5d81e274879ea36a3693f767ce4aa675f93f9` |
 
 ## Ranges: terrain
 
