@@ -63,15 +63,16 @@ coordinator asked for. Nothing was launched, downloaded or installed.
    - In `lib.rs`, `under` and `enclosed` now follow the land about 2.5 times faster going under (0.5 a step, not 0.2).
      Coming out is as before, so the birds and wind don't follow the player into a cave.
    - Skylit caves keep a little: the deep lush cave's own birds and some wind under its skylight.
-5. **A soft limiter on the final mix** (`synth.rs` `block`).
-   - The mix already ended in a soft clip, `x/(1+|x|)`, so it could never reach full scale. But the loudest scenes
-     were crushed by it: peaks of about 2.5 times its input came out at 0.715.
-   - Now a look-ahead limiter runs in front of the soft clip:
-     - it acts when either side would pass 1.0;
-     - it holds the lowest gain the next 3 ms of sound needs, attack 1 ms, release 0.35 s;
-     - the mix is heard 3 ms late, so the gain is already down when a peak arrives.
-   - Below the threshold nothing changes, so the calibrated levels hold (all loudness tests unchanged).
-   - Any non-finite sample resets the filter and the limiter instead of staying in them.
+5. **A limiter on the final mix, only near full scale** (`synth.rs` `block`).
+   - The mix already ended in a soft clip, `x/(1+|x|)`, so it could never reach full scale. That clip is the
+     sound James tuned by ear, and it stays as it is.
+   - Ahead of it, a limiter acts only when the soft clip's output would pass 0.9 of full scale (`LIMIT_OUT`).
+   - On that frame the gain drops so the output is exactly 0.9. It holds for 3 ms while the peak lasts, then
+     comes back up over 0.35 s.
+   - Below 0.9 not a single sample changes, and there is no added delay.
+   - A non-finite sample resets the filter and the limiter instead of staying in them.
+   - (The first version, in commit c02fcd3, acted from 0.5 of full scale. It turned the loudest storm down by about
+     3 dB, from 0.715 to 0.512. The coordinator's review asked for this change.)
 6. **`bank.rs` memory comment**: it now says about 200 MB (some 2,300 s of sound), not 70 MB. The new test
    `the_bank_fits_in_memory` prints the real figure and keeps it between 100 and 300 MB.
 
@@ -81,26 +82,33 @@ Files: `skies/native/glue.rs`, `skies/native/commands.rs`, `skies/mod/src/lib.rs
 ## Proof
 
 - **Wilds dev** (`mod/api` through a scratch manifest; the repo's `dev/Cargo.toml` paths don't resolve from a
-  worktree; target `Horizons/horizon-wilds/dev/target`): **122 passed, 1 ignored** (`engine_check`, as expected).
+  worktree; target `Horizons/horizon-wilds/dev/target`): **123 passed, 1 ignored** (`engine_check`, as expected).
   - New test `by_a_pit_or_a_skylight_a_cave_is_a_cave`:
     - a 30-wide, 30-deep pit with a tunnel off its foot: 2, 4 and 8 blocks in, birds < 0.02 and wind, leaves and
       rain < 0.05; the pit's own floor keeps its birds and wind;
     - half under (0.5): wind under a quarter of the open sky's;
     - a deep lush chamber with a 12-wide skylight: birds and wind under the skylight, none 5 blocks in under the
       roof.
-  - New test `the_loudest_storm_never_clips`. The scene is every layer at full (sea storm, surf, rain on rock and
-    leaves, gale, howl, river, rush, babble, falls big and close, blizzard, geyser, springs, creak, all creatures),
-    with master at 1.0. That is 2.5 times the most the settings give (`/wilds sound 100` is 0.4).
+  - New test `the_limiter_leaves_the_tuned_mix_alone`. Every layer at full (sea storm, surf, rain on rock and leaves,
+    gale, howl, river, rush, babble, falls big and close, blizzard, geyser, springs, creak, all creatures), with
+    master at 1.0: 2.5 times the most the settings give (`/wilds sound 100` is 0.4).
 
-    | Case | Peak | Level (rms) |
+    | Mix | Peak | Level (rms) | With the limiter |
+    |---|---|---|---|
+    | The loudest storm | 0.715 (−2.9 dBFS) | 0.1803 | the same, sample for sample |
+    | A forest | 0.115 | | the same, sample for sample |
+
+    Peaks under 0.85 are asserted.
+  - New test `an_overload_never_clips`. The same scene, the sea storm included (thunder drives it in Wilds; Skies'
+    thunder itself is the game's own sound, not this mix), with master at 4, 10 and 100. Asserts a peak of at most
+    0.9 and at most 0.98.
+
+    | Master | Peak | Level (rms) |
     |---|---|---|
-    | Old mix (soft clip only) | 0.715 (−2.9 dBFS) | −14.9 dBFS |
-    | Old mix, at 10× | 0.962 (−0.3 dBFS) | −4.3 dBFS |
-    | With the limiter | 0.512 (−5.8 dBFS) | −15.5 dBFS |
-    | With the limiter, at 10× | 0.520 (−5.7 dBFS) | |
-
-    The test asserts a peak under 0.6 and finite samples, and that the quiet forest leaves the limiter idle.
-- **Wilds preview** (`horizon-wilds/preview`): **88 passed**.
+    | 4 | 0.9000 (−0.92 dBFS) | 0.42 |
+    | 10 | 0.9000 | 0.58 |
+    | 100 | 0.9000 | 0.60 |
+- **Wilds preview** (`horizon-wilds/preview`): **89 passed**.
 - **Commands**:
   - `tools/commands/command_trees.rs`: **9 passed**, including the new `the_sky_s_weather_and_clock_are_for_operators`.
     Every `/skies` usage is either gated or in the open list, and over 50 usages are gated.
@@ -125,7 +133,7 @@ Files: `skies/native/glue.rs`, `skies/native/commands.rs`, `skies/mod/src/lib.rs
   - `/skies weather rainy`, then `/skies off`: the rain stops;
   - a single player world with cheats off: `/skies dawn` is refused, `/skies status` runs;
   - walking into a cave from a pit: the birds go within a second or two;
-  - a storm on the coast at `/wilds sound 100`: loud, not distorted.
+  - a storm on the coast at `/wilds sound 100`: sounds as before (the limiter is idle at that level).
 - The settings switch writes the options files when the sky starts or stops, that is when entering or leaving the
   overworld, and that's all. It was not measured, but it is two small files.
 - The single player cheats-off case is shown by reading the engine (`owner_permission`; the integrated server's
