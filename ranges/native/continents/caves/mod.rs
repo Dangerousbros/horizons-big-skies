@@ -174,7 +174,13 @@ pub struct Sense {
     /// Openings to the sky (a cave mouth, a skylight, a glacier portal): middle (x y z), size (blocks) and the way it
     /// faces (unit x y z: up for a skylight).
     pub openings: Vec<([f32; 3], f32, [f32; 3])>,
+    /// Running cave water (a deep river's channel): points along its course every RIVER_STEP blocks, each the middle of
+    /// the water's top (x y z), the channel's width and the current's speed there (blocks a second).
+    pub rivers: Vec<([f32; 3], f32, f32)>,
 }
+
+/// How far apart `Sense::rivers` gives a river's course points (blocks).
+pub const RIVER_STEP: f64 = 4.0;
 
 /// How far round a column `sense` looks (blocks).
 pub const SENSE_REACH: i32 = 48;

@@ -173,10 +173,7 @@ impl River {
         if on.d > self.half[k] || y > self.level[k] || y <= self.level[k] - self.depth[k] {
             return None;
         }
-        // quicker below a cascade, slower in the sump
-        let below = self.cascades.iter().any(|&(c, _)| k >= c && k < c + 3);
-        let sump = k + 3 >= self.pts.len();
-        let speed = self.speed * if below { 1.6 } else if sump { 0.3 } else { 1.0 };
+        let speed = self.speed_at(k);
         let d = self.dir[k];
         Some([(d[0] * speed) as f32, (d[1] * speed) as f32])
     }
@@ -188,10 +185,40 @@ impl River {
         self.current(x, level, z).map(|c| (level, c))
     }
 
-    /// The cascades (falls) and the sump (a lake) within r of x z.
+    /// The current's speed along the course at its point k (blocks a second): quicker below a cascade, slower in the
+    /// sump.
+    fn speed_at(&self, k: usize) -> f64 {
+        let below = self.cascades.iter().any(|&(c, _)| k >= c && k < c + 3);
+        let sump = k + 3 >= self.pts.len();
+        self.speed * if below { 1.6 } else if sump { 0.3 } else { 1.0 }
+    }
+
+    /// The cascades (falls), the sump (a lake), and the channel's course every RIVER_STEP blocks (rivers), within r of
+    /// x z.
     pub fn sense(&self, x: i32, z: i32, r: i32, sense: &mut Sense) {
         let r = f64::from(r);
         let (fx, fz) = (f64::from(x), f64::from(z));
+        // the course: each stretch from point k to k + 1 walked in steps
+        let mut carry = 0.0;
+        for k in 0..self.pts.len().saturating_sub(1) {
+            let (a, b) = (self.pts[k], self.pts[k + 1]);
+            let len = (b[0] - a[0]).hypot(b[1] - a[1]);
+            let mut t = carry;
+            while t < len {
+                let f = t / len;
+                let p = [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f];
+                // (the level, width and speed of the course point nearest it, as `channel` gives them: a cascade's foot
+                // takes the stretch below)
+                if (p[0] - fx).hypot(p[1] - fz) <= r
+                    && let Some(on) = self.near(p[0], p[1])
+                {
+                    let j = on.k;
+                    sense.rivers.push(([p[0] as f32, self.level[j] as f32 + 1.0, p[1] as f32], (2.0 * self.half[j]) as f32, self.speed_at(j) as f32));
+                }
+                t += super::super::RIVER_STEP;
+            }
+            carry = t - len;
+        }
         for &(k, drop) in &self.cascades {
             let p = self.pts[k];
             if (p[0] - fx).hypot(p[1] - fz) <= r {

@@ -63,7 +63,7 @@ pub struct Region {
     pub style: Style,
     pub c: [f64; 2],
     pub r: f64,
-    seed: u64,
+    pub(super) seed: u64,
     pub heart: Option<Arc<Cavern>>,
 }
 
@@ -339,9 +339,9 @@ fn idx(x: i32, y: i32, z: i32) -> usize {
 }
 
 /// The ways out of a block: (dx, dy, dz).
-const SIX: [[i32; 3]; 6] = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
+pub(super) const SIX: [[i32; 3]; 6] = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
 
-struct Vol {
+pub(super) struct Vol {
     cell: Vec<Cell>,
     /// Kept clear: within STRUCTURE_MARGIN of a structure piece.
     guard: Vec<bool>,
@@ -349,23 +349,28 @@ struct Vol {
 
 impl Vol {
     /// The cell at local x z and height y; outside the volume it is Other (unknown).
-    fn at(&self, x: i32, y: i32, z: i32) -> Cell {
+    pub(super) fn at(&self, x: i32, y: i32, z: i32) -> Cell {
         if !(0..16).contains(&x) || !(0..16).contains(&z) || !(LO..=HI).contains(&y) {
             return Cell::Other;
         }
         self.cell[idx(x, y, z)]
     }
 
-    fn air(&self, x: i32, y: i32, z: i32) -> bool {
+    pub(super) fn air(&self, x: i32, y: i32, z: i32) -> bool {
         self.at(x, y, z) == Cell::Air
     }
 
-    fn free(&self, x: i32, y: i32, z: i32) -> bool {
+    pub(super) fn free(&self, x: i32, y: i32, z: i32) -> bool {
         self.air(x, y, z) && !self.guard[idx(x, y, z)]
     }
 
+    /// Whether local p is kept clear (outside the volume: yes).
+    pub(super) fn guard_at(&self, [x, y, z]: [i32; 3]) -> bool {
+        !(0..16).contains(&x) || !(0..16).contains(&z) || !(LO..=HI).contains(&y) || self.guard[idx(x, y, z)]
+    }
+
     /// The air over a block, counting up from it (0 if it is not air).
-    fn headroom(&self, x: i32, y: i32, z: i32) -> i32 {
+    pub(super) fn headroom(&self, x: i32, y: i32, z: i32) -> i32 {
         let mut h = 0;
         while self.air(x, y + h, z) {
             h += 1;
@@ -375,36 +380,41 @@ impl Vol {
 }
 
 /// What the restyling writes, kept so the volume knows it and the copper is counted.
-struct Pen<'a, 'b> {
-    chunk: &'a mut Chunk<'b>,
-    vol: Vol,
-    copper: u32,
+pub(super) struct Pen<'a, 'b> {
+    pub(super) chunk: &'a mut Chunk<'b>,
+    pub(super) vol: Vol,
+    pub(super) copper: u32,
+    /// The most copper blocks it sets (COPPER_PER_CHUNK, more where the old machine lies: machine.rs).
+    pub(super) cap: u32,
+    /// What it has set, by local x y z.
+    pub(super) names: std::collections::HashMap<[i32; 3], &'static str>,
 }
 
 impl Pen<'_, '_> {
     /// Sets a block into local x y z (air or solid as `cell` says it becomes).
-    fn put(&mut self, x: i32, y: i32, z: i32, block: &'static str, cell: Cell) -> bool {
+    pub(super) fn put(&mut self, x: i32, y: i32, z: i32, block: &'static str, cell: Cell) -> bool {
         if !(0..16).contains(&x) || !(0..16).contains(&z) || !(LO + 1..=HI).contains(&y) || self.vol.guard[idx(x, y, z)] {
             return false;
         }
         if block.contains("copper") || block.contains("lightning_rod") {
-            if self.copper >= COPPER_PER_CHUNK {
+            if self.copper >= self.cap {
                 return false;
             }
             self.copper += 1;
         }
         (self.chunk.set)([self.chunk.x0 + x, y, self.chunk.z0 + z], block);
         self.vol.cell[idx(x, y, z)] = cell;
+        self.names.insert([x, y, z], block);
         true
     }
 
     /// Sets a thing into air only.
-    fn grow(&mut self, x: i32, y: i32, z: i32, block: &'static str) -> bool {
+    pub(super) fn grow(&mut self, x: i32, y: i32, z: i32, block: &'static str) -> bool {
         self.vol.free(x, y, z) && self.put(x, y, z, block, Cell::Other)
     }
 
     /// Sets a block over solid ground only.
-    fn paint(&mut self, x: i32, y: i32, z: i32, block: &'static str) -> bool {
+    pub(super) fn paint(&mut self, x: i32, y: i32, z: i32, block: &'static str) -> bool {
         self.vol.at(x, y, z) == Cell::Solid && self.put(x, y, z, block, Cell::Other)
     }
 }
@@ -455,7 +465,7 @@ pub fn restyle(world: &Arc<World>, chunk: &mut Chunk) {
         }
     }
     let seed = world.seed();
-    let mut pen = Pen { chunk, vol: Vol { cell, guard }, copper: 0 };
+    let mut pen = Pen { chunk, vol: Vol { cell, guard }, copper: 0, cap: COPPER_PER_CHUNK, names: std::collections::HashMap::new() };
     // the strength at a block: its column's, tapering out under the band
     let strength = |x: i32, y: i32, z: i32| -> Option<(usize, f64)> {
         let (k, w, lo) = cols[(z * 16 + x) as usize]?;
@@ -484,6 +494,8 @@ pub fn restyle(world: &Arc<World>, chunk: &mut Chunk) {
             }
         }
     }
+    // the old machine in the copper caves first, so its gears have the copper
+    super::machine::machinery(&mut pen, &regions, seed, &surfaces, &strength);
     for &([x, y, z], d) in &surfaces {
         let Some((k, w)) = strength(x, y, z) else { continue };
         let (wx, wz) = (x0 + x, z0 + z);
@@ -728,8 +740,6 @@ fn dress(pen: &mut Pen, r: &Region, seed: u64, [x, y, z]: [i32; 3], [wx, wz]: [i
                 if h < 0.012 * w {
                     lantern(pen, [x, y, z], stage, (hash3(seed, wx, y, wz, 0xC3) * 3.0) as i32);
                 }
-            } else if !floor && h < 0.0016 * w && y > FLOOR + 6 && y < TOP - 6 {
-                gear(pen, seed, [x, y, z], [wx, wz], d, stage);
             }
         }
     }
@@ -911,6 +921,12 @@ fn pipes(pen: &mut Pen, r: &Region, [x, y, z]: [i32; 3], [wx, wz]: [i32; 2], sta
     } else {
         state(format!("minecraft:waxed_{}lightning_rod[facing={},powered=false,waterlogged=false]", super::STAGES[stage], if along_x { "east" } else { "south" }))
     };
+    // (a bulb keeps clear of the machine's redstone: machine.rs QUIET)
+    let block = if block.contains("bulb") && !pen.quiet([x, y - 1, z], block) {
+        state(format!("{}[waterlogged=false]", copper("copper_grate", stage, true)))
+    } else {
+        block
+    };
     pen.grow(x, y - 1, z, block);
 }
 
@@ -926,51 +942,5 @@ fn lantern(pen: &mut Pen, [x, y, z]: [i32; 3], stage: usize, chain: i32) {
     }
     if pen.vol.free(x, y - k, z) && pen.vol.free(x, y - k - 1, z) {
         pen.grow(x, y - k, z, state(format!("{}[hanging=true,waterlogged=false]", copper("copper_lantern", stage, true))));
-    }
-}
-
-/// A gear wheel set in a copper cave's wall, laid on the rock's face: a rim with teeth, four spokes and a lit hub.
-fn gear(pen: &mut Pen, seed: u64, [x, y, z]: [i32; 3], [wx, wz]: [i32; 2], d: [i32; 3], stage: usize) {
-    if d[1] != 0 {
-        return;
-    }
-    let rad = 3 + i32::from(hash3(seed, wx, y, wz, 0xC5) < 0.5);
-    // the wheel's plane: up and the wall's own sideways
-    let side = if d[0] != 0 { [0, 0, 1] } else { [1, 0, 0] };
-    let (lo, hi) = (rad + 2, 15 - rad - 2);
-    if d[0] != 0 && !(lo..=hi).contains(&z) || d[2] != 0 && !(lo..=hi).contains(&x) || !(2..14).contains(&x) || !(2..14).contains(&z) {
-        return;
-    }
-    let teeth = (std::f64::consts::TAU * f64::from(rad) / 2.2).round();
-    for v in -rad - 1..=rad + 1 {
-        for u in -rad - 1..=rad + 1 {
-            let rho = f64::from(u * u + v * v).sqrt();
-            let ang = f64::from(v).atan2(f64::from(u));
-            let tooth = (ang * teeth / std::f64::consts::TAU).rem_euclid(1.0) < 0.5;
-            let block = if rho < 0.8 {
-                state(format!("{}[lit=true,powered=false]", copper("copper_bulb", 1, true)))
-            } else if rho <= f64::from(rad) + 0.4 && rho > f64::from(rad) - 0.8 {
-                copper("cut_copper", stage, true)
-            } else if rho <= f64::from(rad) + 1.4 && rho > f64::from(rad) + 0.4 && tooth {
-                copper("cut_copper", stage, true)
-            } else if rho <= f64::from(rad) - 0.8 && (u == 0 || v == 0) {
-                copper("chiseled_copper", stage, true)
-            } else {
-                continue;
-            };
-            // laid on the rock's face: from the air side back to the first solid block
-            let (bx, by, bz) = (x + side[0] * u + d[0] * 2, y + v, z + side[2] * u + d[2] * 2);
-            for k in 0..6 {
-                let (px, py, pz) = (bx - d[0] * k, by, bz - d[2] * k);
-                match pen.vol.at(px, py, pz) {
-                    Cell::Air => continue,
-                    Cell::Solid => {
-                        pen.put(px, py, pz, block, Cell::Other);
-                        break;
-                    }
-                    _ => break,
-                }
-            }
-        }
     }
 }
