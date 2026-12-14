@@ -100,12 +100,16 @@ pub fn scene(env: &Env, volume: f32, yaw: f32) -> Scene {
         river_pan: pan(env.river_dir, right),
         river_far: env.river_far,
         stream_slow: env.stream_slow,
+        // (a river under the rock: its rush, `water_beds`)
+        cave_water: env.running * env.under.clamp(0.0, 1.0),
         surf: env.surf * surface,
         surf_pan: pan(env.sea_dir, right),
         storm_surf: storm_surf * surface,
         storm_pan,
         springs: env.springs * surface,
         springs_pan: pan(env.springs_dir, right),
+        vent_hiss: env.grate_hiss,
+        vent_pan: pan(env.grate_dir, right),
         geyser: env.geyser * surface,
         geyser_pan: pan(env.geyser_dir, right),
         // (a glacier's ice, out in the open; an ice cavern's, all round)

@@ -152,6 +152,9 @@ impl Bed {
 pub enum Place {
     World([f32; 2]),
     Pan(f32),
+    /// A direction in the world heard no more than `width` of the way to one side (1 as `World`): far off in a
+    /// cave, a drip never in one ear alone.
+    Within([f32; 2], f32),
 }
 
 #[derive(Clone, Copy)]
@@ -164,6 +167,8 @@ struct Shot {
     pole: f32,
     low: f32,
     send: f32,
+    /// Its attack (in samples of the clip: 0 as recorded), softened from nothing.
+    attack: f64,
 }
 
 pub const SHOTS: usize = 32;
@@ -188,6 +193,8 @@ pub struct Fire {
     pub place: Place,
     pub air: f32,
     pub send: f32,
+    /// Its attack softened over this long (s; 0 as recorded): a drip far off, not a click in the ear.
+    pub attack: f32,
 }
 
 impl Shots {
@@ -206,6 +213,7 @@ impl Shots {
             pole,
             low: 0.0,
             send: f.send,
+            attack: f64::from(f.attack * clip.rate),
         };
         let slot = match self.voices.iter().position(Option::is_none) {
             Some(i) => i,
@@ -228,6 +236,10 @@ impl Shots {
             let (l, r) = match v.place {
                 Place::World(dir) => ears(dir, right),
                 Place::Pan(p) => ears([p, 0.0], [1.0, 0.0]),
+                Place::Within(dir, width) => {
+                    let side = (dir[0] * right[0] + dir[1] * right[1]).clamp(-1.0, 1.0) * width.clamp(0.0, 1.0);
+                    ears([side, 0.0], [1.0, 0.0])
+                }
             };
             let end = clip.pcm.len() as f64 - 2.0;
             let g = v.gain * (0.35 + 0.65 * open);
@@ -236,7 +248,11 @@ impl Shots {
                     *slot = None;
                     break;
                 }
-                let s = hermite(&clip.pcm, v.at);
+                let mut s = hermite(&clip.pcm, v.at);
+                if v.at < v.attack {
+                    let t = (v.at / v.attack) as f32;
+                    s *= t * t * (3.0 - 2.0 * t);
+                }
                 v.at += v.step;
                 v.low += (s - v.low) * v.pole;
                 let x = v.low * g;
@@ -298,7 +314,7 @@ mod tests {
         let c = clip((0..4800).map(|i| if i % 2 == 0 { 8000 } else { -8000 }).collect(), 0.0);
         let clips = [c];
         let mut shots = Shots::default();
-        shots.fire(&clips, 48_000.0, Fire { clip: 0, pitch: 1.0, gain: 1.0, place: Place::World([1.0, 0.0]), air: 0.0, send: 0.0 });
+        shots.fire(&clips, 48_000.0, Fire { clip: 0, pitch: 1.0, gain: 1.0, place: Place::World([1.0, 0.0]), air: 0.0, send: 0.0, attack: 0.0 });
         let (mut l, mut r, mut s) = (vec![0.0; 9600], vec![0.0; 9600], vec![0.0; 9600]);
         shots.add(&clips, [1.0, 0.0], 1.0, &mut l, &mut r, &mut s);
         let e = |x: &[f32]| x.iter().map(|v| v * v).sum::<f32>();
@@ -306,7 +322,7 @@ mod tests {
         assert_eq!(shots.playing(), 0, "over once played");
         assert!(l[6000..].iter().all(|x| *x == 0.0));
         // turning round puts it on the left
-        shots.fire(&clips, 48_000.0, Fire { clip: 0, pitch: 1.0, gain: 1.0, place: Place::World([1.0, 0.0]), air: 0.0, send: 0.0 });
+        shots.fire(&clips, 48_000.0, Fire { clip: 0, pitch: 1.0, gain: 1.0, place: Place::World([1.0, 0.0]), air: 0.0, send: 0.0, attack: 0.0 });
         let (mut l, mut r) = (vec![0.0; 9600], vec![0.0; 9600]);
         shots.add(&clips, [-1.0, 0.0], 1.0, &mut l, &mut r, &mut s);
         assert!(e(&l) > 4.0 * e(&r), "turned round");

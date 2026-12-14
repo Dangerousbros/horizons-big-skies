@@ -450,6 +450,9 @@ struct State {
     /// or not): the louder is heard (`hear_water`).
     map_streams: Option<rivers::Voices>,
     map_fall: rivers::Fall,
+    /// A river under the rock the caves' senses tell of (Ranges' deep river: still source water drawn running, so the
+    /// blocks show it still): its running water heard and the way to it (`rivers::running_heard`), set by `read_land`.
+    cave_river: (f32, [f32; 2]),
     block_streams: rivers::Voices,
     block_fall: rivers::Fall,
     /// The newest of Ranges' senses round the player (its flow, for the foam).
@@ -485,6 +488,21 @@ fn riding(host: &dyn Host, feet: [f64; 3]) -> bool {
 fn climbing(host: &dyn Host, feet: [f64; 3]) -> bool {
     let b = host.block([feet[0].floor() as i32, feet[1].floor() as i32, feet[2].floor() as i32]);
     ["ladder", "vine", "scaffolding"].iter().any(|k| b.contains(k))
+}
+
+/// The rivers under the rock Ranges' caves' senses tell of near the place (`caves::Sense::rivers`: a point on the
+/// water's surface, its width and its speed, on the course's points 4 blocks apart), as `rivers::Water` (`from`: the
+/// way and the distance to a point). The only place Wilds names the field (claude/ranges-caves df19c19).
+#[cfg(feature = "ranges")]
+fn cave_rivers(s: &ranges::Senses, from: impl Fn(f32, f32, f32) -> ([f32; 2], f32)) -> Vec<rivers::Water> {
+    s.cave
+        .rivers
+        .iter()
+        .map(|&([x, y, z], width, speed)| {
+            let (dir, distance) = from(x, y, z);
+            rivers::Water { width, speed, dir, distance, spacing: 4.0 }
+        })
+        .collect()
 }
 
 /// What Wilds made of the pack's land and sky, for the pack's own test (tools/modpack/tests): its inputs read
@@ -595,6 +613,7 @@ impl Default for State {
             map_streams: None,
             map_fall: rivers::Fall::default(),
             block_streams: rivers::Voices::default(),
+            cave_river: (0.0, [0.0, 0.0]),
             block_fall: rivers::Fall::default(),
             #[cfg(feature = "ranges")]
             senses: None,
@@ -844,6 +863,7 @@ impl State {
             // (the streams the blocks show are heard instead: `hear_water`)
             self.map_streams = None;
             self.map_fall = rivers::Fall::default();
+            self.cave_river = (0.0, [0.0, 0.0]);
             self.near_sea = 0.0;
             self.senses = None;
             self.sensed_volcano = None;
@@ -871,6 +891,7 @@ impl State {
             }
         }
         self.map_fall = fall;
+        self.cave_river = rivers::running_heard(cave_rivers(&s, |x, y, z| from(x, y, z)));
         let (mut springs, mut geyser, mut salt) = ((0.0f32, [0.0f32; 2]), (0.0f32, [0.0f32; 2]), 0.0f32);
         let mut vent: Option<(f32, [f64; 3], f32, bool)> = None;
         for v in &s.vents {
@@ -1015,6 +1036,10 @@ impl State {
         // (the game's own water, as the waves see it, for the streams and falls the blocks show: rivers.rs)
         let mut cols = rivers::Columns::new([(centre[0] - 2) * 16, (centre[1] - 2) * 16], 80);
         let mut block_fall = rivers::Fall::default();
+        // (water under a roof, a cave's, heard as much as the head is under the land: below)
+        let (mut cave_water, mut cave_flowing, mut cave_toward) = (0.0f32, 0.0f32, [0.0f32; 2]);
+        // (a copper cave's steam vents: their hiss, and the nearest few for the steam)
+        let (mut hiss, mut hiss_toward, mut grates) = (0.0f32, [0.0f32; 2], Vec::<(f32, [f64; 3])>::new());
         for dz in -2..=2 {
             for dx in -2..=2 {
                 let Some(info) = self.chunks.get(&[centre[0] + dx, centre[1] + dz]) else { continue };
@@ -1046,7 +1071,7 @@ impl State {
                 if info.water_count + info.falling_count > 0 {
                     let from = [info.water_center[0] - eye[0] as f32, info.water_center[1] - eye[1] as f32, info.water_center[2] - eye[2] as f32];
                     let d = (from[0] * from[0] + from[1] * from[1] + from[2] * from[2]).sqrt();
-                    let heard = 1.0 / (1.0 + (d / 10.0) * (d / 10.0));
+                    let heard = env::heard(d);
                     let amount = info.water_count as f32 * heard;
                     water += amount;
                     flowing += info.flowing_count as f32 * heard;
@@ -1054,6 +1079,27 @@ impl State {
                     let flat = (from[0] * from[0] + from[2] * from[2]).sqrt().max(0.001);
                     toward[0] += from[0] / flat * amount;
                     toward[1] += from[2] / flat * amount;
+                }
+                if info.cave_water_count > 0 {
+                    let c = info.cave_water_center;
+                    let from = [c[0] - eye[0] as f32, c[1] - eye[1] as f32, c[2] - eye[2] as f32];
+                    let heard = env::heard((from[0] * from[0] + from[1] * from[1] + from[2] * from[2]).sqrt());
+                    let amount = info.cave_water_count as f32 * heard;
+                    cave_water += amount;
+                    cave_flowing += info.cave_flowing_count as f32 * heard;
+                    let flat = (from[0] * from[0] + from[2] * from[2]).sqrt().max(0.001);
+                    cave_toward[0] += from[0] / flat * amount;
+                    cave_toward[1] += from[2] / flat * amount;
+                }
+                for v in &info.vents {
+                    let from = [v[0] as f32 + 0.5 - eye[0] as f32, v[1] as f32 + 1.0 - eye[1] as f32, v[2] as f32 + 0.5 - eye[2] as f32];
+                    let d = (from[0] * from[0] + from[1] * from[1] + from[2] * from[2]).sqrt();
+                    let heard = env::vent_heard(d);
+                    hiss += heard;
+                    let flat = (from[0] * from[0] + from[2] * from[2]).sqrt().max(0.001);
+                    hiss_toward[0] += from[0] / flat * heard;
+                    hiss_toward[1] += from[2] / flat * heard;
+                    grates.push((d, [f64::from(v[0]), f64::from(v[1]), f64::from(v[2])]));
                 }
             }
         }
@@ -1067,6 +1113,17 @@ impl State {
             (top != scan::NO_Y).then(|| f32::from(top) + 1.0)
         };
         let under = cave::cave(&land, eye);
+        // (a cave's water, as much as the head is under the land: none heard through the land from its top)
+        water += cave_water * under;
+        flowing += cave_flowing * under;
+        toward[0] += cave_toward[0] * under;
+        toward[1] += cave_toward[1] * under;
+        // (and a river under the rock the caves' senses tell of, its still water drawn running: `cave_river`)
+        let (river, river_toward) = self.cave_river;
+        water += river * under;
+        flowing += river * under;
+        toward[0] += river_toward[0] * under;
+        toward[1] += river_toward[1] * under;
         // the space round the head, for the echo: rays through the blocks loaded (room.rs)
         let block_at = |p: [i32; 3]| world.loaded([p[0], p[2]]).then(|| class_at(p));
         let room = room::measure(&block_at, &land, eye);
@@ -1084,6 +1141,7 @@ impl State {
         e.trees += ((leaves / 1500.0).min(1.0) - e.trees) * k;
         e.water += ((water / 45.0).min(1.0) - e.water) * k;
         e.flowing += ((if water > 0.5 { (flowing / water).min(1.0) } else { 0.0 }) - e.flowing) * k;
+        e.running += ((flowing / env::RUNNING).min(1.0) - e.running) * k;
         // (falling water: the soundscape's own, or the game's as the waves see it)
         e.falls += ((falling / 30.0).max(block_fall.level).min(1.0) - e.falls) * k;
         // (water all round is in no one direction: the pull toward it is how one-sided it is)
@@ -1092,6 +1150,18 @@ impl State {
         e.water_dir[0] += (target[0] - e.water_dir[0]) * k;
         e.water_dir[1] += (target[1] - e.water_dir[1]) * k;
         e.submerged = class::is_water(class_at(head));
+        e.grate_hiss += (hiss.min(1.0) - e.grate_hiss) * k;
+        if hiss > 0.01 {
+            let pull = (hiss_toward[0] * hiss_toward[0] + hiss_toward[1] * hiss_toward[1]).sqrt().max(1e-3);
+            let to = [hiss_toward[0] / pull, hiss_toward[1] / pull];
+            e.grate_dir[0] += (to[0] - e.grate_dir[0]) * k;
+            e.grate_dir[1] += (to[1] - e.grate_dir[1]) * k;
+        }
+        grates.sort_by(|a, b| a.0.total_cmp(&b.0));
+        e.grate_count = grates.len().min(4) as u8;
+        for (slot, g) in e.grates.iter_mut().zip(&grates) {
+            *slot = g.1;
+        }
         // the streams the blocks show, heard where Ranges' map isn't read (`hear_water`); never on the coast, which
         // keeps the sound James approved (the sea is no river anyway: too wide)
         let coast = matches!(e.habitat.kind, habitat::Kind::Beach | habitat::Kind::Ocean);
