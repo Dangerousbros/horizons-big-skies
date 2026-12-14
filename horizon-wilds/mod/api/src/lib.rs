@@ -492,12 +492,17 @@ fn climbing(host: &dyn Host, feet: [f64; 3]) -> bool {
 
 /// The rivers under the rock Ranges' caves' senses tell of near the place (`caves::Sense::rivers`: a point on the
 /// water's surface, its width and its speed, on the course's points 4 blocks apart), as `rivers::Water` (`from`: the
-/// way and the distance to a point). None until the caves' senses carry them (claude/ranges-caves): then this reads
-/// `s.cave.rivers`, the only line of Wilds that knows the field.
+/// way and the distance to a point). The only place Wilds names the field (claude/ranges-caves df19c19).
 #[cfg(feature = "ranges")]
 fn cave_rivers(s: &ranges::Senses, from: impl Fn(f32, f32, f32) -> ([f32; 2], f32)) -> Vec<rivers::Water> {
-    let _ = (s, &from);
-    Vec::new()
+    s.cave
+        .rivers
+        .iter()
+        .map(|&([x, y, z], width, speed)| {
+            let (dir, distance) = from(x, y, z);
+            rivers::Water { width, speed, dir, distance, spacing: 4.0 }
+        })
+        .collect()
 }
 
 /// What Wilds made of the pack's land and sky, for the pack's own test (tools/modpack/tests): its inputs read
