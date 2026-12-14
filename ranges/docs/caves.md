@@ -710,11 +710,16 @@ The aim is caves that grew round an old machine, not a built ruin, densest near 
   - Gears keep bright copper (exposed at most). Weathered green was lost against the tuff.
 - **Conduits.** Lightning rods from floor to vault against a wall, with a grate every fourth block.
 - **Bulbs** on the walls, lit seven times in ten.
-- **Vents.** An aged copper grate (exposed, weathered or oxidized) over a magma block, with air over it, at least
-  three blocks of headroom and solid floor on four sides. This is the signature Wilds reads for steam. A trial
-  chamber's own grates over magma are unaged and sit under tuff bricks, so they never match.
+- **Vents.** An aged copper grate (exposed, weathered or oxidized) over a magma block, with air over it. This is the
+  signature Wilds reads for steam. A trial chamber's own grates over magma are unaged and sit under tuff bricks, so
+  they never match.
+  - About one or two a chunk near the chamber, thinning outward. They are placed before the gears, so the copper
+    cap never leaves them none.
+  - A vent needs two blocks of headroom. It may sit in a floor, on a ledge or at a wall's foot.
+  - The floor round it is levelled into a small pad: a side one block lower is filled with polished tuff where
+    solid ground holds it. A side open to a drop stays open, so long as two sides are solid.
 - **Redstone, sparingly.** Small veins of redstone blocks. A lit redstone torch, or a short dust run ending in an
-  unpowered repeater.
+  unpowered repeater. The dust follows the floor up or down a block a step; the repeater needs level ground.
 - **Nothing is powered and nothing updates.**
   - No power source (redstone block or torch) is set within 3 blocks of wire, a repeater, a comparator or a bulb.
     The `Pen::quiet` check enforces this, and a placement that fails it is dropped.
@@ -744,9 +749,13 @@ The aim is caves that grew round an old machine, not a built ruin, densest near 
 
 ### Gaps (the machine)
 
-- **Few vents and no dust in the probe's real chunks.** In the 9 real chunks there is 1 vent and no dust runs or
-  repeaters, while the made-up halls have plenty. Real floors rarely give a vent three blocks of headroom and solid
-  floor all round. Dust needs a flat run clear of the redstone veins.
+- **Few vents and little dust in the build of 9732712.** Across the 68 copper chunks of that build's dump there were
+  15 vents (about 0.2 a chunk), 27 dust and 18 repeaters. The probe's 9 chunks are the chamber's own, mostly kept
+  clear for the structure, so they show even less (1 vent, no dust). Two causes: vents came after the gears, which
+  often used up the copper cap, and the vent and dust rules wanted flat floors. Both were changed after that build
+  (see Vents and Redstone above). In the made-up halls, vents near the chamber went from 49 to 77 in 64 chunks.
+  On that dump's real floors, the looser vent rule finds a spot in 70 of 73 machine chunks (53 before). Not yet
+  proven in a build.
 - **Vents can't be checked by eye off-game.** The preview draws a grate as a solid block, so a vent shows only as
   one copper block. In game, the magma's glow shows through the grate.
 

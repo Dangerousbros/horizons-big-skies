@@ -6,7 +6,8 @@
 //!   sector near the chamber. A wheel is always the bright (exposed) copper, and lights itself.
 //! - **Conduits.** Lightning rods standing from floor to vault against a wall, a grate collar every fourth block.
 //! - **Bulbs.** A few copper bulbs set in the walls, lit or dark.
-//! - **Steam vents.** An aged (exposed, weathered or oxidized) waxed copper grate in the floor, a magma block under
+//! - **Steam vents.** An aged (exposed, weathered or oxidized) waxed copper grate in the floor (on a levelled pad, a
+//!   ledge or at a wall's foot), a magma block under
 //!   it and air over it. Wilds can find a vent by that alone: a trial chamber's own grates over magma are unaged and
 //!   walled in under tuff bricks.
 //! - **Redstone.** Veins of redstone blocks in the rock, and broken mechanisms on the floor: a run of dust ending in
@@ -121,6 +122,28 @@ pub(super) fn machinery(
     });
     let walls = || order.iter().map(|&i| ours[i]).filter(|o| o.1[1] == 0);
 
+    // steam vents first, a grate each, so the gears' copper never leaves them none: in a floor, on a ledge or at a
+    // wall's foot; one or two a chunk near the chamber, thinning outward
+    let vents = usize::from(roll(6) < 0.25 + 0.65 * dens) + usize::from(roll(7) < near - 0.3);
+    let mut placed = 0;
+    for (n, &i) in order.iter().rev().enumerate() {
+        if placed >= vents || n > 200 {
+            break;
+        }
+        let (p, d, _) = ours[i];
+        // the floor block the vent takes: the surface itself on a floor, the floor in front of a wall's foot
+        let f = if d == [0, 1, 0] {
+            p
+        } else if d[1] == 0 {
+            [p[0] + d[0], p[1] - 1, p[2] + d[2]]
+        } else {
+            continue;
+        };
+        if vent(pen, f, stage) {
+            placed += 1;
+        }
+    }
+
     // gears: one in most chunks near the chamber, two at its door; one in five far out
     let gears = usize::from(roll(1) < 0.15 + 0.8 * near) + usize::from(roll(2) < near - 0.45);
     let mut placed = 0;
@@ -165,27 +188,6 @@ pub(super) fn machinery(
         let lit = hash3(seed, x0 + x, y, z0 + z, 0xD4) < 0.7;
         let b = state(format!("{}[lit={lit},powered=false]", copper("copper_bulb", stage.min(2), true)));
         if pen.quiet([x, y, z], b) && pen.vol.at(x, y, z) == Cell::Solid && pen.put(x, y, z, b, Cell::Other) {
-            placed += 1;
-        }
-    }
-
-    // steam vents in the floor
-    let vents = usize::from(roll(6) < 0.2 + 0.5 * dens) + usize::from(roll(7) < near - 0.5);
-    let mut placed = 0;
-    for &i in order.iter().rev() {
-        if placed >= vents {
-            break;
-        }
-        let ([x, y, z], d, _) = ours[i];
-        if d != [0, 1, 0] || pen.vol.headroom(x, y + 1, z) < 3 || pen.vol.at(x, y - 1, z) != Cell::Solid {
-            continue;
-        }
-        // a floor all round it, so the grate sits flush
-        if !SIX.iter().filter(|s| s[1] == 0).all(|s| pen.vol.at(x + s[0], y, z + s[2]) == Cell::Solid) {
-            continue;
-        }
-        let grate = state(format!("{}[waterlogged=false]", copper("copper_grate", stage, true)));
-        if pen.put(x, y - 1, z, "minecraft:magma_block", Cell::Other) && pen.put(x, y, z, grate, Cell::Other) {
             placed += 1;
         }
     }
@@ -375,8 +377,49 @@ fn conduit(pen: &mut Pen, p: [i32; 3], d: [i32; 3], stage: usize) -> bool {
     true
 }
 
+/// A steam vent at the floor block f (local): an aged grate there, a magma block under it, two blocks of air over
+/// it. The floor round it is levelled into a small pad: a side a block lower is filled up with tuff where solid
+/// ground holds it, and a side open to a drop is left open (a vent on a ledge), so long as two sides stay solid.
+fn vent(pen: &mut Pen, [x, y, z]: [i32; 3], stage: usize) -> bool {
+    if pen.vol.at(x, y, z) != Cell::Solid || pen.vol.guard_at([x, y, z]) || pen.vol.at(x, y - 1, z) != Cell::Solid || pen.vol.guard_at([x, y - 1, z]) {
+        return false;
+    }
+    if pen.vol.headroom(x, y + 1, z) < 2 {
+        return false;
+    }
+    let (mut solid, mut fill) = (0, Vec::new());
+    for s in SIX.iter().filter(|s| s[1] == 0) {
+        let (sx, sz) = (x + s[0], z + s[2]);
+        match pen.vol.at(sx, y, sz) {
+            Cell::Solid => solid += 1,
+            Cell::Air if pen.vol.at(sx, y - 1, sz) == Cell::Solid && !pen.vol.guard_at([sx, y, sz]) => {
+                fill.push([sx, y, sz]);
+                solid += 1;
+            }
+            Cell::Air => {}
+            _ => return false,
+        }
+    }
+    if solid < 2 {
+        return false;
+    }
+    let grate = state(format!("{}[waterlogged=false]", copper("copper_grate", stage.max(1), true)));
+    if !pen.put(x, y - 1, z, "minecraft:magma_block", Cell::Other) {
+        return false;
+    }
+    if !pen.put(x, y, z, grate, Cell::Other) {
+        pen.put(x, y - 1, z, "minecraft:tuff", Cell::Solid);
+        return false;
+    }
+    for q in fill {
+        pen.put(q[0], q[1], q[2], "minecraft:polished_tuff", Cell::Solid);
+    }
+    true
+}
+
 /// A broken mechanism on the floor at local p: a run of dust along the floor ending in a repeater, or a lone lit
-/// redstone torch.
+/// redstone torch. The run follows the floor up or down a block a step, as dust does; the repeater wants level
+/// ground under it and the cell before it.
 fn mechanism(pen: &mut Pen, seed: u64, [x, y, z]: [i32; 3], [wx, wz]: [i32; 2]) -> bool {
     let h = |s: u64| hash3(seed, wx, y, wz, s);
     if h(0xD7) < 0.12 {
@@ -386,9 +429,24 @@ fn mechanism(pen: &mut Pen, seed: u64, [x, y, z]: [i32; 3], [wx, wz]: [i32; 2]) 
     let along_x = h(0xD8) < 0.5;
     let step = if along_x { [1, 0, 0] } else { [0, 0, 1] };
     let len = 1 + (h(0xD9) * 4.0) as i32;
-    let cells: Vec<[i32; 3]> = (0..=len).map(|k| add([x, y + 1, z], step, k)).collect();
-    // the floor under every cell, and air over it
-    if !cells.iter().all(|c| pen.vol.free(c[0], c[1], c[2]) && pen.vol.at(c[0], c[1] - 1, c[2]) == Cell::Solid) {
+    // each cell the air over the floor, a block up or down from the last at most
+    let on_floor = |c: [i32; 3]| pen.vol.free(c[0], c[1], c[2]) && pen.vol.at(c[0], c[1] - 1, c[2]) == Cell::Solid;
+    let mut cells = vec![[x, y + 1, z]];
+    if !on_floor(cells[0]) {
+        return false;
+    }
+    for _ in 0..len {
+        let last = *cells.last().unwrap();
+        let next = add(last, step, 1);
+        let Some(c) = [0, 1, -1].iter().map(|&dy| [next[0], next[1] + dy, next[2]]).find(|&c| on_floor(c)) else { return false };
+        // over a step the dust needs the air over the lower of the two
+        if c[1] > last[1] && !pen.vol.air(last[0], last[1] + 1, last[2]) || c[1] < last[1] && !pen.vol.air(c[0], c[1] + 1, c[2]) {
+            return false;
+        }
+        cells.push(c);
+    }
+    let n = cells.len();
+    if cells[n - 1][1] != cells[n - 2][1] {
         return false;
     }
     let dust = state(format!(
