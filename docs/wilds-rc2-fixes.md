@@ -77,20 +77,36 @@ The vents keep the same balance against the cave's sound, so the vent test's fig
 
 ## RC8: the Nether's lava oceans (flat orange plane, dark edges)
 
-**Finding: not the mods' doing, most likely Horizon's own far terrain (LOD).**
+**Answer: not ours.** None of the three mods draws, colours or reshapes lava, in the Nether or anywhere else. What draws a flat orange plane is Horizon's own far terrain (LOD), which the pack's setup turns on.
 
-- **Wilds** classes lava as lava, never as water, and its water maps find no water in the Nether. James's log shows "wet false" on entering the Nether and the End.
-- **Ranges' code that reads or places water stays out of the Nether.**
-  - Its land and water passes (`fill_proto`, `far_wet`, `saved_stem`, `begin`) run only in the overworld.
-  - `flow.rs` only changes water sources.
-- **Skies** draws no lava.
-- **Horizon's own far-terrain LOD** (`horizon-client-render/src/lod/mesh.rs`) draws lava as its own flat mesh with the `lava_still` sprite.
-  - The engine's default `lodDistance` is 0. The pack turns it on: James's `horizon-graphics.txt` has `lodDistance:512`.
-  - A flat orange far plane with dark edges matches that LOD lava mesh.
-- **Suggested check for James:** the Nether with LOD distance 0. If the plane goes away, it is the engine's LOD, and the fix is a Nether-specific LOD setting, not a mod change.
-- **Vanilla worlds and overworld lava:** no mod code changes lava's look anywhere.
+**What was traced:**
 
-**Side fix found on the way.** Ranges' `senses(x, z)` has no dimension check. Wilds' `read_land` used it everywhere, so in the Nether you could hear the overworld map's sea, rivers and springs at the same x and z. `read_land` now reads the map only when the habitat is the overworld's (`lib.rs`). This affects sound only.
+- **Wilds' water look** (waves, shoreline, surface pass, `water.wgsl`)
+  - It draws only where its water map is wet (`render.rs` `waves_not_drawn`). Lava is classed as lava, never as water (`scan.rs`).
+  - James's RC1 log shows the water map "wet false" on entering the Nether (15:05:40) and the End.
+  - Wilds has no fluid-colour hook, and no injection into the engine's mesher or LOD.
+- **Ranges** has three fluid and far-terrain hooks:
+  - `flow_neighbour` (fluid mesher) changes only still water sources by a river (`flow.rs` `lower`); lava is returned untouched.
+  - `far_column` (LOD columns) stops at once outside a Continents overworld (`terrain.rs` `far_wet`: `dimension == OVERWORLD`).
+  - `far_trees` only places trees.
+- **Big Skies** has no fluid or LOD code. Outside the overworld it stops drawing and turns the game's own fog, clouds and weather back on. The log shows "back on" at 15:05:40, when James entered the Nether.
+- **Horizon fdc87ae itself:**
+  - The far-terrain LOD has no dimension check, so it builds the Nether's far terrain too (`game.rs` `prepare_lod`, `levels.rs` `lod_source_in`).
+  - Its mesher draws `minecraft:lava` as one opaque flat face per column top, textured with `block/lava_still` and untinted (`horizon-client-render/src/lod/mesh.rs` `material`). Seen from far off, that is a flat orange plane.
+  - The engine's default `lodDistance` is 0. The pack's `tools/setup_home.py` (and `skies/tools/build.py`) sets it to 512, so James's playtest homes have far terrain on. In the Nether that draws the lava sea out to 512 blocks, past where the near chunks and the Nether's fog end. The dark edges fit where the far plane meets the near chunks and the fog.
+
+**What James should test to confirm:**
+
+1. In the same world's Nether, set Options > Video > LOD Distance to 0 (`lodDistance:0`). The plane should go.
+2. If it is still there: turn off all three mods (Options > Mods) and visit a vanilla world's Nether with LOD Distance 512. If it looks the same, it is Horizon's own behaviour.
+
+**If the plane is the LOD, the choices are:**
+
+- leave it (it is Horizon's own look with far terrain on);
+- have `setup_home.py` not turn LOD on;
+- have a glue hook turn LOD off outside the overworld, as Skies already does with fog. That changes an engine setting per dimension, so it is James's call. Nothing is done here.
+
+**Side fix found on the way (sound only).** Ranges' `senses(x, z)` has no dimension check. Wilds' `read_land` used it everywhere, so in the Nether you could hear the overworld map's sea, rivers and springs at the same x and z. `read_land` now reads the map only in the overworld (`lib.rs`).
 
 ## Proof
 
@@ -105,4 +121,4 @@ The vents keep the same balance against the cave's sound, so the vent test's fig
   - A bare hole dug into a hillside, with nothing built in it, still counts as a cave mouth.
   - A house dug more than about 20 blocks into a mountain counts as a cave.
 - **Copper caves.** Ranges' copper machinery near the surface (cut copper, bulbs) counts as built. Copper caves are deep, so this should not matter.
-- **RC8 is not fixed here.** It is diagnosed as the engine's LOD, which needs James's LOD-distance-0 check to confirm.
+- **RC8 is not fixed here.** It is traced to the engine's LOD, not the mods. James's LOD-distance-0 check would confirm it.
