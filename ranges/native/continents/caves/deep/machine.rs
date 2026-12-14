@@ -1,7 +1,7 @@
 //! The old machine in a copper region's caves (docs/caves.md 9): the caves grew round it, and what shows of it is set in
 //! their rock. Denser near the trial chamber, sparse far out.
 //!
-//! - **Gears.** Wheels laid flat on a wall, a vault or a floor: a rim of cut copper with teeth, spokes of copper, a
+//! - **Gears.** Wheels standing on a floor half sunk in it, or laid flat on a wall or a vault: a rim of cut copper with teeth, spokes of copper, a
 //!   lit copper bulb at the hub (in a chiseled copper boss on the bigger ones), and grate panels in every other
 //!   sector near the chamber. A wheel is always the bright (exposed) copper, and lights itself.
 //! - **Conduits.** Lightning rods standing from floor to vault against a wall, a grate collar every fourth block.
@@ -132,7 +132,9 @@ pub(super) fn machinery(
         let wx = x0 + p[0];
         let wz = z0 + p[2];
         let rad = 3 + i32::from(hash3(seed, wx, p[1], wz, 0xD2) < 0.5) + i32::from(near > 0.55 && hash3(seed, wx, p[1], wz, 0xD3) < 0.35);
-        if wheel(pen, seed, p, [wx, wz], d, rad, stage, near > 0.4) {
+        // on a floor the wheel stands, half sunk, open between its spokes; on a wall or a vault it is laid on the rock
+        let done = if d == [0, 1, 0] { standing(pen, seed, p, [wx, wz], rad, stage, false) } else { wheel(pen, seed, p, [wx, wz], d, rad, stage, near > 0.4) };
+        if done {
             placed += 1;
         }
     }
@@ -222,6 +224,78 @@ pub(super) fn machinery(
     }
 }
 
+/// The block of a gear wheel of radius `rad` at u v from its hub, if any: a lit bulb at the hub (in a chiseled boss on
+/// the bigger ones), copper spokes, a cut copper rim with teeth (`turn` sets where they fall), and grate panels in
+/// every other sector where `panels`.
+fn disc(u: i32, v: i32, rad: i32, stage: usize, panels: bool, turn: f64) -> Option<&'static str> {
+    let teeth = (std::f64::consts::TAU * f64::from(rad) / 2.2).round();
+    let rho = f64::from(u * u + v * v).sqrt();
+    let ang = f64::from(v).atan2(f64::from(u)) + turn;
+    let tooth = (ang * teeth / std::f64::consts::TAU).rem_euclid(1.0) < 0.5;
+    let spoke = u == 0 || v == 0 || rad >= 4 && u.abs() == v.abs();
+    Some(if rho < 0.8 {
+        // every hub a lit bulb: the wheel shows in the dark
+        state(format!("{}[lit=true,powered=false]", copper("copper_bulb", 1, true)))
+    } else if rad >= 4 && rho < 1.6 {
+        copper("chiseled_copper", stage, true)
+    } else if rho <= f64::from(rad) + 0.4 && rho > f64::from(rad) - 0.8 {
+        copper("cut_copper", stage, true)
+    } else if rho <= f64::from(rad) + 1.4 && rho > f64::from(rad) + 0.4 && tooth {
+        copper("cut_copper", stage, true)
+    } else if rho <= f64::from(rad) - 0.8 && spoke {
+        copper_block(stage)
+    } else if panels && rho <= f64::from(rad) - 0.8 && sector(u, v, rad) % 2 == 0 {
+        state(format!("{}[waterlogged=false]", copper("copper_grate", stage, true)))
+    } else {
+        return None;
+    })
+}
+
+/// A gear wheel of radius `rad` standing on the floor at local p, half sunk in it, as if the cave grew round it: its
+/// plane upright, across x or z. Set only in the air; its lower part stays in the rock, which holds it. Only where
+/// the air over the floor takes nearly all its upper half.
+#[allow(clippy::too_many_arguments)]
+fn standing(pen: &mut Pen, seed: u64, p: [i32; 3], [wx, wz]: [i32; 2], rad: i32, stage: usize, panels: bool) -> bool {
+    let stage = stage.min(1);
+    let across = if hash3(seed, wx, p[1], wz, 0xDC) < 0.5 { [1, 0, 0] } else { [0, 0, 1] };
+    let hub = [p[0], p[1] + 1, p[2]];
+    let turn = hash3(seed, wx, p[1], wz, 0xD6);
+    let mut plan: Vec<([i32; 3], &'static str)> = Vec::new();
+    let (mut upper, mut free, mut held) = (0, 0, 0);
+    for v in -rad - 1..=rad + 1 {
+        for u in -rad - 1..=rad + 1 {
+            let Some(block) = disc(u, v, rad, stage, panels, turn) else { continue };
+            let q = add(add(hub, across, u), [0, 1, 0], v);
+            let here = pen.vol.at(q[0], q[1], q[2]);
+            if v >= 0 {
+                upper += 1;
+            }
+            if pen.vol.free(q[0], q[1], q[2]) {
+                free += usize::from(v >= 0);
+                plan.push((q, block));
+            } else if here == Cell::Solid && !pen.vol.guard_at(q) {
+                held += 1;
+            } else if v >= 0 {
+                // the upper half meets something that is neither air nor rock (or kept clear): no wheel here
+                return false;
+            }
+        }
+    }
+    // nearly all the upper half in the air, the hub in it, and the rock holding the rest
+    if free * 10 < upper * 9 || held < 4 || !plan.iter().any(|&(q, _)| q == hub) || !plan.iter().all(|&(q, b)| pen.quiet(q, b)) {
+        return false;
+    }
+    // and a block of air on either face of it, so it stands clear of the walls
+    let face = [across[2], 0, across[0]];
+    if plan.iter().filter(|(q, _)| q[1] > hub[1]).any(|&(q, _)| !pen.vol.air(q[0] + face[0], q[1], q[2] + face[2]) || !pen.vol.air(q[0] - face[0], q[1], q[2] - face[2])) {
+        return false;
+    }
+    for (q, b) in plan {
+        pen.put(q[0], q[1], q[2], b, Cell::Other);
+    }
+    true
+}
+
 /// A gear wheel of radius `rad` laid on the rock face at local p, whose air is the way `d`: a wall's, a vault's or a
 /// floor's. Laid only where nearly all of it finds rock within three blocks behind the face.
 #[allow(clippy::too_many_arguments)]
@@ -229,32 +303,12 @@ fn wheel(pen: &mut Pen, seed: u64, p: [i32; 3], [wx, wz]: [i32; 2], d: [i32; 3],
     // a wheel keeps the bright copper wherever it is (weathered green is lost against the tuff)
     let stage = stage.min(1);
     let (u_ax, v_ax) = plane(d);
-    let teeth = (std::f64::consts::TAU * f64::from(rad) / 2.2).round();
-    let turn = hash3(seed, wx, p[1], wz, 0xD6);
     let mut plan: Vec<([i32; 3], &'static str)> = Vec::new();
     let (mut cells, mut fit) = (0, 0);
+    let turn = hash3(seed, wx, p[1], wz, 0xD6);
     for v in -rad - 1..=rad + 1 {
         for u in -rad - 1..=rad + 1 {
-            let rho = f64::from(u * u + v * v).sqrt();
-            let ang = f64::from(v).atan2(f64::from(u)) + turn;
-            let tooth = (ang * teeth / std::f64::consts::TAU).rem_euclid(1.0) < 0.5;
-            let spoke = u == 0 || v == 0 || rad >= 4 && u.abs() == v.abs();
-            let block = if rho < 0.8 {
-                // every hub a lit bulb: the wheel shows in the dark
-                state(format!("{}[lit=true,powered=false]", copper("copper_bulb", 1, true)))
-            } else if rad >= 4 && rho < 1.6 {
-                copper("chiseled_copper", stage, true)
-            } else if rho <= f64::from(rad) + 0.4 && rho > f64::from(rad) - 0.8 {
-                copper("cut_copper", stage, true)
-            } else if rho <= f64::from(rad) + 1.4 && rho > f64::from(rad) + 0.4 && tooth {
-                copper("cut_copper", stage, true)
-            } else if rho <= f64::from(rad) - 0.8 && spoke {
-                copper_block(stage)
-            } else if panels && rho <= f64::from(rad) - 0.8 && sector(u, v, rad) % 2 == 0 {
-                state(format!("{}[waterlogged=false]", copper("copper_grate", stage, true)))
-            } else {
-                continue;
-            };
+            let Some(block) = disc(u, v, rad, stage, panels, turn) else { continue };
             cells += 1;
             // laid on the rock's face: from two blocks out in the air back to the first solid block, three in at most
             let start = add(add(add(p, u_ax, u), v_ax, v), d, 2);
@@ -272,7 +326,7 @@ fn wheel(pen: &mut Pen, seed: u64, p: [i32; 3], [wx, wz]: [i32; 2], d: [i32; 3],
             }
         }
     }
-    if cells == 0 || fit * 10 < cells * 9 || !plan.iter().all(|&(q, b)| pen.quiet(q, b)) {
+    if cells == 0 || fit * 10 < cells * 8 || !plan.iter().all(|&(q, b)| pen.quiet(q, b)) {
         return false;
     }
     for (q, b) in plan {
