@@ -123,11 +123,12 @@ pub(super) fn machinery(
     let walls = || order.iter().map(|&i| ours[i]).filter(|o| o.1[1] == 0);
 
     // steam vents first, a grate each, so the gears' copper never leaves them none: in a floor, on a ledge or at a
-    // wall's foot; one or two a chunk near the chamber, thinning outward
-    let vents = usize::from(roll(6) < 0.25 + 0.65 * dens) + usize::from(roll(7) < near - 0.3);
+    // wall's foot; two or three a chunk near the chamber, thinning outward
+    // up to three near the chamber, one or none far out; every surface of the chunk is tried until they are placed
+    let vents = usize::from(roll(6) < 0.3 + 0.7 * dens) + usize::from(roll(7) < near) + usize::from(roll(10) < near - 0.4);
     let mut placed = 0;
-    for (n, &i) in order.iter().rev().enumerate() {
-        if placed >= vents || n > 200 {
+    for &i in order.iter().rev() {
+        if placed >= vents {
             break;
         }
         let (p, d, _) = ours[i];

@@ -713,8 +713,8 @@ The aim is caves that grew round an old machine, not a built ruin, densest near 
 - **Vents.** An aged copper grate (exposed, weathered or oxidized) over a magma block, with air over it. This is the
   signature Wilds reads for steam. A trial chamber's own grates over magma are unaged and sit under tuff bricks, so
   they never match.
-  - About one or two a chunk near the chamber, thinning outward. They are placed before the gears, so the copper
-    cap never leaves them none.
+  - Up to three a chunk near the chamber, thinning outward; every surface of the chunk is tried until they are
+    placed. They go before the gears, so the copper cap never leaves them none.
   - A vent needs two blocks of headroom. It may sit in a floor, on a ledge or at a wall's foot.
   - The floor round it is levelled into a small pad: a side one block lower is filled with polished tuff where
     solid ground holds it. A side open to a drop stays open, so long as two sides are solid.
@@ -754,8 +754,10 @@ The aim is caves that grew round an old machine, not a built ruin, densest near 
   clear for the structure, so they show even less (1 vent, no dust). Two causes: vents came after the gears, which
   often used up the copper cap, and the vent and dust rules wanted flat floors. Both were changed after that build
   (see Vents and Redstone above). In the made-up halls, vents near the chamber went from 49 to 77 in 64 chunks.
-  On that dump's real floors, the looser vent rule finds a spot in 70 of 73 machine chunks (53 before). Not yet
-  proven in a build.
+  On that dump's real floors, the looser vent rule finds a spot in 70 of 73 machine chunks (53 before). The build
+  of d20c4d0 had 31 vents in those 68 chunks (about 0.5 a chunk 32–64 blocks from the chamber). The rate was then
+  raised to up to three a chunk, with every surface tried: 123 vents in the made-up halls' 64 near chunks (77
+  before). Not yet proven in a build.
 - **Vents can't be checked by eye off-game.** The preview draws a grate as a solid block, so a vent shows only as
   one copper block. In game, the magma's glow shows through the grate.
 
