@@ -421,13 +421,134 @@ fn ice_caverns_are_destinations() {
         let p = c.pts[0];
         let m = c.pts.iter().copied().max_by(|a, b| a[5].total_cmp(&b[5])).unwrap();
         let narrow = c.pts.iter().map(|p| p[4]).fold(f64::MAX, f64::min);
-        println!("cavern from {:.0} {:.0} (floor {:.0}): {} steps, {len:.0} blocks; chamber at {:.0} {:.0} floor {:.0}, {:.0} tall, {:.0} wide; narrowest {:.0} wide; {} chasms (galleries at {:?}), {} grottos, {} crevasses",
+        println!("cavern from {:.0} {:.0} (floor {:.0}): {} steps, {len:.0} blocks; chamber at {:.0} {:.0} floor {:.0}, {:.0} tall, {:.0} wide; narrowest {:.0} wide; {} chasms (galleries at {:?}), {} grottos, {} crevasses, {} shafts {:?} (chasms lit {}/{}, grottos lit {}/{})",
             p[0], p[1], p[2], c.pts.len(), m[0], m[1], m[2], m[3], 2.0 * m[4], 2.0 * narrow, c.chasms.len(),
-            c.chasms.iter().map(|ch| ch.bottom).collect::<Vec<_>>(), c.grottos.len(), c.crevasses.len());
+            c.chasms.iter().map(|ch| ch.bottom).collect::<Vec<_>>(), c.grottos.len(), c.crevasses.len(), c.shafts.len(),
+            c.shafts.iter().map(|s| (s[0] as i32, s[1] as i32, s[2] as i32)).collect::<Vec<_>>(),
+            c.chasms.iter().filter(|ch| c.shafts.iter().any(|s| s[3] == ch.bottom)).count(), c.chasms.len(),
+            c.grottos.iter().filter(|g| c.shafts.iter().any(|s| s[0] == g[0] && s[1] == g[1])).count(), c.grottos.len());
         assert!(len >= 160.0);
-        assert!(m[3] >= 45.0 && m[4] >= 28.0, "no great chamber");
-        assert!(!c.chasms.is_empty() && c.grottos.len() >= 2);
+        // (a chasm in every one, but where the deep dark lies close under the chamber or the halls beside it, where
+        // its galleries would run: the cavern keeps over it, and there's no room for one)
+        let mut dark = f64::MIN;
+        for dz in (-48..=48).step_by(8) {
+            for dx in (-48..=48).step_by(8) {
+                dark = dark.max(cavern::dark_top(&world.cached_column(m[0] as i32 + dx, m[1] as i32 + dz)));
+            }
+        }
+        // (a chamber 45 tall, or 38 where the deep dark under it raised its floor)
+        assert!((m[3] >= 45.0 || m[2] - dark < 30.0 && m[3] >= 38.0) && m[4] >= 28.0, "no great chamber");
+        assert!(!c.chasms.is_empty() || m[2] - dark < 30.0, "no chasm, and the deep dark {:.0} under the chamber", m[2] - dark);
+        assert!(c.grottos.len() >= 2);
+        // (daylight: at least one shaft into its chamber, the chasm or a grotto; no lanterns)
+        assert!(!c.shafts.is_empty(), "a cavern with no daylight shaft");
     }
     println!("{} caverns within 8 km", all.len());
     assert!(!all.is_empty());
+}
+
+/// No ice that melts in the caves (James: lit caves turned their plain ice to water): across four seeds, every block
+/// the tier puts in the ice caverns' chunks (their spans and their decoration: the cavern's dripstone, the cold
+/// country's sheath, the palette's fade) and in the cold country's caves is packed ice, blue ice or not ice at all;
+/// never plain ice or frosted ice. And the sheath's palette, over a field of points, never gives plain ice.
+#[test]
+fn no_ice_that_melts() {
+    use std::collections::HashMap;
+    let melts = |b: &str| {
+        let base = b.split('[').next().unwrap_or(b);
+        base == "minecraft:ice" || base == "minecraft:frosted_ice"
+    };
+    for seed in [SEED, 777, 4242, -90210] {
+        let world = continents::world(seed);
+        let s = world.seed();
+        // the sheath's palette everywhere
+        for i in 0..20_000 {
+            let p = [(i * 37) % 900 - 450, (i * 11) % 200 + 20, (i * 53) % 900 - 450];
+            if let Some(b) = upper::ice::sheath(s, p, i % 40) {
+                assert!(!melts(b), "the sheath gives {b} at {p:?}");
+            }
+        }
+        let caverns = upper::cavern::caverns_near(&world, 0, 0, 6000);
+        let (mut chunks, mut blocks, mut shafts) = (0, 0usize, 0);
+        for c in caverns.iter().take(3) {
+            shafts += c.shafts.len();
+            // every chunk the cavern's points, grottos and shafts touch, and those round them
+            let mut want: Vec<(i32, i32)> = Vec::new();
+            for p in c.pts.iter().map(|p| [p[0], p[1]]).chain(c.grottos.iter().map(|g| [g[0], g[1]])).chain(c.shafts.iter().map(|q| [q[0], q[1]])) {
+                for (di, dj) in [(0, 0), (1, 0), (-1, 0), (0, 1), (0, -1)] {
+                    let k = ((p[0] as i32 >> 4) + di, (p[1] as i32 >> 4) + dj);
+                    if !want.contains(&k) {
+                        want.push(k);
+                    }
+                }
+            }
+            let (lo, hi) = (FLOOR_MIN as i32 - 8, 320);
+            let mut cols: HashMap<(i32, i32), Vec<Option<(&'static str, Kind)>>> = HashMap::new();
+            for &(ci, cj) in &want {
+                chunks += 1;
+                for z in cj * 16 - 1..cj * 16 + 17 {
+                    for x in ci * 16 - 1..ci * 16 + 17 {
+                        cols.entry((x, z)).or_insert_with(|| upper::column_blocks(&world, x, z, lo, hi));
+                    }
+                }
+            }
+            for v in cols.values() {
+                for (b, _) in v.iter().flatten() {
+                    blocks += 1;
+                    assert!(!melts(b), "the cavern's spans give {b}");
+                }
+            }
+            for &(ci, cj) in &want {
+                let mut look = |p: [i32; 3]| {
+                    let g = world.cached_column(p[0], p[2]).ground;
+                    match cols.get(&(p[0], p[2])).and_then(|v| v.get((p[1] - lo) as usize).copied().flatten()) {
+                        Some((b, _)) => caves::cell(b.split('[').next().unwrap_or("")),
+                        None if (p[1] as f32) < g => caves::Cell::Solid,
+                        None => caves::Cell::Air,
+                    }
+                };
+                let mut plan = Vec::new();
+                upper::decorate(&world, ci * 16, cj * 16, &mut look, &mut plan);
+                for (p, b) in plan {
+                    blocks += 1;
+                    assert!(!melts(b), "the decoration gives {b} at {p:?}");
+                }
+            }
+        }
+        println!("seed {seed}: {} caverns, {chunks} chunks, {blocks} blocks the tier placed, {shafts} shafts: no ice that melts", caverns.len().min(3));
+        assert!(!caverns.is_empty(), "seed {seed} has no ice cavern within 6 km");
+    }
+}
+
+/// No ice cavern reaches vanilla's deep dark (the deep caves session: the cave biomes never take a deep-dark cell, so
+/// a cavern in one would keep the deep dark's biome, and sculk would grow in its ice): across four seeds, in every
+/// column of the caverns' boxes, the band the cave biome gives (floor - 2 up) is over the deep dark's top there.
+#[test]
+fn ice_caverns_keep_over_the_deep_dark() {
+    for seed in [SEED, 777, 4242, -90210] {
+        let world = continents::world(seed);
+        let caverns = upper::cavern::caverns_near(&world, 0, 0, 6000);
+        let (mut cols, mut least) = (0, i32::MAX);
+        for c in &caverns {
+            for z in (c.min[1] as i32..c.max[1] as i32).step_by(2) {
+                for x in (c.min[0] as i32..c.max[0] as i32).step_by(2) {
+                    if let Some((lo, hi)) = upper::cavern::band(&world, x, z) {
+                        // (and the tier cuts no air of the cavern's at the deep dark's top or under it)
+                        let dk = upper::cavern::dark_top(&world.cached_column(x, z)) as i32;
+                        let blocks = upper::column_blocks(&world, x, z, dk - 40, dk + 3);
+                        if let Some(i) = blocks.iter().position(|b| matches!(b, Some(("minecraft:air", Kind::Ice)))) {
+                            panic!("seed {seed}: the cavern cuts air at {x} {} {z}, the deep dark's top {dk}", dk - 40 + i as i32);
+                        }
+                        let _ = hi;
+                        let dark = upper::cavern::dark_top(&world.cached_column(x, z)) as i32;
+                        cols += 1;
+                        least = least.min(lo - dark);
+                        assert!(lo > dark, "seed {seed}: the cavern's band at {x} {z} starts at {lo}, the deep dark's top {dark}");
+                    }
+                }
+            }
+        }
+        println!("seed {seed}: {} caverns, {cols} columns, the band at least {least} over the deep dark", caverns.len());
+        assert!(!caverns.is_empty());
+    }
 }

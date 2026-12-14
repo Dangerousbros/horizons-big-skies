@@ -4,6 +4,146 @@ Branch `claude/ranges-caves-upper`, cut from `claude/modpack-synergy` at e6ba224
 merged in. Phase 1 (sections 1–8 below) was the design. James approved it as *"Approve with your picks"*, and phase 2
 built it. Section 0 says what was built and where it differs from the design. Section 7 has the proof.
 
+## 0c. The ice caverns, round 3: no meltable ice, lit by daylight (James on 84daa99)
+
+James played 84daa99: *"Glacier caves are completely broken as the sea lanterns melt the normal ice block. Why not
+illuminate with shafts of natural light and switch the ice to the type that doesnt melt (compacted)."*
+
+Plain `ice` melts at block light above 11, and next to a torch the player places. `packed_ice` and `blue_ice` never
+melt. Section 0b's lanterns and clear-ice glow panes are superseded by what this section describes.
+
+### Ice: packed ice and blue ice only
+
+Every place in `upper/` that set `minecraft:ice` now sets packed ice (the body) or blue ice (the accents):
+
+| Where | Before | Now |
+|---|---|---|
+| `Mat::IceWall`, the cavern's sheath (`mod.rs`) | clear ice in thin courses | packed ice, banded with blue |
+| `Mat::IcePillar`, pillars and icicles | mostly clear ice | packed ice, blue bands |
+| `Mat::FrozenFall` | clear ice runs | packed ice, blue runs |
+| `ice::sheath`, the cold country's speckle | a third clear ice | packed ice, blue ice deeper in |
+| `ice.rs`, a cave pool's frozen top | ice | packed ice |
+| `cavern.rs`, the roof, floor, gallery and wall glow panes, grotto roofs | clear ice over sea lanterns | blue-ice patches (wall, roof, grotto) or nothing (floor, gallery) |
+
+Nothing in the tier places `frosted_ice`. The glacier tunnel and `glaciers.rs` already used packed and blue ice
+only. Outside the caves, the rivers' and shores' winter ice (`rivers.rs`, `shores.rs`) is surface ice, open to the
+sky, where vanilla's own ice melts the same way. It isn't touched.
+
+### Light: daylight shafts, no glowing blocks
+
+Every sea lantern is gone from the caverns: the pillar cores, the bridge underside, the roof, floor and gallery spots,
+the wall glow and the grotto roofs.
+
+Daylight now comes down **shafts** (`Cavern::shafts`, `[x, z, radius, floor]`, built in `cavern::make`). Each shaft is
+a throat straight down from the glacier's surface, through the rock and the ice, to the floor it lights. Its rock is
+lined with banded packed ice, it has a sinkhole-like funnel and snow lip at the top, and a snow drift sits under it
+where the light falls.
+
+The shafts are placed in this order, each kept 3 blocks clear of the others:
+
+1. **The chasms' first** (between the bridges, else beside one), so the light falls past the bridges into the gallery.
+2. **The great chamber:** up to seven, radius 4–6, set across the chamber among the pillar forest.
+3. **The grottos:** one each, radius 2.
+
+Pillars, icicles and frozen falls are left out of a shaft's column, so its light reaches the floor.
+
+Every shaft and every crevasse follows the sinkhole rules (`rim()`, after `karst::sink_in`):
+- no water at it, and none within 16 blocks;
+- the sea at least 48 blocks away;
+- not on a volcano;
+- the ground within 3 blocks of level all round its rim.
+
+So a shaft never cuts into a river, lake, coast or crater. Each shaft cuts to ground + OVERCUT, so it counts as an
+entrance (`upper::entrance`), and `detail.rs` puts no glacier ice or plug over it. Shafts are reported to `sense` as
+openings, like skylights and crevasses.
+
+**Lit, across the ten caverns within 8 km of seed 20261112's spawn:**
+
+| | Lit |
+|---|---|
+| Chasms (and so their galleries) | 13 of 14 |
+| Grottos | 26 of 36 |
+| Shafts per cavern | 4–11 |
+
+**Left dim** (no glowing blocks added, as asked):
+- the chasm of the cavern at −2452 −4585: its chamber floor is at 16, under deep rock, and no safe rim was found;
+- the grottos whose rim failed, 10 of 36;
+- the narrows;
+- the halls between the chamber and the way in, where they have no crevasse. Each cavern has 2–4 crevasses, which
+  open to the sky.
+
+### Biomes
+
+The deep caves session makes the cave regions real biomes. For the ice caverns it can call two functions on
+`upper::cavern`:
+- `band(world, x, z)` gives the heights a cavern holds in a column, cached a chunk at a time;
+- `inside(world, x, y, z)` tests a single block.
+
+This tier changes only blocks.
+
+### Over the deep dark (the deep caves session, on 74c1b50)
+
+The cave biomes never take a deep-dark cell, to keep ancient cities and trial chambers as vanilla makes them. One
+cavern, at −487 −1863 to −356 −1527, dipped into 222 deep-dark quarts. There sculk could grow in its ice.
+
+Every cavern now keeps over the deep dark. `cavern::dark_top` mirrors `deep/region.rs`'s rule: the deep dark wins
+past depth 1.05 + 5e² under the ground, where e is the erosion over −0.375. A floor is never lower than DARK_CLEAR (9)
+over the deep dark's top anywhere across its width, so its biome band (floor − 2) stays clear by at least 7.
+
+How each part keeps over it:
+- **The walk:** stops where the deep dark rises under it.
+- **The great chamber:** its floor is raised over the deep dark. Where the roof still leaves it 45 tall, it is raised
+  up to 12 more, to make room for a chasm.
+- **A chasm:** its bottom stays over the deep dark under the chasm itself, and it may be as shallow as 8 blocks.
+- **The galleries beyond a chasm:** not cut in a column where the deep dark is close.
+- **The grottos:** skipped where they would reach it.
+
+`band` never reports below the limit.
+
+Cost, on seed 20261112:
+- 5 of the 9 caverns keep a chasm, 6 chasms in all. Before, all 10 caverns had one, 14 chasms in all.
+- The other 4 lie close over the deep dark, with no room for one.
+- One cavern is gone.
+- The showcase cavern at −399 −3672 keeps its chasm and bridges. Its floor rose from 74 to 98, so it is 45 tall
+  instead of 69.
+
+The renders above are of the cavern as it is now.
+
+`ice_caverns_keep_over_the_deep_dark` checks every 2nd column of every cavern on four seeds. In each one, the band
+starts over the deep dark's top, and the tier cuts no cavern air at or under it.
+
+### Proof
+
+- **Melt test** (`tests/caves.rs` `no_ice_that_melts`): four seeds (20261112, 777, 4242, −90210), three caverns each.
+  It covers every block the tier places in the chunks round their halls, grottos and shafts: the spans and the
+  decoration (dripstone, the cold sheath, the palette fade). It also checks 20,000 points of the sheath's palette.
+  **No plain ice or frosted ice** in about 8.2 million placed blocks.
+- **`ice_caverns_are_destinations`** now also asserts every cavern has a daylight shaft.
+- **Renders from inside** (`ranges-preview inside tour 20261112 -437 -3764`, light: daylight from the sky above the
+  box, spread like vanilla's, no block light at all):
+  - `caves-upper/inside/daylight-light-*.png`: each shaft's light from the clearest spot on the floor 14–30 off;
+  - `daylight-sky-*.png`: up each shaft to the sky;
+  - `daylight-chamber`, `-bridge`, `-chasm`, `-pillars`, `-hall`, `-grotto`, `-narrows`: the tour, with no lanterns.
+
+![light-3](caves-upper/inside/daylight-light-3.png)
+![light-2](caves-upper/inside/daylight-light-2.png)
+![sky-0](caves-upper/inside/daylight-sky-0.png)
+![bridge](caves-upper/inside/daylight-bridge.png)
+
+**Engine (build 22, from a119a57):**
+
+| Check | Result |
+|---|---|
+| features_probe | 24 of 24 vanilla chunks identical; Ranges features the game can't run: 0 |
+| Ticks, ordinary run | 0 over 50 ms (Skies' work max 4.3 ms) |
+| Ticks at the great chamber (−399 −3672) | 0 over 50 ms (Skies' work max 14.0 ms) |
+| Skylights | 18 of 18 open into their tubes |
+| Sinkholes | 5 of 5 open into their chambers |
+| Structures | the same, on and off |
+| Ores, all | −3.7% (−3.4% before) |
+| Fluid ticks | 477 on / 478 off |
+| stage.lock | held 28 s |
+
 ## 0b. The ice caverns, round 2 (Hydrology's review of cc0a00b)
 
 **Shape** (`upper/cavern.rs`). Each cavern now swells and narrows along its length.

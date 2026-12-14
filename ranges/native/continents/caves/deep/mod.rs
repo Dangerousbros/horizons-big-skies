@@ -15,9 +15,11 @@
 //! structure piece's box kept out, with water kept 3 blocks off it (so no structure's corridor opens on a river).
 
 pub mod cavern;
+pub mod machine;
 pub mod region;
 pub mod river;
 pub mod rooms;
+pub mod settle;
 pub mod variants;
 
 use super::super::{World, ops};
@@ -39,8 +41,9 @@ pub const SEA_CLEAR: f32 = 48.0;
 /// How far a site keeps from a trial chamber's start (blocks, besides its own reach), and from an ancient city's.
 pub const TRIAL_CLEAR: f64 = 100.0;
 pub const CITY_CLEAR: f64 = 64.0 + 128.0;
-/// Water is kept this many blocks off any structure piece's box (it is rock there instead).
-pub const DRY_OF_STRUCTURES: i32 = 3;
+/// Water is kept this many blocks off any structure piece's box (it is rock there instead): a mineshaft's piece is not
+/// built where liquid touches the block round its box, so one block of rock between is enough, and this keeps two.
+pub const DRY_OF_STRUCTURES: i32 = 2;
 
 /// The deep tier's kinds (caves/mod.rs `Kind::Deep(n)`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -255,7 +258,9 @@ pub enum Under {
 pub fn vanilla_under(c: &super::super::Column, y: f64) -> Option<Under> {
     let depth = (f64::from(c.ground) - y) / 128.0;
     let (cont, ero, weird, hum) = (c.continentalness, c.erosion, c.weirdness, c.humidity);
-    if depth >= 1.1 - 0.02 && ero <= -0.375 {
+    // (the deep dark beats the surface entries, depth 1, past depth 1.05 + 5e², e the erosion over -0.375)
+    let e = (f64::from(ero) + 0.375).max(0.0);
+    if depth > 1.05 + 5.0 * e * e {
         return Some(Under::DeepDark);
     }
     if !(0.2..=0.9).contains(&depth) {
@@ -544,8 +549,50 @@ pub(crate) fn ground_suits(world: &Arc<World>, ty: Type, [x, z]: [f64; 2], r: f6
 
 // ---- the fill, the decoration, and what the tier tells others ------------------------------------------------------
 
+thread_local! {
+    static PIECES: std::cell::RefCell<Option<Vec<([i32; 3], [i32; 3])>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Runs `f` with the structure pieces' own boxes about the chunk given: the deep rivers' water keeps off those (and
+/// is turned to rock DRY_OF_STRUCTURES off them), where all else keeps off the chunk's `boxes`, the structures' whole
+/// boxes: a mineshaft's posts, planks and rails take their shape from the rock about its pieces. Without it (the
+/// preview's tests) the rivers' water keeps off `boxes` too.
+pub fn with_pieces<T>(pieces: Vec<([i32; 3], [i32; 3])>, f: impl FnOnce() -> T) -> T {
+    PIECES.with_borrow_mut(|p| *p = Some(pieces));
+    let out = f();
+    PIECES.with_borrow_mut(|p| *p = None);
+    out
+}
+
 /// The deep tier's blocks in a chunk as it is generated.
 pub fn fill(world: &Arc<World>, chunk: &mut Chunk) {
+    // every block the tier writes is noted, so the settling after can clear what it left hanging
+    let mut written: HashMap<[i32; 3], &'static str> = HashMap::new();
+    {
+        let set = &mut *chunk.set;
+        let mut note = |p: [i32; 3], b: &'static str| {
+            written.insert(p, b);
+            set(p, b);
+        };
+        let mut inner = Chunk {
+            x0: chunk.x0,
+            z0: chunk.z0,
+            min_y: chunk.min_y,
+            max_y: chunk.max_y,
+            look: &mut *chunk.look,
+            set: &mut note,
+            pour: &mut *chunk.pour,
+            boxes: chunk.boxes,
+        };
+        fill_unsettled(world, &mut inner);
+    }
+    // (RANGES_SETTLE=off leaves it unsettled: the faults' baseline, for the probe and the tests)
+    if std::env::var("RANGES_SETTLE").map_or(true, |v| v.trim() != "off") {
+        settle::settle(chunk, &written, (chunk.min_y + 1).max(FLOOR - 6), TOP);
+    }
+}
+
+fn fill_unsettled(world: &Arc<World>, chunk: &mut Chunk) {
     let (x0, z0) = (chunk.x0, chunk.z0);
     // the regions' restyling of vanilla's caves first, then the hearts and the sites over it
     region::restyle(world, chunk);
@@ -561,17 +608,17 @@ pub fn fill(world: &Arc<World>, chunk: &mut Chunk) {
     if sites.is_empty() && hearts.is_empty() {
         return;
     }
-    // structure pieces' boxes grown by DRY_OF_STRUCTURES, for the water
-    let wet_boxes: Vec<([i32; 3], [i32; 3])> = chunk
-        .boxes
-        .iter()
-        .map(|(a, b)| {
-            let d = DRY_OF_STRUCTURES;
-            ([a[0] - d, a[1] - d, a[2] - d], [b[0] + d, b[1] + d, b[2] + d])
-        })
-        .collect();
-    let near_structure = |[x, y, z]: [i32; 3]| {
-        wet_boxes.iter().any(|(a, b)| x >= a[0] && x <= b[0] && y >= a[1] && y <= b[1] && z >= a[2] && z <= b[2])
+    // the rivers' structure boxes (the pieces', where given: `with_pieces`), and those grown by DRY_OF_STRUCTURES for
+    // their water; the rest keep off the structures' whole boxes
+    let pieces: Vec<([i32; 3], [i32; 3])> = PIECES.with_borrow(|p| p.clone()).unwrap_or_else(|| chunk.boxes.to_vec());
+    let in_piece = |[x, y, z]: [i32; 3]| pieces.iter().any(|(a, b)| x >= a[0] && x <= b[0] && y >= a[1] && y <= b[1] && z >= a[2] && z <= b[2]);
+    let grow = |list: &[([i32; 3], [i32; 3])]| -> Vec<([i32; 3], [i32; 3])> {
+        let d = DRY_OF_STRUCTURES;
+        list.iter().map(|(a, b)| ([a[0] - d, a[1] - d, a[2] - d], [b[0] + d, b[1] + d, b[2] + d])).collect()
+    };
+    let (wet_pieces, wet_boxes) = (grow(&pieces), grow(chunk.boxes));
+    let near_structure = |[x, y, z]: [i32; 3], river: bool| {
+        (if river { &wet_pieces } else { &wet_boxes }).iter().any(|(a, b)| x >= a[0] && x <= b[0] && y >= a[1] && y <= b[1] && z >= a[2] && z <= b[2])
     };
     let mut out = Vec::new();
     let columns = hearts
@@ -580,19 +627,24 @@ pub fn fill(world: &Arc<World>, chunk: &mut Chunk) {
             let (a, b) = h.bounds();
             (a, b, Box::new(move |x, z, out: &mut Vec<(i32, Put)>| h.column(x, z, out)) as Box<dyn Fn(i32, i32, &mut Vec<(i32, Put)>) + '_>)
         })
-        .chain(sites.iter().map(|s| (s.min, s.max, Box::new(move |x, z, out: &mut Vec<(i32, Put)>| s.column(x, z, out)) as Box<dyn Fn(i32, i32, &mut Vec<(i32, Put)>) + '_>)))
+        .map(|(a, b, c)| (a, b, false, c))
+        .chain(sites.iter().map(|s| (s.min, s.max, s.ty == Type::River, Box::new(move |x, z, out: &mut Vec<(i32, Put)>| s.column(x, z, out)) as Box<dyn Fn(i32, i32, &mut Vec<(i32, Put)>) + '_>)))
         .collect::<Vec<_>>();
-    for (min, max, column) in &columns {
+    for (min, max, river, column) in &columns {
         for z in z0.max(min[2])..=(z0 + 15).min(max[2]) {
             for x in x0.max(min[0])..=(x0 + 15).min(max[0]) {
                 out.clear();
                 column(x, z, &mut out);
                 for &(y, put) in &out {
-                    if y < chunk.min_y + 1 || y > chunk.max_y || y > TOP || chunk.in_structure([x, y, z]) {
+                    // a river's water keeps off the pieces only; all else, its air and bed too, off the whole boxes,
+                    // for a mineshaft's posts, planks and rails take their shape from the rock just outside its pieces
+                    let water = put.block().starts_with("minecraft:water");
+                    let kept_off = if *river && water { in_piece([x, y, z]) } else { chunk.in_structure([x, y, z]) };
+                    if y < chunk.min_y + 1 || y > chunk.max_y || y > TOP || kept_off {
                         continue;
                     }
                     let mut put = put;
-                    if put.block().starts_with("minecraft:water") && near_structure([x, y, z]) {
+                    if water && near_structure([x, y, z], *river) {
                         put = Put::Set("minecraft:deepslate");
                     }
                     match put {

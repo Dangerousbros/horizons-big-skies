@@ -190,6 +190,10 @@ fn restyling_keeps_off_structures_fluids_and_ore() {
         if region::at(&world, x0 + 8, z0 + 8).map(|a| a.0) != Some(r.style) {
             continue;
         }
+        // (the made-up tunnel lies at y -34 to -30: the chunk's columns owned that low)
+        if (0..16).any(|k| region::suits(&world, x0 + k, z0 + k).is_none_or(|lo| lo > -36)) {
+            continue;
+        }
         let mut blocks: HashMap<[i32; 3], Cell> = HashMap::new();
         let made = |x: i32, y: i32, z: i32| -> Cell {
             let (lx, lz) = (x - x0, z - z0);
@@ -247,7 +251,9 @@ fn restyling_keeps_off_structures_fluids_and_ore() {
         println!("{:?} at {x0} {z0}: {} writes, {carved} widened, {copper} copper: {kinds:?}", r.style, writes.len());
         assert!(carved > 20, "{:?}: the tunnel not widened", r.style);
         assert!(writes.len() > carved + 50, "{:?}: the tunnel not dressed", r.style);
-        assert!(copper <= region::COPPER_PER_CHUNK as usize, "{:?}: {copper} copper blocks", r.style);
+        // (the old machine in a copper region may add to the chunk's copper: deep/machine.rs)
+        let cap = region::COPPER_PER_CHUNK + continents::caves::deep::machine::MACHINE_COPPER + continents::caves::deep::machine::MACHINE_NEAR;
+        assert!(copper <= cap as usize, "{:?}: {copper} copper blocks", r.style);
         done.insert(r.style, true);
     }
     for s in [Style::Lush, Style::Crystal, Style::Mushroom, Style::Copper] {
@@ -255,3 +261,137 @@ fn restyling_keeps_off_structures_fluids_and_ore() {
     }
 }
 
+
+/// A region owns its cells as a biome: over a grid of land, every column a region holds gives the region's code all
+/// through its band (under the surface biome's reach), and none of those cells is one vanilla could make deep dark.
+#[test]
+fn regions_own_their_cells_clear_of_the_deep_dark() {
+    use continents::caves::biome;
+    let world = continents::world(SEEDS[0]);
+    let (mut owned, mut cells) = (0, 0);
+    let mut by: HashMap<Style, usize> = HashMap::new();
+    for z in (-R / 2..R / 2).step_by(48) {
+        for x in (-R / 2..R / 2).step_by(48) {
+            let Some((style, lo, hi)) = region::biome_band(&world, x, z) else { continue };
+            owned += 1;
+            *by.entry(style).or_default() += 1;
+            let c = world.cached_column(x, z);
+            let bands = biome::bands(&world, x, z, &c);
+            for y in lo..=hi {
+                if y as f32 >= c.ground - continents::ecology::SURFACE_DEPTH {
+                    break;
+                }
+                cells += 1;
+                assert_ne!(deep::vanilla_under(&c, f64::from(y)), Some(deep::Under::DeepDark), "{style:?} owns deep dark at {x} {y} {z}");
+                assert_eq!(bands.code(&c, y), Some(biome::deep_biome(style).1), "{style:?} at {x} {y} {z}: not its code");
+            }
+            // and under its band, nothing of the region's
+            if lo > region::BAND_LO {
+                assert_eq!(bands.code(&c, lo - 1), None, "{style:?} at {x} {} {z}: a code under the band", lo - 1);
+            }
+        }
+    }
+    println!("{owned} columns of a {}-block grid owned by a region ({cells} cells): {by:?}", 48);
+    assert!(owned > 500, "only {owned} columns owned");
+}
+
+/// The settling: a cube of rock left floating, a cap with no stem, a blossom hanging from the cube and a mushroom on
+/// it are cleared; a blossom under the vault and a mushroom on the floor stay; nothing is left hanging after.
+#[test]
+fn settling_clears_what_hangs() {
+    use continents::caves::deep::settle;
+    let (x0, z0) = (160, -320);
+    let open = |x: i32, y: i32, z: i32| (1..=14).contains(&(x - x0)) && (1..=14).contains(&(z - z0)) && (-40..=-20).contains(&y);
+    let cube = |x: i32, y: i32, z: i32| (5..=6).contains(&(x - x0)) && (5..=6).contains(&(z - z0)) && (-30..=-29).contains(&y);
+    let mut blocks: HashMap<[i32; 3], &'static str> = HashMap::new();
+    let mut written: HashMap<[i32; 3], &'static str> = HashMap::new();
+    let mut put = |p: [i32; 3], b: &'static str, blocks: &mut HashMap<[i32; 3], &'static str>| {
+        blocks.insert(p, b);
+        written.insert(p, b);
+    };
+    // a cap of three by three, floating
+    for dz in 0..3 {
+        for dx in 0..3 {
+            put([x0 + 9 + dx, -25, z0 + 9 + dz], "minecraft:brown_mushroom_block", &mut blocks);
+        }
+    }
+    put([x0 + 5, -31, z0 + 5], "minecraft:spore_blossom", &mut blocks);
+    put([x0 + 6, -28, z0 + 6], "minecraft:red_mushroom", &mut blocks);
+    put([x0 + 3, -20, z0 + 3], "minecraft:spore_blossom", &mut blocks);
+    put([x0 + 3, -40, z0 + 3], "minecraft:red_mushroom", &mut blocks);
+    // tall plants on the floor: an upper half on its lower, a dripleaf on its stem
+    put([x0 + 12, -40, z0 + 3], "minecraft:tall_grass[half=lower]", &mut blocks);
+    put([x0 + 12, -39, z0 + 3], "minecraft:tall_grass[half=upper]", &mut blocks);
+    put([x0 + 12, -40, z0 + 5], "minecraft:big_dripleaf_stem[facing=north,waterlogged=false]", &mut blocks);
+    put([x0 + 12, -39, z0 + 5], "minecraft:big_dripleaf[facing=north,tilt=none,waterlogged=false]", &mut blocks);
+    let name_at = |blocks: &HashMap<[i32; 3], &'static str>, [x, y, z]: [i32; 3]| -> &'static str {
+        if let Some(b) = blocks.get(&[x, y, z]) {
+            return b;
+        }
+        if open(x, y, z) && !cube(x, y, z) { "minecraft:cave_air" } else { "minecraft:stone" }
+    };
+    let mut sets: Vec<([i32; 3], &'static str)> = Vec::new();
+    {
+        let snapshot = blocks.clone();
+        let mut look = |p: [i32; 3]| continents::caves::cell(name_at(&snapshot, p));
+        let mut set = |p: [i32; 3], b: &'static str| sets.push((p, b));
+        let mut pour = |_p: [i32; 3]| {};
+        let boxes = Vec::new();
+        let mut chunk = Chunk { x0, z0, min_y: -64, max_y: 320, look: &mut look, set: &mut set, pour: &mut pour, boxes: &boxes };
+        let (cleared, dropped) = settle::settle(&mut chunk, &written, -50, -10);
+        println!("settled: {cleared} cleared, {dropped} decorations dropped");
+    }
+    for &(p, b) in &sets {
+        blocks.insert(p, b);
+    }
+    let gone = |p: [i32; 3]| sets.iter().any(|&(q, b)| q == p && base(b) == "cave_air");
+    assert!(gone([x0 + 5, -30, z0 + 5]) && gone([x0 + 6, -29, z0 + 6]), "the floating cube stays");
+    assert!(gone([x0 + 10, -25, z0 + 10]), "the floating cap stays");
+    assert!(gone([x0 + 5, -31, z0 + 5]) && gone([x0 + 6, -28, z0 + 6]), "what hung on the cube stays");
+    assert!(!gone([x0 + 3, -20, z0 + 3]) && !gone([x0 + 3, -40, z0 + 3]), "a held decoration cleared");
+    assert!(!gone([x0 + 12, -39, z0 + 3]) && !gone([x0 + 12, -39, z0 + 5]), "a tall plant's top cleared");
+    let f = settle::faults([x0, -50, z0], [x0 + 15, -10, z0 + 15], &|p| Some(name_at(&blocks, p).to_owned()));
+    assert_eq!((f.floating_blocks(), f.unsupported_blocks()), (0, 0), "{f:?}");
+}
+
+/// The whole deep fill through the middle of a heart of each kind, on a made-up chunk of solid ground: after it,
+/// nothing in the chunk floats and nothing is left without its support.
+#[test]
+fn hearts_leave_nothing_hanging() {
+    use continents::caves::deep::settle;
+    let world = continents::world(SEEDS[0]);
+    let regions = region::regions_in(&world, -R / 2, -R / 2, R / 2, R / 2);
+    let mut done: HashMap<Style, usize> = HashMap::new();
+    for r in &regions {
+        let Some(h) = &r.heart else { continue };
+        if done.get(&r.style).copied().unwrap_or(0) >= 2 {
+            continue;
+        }
+        *done.entry(r.style).or_default() += 1;
+        let (x0, z0) = ((h.c[0] as i32).div_euclid(16) * 16, (h.c[1] as i32).div_euclid(16) * 16);
+        let mut blocks: HashMap<[i32; 3], &'static str> = HashMap::new();
+        let mut sets = 0;
+        for (dx, dz) in [(0, 0), (16, 0), (0, 16), (-16, -16)] {
+            let (cx, cz) = (x0 + dx, z0 + dz);
+            let snapshot = std::cell::RefCell::new(&mut blocks);
+            let mut look = |p: [i32; 3]| continents::caves::cell(snapshot.borrow().get(&p).copied().unwrap_or("minecraft:deepslate"));
+            let mut set = |p: [i32; 3], b: &'static str| {
+                snapshot.borrow_mut().insert(p, b);
+                sets += 1;
+            };
+            let mut pour = |_p: [i32; 3]| {};
+            let boxes = Vec::new();
+            let mut chunk = Chunk { x0: cx, z0: cz, min_y: -64, max_y: 320, look: &mut look, set: &mut set, pour: &mut pour, boxes: &boxes };
+            deep::fill(&world, &mut chunk);
+        }
+        // the first chunk, whole (its sides are held by the chunks round it)
+        let f = settle::faults([x0, deep::FLOOR - 6, z0], [x0 + 15, deep::TOP, z0 + 15], &|p| {
+            Some(blocks.get(&p).copied().unwrap_or("minecraft:deepslate").to_owned())
+        });
+        println!("{:?} heart at {x0} {z0}: {sets} writes; {} floating in {} bodies {:?}, {} unsupported {:?}", r.style, f.floating_blocks(), f.bodies, f.floating, f.unsupported_blocks(), f.unsupported);
+        assert!(sets > 1000, "{:?}: the heart not filled", r.style);
+        assert_eq!(f.floating_blocks(), 0, "{:?}: floating at {:?}", r.style, f.where_floating);
+        assert_eq!(f.unsupported_blocks(), 0, "{:?}: unsupported at {:?}", r.style, f.where_unsupported);
+    }
+    assert!(done.len() >= 3, "hearts of only {:?}", done.keys());
+}

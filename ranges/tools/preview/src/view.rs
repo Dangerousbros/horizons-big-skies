@@ -160,7 +160,15 @@ fn bright(level: u8) -> f32 {
 }
 
 /// The map's blocks in a box: the tier's spans over stone (air over the map's ground), and the tier's decoration.
-fn map_volume(world: &Arc<World>, o: [i32; 3], n: [i32; 3]) -> Volume {
+fn map_volume(world: &Arc<World>, o: [i32; 3], mut n: [i32; 3]) -> Volume {
+    // (up to the sky over the box's highest ground, so daylight comes down whatever opens to it: a shaft, a crevasse)
+    let mut top = o[1] + n[1];
+    for z in (o[2]..o[2] + n[2]).step_by(4) {
+        for x in (o[0]..o[0] + n[0]).step_by(4) {
+            top = top.max(world.cached_column(x, z).ground.ceil() as i32 + 16);
+        }
+    }
+    n[1] = (top - o[1]).min(320 - o[1]).max(n[1]);
     let mut cols: HashMap<(i32, i32), (f32, Vec<Option<(&'static str, caves::Kind)>>)> = HashMap::new();
     for z in o[2] - 1..o[2] + n[2] + 1 {
         for x in o[0] - 1..o[0] + n[0] + 1 {
@@ -449,6 +457,17 @@ fn tour(world: &Arc<World>, x: i32, z: i32, prefix: &str) -> Result<(), Box<dyn 
     let p = c.pts[k];
     let e = [p[0] + dz * p[4] * 0.45, p[2] + 6.0, p[1] - dx * p[4] * 0.45];
     shots.push(("pillars".into(), e, yaw_to([e[0], e[2]], [c.pts[m][0], c.pts[m][1]]), 32.0));
+    // a shaft of daylight in the chamber, from the floor 14 blocks off, looking at where its light falls and up it
+    if let Some(sh) = c.shafts.iter().filter(|q| q[2] >= 3.0 && q[3] >= c.pts[m][2] - 1.0).min_by(|a, b| {
+        let d = |q: &&[f64; 4]| (q[0] - c.pts[m][0]).hypot(q[1] - c.pts[m][1]);
+        d(a).total_cmp(&d(b))
+    }) {
+        let (dx, dz) = dir(m);
+        let e = [sh[0] - dx * 14.0, sh[3] + 3.0, sh[1] - dz * 14.0];
+        let yaw = yaw_to([e[0], e[2]], [sh[0], sh[1]]);
+        shots.push(("shaft".into(), e, yaw, 12.0));
+        shots.push(("shaft-up".into(), e, yaw, 48.0));
+    }
     // into a grotto, from the hall
     if let Some(g) = c.grottos.first() {
         let k = (0..n).min_by(|&a, &b| {
@@ -463,6 +482,51 @@ fn tour(world: &Arc<World>, x: i32, z: i32, prefix: &str) -> Result<(), Box<dyn 
         let k0 = k.saturating_sub(4);
         let p = c.pts[k0];
         shots.push(("narrows".into(), [p[0], p[2] + 3.0, p[1]], yaw_to([p[0], p[1]], [c.pts[k][0], c.pts[k][1]]), 4.0));
+    }
+    // every shaft into the chamber and the chasm, each from the spot on the floor 14 to 30 off with the clearest
+    // view of the light falling to its foot (a free line to it, through no pillar)
+    for (si, sh) in c.shafts.iter().enumerate().filter(|(_, q)| q[2] >= 3.0) {
+        let (sx, sy, sz) = (sh[0] as i32, sh[3] as i32, sh[1] as i32);
+        let v = map_volume(world, [sx - 48, sy - 24, sz - 48], [96, 96, 96]);
+        let free = |p: [i32; 3]| v.idx(p).is_some_and(|i| look(&v.names[v.ids[i] as usize]).3 >= 1.0);
+        let mut best: Option<(f64, [f64; 3])> = None;
+        for k in 0..24 {
+            let a = f64::from(k) * std::f64::consts::TAU / 24.0;
+            for dist in [30.0, 24.0, 18.0, 14.0] {
+                let (ex, ez) = (sh[0] + a.cos() * dist, sh[1] + a.sin() * dist);
+                // its floor: the first air over solid, near the shaft's foot's height
+                let Some(fy) = (sy - 12..sy + 24).find(|&y| !free([ex as i32, y - 1, ez as i32]) && free([ex as i32, y, ez as i32]) && free([ex as i32, y + 1, ez as i32]) && free([ex as i32, y + 2, ez as i32])) else {
+                    continue;
+                };
+                let eye = [ex, f64::from(fy) + 1.6, ez];
+                let to = [sh[0], sh[3] + 5.0, sh[1]];
+                let steps = (dist * 2.0) as i32;
+                let clear = (1..steps).all(|t| {
+                    let f = f64::from(t) / f64::from(steps);
+                    free([(eye[0] + (to[0] - eye[0]) * f).floor() as i32, (eye[1] + (to[1] - eye[1]) * f).floor() as i32, (eye[2] + (to[2] - eye[2]) * f).floor() as i32])
+                });
+                if clear && best.is_none_or(|b| dist > b.0) {
+                    best = Some((dist, eye));
+                }
+            }
+        }
+        if let Some((dist, eye)) = best {
+            let yaw = yaw_to([eye[0], eye[2]], [sh[0], sh[1]]);
+            let pitch = ((sh[3] + 14.0 - eye[1]) / dist).atan().to_degrees();
+            let out = format!("{prefix}light-{si}.png");
+            render(&v, eye, yaw, pitch, Path::new(&out))?;
+            println!("light-{si}: shaft at {sx} {sz} r {:.0} onto {sy}, eye {:.0} {:.0} {:.0}, yaw {yaw:.0}, pitch {pitch:.0}", sh[2], eye[0], eye[1], eye[2]);
+        } else {
+            println!("light-{si}: shaft at {sx} {sz}: no clear view");
+        }
+        // and up it, from its foot's edge
+        let a = (sh[1] - c.pts[m][1]).atan2(sh[0] - c.pts[m][0]);
+        let e = [sh[0] + a.cos() * (sh[2] + 1.5), sh[3] + 3.0, sh[1] + a.sin() * (sh[2] + 1.5)];
+        let eye = eye_near(&v, e[0] as i32, e[1] as i32, e[2] as i32);
+        let yaw = yaw_to([eye[0], eye[2]], [sh[0], sh[1]]);
+        let out = format!("{prefix}sky-{si}.png");
+        render(&v, eye, yaw, 72.0, Path::new(&out))?;
+        println!("sky-{si}: eye {:.0} {:.0} {:.0}, yaw {yaw:.0}, pitch 72", eye[0], eye[1], eye[2]);
     }
     for (name, e, yaw, pitch) in shots {
         let (ex, ey, ez) = (e[0] as i32, e[1] as i32, e[2] as i32);

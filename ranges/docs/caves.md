@@ -586,14 +586,16 @@ The vanilla caves stay the connective tissue: the restyle only dresses and widen
 - `<kind>-level.png` (lush, crystal, mushroom, copper): the wide cutaway, the engine's blocks at y -16, -24, -32, -40 and -48 across each region.
 - `river-*` and `dark-*` are from phase 2, and still current.
 
-**Places to visit** (go.ps1 form: x y z yaw pitch, seed 20261112):
-- Lush heart: `888 -42 364 0 0`
-- Lush tunnel: `801 -27 277 0 0`
-- Crystal heart: `-117 -40 -825 0 0`
-- Crystal tunnel: `-99 -37 -809 0 0`
-- Mushroom heart: `-1394 -40 -1253 0 0`
-- Copper, by the trial chamber at 232,120: `260 -21 106 165 5`
-- Deep river: `5262 -32 -5344 -135 -5`
+**Places to visit** (go.ps1 form: x y z yaw pitch, seed 20261112). Re-derived after phase 4's exact deep-dark rule
+moved the hearts. Each was taken from the engine's decorated chunks: air at feet and head, a full floor block, and
+inside its region's biome.
+- Lush heart: `852 -46 368 -135 0`
+- Lush tunnel: `918 -42 327 45 0`
+- Crystal heart: `-1202 -49 1800 -45 0`
+- Crystal tunnel: `-1172 -43 1781 90 0`
+- Mushroom heart: `1808 -49 -1273 45 0`
+- Copper, in the region's caves east of the trial chamber at 232,120: `306 -39 121 0 0` (in the chamber: `259 -21 110 180 0`)
+- Deep river: `5262 -34 -5340 -135 0`
 
 ### Gaps
 
@@ -634,3 +636,103 @@ where vanilla's deep dark or, for non-lush kinds, vanilla's lush caves lie). A l
    (water and distant birds is wrong underground: use drips and rustle), copper (creaks). All CC0 recordings, none
    generated; each download approved by James first.
 
+
+## 10. The cave biomes, the settling, and keeping clear of the deep dark (phase 4)
+
+James found that the regions weren't biomes, so F3, mob spawns and water colour ignored them, and vanilla's cave
+biomes (sculk especially) overlapped them. He also found blocks floating in mid-air.
+
+### Every region is a biome in its own cells (`caves/biome.rs`, `terrain.rs`, `hooks/biome_source.rs`)
+
+Ranges already chooses its own biomes through the map's temperature field: a code that only one biome-source entry
+can be nearest to. `caves/biome.rs` gives each column its cave bands (code, lowest y, highest y), for both tiers:
+
+| Cells | Biome | Code | Water |
+|---|---|---|---|
+| Deep lush region | `minecraft:lush_caves` (vanilla's own) | 7.6 | vanilla's |
+| Crystal region | `ranges:crystal_caves` | 7.65 | #8f80e0 |
+| Mushroom region | `ranges:mushroom_caves` | 7.7 | #6b5873 |
+| Copper region | `ranges:copper_caves` | 7.75 | #3da890 |
+| Upper tier's ice caverns (`upper::ice_cavern_band`) | `ranges:ice_caves` | 7.55 | #3938c9 |
+
+**Why these biomes.**
+- Deep lush *is* lush caves, so it reuses vanilla's biome: its mobs (axolotls), its music, its decoration.
+- No vanilla biome fits the other four. Each is a copy of `dripstone_caves`, the plainest cave biome. A copy keeps its
+  tags, so structures and mob spawns behave as in a cave. It keeps vanilla's cave mob list and ores. Each copy:
+  - **removes** the dripstone features;
+  - **swaps** the large copper ore for vanilla's ordinary copper ore, in place, so the feature order is unchanged;
+  - **merges** its own water colour.
+
+  Ranges' biome files gained `remove`, `swap` and `merge` for this, and a `"chosen": "cave"` value.
+- None of them appears in a vanilla world: the probe checks 256 vanilla chunks.
+
+**Overlap.** A region owns its columns from clear of the deep dark (with a 6-block margin) up to y -8. In those
+cells only its biome is chosen, so vanilla's lush and dripstone caves and their decoration can't land there.
+- The deep dark wins over vanilla's surface entries (depth 1) where e² + (depth - 1.1)² < (depth - 1)². That is,
+  past depth 1.05 + 5e², where e is how far the erosion is over -0.375 and the depth is (ground - y) / 128.
+- The first try (depth 1, erosion under -0.345) missed the deep dark lower down. A trial chamber the deep dark turns
+  away then started, which the probe caught.
+- `region::dark_top` now follows the exact rule. As well, the biome source keeps vanilla's own table, and a cave code
+  never goes on a cell that table gives the deep dark, so ancient cities and the structures it refuses stay as they
+  are.
+
+### Nothing hangs (`deep/settle.rs`)
+
+The floating blocks had three causes:
+- the widening cut rock loose block by block, leaving islands;
+- a red mushroom's dome sat above its stem's top (the dome is centred under the cap). The stem now reaches into it,
+  and the cap's box no longer clips the dome;
+- decoration was left on rock that had gone.
+
+After the fill, `settle` clears every body of rock cut off from the chunk's sides, floor and roof, and anything not
+of the tier's writing. It then clears each decoration whose support is gone. `faults` counts both, for the tests and
+the probe.
+
+### Fluids by the chunk's sides
+
+The widening can't see the next chunk's fluids, so within 2 blocks of a chunk's side it keeps 6 blocks from any
+fluid, and it doesn't widen at all at or below y -50. That is a guess at the cause of the lava fall in screenshot 50,
+which it doesn't prove.
+
+### Proof (engine build of cc28adc): the deep rivers' water by structures
+
+The rivers' water keeps off a structure's **pieces** (and is turned to deepslate within `DRY_OF_STRUCTURES`, 2, of
+one: a mineshaft refuses a piece with liquid within 1 of it). Everything else keeps off the start's **whole box**,
+including the rivers' own air and bed, and the regions, hearts and rifts. A mineshaft's posts, plank pillars, rails
+and cobwebs take their shape from the rock just outside its pieces. With river air carved inside the whole box, two
+corridors on seed 20261115 (chunks -90,-309 and -90,-310) came out differently. Before, with whole boxes for
+everything, a mineshaft's box (some 150 blocks across) took 29% of a river's water.
+
+- Deep rivers: **3,649 planned water blocks, 60 not as planned (1.6%): 0 inside a structure piece, 0 within 2 of
+  one.** 0 fluid ticks on them. Preview `rivers_get_all_their_water`: 65,450 planned, 4,503 kept dry by a piece,
+  0 missed.
+- `features_probe` 24/24. Ticks, 40 s at spawn and the four region centres: worst 9.2 ms, 0 over 50 ms.
+- Structure lists: 1,080 chunks the same caves off and on (20 seeds).
+- Structures' own blocks: 232 decorated chunks (round two trial chambers, and three river crossings of a structure,
+  4 seeds), 411,065 blocks inside their pieces. **Not one structure block differs** (plank, fence, rail, torch,
+  cobweb, log). 10 mineshaft chunks differ only in lush growth (184 blocks of moss, cave vines, grass, azalea,
+  dripleaf and clay) in the corridors' air and on the rock about them. That is vanilla's lush-caves decoration, which
+  runs in a lush region's biome as it does over any mineshaft in vanilla's own lush caves.
+- Ancient cities are in the checked set (one, with a trial chamber). The probe has no stronghold finder, so no
+  stronghold's blocks are checked.
+
+### Proof (engine build of 9c56f15)
+
+- `features_probe` 24/24. No tick over 50 ms: the worst is 4.1 ms, at the four region centres.
+- Structure starts and pieces are identical with caves off and on, `with_structures=true`: 1,080 chunks round the
+  sites, hearts and chambers over 20 seeds. The structures' own blocks are identical in 96 chunks (362,048 blocks,
+  4 seeds), trial chambers with mineshafts and an ancient city among them.
+- The engine's biome in every cell a region owns is the region's biome: lush 40,224 quarts, crystal 63,130, mushroom
+  26,092, copper 18,543. None of them is lush, dripstone or deep dark caves.
+- Hanging blocks in 36 decorated chunks of the regions and hearts: floating 0 / 0, unsupported 0 / 0 (caves off / on).
+- A chunk's generation about the hearts: 11.9 ms off, 12.5 ms on.
+- 40 of 41 copper regions sit on a chamber the engine starts.
+- Biome maps at y -16 to -48: `caves/biome-<kind>.png`. Each region (coloured) sits in its own cells; the deep dark
+  is dark blue.
+
+### Gaps
+
+- **Ice caverns.** 222 of the 9,747 quarts in the probed cavern's band stay deep dark, because the cavern runs down
+  into cells vanilla gives the deep dark, and the guard keeps those cells vanilla's. Sculk can grow there. The fix is
+  the upper tier's: keep caverns above `deep::region::dark_top`.
+- The lava fall (screenshot 50) isn't reproduced off-game, so the chunk-side rule is unproven.
