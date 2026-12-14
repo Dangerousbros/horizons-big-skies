@@ -34,6 +34,22 @@ pub struct Water {
     pub spacing: f32,
 }
 
+/// Running water heard, in blocks of its surface (each point `width` across and `spacing` along) by how far off
+/// (`env::heard`), the quicker the more (a still-looking channel drawn running half as much as a quick one), and the
+/// way to it (summed, not a unit). For a river under the rock (Ranges' deep river, its points from the caves'
+/// senses): it joins the running water the blocks show (lib.rs `sense`, `Env::running`).
+pub fn running_heard(waters: impl IntoIterator<Item = Water>) -> (f32, [f32; 2]) {
+    let (mut blocks, mut toward) = (0.0f32, [0.0f32; 2]);
+    for w in waters {
+        let quick = 0.5 + 0.5 * crate::env::smoothstep(0.2, 1.5, w.speed);
+        let heard = w.width.max(0.0) * w.spacing * crate::env::heard(w.distance) * quick;
+        blocks += heard;
+        toward[0] += w.dir[0] * heard;
+        toward[1] += w.dir[1] * heard;
+    }
+    (blocks, toward)
+}
+
 /// How loud the rush stays under a big river's roar: -6 dB.
 pub const BODY: f32 = 0.5;
 

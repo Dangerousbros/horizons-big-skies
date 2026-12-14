@@ -450,6 +450,9 @@ struct State {
     /// or not): the louder is heard (`hear_water`).
     map_streams: Option<rivers::Voices>,
     map_fall: rivers::Fall,
+    /// A river under the rock the caves' senses tell of (Ranges' deep river: still source water drawn running, so the
+    /// blocks show it still): its running water heard and the way to it (`rivers::running_heard`), set by `read_land`.
+    cave_river: (f32, [f32; 2]),
     block_streams: rivers::Voices,
     block_fall: rivers::Fall,
     /// The newest of Ranges' senses round the player (its flow, for the foam).
@@ -485,6 +488,16 @@ fn riding(host: &dyn Host, feet: [f64; 3]) -> bool {
 fn climbing(host: &dyn Host, feet: [f64; 3]) -> bool {
     let b = host.block([feet[0].floor() as i32, feet[1].floor() as i32, feet[2].floor() as i32]);
     ["ladder", "vine", "scaffolding"].iter().any(|k| b.contains(k))
+}
+
+/// The rivers under the rock Ranges' caves' senses tell of near the place (`caves::Sense::rivers`: a point on the
+/// water's surface, its width and its speed, on the course's points 4 blocks apart), as `rivers::Water` (`from`: the
+/// way and the distance to a point). None until the caves' senses carry them (claude/ranges-caves): then this reads
+/// `s.cave.rivers`, the only line of Wilds that knows the field.
+#[cfg(feature = "ranges")]
+fn cave_rivers(s: &ranges::Senses, from: impl Fn(f32, f32, f32) -> ([f32; 2], f32)) -> Vec<rivers::Water> {
+    let _ = (s, &from);
+    Vec::new()
 }
 
 /// What Wilds made of the pack's land and sky, for the pack's own test (tools/modpack/tests): its inputs read
@@ -595,6 +608,7 @@ impl Default for State {
             map_streams: None,
             map_fall: rivers::Fall::default(),
             block_streams: rivers::Voices::default(),
+            cave_river: (0.0, [0.0, 0.0]),
             block_fall: rivers::Fall::default(),
             #[cfg(feature = "ranges")]
             senses: None,
@@ -844,6 +858,7 @@ impl State {
             // (the streams the blocks show are heard instead: `hear_water`)
             self.map_streams = None;
             self.map_fall = rivers::Fall::default();
+            self.cave_river = (0.0, [0.0, 0.0]);
             self.near_sea = 0.0;
             self.senses = None;
             self.sensed_volcano = None;
@@ -871,6 +886,7 @@ impl State {
             }
         }
         self.map_fall = fall;
+        self.cave_river = rivers::running_heard(cave_rivers(&s, |x, y, z| from(x, y, z)));
         let (mut springs, mut geyser, mut salt) = ((0.0f32, [0.0f32; 2]), (0.0f32, [0.0f32; 2]), 0.0f32);
         let mut vent: Option<(f32, [f64; 3], f32, bool)> = None;
         for v in &s.vents {
@@ -1097,6 +1113,12 @@ impl State {
         flowing += cave_flowing * under;
         toward[0] += cave_toward[0] * under;
         toward[1] += cave_toward[1] * under;
+        // (and a river under the rock the caves' senses tell of, its still water drawn running: `cave_river`)
+        let (river, river_toward) = self.cave_river;
+        water += river * under;
+        flowing += river * under;
+        toward[0] += river_toward[0] * under;
+        toward[1] += river_toward[1] * under;
         // the space round the head, for the echo: rays through the blocks loaded (room.rs)
         let block_at = |p: [i32; 3]| world.loaded([p[0], p[2]]).then(|| class_at(p));
         let room = room::measure(&block_at, &land, eye);

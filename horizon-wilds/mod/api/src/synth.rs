@@ -1409,6 +1409,33 @@ mod tests {
         assert!(big.rush.gain > 0.75 * open_bank && big.roar.gain > 0.1, "a big river at hand under the rock: {big:?} (an open mid river's bank {open_bank})");
         assert!(at(30.0, 25.0, 1.0).rush.gain < 0.5 * big.rush.gain, "a little water far off: a little rush");
         assert_eq!(at(200.0, 4.0, 0.0).rush.gain, 0.0, "in the open, the brook's");
+        // Ranges' deep river, as the caves' senses will tell of it (its points 4 blocks apart along its course, still
+        // water drawn running at 1 block a second): its rush by how much of it is near and how near (lib.rs `sense`
+        // adds `rivers::running_heard` of it to the running water the blocks show)
+        let deep = |width: f32, points: usize, off: f32| {
+            let waters = (0..points).map(|k| {
+                let along = (k as f32 - points as f32 / 2.0) * 4.0;
+                crate::rivers::Water { width, speed: 1.0, dir: [1.0, 0.0], distance: (off * off + along * along).sqrt(), spacing: 4.0 }
+            });
+            let (blocks, _) = crate::rivers::running_heard(waters);
+            let e = Env { water: (blocks / 45.0).min(1.0), flowing: 1.0, running: (blocks / crate::env::RUNNING).min(1.0), under: 1.0, enclosed: 1.0, ..Env::default() };
+            (blocks, water_beds(&crate::soundscape::scene(&e, 1.0, 0.0)))
+        };
+        let mut last = 0.0;
+        for points in [2, 6, 12, 24] {
+            let (blocks, w) = deep(5.0, points, 4.0);
+            println!("a deep river 5 wide, {} blocks of it 4 off: {blocks:.0} blocks heard, rush {:.3}, roar {:.3}", points * 4, w.rush.gain, w.roar.gain);
+            assert!(w.rush.gain + w.roar.gain > last, "more of it, more rush");
+            last = w.rush.gain + w.roar.gain;
+        }
+        let mut last = f32::MAX;
+        for off in [3.0, 10.0, 20.0, 40.0] {
+            let (blocks, w) = deep(5.0, 24, off);
+            println!("a deep river 5 wide, 96 blocks of it {off} off: {blocks:.0} blocks heard, rush {:.3}, roar {:.3}", w.rush.gain, w.roar.gain);
+            assert!(w.rush.gain + w.roar.gain < last, "further, less");
+            last = w.rush.gain + w.roar.gain;
+        }
+        assert!(deep(5.0, 24, 3.0).1.rush.gain > 0.75 * open_bank, "beside a deep river: a mid river's bank");
     }
 
     /// A copper cave's steam vents hiss (the springs' recording) from where they are, never in one ear alone, and as
