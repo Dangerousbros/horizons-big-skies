@@ -502,7 +502,7 @@ feature). It reads the chunk from y -55 to y -10, then does four things.
      - Floors: tuff and polished tuff.
      - **Pipes**, lightning rods laid end to end, run along the vaults every 7 blocks, along the axis that points toward the trial chamber. There is a grate at every sixth block and a lit copper bulb at every ninth, so the tunnels are lit by their own pipes.
      - Copper lanterns hang on chains.
-     - **Gear wheels** are laid on the rock face of the walls: a toothed rim, four spokes and a lit bulb hub.
+     - **Gear wheels**: see "The old machine" in section 10.
      - The copper is brighter (less weathered) nearer the chamber.
      - At most **48 copper blocks a chunk** (the plating may take only half of them, leaving the rest for pipes and bulbs), about a third of the copper vanilla's ore gives a chunk. Nothing touches the chamber: its boxes and a 3-block margin are kept clear.
 
@@ -606,7 +606,7 @@ inside its region's biome.
 - **Rivers don't link regions.** They are planned per cell, not routed between regions.
 - **Chunk borders.** The widening can't see a fluid in the next chunk, so on a border it may open rock beside water. Vanilla's own fluid rules then settle it.
 - **Ore.** The restyle replaces ore-replaceable rock on cave surfaces, but never ore itself. Measured: ore -1.2%.
-- **Copper is mineable.** There are at most 48 copper blocks a chunk.
+- **Copper is mineable.** There are at most 48 copper blocks a chunk, up to 120 at a chamber with the machine (section 10).
 - **Dedicated servers** still get no river current; this is unchanged from phase 2.
 
 ### Wilds
@@ -693,6 +693,62 @@ the probe.
 The widening can't see the next chunk's fluids, so within 2 blocks of a chunk's side it keeps 6 blocks from any
 fluid, and it doesn't widen at all at or below y -50. That is a guess at the cause of the lava fall in screenshot 50,
 which it doesn't prove.
+
+### The old machine (`deep/machine.rs`)
+
+James: the copper caves need gears he can spot, and "some redstone bits ... the vibe of a dwemmer ruin ... but lite".
+The aim is caves that grew round an old machine, not a built ruin, densest near the trial chamber.
+
+- **Nearness.** For each chunk, `near` = 1 − distance to the chamber / region radius. Density is 0.2 + 0.8 · near.
+  The copper cap is 48 + 16 + 56 · near blocks a chunk, so up to 120 at the chamber.
+- **Gears.** One in most chunks near the chamber, two at its door, about one in five far out. Radius 3 to 5.
+  - On a floor a gear **stands upright, half sunk**, as if the cave grew round it. It has a toothed cut copper rim,
+    copper spokes and open gaps between them. Its lower half stays in the rock, which holds it.
+  - It is **lit**: a bulb at the hub, and bulbs in the upper rim (three on a big wheel, one on a small one). So the
+    whole wheel shows across a dark hall.
+  - On a wall or a vault a gear is laid on the rock face instead, where at least 80% of it fits.
+  - Gears keep bright copper (exposed at most). Weathered green was lost against the tuff.
+- **Conduits.** Lightning rods from floor to vault against a wall, with a grate every fourth block.
+- **Bulbs** on the walls, lit seven times in ten.
+- **Vents.** An aged copper grate (exposed, weathered or oxidized) over a magma block, with air over it, at least
+  three blocks of headroom and solid floor on four sides. This is the signature Wilds reads for steam. A trial
+  chamber's own grates over magma are unaged and sit under tuff bricks, so they never match.
+- **Redstone, sparingly.** Small veins of redstone blocks. A lit redstone torch, or a short dust run ending in an
+  unpowered repeater.
+- **Nothing is powered and nothing updates.**
+  - No power source (redstone block or torch) is set within 3 blocks of wire, a repeater, a comparator or a bulb.
+    The `Pen::quiet` check enforces this, and a placement that fails it is dropped.
+  - Everything is set as at generation, so no block is marked for post-processing.
+  - Every copper block is waxed.
+- **Nothing floats.** Settle's holds cover redstone torches, wire, repeaters and comparators on floors, and wall
+  torches on walls.
+
+### Proof (engine build of 9732712, merged with synergy f654bf0)
+
+- **`features_probe` 24/24.** Server ticks at spawn and four region centres: worst 4.3 ms, 0 over 50 ms.
+- **The machine in 9 real copper chunks.**
+  - Counts: gears' cut copper 129, bulbs 17, grates 31, rods 12, vents 1, redstone blocks 8, dust 0, repeaters 0,
+    torches 1.
+  - Within 3 of a power source: 0.
+  - Block ticks 421, the same as caves off. Post-processing marks 1,068 (1,072 off).
+- **Strongholds.** The nearest one on each of 4 seeds is complete with 12 end portal frames. 0 of 172 chunks
+  differ, caves off and on.
+- **Structures.**
+  - Own blocks: 404 chunks. Only the 10 mineshaft chunks with lush growth differ.
+  - Structure lists over 20 seeds: 1,080 chunks the same.
+- **Hanging blocks** 0 / 0. Deep rivers: 60 of 3,649 not as planned, 0 fluid ticks.
+- **Generation.** A chunk takes 15.5 ms with caves off, 16.5 ms on.
+- **Off-game test** `copper_machine` (made-up halls, 2 seeds): 64 chunks near a chamber have 53 gears, 285 bulbs,
+  49 vents, 224 redstone blocks, 91 dust, 52 repeaters and 16 torches. Far out, 5 chunks have 3 gears. All are
+  waxed, quiet, inside the cap and settled.
+
+### Gaps (the machine)
+
+- **Few vents and no dust in the probe's real chunks.** In the 9 real chunks there is 1 vent and no dust runs or
+  repeaters, while the made-up halls have plenty. Real floors rarely give a vent three blocks of headroom and solid
+  floor all round. Dust needs a flat run clear of the redstone veins.
+- **Vents can't be checked by eye off-game.** The preview draws a grate as a solid block, so a vent shows only as
+  one copper block. In game, the magma's glow shows through the grate.
 
 ### Proof (engine build of cc28adc): the deep rivers' water by structures
 
