@@ -122,7 +122,11 @@ and played there), since it reads the game's own internals for the climate. Inst
 `horizon-native-mods/`) and build: native mods are not sandboxed, so trusting and building one is your decision.
 It brings the weather only: Ranges terrain, smooth far terrain and Aurora still need this package's game.
 
-Turn vanilla's clouds, fog and weather off in the game's options, as with `--install` above.
+On the native build there is nothing to set by hand: while the sky draws, the mod turns the game's own clouds, fog and
+weather off (in `options.txt` and `horizon-graphics.txt`), and it turns them back on when the sky stops (`/skies off`,
+the Nether or the End, the mod turned off). A file in the mod's data folder (`vanilla-sky.txt`) remembers that it did,
+so they come back after a crash too. Vanilla's rain that the sky sets lasts two minutes at a time, renewed while the
+sky runs, so the world's own weather returns soon after the mod stops. Turn **LOD Distance** up to at least 512.
 
 ## Credits
 

@@ -1136,8 +1136,11 @@ impl State {
         e.room_open += (room.open - e.room_open) * 0.5;
         e.room_hard += (room.hard - e.room_hard) * 0.5;
         e.canopy += (canopy / weight - e.canopy) * k;
-        e.under += (under - e.under) * k;
-        e.enclosed += ((roof / weight).max(under) - e.enclosed) * k;
+        // (going under, quickly, so the birds and the wind don't follow the player into a cave; coming out as slowly)
+        let k_in = |now: f32, target: f32| if target > now { 0.5 } else { k };
+        e.under += (under - e.under) * k_in(e.under, under);
+        let enclosed = (roof / weight).max(under);
+        e.enclosed += (enclosed - e.enclosed) * k_in(e.enclosed, enclosed);
         e.trees += ((leaves / 1500.0).min(1.0) - e.trees) * k;
         e.water += ((water / 45.0).min(1.0) - e.water) * k;
         e.flowing += ((if water > 0.5 { (flowing / water).min(1.0) } else { 0.0 }) - e.flowing) * k;

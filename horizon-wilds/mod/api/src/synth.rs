@@ -370,6 +370,17 @@ impl Reverb {
 
 /// Frames worked out at a time: the scene is followed and the beds' gains set once a block.
 const BLOCK: usize = 64;
+/// The limiter ahead of the soft edge: the mix is turned down when it would go over LIMIT (where the soft edge, at
+/// half of full scale, starts to crush it), within LIMIT_ATTACK seconds, and let back up over LIMIT_RELEASE. Below
+/// it nothing changes, so every quieter place sounds as it did; the loudest moments (a storm on the coast, rain, a
+/// river and the surf at full volume) come out turned down rather than distorted. The mix is heard LIMIT_AHEAD
+/// seconds late, so the gain is down before a sudden peak (a wave's crash) reaches the ear.
+const LIMIT: f32 = 1.0;
+const LIMIT_ATTACK: f32 = 0.001;
+const LIMIT_RELEASE: f32 = 0.35;
+const LIMIT_AHEAD: f32 = 0.003;
+/// The look-ahead's room, in frames (3 ms at up to 85 kHz).
+const AHEAD_MAX: usize = 256;
 
 pub struct Synth {
     rate: f32,
@@ -381,6 +392,16 @@ pub struct Synth {
     dry: bool,
     /// The last low-pass before the ear: wide open in the air, shut down under water.
     muffle: [f32; 2],
+    /// The limiter's gain now (1: nothing taken off): `LIMIT`.
+    limit: f32,
+    /// The mix waiting to be heard (`LIMIT_AHEAD`), its length and where it is read and written.
+    ahead: [[f32; 2]; AHEAD_MAX],
+    ahead_len: usize,
+    ahead_at: usize,
+    /// The lowest gain the mix waiting asks for, and for how many frames more it holds (so a peak keeps the gain
+    /// going down until it is heard).
+    hold: f32,
+    hold_for: usize,
     left: [f32; BLOCK],
     right: [f32; BLOCK],
     send: [f32; BLOCK],
@@ -1070,6 +1091,12 @@ impl Synth {
             #[cfg(test)]
             dry: false,
             muffle: [0.0; 2],
+            limit: 1.0,
+            ahead: [[0.0; 2]; AHEAD_MAX],
+            ahead_len: ((rate * LIMIT_AHEAD) as usize).clamp(1, AHEAD_MAX),
+            ahead_at: 0,
+            hold: 1.0,
+            hold_for: 0,
             left: [0.0; BLOCK],
             right: [0.0; BLOCK],
             send: [0.0; BLOCK],
@@ -1170,7 +1197,8 @@ impl Synth {
         self.right[..frames].fill(0.0);
         self.send[..frames].fill(0.0);
         if now.master < 0.0005 && scene.master <= 0.0 {
-            // silent: nothing to work out (the echo's tail is let go)
+            // silent: nothing to work out (the echo's tail is let go, and what waited to be heard)
+            self.ahead.fill([0.0; 2]);
             return;
         }
         // ---- every layer: the recordings
@@ -1184,6 +1212,8 @@ impl Synth {
         let cutoff = lerp(16_000.0, 650.0, now.underwater).min(rate * 0.45);
         let pole = 1.0 - (-TAU * cutoff / rate).exp();
         let master = now.master * lerp(1.0, 0.6, now.underwater);
+        let attack = 1.0 - (-1.0 / (rate * LIMIT_ATTACK)).exp();
+        let release = 1.0 - (-1.0 / (rate * LIMIT_RELEASE)).exp();
         for i in 0..frames {
             let input = self.send[i] + (self.left[i] + self.right[i]) * 0.15 * now.enclosed;
             let [el, er] = self.echo.run(input);
@@ -1191,10 +1221,31 @@ impl Synth {
             let r = self.right[i] + er * wet;
             self.muffle[0] += (l - self.muffle[0]) * pole;
             self.muffle[1] += (r - self.muffle[1]) * pole;
-            // (never past full scale, however much sings at once)
+            let (l, r) = (self.muffle[0] * master * 1.6, self.muffle[1] * master * 1.6);
+            if !(l.is_finite() && r.is_finite()) {
+                // (never a broken sample held in the filter for good)
+                (self.muffle, self.limit, self.hold, self.hold_for) = ([0.0; 2], 1.0, 1.0, 0);
+                self.ahead.fill([0.0; 2]);
+                (self.left[i], self.right[i]) = (0.0, 0.0);
+                continue;
+            }
+            // (the limiter: down quickly when the louder side would pass LIMIT, back up slowly; what is heard is the
+            // mix of LIMIT_AHEAD ago, so the gain is down by the time a peak gets out)
+            let peak = l.abs().max(r.abs());
+            let want = if peak > LIMIT { LIMIT / peak } else { 1.0 };
+            if want <= self.hold || self.hold_for == 0 {
+                (self.hold, self.hold_for) = (want, self.ahead_len);
+            } else {
+                self.hold_for -= 1;
+            }
+            let hold = self.hold;
+            self.limit += (hold - self.limit) * if hold < self.limit { attack } else { release };
+            let [l, r] = std::mem::replace(&mut self.ahead[self.ahead_at], [l, r]);
+            self.ahead_at = (self.ahead_at + 1) % self.ahead_len;
+            // (and never past full scale, however much sings at once: a soft edge, under 1 for anything finite)
             let soft = |x: f32| x / (1.0 + x.abs());
-            self.left[i] = soft(self.muffle[0] * master * 1.6);
-            self.right[i] = soft(self.muffle[1] * master * 1.6);
+            self.left[i] = soft(l * self.limit);
+            self.right[i] = soft(r * self.limit);
         }
     }
 }
@@ -1495,6 +1546,37 @@ mod tests {
         };
         let out = play(&all, 10.0);
         assert!(out.iter().all(|s| s.is_finite() && s.abs() < 1.0));
+    }
+
+    /// The loudest the soundscape gets: a storm on the coast (the sea in a storm, the surf, rain on rock and on leaves,
+    /// a gale howling, a river roaring and falls close by, a blizzard and a geyser on top), every layer at full and
+    /// the master at 1, two and a half times the most the settings give (`/wilds sound 100` is 0.4 of it). It never
+    /// reaches full scale; the limiter takes the peaks before the soft edge does; and the quiet forest is left as it
+    /// was (the limiter idle).
+    #[test]
+    fn the_loudest_storm_never_clips() {
+        let storm = Scene {
+            master: 1.0, wind: 1.0, gust: 1.0, leaves: 1.0, howl: 1.0, brook: 1.0, falls: 1.0, falls_big: 1.0,
+            falls_close: 1.0, shore: 1.0, babble: 1.0, rush: 1.0, river: 1.0, surf: 1.0, storm_surf: 1.0,
+            patter_leaves: 1.0, patter_rock: 1.0, blizzard: 1.0, geyser: 1.0, springs: 1.0, creak: 1.0,
+            birds: 1.6, crickets: 1.0, cicadas: 1.0, frogs: 1.0, owls: 1.0, temp: 0.6, right: [1.0, 0.0],
+            ..Scene::default()
+        };
+        for (name, scene) in [("the storm", storm), ("the storm, ten times over", Scene { master: 10.0, ..storm })] {
+            crate::bank::get();
+            let mut synth = Synth::new(48_000.0);
+            let mut out = vec![0.0; 48_000 * 2 * 12];
+            synth.render(&scene, &mut out);
+            let peak = out.iter().fold(0.0f32, |m, s| m.max(s.abs()));
+            let level = rms(&out[48_000 * 2 * 4..]);
+            println!("{name}: rms {level:.4} ({:+.1} dBFS), peak {peak:.3} ({:+.1} dBFS), limiter at {:.2}", 20.0 * level.log10(), 20.0 * peak.log10(), synth.limit);
+            assert!(out.iter().all(|s| s.is_finite()), "{name}");
+            assert!(peak < 0.6, "{name}: peak {peak}");
+        }
+        let mut synth = Synth::new(48_000.0);
+        let mut out = vec![0.0; 48_000 * 2 * 8];
+        synth.render(&forest(), &mut out);
+        assert!(synth.limit > 0.999, "a forest's quiet is not limited: {}", synth.limit);
     }
 
     /// The mix keeps well ahead of the sound card with every layer playing, a callback's worth at a time, as the

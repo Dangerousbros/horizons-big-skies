@@ -35,7 +35,12 @@ thread_local! {
     static TICKS: Cell<u64> = const { Cell::new(0) };
     static CLIENT: RefCell<Client> = RefCell::new(Client::default());
     static SERVER: RefCell<Server> = RefCell::new(Server::default());
+    /// Whether the game's own clouds, fog and weather are off for the sky (None: not yet read from VANILLA_SKY).
+    static VANILLA_OFF: Cell<Option<bool>> = const { Cell::new(None) };
 }
+/// The file in the mod's data folder that says Skies turned the game's clouds, fog and weather off, and the clouds'
+/// mode to bring back.
+const VANILLA_SKY: &str = "vanilla-sky.txt";
 /// `/skies …` heard on the server thread (`horizon-ctl command`): the mod runs on the window's.
 static SERVER_COMMANDS: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
@@ -742,6 +747,9 @@ pub(super) fn mods(game: &mut Game<'_>, mods: &mut Vec<super::native_hooks::Nati
 
 pub(super) fn tick(game: &mut Game<'_>) {
     if !running(game) {
+        if game.native_window() {
+            vanilla_sky(game, false);
+        }
         return;
     }
     let _watch = watch::enter("big_skies", "the sky's tick");
@@ -757,6 +765,59 @@ pub(super) fn tick(game: &mut Game<'_>) {
     (horizon_skies::__EXPORTS.tick)(ticks);
     show_output(game);
     flush_work(game);
+    let drawing = host::with(|s| s.post_source.is_some());
+    vanilla_sky(game, drawing);
+}
+
+/// The game's own clouds, fog and weather: off while the sky's pass draws (or the distance gets two hazes, and the
+/// sky two lots of clouds and rain), back on when it stops (`/skies off`, the Nether or the End, where vanilla's fog is
+/// the dimension's look, the mod turned off on Options > Mods). Only on a change, so an option the player sets by
+/// hand meanwhile stays; saved to the options files at once, with a file in the mod's data folder saying Skies did
+/// it, so they come back after a crash or with the mod gone. Back on is on: an off found when the sky starts is taken
+/// for an older install's hand setting (the README's), not the player's taste.
+fn vanilla_sky(game: &mut Game<'_>, sky: bool) {
+    let off = VANILLA_OFF.with(Cell::get);
+    let off = match off {
+        Some(off) => off,
+        None => game.native_data_dir(ID).join(VANILLA_SKY).exists(),
+    };
+    VANILLA_OFF.with(|v| v.set(Some(off)));
+    if off == sky {
+        return;
+    }
+    let marker = game.native_data_dir(ID).join(VANILLA_SKY);
+    let settings = &mut game.settings;
+    if sky {
+        let clouds = if settings.clouds == "false" { "true" } else { settings.clouds.as_str() }.to_owned();
+        if let Some(dir) = marker.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        if let Err(e) = std::fs::write(&marker, format!("renderClouds={clouds}\n")) {
+            log::warn!("[mod {ID}] {VANILLA_SKY} not written: {e}");
+        }
+        settings.horizon.fog = false;
+        settings.horizon.weather = false;
+        settings.clouds = "false".to_owned();
+        log::info!("[mod {ID}] the game's clouds, fog and weather off while the sky draws its own");
+    } else {
+        let kept = std::fs::read_to_string(&marker).unwrap_or_default();
+        let clouds = kept
+            .lines()
+            .find_map(|l| l.strip_prefix("renderClouds="))
+            .map(str::trim)
+            .filter(|c| !c.is_empty() && *c != "false")
+            .unwrap_or("true")
+            .to_owned();
+        settings.horizon.fog = true;
+        settings.horizon.weather = true;
+        settings.clouds = clouds;
+        if let Err(e) = std::fs::remove_file(&marker) {
+            log::warn!("[mod {ID}] {VANILLA_SKY} not removed: {e}");
+        }
+        log::info!("[mod {ID}] the game's clouds, fog and weather back on");
+    }
+    game.settings.save(&Game::options_path());
+    VANILLA_OFF.with(|v| v.set(Some(sky)));
 }
 
 pub(super) fn frame(game: &mut Game<'_>, elapsed: std::time::Duration) {
@@ -884,6 +945,24 @@ pub(super) fn shader_params(game: &Game<'_>, params: &mut [[f32; 4]; 8]) {
     params[2] = [l.zenith.0, l.zenith.1, l.zenith.2, 0.0];
 }
 
+/// Whether `/skies <args>` may run at operator level `level` (commands.rs `for_ops`: the weather, the sky's effects
+/// and the clock are an operator's).
+fn allowed(level: u8, line: &str) -> bool {
+    let args = line.strip_prefix(COMMAND).unwrap_or(line);
+    level >= super::skies_commands::OPS_LEVEL || !super::skies_commands::for_ops(args)
+}
+
+/// What a player who may not change the sky is told.
+fn not_allowed() -> Text {
+    Text::literal("Only an operator can change the weather or the clock (in a single player world, turn cheats on)")
+        .with_color(text::RED)
+}
+
+/// The level of the command's sender on the server: a guest's own (inside their command), else the console's (4).
+fn server_level(game: &Game<'_>) -> u8 {
+    game.lan_acting_permission.unwrap_or(4)
+}
+
 /// `/skies …`: true when it is the mod's.
 pub(super) fn command(game: &mut Game<'_>, command: &str) -> bool {
     let line = command.trim_start_matches('/');
@@ -891,13 +970,23 @@ pub(super) fn command(game: &mut Game<'_>, command: &str) -> bool {
         return false;
     }
     if !game.native_window() {
-        if let Ok(mut c) = SERVER_COMMANDS.lock() {
-            c.push(line.to_owned());
+        if allowed(server_level(game), line) {
+            if let Ok(mut c) = SERVER_COMMANDS.lock() {
+                c.push(line.to_owned());
+            }
+        } else {
+            log::info!("[mod {ID}] /{line} refused: not an operator");
         }
         return true;
     }
     if !running(game) {
         return false;
+    }
+    // (the window runs `/skies` before the server sees it, so the operator's gate is here too: the level the server
+    // gave this player, which in a single player world is the owner's cheats)
+    if !allowed(game.ui.registries.permission, line) {
+        chat(game, not_allowed());
+        return true;
     }
     run_command(game, line);
     true
@@ -960,6 +1049,10 @@ pub(super) fn settings_click(game: &mut Game<'_>, mod_id: &str, button: usize) {
         line
     });
     if let Some(line) = line {
+        if !allowed(game.ui.registries.permission, &line) {
+            chat(game, not_allowed());
+            return;
+        }
         snapshot(game);
         if let Err(e) = (horizon_skies::__EXPORTS.command)(COMMAND, &line) {
             log::warn!("[mod {ID}] settings button {button} ({line}): {e}");
@@ -972,7 +1065,14 @@ pub(super) fn settings_click(game: &mut Game<'_>, mod_id: &str, button: usize) {
 /// completes them as the game's own (commands.rs; the window's `command` hook still runs them).
 pub(super) fn register_commands(game: &mut Game<'_>, commands: &mut Vec<crate::mod_api::NativeCommand>) {
     if game.native_on(ID) {
-        commands.extend(super::skies_commands::usages().iter().map(|u| crate::mod_api::NativeCommand::new(u)));
+        use super::skies_commands::{OPS_LEVEL, for_ops};
+        commands.extend(super::skies_commands::usages().iter().map(|u| {
+            if for_ops(u.strip_prefix(COMMAND).unwrap_or(u)) {
+                crate::mod_api::NativeCommand::op(u, OPS_LEVEL)
+            } else {
+                crate::mod_api::NativeCommand::new(u)
+            }
+        }));
     }
 }
 
@@ -1007,8 +1107,13 @@ pub(super) fn perform_command(game: &mut Game<'_>, command: &str, ran: &mut bool
     if *ran || game.native_window() || (line != COMMAND && !line.starts_with("skies ")) {
         return;
     }
+    *ran = true;
+    if !allowed(server_level(game), line) {
+        log::info!("[mod {ID}] /{line} refused: not an operator");
+        game.native_feedback(not_allowed());
+        return;
+    }
     if let Ok(mut c) = SERVER_COMMANDS.lock() {
         c.push(line.to_owned());
     }
-    *ran = true;
 }

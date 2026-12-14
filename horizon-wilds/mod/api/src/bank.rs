@@ -1,6 +1,7 @@
 //! The recorded sounds (`data/sounds`, cut and credited by `tools/sounds.py`, NOTICE.md there), compiled into the mod
-//! and decoded once, off the audio thread, into memory: mono 16-bit at the file's own rate (about 70 MB for all of
-//! them). Until the bank is ready the sampled layers are silent; nothing waits for it.
+//! and decoded once, off the audio thread, into memory: mono 16-bit at the file's own rate (some 2,300 seconds of
+//! sound, about 200 MB for all of them: `the_bank_fits_in_memory` prints it). Until the bank is ready the sampled
+//! layers are silent; nothing waits for it.
 use std::sync::{Once, OnceLock};
 
 #[path = "bank_files.rs"]
@@ -153,4 +154,17 @@ pub fn decode(ogg: &'static [u8]) -> Result<(Vec<i16>, f32), String> {
         return Err("no samples".to_owned());
     }
     Ok((pcm, rate))
+}
+
+#[cfg(test)]
+mod tests {
+    /// What the decoded bank holds in memory, printed (`--nocapture`), and kept under 300 MB.
+    #[test]
+    fn the_bank_fits_in_memory() {
+        let bank = super::get();
+        let bytes: usize = bank.clips.iter().map(|c| c.pcm.len() * 2).sum();
+        let seconds: f32 = bank.clips.iter().map(|c| c.pcm.len() as f32 / c.rate).sum();
+        println!("the sound bank: {} clips, {seconds:.0} s of sound, {:.0} MB decoded", bank.clips.len(), bytes as f64 / 1e6);
+        assert!(bytes > 100_000_000 && bytes < 300_000_000, "{bytes} bytes");
+    }
 }

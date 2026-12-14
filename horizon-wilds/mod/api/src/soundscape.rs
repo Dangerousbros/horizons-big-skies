@@ -40,7 +40,7 @@ pub fn scene(env: &Env, volume: f32, yaw: f32) -> Scene {
     // (the land's top's own, faded out under it: its wind, its weather, its creatures, and the water Ranges' map says
     // is about, which is the land's top's (its rivers, the sea, its springs). Deep in a cave none of it; by a
     // skylight or a cave's mouth, some. The water the blocks show round the player is heard wherever it is)
-    let surface = 1.0 - env.under.clamp(0.0, 1.0);
+    let surface = surface(env.under);
     Scene {
         master: volume,
         wind: env.wind_speed * surface,
@@ -124,6 +124,13 @@ pub fn scene(env: &Env, volume: f32, yaw: f32) -> Scene {
         airspeed: env.airspeed,
         right,
     }
+}
+
+/// How much of the land's top (its wind, its creatures, its weather) is heard `under` the land (`Env::under`): all of it
+/// under the sky, a third by a skylight (0.4), a fifth half under, none from 0.7 in. A cave beside a pit or under a
+/// skylight sees some of the sky but is a cave all the same, so the fade starts at once rather than straight down.
+pub fn surface(under: f32) -> f32 {
+    1.0 - crate::env::smoothstep(0.0, 0.7, under)
 }
 
 /// Where a sound from `dir` (x, z) is for a listener whose right-hand side is `right`: -1 left .. 1 right.
@@ -374,6 +381,41 @@ mod tests {
         assert!(lush(0.3) > 0.0 && lush(1.0) == 0.0, "{} {}", lush(0.3), lush(1.0));
         let vanilla = scene(&Env { habitat: habitat("minecraft:lush_caves"), sun: 1.0, under: 0.3, enclosed: 0.5, ..Env::default() }, 1.0, 0.0).birds;
         assert_eq!(vanilla, 0.0);
+    }
+
+    #[test]
+    fn by_a_pit_or_a_skylight_a_cave_is_a_cave() {
+        // the land's top at 90; a pit thirty wide and thirty deep (its floor at 60) and a tunnel off its foot going
+        // east under the land; the head as `cave::cave` sees it (enclosed: a roof over the head in the tunnel)
+        let pit = |x: i32, z: i32| Some(if (-15..15).contains(&x) && (-15..15).contains(&z) { 60.0 } else { 90.0 });
+        let day = Env { habitat: habitat("minecraft:forest"), sun: 1.0, wind_speed: 0.7, trees: 0.9, rain: 0.3, ..Env::default() };
+        let at = |land: &dyn Fn(i32, i32) -> Option<f32>, p: [f64; 3], roof: f32| {
+            let under = crate::cave::cave(land, p);
+            (under, scene(&Env { under, enclosed: roof.max(under), ..day }, 1.0, 0.0))
+        };
+        let (_, floor) = at(&pit, [0.5, 61.6, 0.5], 0.0);
+        assert!(floor.birds > 0.1 && floor.wind > 0.3, "the pit's floor is under the sky: {floor:?}");
+        for x in [17.5, 19.5, 23.5] {
+            let (under, s) = at(&pit, [x, 61.6, 0.5], 1.0);
+            let rain = s.patter_leaves.max(s.patter_rock);
+            assert!(s.birds < 0.02 && s.wind < 0.05 && s.leaves < 0.05 && rain < 0.02, "{x}: under {under}: {s:?}");
+        }
+        // half under the land (a cave's mouth on the pit, a skylight's edge): mostly quiet already
+        assert!(surface(0.5) < 0.25 && surface(0.7) == 0.0 && surface(0.0) == 1.0);
+        let half = scene(&Env { under: 0.5, enclosed: 0.5, ..day }, 1.0, 0.0);
+        assert!(half.wind < 0.25 * floor.wind && half.birds < 0.1, "{half:?}");
+        // a deep lush cave's chamber, its roof at 80 over a floor at 60, with a skylight twelve wide: under it some
+        // birds and some wind (it is the cave's own skylit garden), five blocks in under the roof none
+        let skylit = |x: i32, z: i32| Some(if (-6..6).contains(&x) && (-6..6).contains(&z) { 60.0 } else { 80.0 });
+        let lush = Env { habitat: habitat("ranges:deep_lush_caves"), ..day };
+        let lit = |p: [f64; 3], roof: f32| {
+            let under = crate::cave::cave(&skylit, p);
+            (under, scene(&Env { under, enclosed: roof.max(under).max(0.5), ..lush }, 1.0, 0.0))
+        };
+        let (u, below) = lit([0.5, 61.6, 0.5], 0.0);
+        assert!(below.birds > 0.0 && below.wind > 0.05, "under the skylight: under {u}: {below:?}");
+        let (u, inside) = lit([10.5, 61.6, 0.5], 1.0);
+        assert!(inside.birds == 0.0 && inside.wind < 0.02, "five in under the roof: under {u}: {inside:?}");
     }
 
     #[test]
