@@ -6,14 +6,13 @@ meadow into the trees and down into the cave, undergrowth on the bare ground tha
 your feet, and the small things in the air. It adds no blocks, items, mobs or rules: everything is seen and heard on
 your client only, on any world or server.
 
-A native mod for the official Horizon launcher (Nightly 2026-11-08 and later), on Horizon's hook points alone: no
-fork, nothing of the game's source changed. A companion to [Big Skies](https://github.com/Dangerousbros/big-skies),
+A native mod for the official Horizon launcher (Nightly 2026-11-08, commit `fdc87ae`, the one it is built on), on Horizon's hook points alone: no
+fork, nothing of the game's source changed. A companion to [Big Skies](../skies/README.md),
 and fine without it. It needs no shader pack, and works under a player's own.
 
-> **Status: 0.1, built and tested off the game, not yet played.** The mod compiles against the Nightly's source and
-> its own tests pass (the land scan, the motes, the soundscape on its recordings, and a frame drawn through its real passes on a GPU over
-> a stand-in world, below), but it has not been run in the game yet. Expect the first session to be for tuning:
-> loudness, densities, how the undergrowth sits in the light. See [What hasn't been checked](#what-hasnt-been-checked).
+> **Status: 1.0, part of Hydrology 1.0** (with Ranges and Big Skies, each usable alone). It has been played in the real
+> game, but not everything in it has been seen or heard there: the waves, the wind in plants and the newest cave sounds
+> were tuned mostly on test scenes. See [What hasn't been checked](#what-hasnt-been-checked).
 
 ![A test frame: the mod's passes drawn over a stand-in world, not the game](media/test-frame.png)
 
@@ -23,7 +22,7 @@ ground and hidden by the wall, taking the light of the ground they stand on, and
 
 ## What you get
 
-**A soundscape of real recordings, following the place you stand in.** Every sound is a field recording (120 CC0
+**A soundscape of real recordings, following the place you stand in.** Every sound is a field recording (138 CC0
 files, cut and credited in `mod/api/data/sounds/NOTICE.md`), looped without a seam and mixed from moment to moment:
 
 - *Wind* that swells with the gusts and moans over high, bare ground; leaves rustling when there are trees round

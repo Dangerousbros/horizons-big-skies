@@ -1,6 +1,6 @@
 # Horizon Skies
 
-Regional, dynamic weather for Horizon (the mod-API fork of the game). The weather is a real place on the map rather than
+Regional, dynamic weather for Horizon (the Rust rewrite of Minecraft: Java Edition 26.3), as a native mod for the official Nightly 2026-11-08 (`fdc87ae`). Part of Hydrology 1.0, and fine on its own. The weather is a real place on the map rather than
 a switch for the whole world: storms, showers, fronts and overcast decks are born, grow, drift with the wind and die,
 so you can stand in sunshine and watch a thunderstorm on the horizon, see its rain shaft and lightning, and hear it
 grumble long before it arrives.
@@ -48,16 +48,12 @@ storm seen building on the horizon in the morning arrives by evening, and a day 
 
 ## Install
 
-In Horizons: Big Skies there is nothing to install by hand: `tools\build.cmd` builds the mod and `play.cmd` keeps
-it installed in its game home (`%APPDATA%\horizon-skies`), with the settings below already made.
+Install **Big Skies** from the Horizon launcher's Mods page (the **Horizon** list beside Modrinth), or download
+`big_skies.hnmod` from the release, drop it in the instance's `horizon-native-mods/` folder and build. The launcher
+compiles it into your game; you need nothing else. It needs Nightly 2026-11-08 (`fdc87ae`). The root
+[README](../README.md) has the steps.
 
-To add the mod to another Horizon game home, from the repo root, with the game closed:
-
-```
-python skies\tools\build.py --install "C:\path\to\home"
-```
-
-The `--install` route leaves your settings alone, so in that game's options:
+Then, in the game's graphics options:
 
 - turn **Clouds** off, or vanilla clouds float through the mod's;
 - turn **Fog** off, or the mod hazes the distance and the game greys it again;
@@ -66,11 +62,6 @@ The `--install` route leaves your settings alone, so in that game's options:
   reads the motion-blocking heightmap round you, as vanilla's rain does), and vanilla's rain sounds still play.
 
 Turn **LOD Distance** up to at least 512 so the terrain reaches the haze.
-
-`--instance HOME` instead sets up HOME as a clean game home for the weather with all of these settings made, as
-`play.cmd` does the first time.
-
-Run `build.py` inside the Visual Studio build environment so that cargo can link (`tools\build.cmd` does this).
 
 ## Commands
 
@@ -111,18 +102,16 @@ The project has three parts:
 ## On native Horizon
 
 Upstream Horizon (horizon-rust/horizon) has no WebAssembly mods; its mods are native, compiled into the game by its
-launcher. `python skies\tools\build_native.py` packages Skies as one, `dist\skies.hnmod`, the way Orbital Laser
+launcher. `python skies\tools\build_native.py` packages Skies as one, `dist\big_skies.hnmod`, the way Orbital Laser
 does: the mod's code unchanged on a native build of the mod SDK (`native/engine/horizon_sdk.rs`), driven by glue
 (`native/glue.rs`) through Horizon's native hooks, with the fork's post pass rebuilt on Horizon's render hooks
 (`native/post.rs`). The glue's server half keeps vanilla's weather in step (the world's host only), reads the snow
 round the player, and answers the climate from the world's generator.
 
 The bundle is pinned to one upstream commit (`HORIZON` in `build_native.py`: Nightly 2026-11-08, `fdc87ae`, built
-and played there), since it reads the game's own internals for the climate. Install it from the launcher's Mods page (Open folder, then drop the file in
-`horizon-native-mods/`) and build: native mods are not sandboxed, so trusting and building one is your decision.
-It brings the weather only: Ranges terrain, smooth far terrain and Aurora still need this package's game.
-
-Turn vanilla's clouds, fog and weather off in the game's options, as with `--install` above.
+and played there), since it reads the game's own internals for the climate. Install it from the launcher's Mods page; native mods are not sandboxed, so trusting and building one is your decision.
+It brings the weather only. With Ranges installed it also reads the land (climate and valley floors), and Horizon Wilds
+reads its wind; on its own it works with the game's own terrain.
 
 ## Credits
 

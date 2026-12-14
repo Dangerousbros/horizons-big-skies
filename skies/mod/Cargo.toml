@@ -1,6 +1,6 @@
 [package]
 name = "horizon-skies"
-version = "0.3.0"
+version = "1.0.0"
 edition = "2024"
 description = "Big Skies: regional dynamic weather for Horizon. Storms you can watch from kilometres away, fronts, showers and valley fog, drawn over the distant terrain."
 license = "MIT"
