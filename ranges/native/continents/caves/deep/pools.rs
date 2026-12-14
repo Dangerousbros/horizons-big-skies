@@ -4,8 +4,8 @@
 //! - a glow squid in a water block at y 30 or under, with a raw brightness of 0: no block light at all.
 //!
 //! The regions' caves are lit by their glow berries and their vaults' glowstone, so only deep water is dark: light
-//! falls by one a block, through water as through air, so a pool seven to ten deep has dark water at its bottom
-//! wherever its top is lit 7 or less. The bed is clay, for the axolotls; its walls are left as the rock they are.
+//! falls by one a block, through water as through air, so a pool five to ten deep has dark water at its bottom
+//! wherever its top is lit no more than its depth. The bed is clay, for the axolotls; its walls are left as the rock they are.
 //!
 //! A pool keeps its water in: every block round it and under it, to its brim, is rock; it is wholly inside its chunk
 //! (two blocks from the sides at the least), so its water never meets a chunk the fill can't see; and none is near a
@@ -43,8 +43,8 @@ pub(super) fn pools(
         return 0;
     }
     let roll = |salt: i32| hash3(seed, x0, salt, z0, 0xE000);
-    // about one pool in two chunks, now and then two
-    let want = usize::from(roll(1) < 0.55) + usize::from(roll(2) < 0.15);
+    // a pool in most chunks, now and then two
+    let want = usize::from(roll(1) < 0.7) + usize::from(roll(2) < 0.25);
     let mut order: Vec<usize> = (0..floors.len()).collect();
     order.sort_by(|&a, &b| {
         let h = |i: usize| hash3(seed, x0 + floors[i][0], floors[i][1], z0 + floors[i][2], 0xE001);
@@ -58,8 +58,8 @@ pub(super) fn pools(
         let p = floors[i];
         let (wx, wz) = (x0 + p[0], z0 + p[2]);
         let depth = (7 + (hash3(seed, wx, p[1], wz, 0xE003) * 4.0) as i32).min(MAX_DEPTH);
-        // the biggest that fits there
-        if (2..=MAX_R).rev().any(|r| pool(pen, p, r, depth)) {
+        // the biggest and deepest that fits there (5 deep at the least)
+        if (5..=depth).rev().any(|d| (2..=MAX_R).rev().any(|r| pool(pen, p, r, d))) {
             made += 1;
         }
     }
