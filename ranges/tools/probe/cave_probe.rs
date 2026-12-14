@@ -250,7 +250,7 @@ fn chunks(map: &Arc<rc::World>) -> Vec<(&'static str, ChunkPos)> {
         push("cactus pit", p.x as i32, p.z as i32, &mut out);
     }
     let (mut dunes, mut galleries) = (0, 0);
-    'dunes: for r in 0..60 {
+    'dunes: for r in 0..60i32 {
         for j in -r..=r {
             for i in -r..=r {
                 if i.abs().max(j.abs()) != r {
