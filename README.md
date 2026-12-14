@@ -1,208 +1,157 @@
-# Horizons: Big Skies
+# Hydrology 1.0
 
-Big weather over big terrain for [Horizon](https://github.com/horizon-rust/horizon), the Rust rewrite of
-Minecraft: Java Edition 26.3, built from Stink-O's mod-API fork plus the patches in `engine/patches`. A modpack of five
-pieces, started together from one launcher, each of which works on its own and turns on or off by itself:
+Big country, living water and real weather for [Horizon](https://github.com/horizon-rust/horizon), the Rust
+rewrite of Minecraft: Java Edition 26.3.
 
-| Piece | Folder | What it does | Turn it off |
-|---|---|---|---|
-| **Horizon Skies** | `skies/` | Regional weather: a physical sky, volumetric clouds, storms you can watch arrive from kilometres away, fronts, showers, valley fog, distance-aware thunder, mist and spray rainbows at waterfalls; clouds that suit the biomes under them, snow on the peaks and rain in the valleys | `skies=off` in `settings.txt` (`play.cmd noskies` for one start) |
-| **Horizon Ranges** | `ranges/` | Big terrain for new worlds: landforms 4x wider, long mountain ranges, summits around y 300, great rivers in deep valleys. Or **Continents** (`terrain=continents`): great continents in an open ocean, made rivers first, with rivers, lakes and waterfalls that run with water | `terrain=vanilla` in `settings.txt` (`play.cmd World vanilla`; new worlds only) |
-| **Horizon Rivers** | `rivers/` | Rivers that run: boats and swimmers drift downstream (toward the sea in Ranges and vanilla worlds, at each river's own speed and over the falls in Continents), and river water is drawn flowing downstream | `rivers=off` in `settings.txt` (`play.cmd norivers` for one start) |
-| **Smooth far terrain** | `engine/` | The far view drawn as smooth, shaded slopes instead of block columns | `farTerrain:blocky` in the game home's `horizon-graphics.txt` |
-| **Aurora** | `engine/` | The game's own shader, built into the engine: soft sun and moon shadows, smooth torchlight, water with waves, reflections and caustics, sunrays and a soft bloom. Like a normal shader on its own; with Skies on, its light follows Skies' clouds and its water reflects Skies' sky | `aurora=off` in `settings.txt` (`play.cmd noaurora` for one start); `aurora_quality=low`, `medium` or `high` |
+Hydrology is three native mods that were made to be played together. **Each one also works alone.**
 
-**On plain Horizon** (Nightly 2026-11-08 and later, no fork): Skies builds as a native mod (`skies/tools/build_native.py`). No shader
-pack is shipped: Natural Lighting, the standalone shader-pack form of Aurora, is deprecated (`deprecated/`, kept for reference); a
-player's own shader pack is their choice (docs/modpack-synergy.md, section 8). The rest of the pack still needs the fork for now.
+| Mod | What it does | Folder |
+|---|---|---|
+| **Ranges** | New terrain for new worlds: great continents in open sea, long mountain ranges, rivers that run from source to sea, lakes, waterfalls, fjords and beaches, glaciers, geysers and hot springs, and fantasy caves (copper, crystal, mushroom, ice, desert and lush) | [`ranges/`](ranges/README.md) |
+| **Big Skies** | Weather as a place on the map: storms you watch arrive from kilometres away, showers and fronts, a physical sky with volumetric clouds, valley fog, thunder that depends on distance, rainbows and the northern lights | [`skies/`](skies/README.md) |
+| **Horizon Wilds** | Ambience: recorded wind, water, birds, insects and cave sounds that follow where you stand; grass and ferns that bend in the wind; drifting pollen and fireflies; waves on the shore; shells and starfish on beaches | [`horizon-wilds/`](horizon-wilds/README.md) |
 
-![Ranges seen from y 320](ranges/preview.png)
+Together they share what they know: the weather reads the land (storms form over wet country, snow settles on peaks),
+and Wilds reads both (the wind that bends the grass is the sky's wind, a river sounds as wide as it is). How they fit
+is in [docs/modpack-synergy.md](docs/modpack-synergy.md).
 
-## Play
+**Vanilla blocks only.** No new blocks, items, mobs or rules, and nothing that changes how survival plays. Everything
+Hydrology adds to a world is made of the game's own blocks, and everything Wilds adds (plants, motes, shells, waves,
+sound) is drawn or played on your own client. Vanilla worlds are left exactly as they were. It needs no shader pack.
 
-Once it is built (see [First-time setup](#first-time-setup)), double-click `play.cmd`. The first time it makes a
-world called **Ranges** with a random seed; after that it opens the same world. Keep the game closed while a world is
-being made. New worlds open in Creative mode.
+## Requirements
 
+- **Horizon Nightly 2026-11-08, commit `fdc87ae`.** Nothing else. The mods are built against that exact version,
+  so a newer Nightly makes the launcher ask you to "Build anyway", which may or may not work.
+- The Horizon launcher, and your own copy of Minecraft: Java Edition (the launcher uses it; Hydrology contains none of
+  Mojang's files).
+- Windows. This is the only system it has been built and played on.
+- A GPU that runs Horizon. Big Skies costs about 2 ms a frame at 1440p on the machine it was made on, with a
+  low setting for weaker ones (below).
+
+## Install
+
+Horizon's mods are source code that the launcher compiles into your own game, so the first install takes a few
+minutes and asks you to trust the mods (native mods are not sandboxed; they are all MIT-licensed and open here).
+You need no Rust or other tools of your own.
+
+1. Open the Horizon launcher and an instance on **Nightly 2026-11-08 (`fdc87ae`)**.
+2. Go to **Mods**, choose the **Horizon** list beside Modrinth, and install **Ranges**, **Big Skies** and
+   **Horizon Wilds** (once they are listed there). Install one, two or all three.
+3. Choose **I trust these mods: build**, wait for the build, then **Play**.
+
+Not listed yet, or you want a specific version? Download `ranges.hnmod`, `big_skies.hnmod` and `wilds.hnmod` from the
+[latest release](https://github.com/Dangerousbros/horizons-big-skies/releases/latest), open the instance's Mods page,
+choose **Open folder** for native mods, drop the files in `horizon-native-mods/`, and build.
+
+To remove one, take its file out of that folder (or remove it from the Mods page) and build again.
+
+## Make a Ranges world
+
+1. Turn **Ranges** on in **Options > Mods** (it is on after install).
+2. **Singleplayer > Create New World**, leave the world type on **Default**, and create it.
+
+While Ranges is on, a new world of the Default type becomes a Ranges world. Horizon's Create World list is closed to
+mods, so Ranges has no type of its own: Superflat, Large Biomes, Amplified and Single Biome still give vanilla
+terrain, and so does Default with Ranges switched off. `/ranges status` says which kind of world you are in.
+
+- **New worlds only.** A world keeps the terrain it was made with. An old world will not change, and chunks that were
+  already saved never change.
+- The map is made in tiles, about 16 km across. Between tiles there is open sea, so flying a long way shows the sea
+  at every tile edge.
+- The first sight of a new area can take a few seconds while its tile is generated.
+
+## Recommended settings
+
+Big Skies draws its own sky, clouds, fog and rain, so it turns the game's own Clouds, Fog and Weather options off
+while the sky is drawing, and turns them back on when it stops (when you turn Big Skies off, or leave the overworld).
+You don't need to set them. One side effect: if you keep vanilla clouds off on purpose, you get them back when Big
+Skies stops.
+
+- **LOD Distance: 512 or more**, so the far terrain reaches the haze. Lower it if the game runs slowly.
+
+Other settings are in **Options > Mods**, one page per mod: Big Skies (weather, wind, speed, vanilla weather sync,
+sky quality), Horizon Wilds (sound volume, motes, undergrowth, reach, wind in plants, beach finds). If Big Skies is
+slow on your machine, set **Sky quality: Low** (or `/skies quality low`).
+
+### Commands
+
+| Command | What it does |
+|---|---|
+| `/skies`, `/skies status` | The forecast: today and tomorrow, what is overhead, the wind, the snow line |
+| `/skies on\|off`, `/skies falls` | Pause or resume Big Skies; list waterfalls nearby |
+| `/skies quality low\|medium\|high` | Sky cost |
+| `/wilds on\|off`, `/wilds sound 0-100` | Wilds on and off; its volume |
+| `/wilds motes\|undergrowth 0-200`, `/wilds beach on\|off` | How much life is drawn |
+| `/ranges`, `/ranges status` | Which kind of world this is |
+
+Every command completes as you type, and each is also a button under Options > Mods where that makes sense.
+
+### Admin commands
+
+These change the world's weather, wind or clock for everyone in it, so they need **operator level 2** (in a
+singleplayer world, cheats must be on; with cheats off they are refused). Everything in the table above is open to
+everyone, except as noted. The same settings are buttons under Options > Mods for operators.
+
+- `/skies weather auto|clear|fair|showery|thundery|overcast|rainy` holds a kind of day, `/skies clear` clears the sky
+  and holds it;
+- `/skies wind auto|<from> [m/s]` holds the wind; `/skies speed <x>` runs the weather faster or slower;
+- `/skies storm [form] [km]` (also `shower`, `front`, `overcast`, `fair`) brings that weather to you;
+- `/skies dawn` sets the clock to a foggy dawn; `/skies fog`, `/skies aurora`, `/skies rainbow` bring those on;
+- `/skies bolt [m]` strikes lightning where you look;
+- `/skies sync on|off` sets whether vanilla's weather follows the sky; `/skies reset` makes a fresh sky.
+
+`/ranges river <x y z>` (which river a block drains to) and `/wilds waves status` only print, and are open to everyone.
+
+## Known issues
+
+Hydrology 1.0 is the first release. These are known:
+
+- **Multiplayer has no shared sky.** Each player runs their own sky and weather and hears their own birds, so two
+  players can see different weather. Treat Hydrology as a singleplayer pack for now. (Ranges terrain is made by the
+  server and is the same for everyone.)
+- **New terrain only in new worlds.** See above.
+- **Ranges tiles take seconds to generate** the first time you go somewhere. Rivers in the far terrain are drawn dry
+  from a distance, and the far terrain shows none of the small plants or undercuts.
+- **A one-sided rock wall can stand beside small streams in layered dry country.** One candidate is at 5332 4936 on
+  seed 20261112 (unconfirmed).
+- **Gravel can hang at cave roofs**, as in vanilla. About one copper cave in 25 has no chamber.
+- **Wilds' waves, plant wind and many new cave sounds were tuned mostly on test scenes**, and some were never seen
+  or heard in the real game. If a sound is too loud, set `/wilds sound 0-100` lower and tell us.
+- **Wilds keeps its sound bank in memory**, about 200 MB, once sound is on.
+- **No echo yet on the game's own sounds** (footsteps, mobs) in caves; Wilds' own sounds do echo.
+- **Nether and End** are the game's own, with Big Skies resting and Wilds nearly silent. They have not been tested
+  much with the mods on.
+- **Heat haze is off on purpose**: the desert gets dust, not shimmer.
+- **Environment variables named `RANGES_*`** (for example `RANGES_CAVES`, `RANGES_GROUND`) change terrain for the
+  whole process if one is left set. They are for testing; unset them if a world looks broken.
+- **Not yet seen in game:** the sky on, then off, then the Nether and back; birds going quiet when you walk into a cave
+  from a pit; village streets and springs by streams after the water-height fix (checked by test, not by eye).
+- A Nightly other than `fdc87ae` is not supported.
+
+Please report problems at <https://github.com/Dangerousbros/horizons-big-skies/issues>.
+
+## Building from source
+
+You do not need to. If you want to: each mod builds its own `.hnmod` (a zip of its source for the launcher).
+Run `cargo horizon-mod check <file>` on the result, which runs the same checks Horizon's registry does.
+
+```powershell
+python ranges/tools/build_native.py     # ranges/dist/ranges.hnmod
+python skies/tools/build_native.py      # skies/dist/big_skies.hnmod
+python horizon-wilds/tools/build.py     # horizon-wilds/dist/wilds.hnmod
 ```
-play.cmd                       the world in settings.txt (Ranges)
-play.cmd Alps                  another world, made with Ranges terrain if it does not exist
-play.cmd Plains vanilla        a new world with vanilla terrain
-play.cmd Isles continents      a new world of continents, rivers and waterfalls
-play.cmd Alps seed 12345       ...made with seed 12345
-play.cmd noaurora              this start without Aurora (aurora turns it on)
-play.cmd noskies norivers      this start without Skies or Rivers (skies, rivers turn them on)
-```
 
-Words can go in any order; a world named like one of them (`ranges`, `continents`, `vanilla`, `seed`, `skies`,
-`noskies`, `rivers`, `norivers`, `aurora`, `noaurora`) can only be chosen in `settings.txt`. `settings.txt` holds the
-defaults: the world, the terrain for new worlds, Skies, Rivers and Aurora on or off (and Aurora's quality), and
-optionally a seed for new worlds. A world keeps the terrain it was made with. Turning Skies off brings vanilla's clouds, fog and weather back,
-and turning it on hides them again.
+Developer notes are in [docs/](docs/) and each mod's folder. The record of the older fork-based pack this started as
+is in [docs/history.md](docs/history.md).
 
-In game: `/skies` shows the forecast (`/skies storm`, `/skies front`, `/skies dawn`, `/skies speed 10`; all commands
-are in `skies/README.md`); `/rivers` gives the current where you are (`/rivers off`, `/rivers strength 2`). Find
-mountains with `/locate biome minecraft:jagged_peaks` (or `stony_peaks`,
-`snowy_slopes`, `frozen_peaks`).
+## Credits and licence
 
-### From the Horizon launcher
+By James Vickers, under the MIT licence ([LICENSE](LICENSE)). The Wilds sounds are 138 CC0 field recordings, credited
+file by file in
+[`horizon-wilds/mod/api/data/sounds/NOTICE.md`](horizon-wilds/mod/api/data/sounds/NOTICE.md). Libraries, the sky's
+published techniques and the other third-party notices are in [NOTICES.md](NOTICES.md). Horizon is by Ludovic Marie
+and the Horizon contributors (MIT). Hydrology is unofficial and not affiliated with Mojang or Microsoft; Minecraft is
+a trademark of Mojang Synergies AB.
 
-Run `add-to-launcher.cmd` once (after `tools\build.cmd`). It adds an instance called **Big Skies** to the Horizon
-launcher: pick it in the sidebar and press Play. It plays the same game as `play.cmd`, with `settings.txt` deciding
-what's on: Play opens the `settings.txt` world (made the first time with its terrain), and a world or server picked on
-the launcher's own pages opens that one instead. Your other Horizon instances and the launcher's selected version are
-left as they were.
-
-How: the launcher plays only versions it installed, or a game program you import yourself (`import-build`). The script
-imports `bin\launcher\horizon-client.exe`, a small starter built here (`launcher/`), as a version of its own on your
-installed Nightly's game files, and keeps the Big Skies instance on it. When the launcher starts it, the starter gets
-the instance's folder ready as `play.cmd` gets its home ready, then runs the game in `bin\`. Nothing signed it, so the
-launcher asks you to trust it; the script says yes for you (`--trust-unsigned`), which is why it is yours to run.
-Rebuilding the game doesn't need the script again; rebuilding the starter (a change in `launcher/`) or moving this
-folder does. The instance's folder, `%APPDATA%\horizon\instances\big-skies`, is a game home of its own: worlds made
-with `play.cmd` (in `%APPDATA%\horizon-skies\saves`) can be copied into its `saves\` with the game closed.
-
-## Status
-
-A hobby project, tested on one Windows 11 PC with an RTX 3080.
-
-- Windows only (cmd launchers). There are no prebuilt binaries: you build the engine fork yourself.
-- Pinned to Stink-O/horizon `mod-api-input-ui-render-world` at the commit in `engine/BASE.txt`; newer Horizon needs
-  the patches rebased.
-- Skies is a client mod: in multiplayer, each player sees their own sky.
-- Ranges applies to new worlds and the Overworld only (the Nether and End stay vanilla).
-- Continents: each 256 km tile of the map takes about 9 seconds to make the first time it is needed, every start
-  (it is not saved yet).
-- Integrated GPUs get a shorter far-terrain cap, so less of the ranges shows.
-- Vanilla rain sounds still play under Skies.
-- Aurora is chosen in `settings.txt` only; the game's Options have no switch for it yet. Its shadows reach about 130
-  blocks (medium) and its water reflects only what is on screen, falling back to the sky.
-- Other shader packs (`HORIZON_SHADER_PACK`) still work; Aurora's sunrays and bloom step aside under them.
-- The launcher's starter takes the Launch API's `--fullscreen` and `--player-dir` (used by other launchers) but
-  can't pass them on: the fork's game is older than them.
-
-## How the pieces fit
-
-```
-play.cmd ──► tools/setup_home.py        game home ready; Skies and Rivers copied in from skies/dist, rivers/dist;
-        │                               aurora:<quality> in horizon-graphics.txt
-        ├──► ranges/make_world.py       new world: writes its own worldgen into saves/<world>/horizon-worldgen
-        └──► bin/horizon-ctl launch     starts bin/horizon-client.exe
-
-Horizon launcher, instance Big Skies ──► bin/launcher/horizon-client.exe (launcher/, imported by add-to-launcher.cmd)
-        the same steps in the instance's folder, then bin/horizon-client.exe
-
-frame:  Aurora shadow map ──► world + far terrain (lit by Aurora; its water) ──► Skies post pass (sky, clouds, fog,
-        rain) ──► Aurora sunrays, bloom ──► HUD
-        Skies ──render.set-lighting──► Aurora (how much sun gets through, the sky's colours)
-```
-
-- **The game** (`bin/`, not in git) is the Horizon fork built with the patches in `engine/patches`, which add:
-  - smooth far terrain (`farTerrain:smooth`, off by default in the engine; this package turns it on), and no pale
-    water curtain where far terrain meets loaded chunks (0001, with seam and settings fixes in 0005 and 0006);
-  - a world's `horizon-worldgen` folder adding or replacing worldgen data, for chunks and far terrain alike. Ranges
-    depends on this (0002, with fixes in 0007, and the `height_map` tuning tool, fixed in 0008; its `--raw` grid
-    and `--biomes` counts are 0011 and 0012);
-  - a world folder's own saved seed beating `--seed`'s default of 0 (0003);
-  - a shader pack reading the picture a mod's post pass drew. Without this, Aurora would hide the Skies sky (0004);
-  - `world.read-climate` for mods: the world generator's biome, temperature and rainfall for any columns, which Skies'
-    clouds and snow line follow (0009);
-  - a mod pass's `frame.time.x` running in real time, as documented; it was always 0, freezing Skies' near rain (0010).
-  - `world.push-player` pushing the boat a player rides, so a mod can make a river's current (0013);
-  - the Continents map in the engine: the `horizon:continents` density function, which reads the map's height,
-    climate and river channels, and the generator filling its rivers and lakes with water (0014);
-  - each Continents river's current in the map, and `world.read-density` for mods: any of a world's own density
-    functions at any positions, which Rivers reads the current through (0015);
-  - Aurora, the game's own shader, off unless `horizon-graphics.txt` picks a quality (`aurora:low|medium|high`):
-    sun and moon shadows (0016), per-pixel dynamic lights (0017), water (0018), sunrays (0019), bloom and a gentle
-    grade (0020), and `render.set-lighting`, a sky mod's light for it (0021).
-  - Aurora's distant water without rings or kelp flicker (0022), and `commands.usage`, so the chat suggests a mod's
-    sub-commands (0023);
-  - far terrain kept for a return: tiles the view leaves are kept 10 minutes (512 MB at most) and taken back on a
-    teleport home instead of sampled again (0024), the edge with the near chunks sampled fresh (0025);
-  - soft biome edges, off unless picked: grass, leaves and water changing colour over about 30 blocks
-    (`softBiomes` in `horizon-graphics.txt`), and surface blocks meeting in interlocking tongues
-    (`horizon:surface_edge_blend` in a world's noise settings, which new Ranges and Continents worlds set) (0026);
-  - `render.set-water-flow`: a mod's map of which way the water runs, drawn as vanilla's flowing water heading
-    downstream, Aurora's waves drifting with it; Rivers gives it (0027).
-- **Skies** draws in a mod post pass and owns the weather, the sky and fog. Aurora lights the world before that pass,
-  and its sunrays and bloom come after it, so Skies' clouds block the rays. Skies tells Aurora how much sun gets
-  through its clouds and what its sky looks like (`render.set-lighting`); without Skies, Aurora goes by vanilla's rain
-  and thunder.
-- **Continents** is a map the engine makes (patch 0014), read by a preset `make_world.py --preset continents`
-  writes. See `ranges/continents/README.md`.
-- **Rivers** reads each river's current from the map where the player is (patch 0015) and pushes the player, or
-  the boat they ride, downstream (patch 0013). Outside a Continents world it does nothing.
-- **Ranges** is data, not code: the vanilla worldgen, rescaled, written into each new world. Nothing of Mojang's is
-  in this repo; `make_world.py` builds it from the resources the Horizon launcher prepared from your own Minecraft.
-
-## Where things live
-
-- **Launcher instance:** `%APPDATA%\horizon\instances\big-skies`, its own worlds and settings, set up the same
-  way the first time it starts (see [From the Horizon launcher](#from-the-horizon-launcher)).
-- **Game home:** `%APPDATA%\horizon-skies` (worlds in `saves\`, settings, logs in `logs\`). `COLLECTION_HOME` points
-  `play.cmd` at another one, for tests. If the home does not exist, the first start makes it: options, keys and name
-  copied from `%APPDATA%\horizon`, vanilla clouds and the game's own fog and rain off (Skies draws its own), far
-  terrain at 512 chunks (about 8 km) and smooth. After that your settings are left as you set them.
-- **Engine source:** the fork checkout `%USERPROFILE%\horizon-orbital`, local branch `big-skies`, on top of
-  `Stink-O/horizon` branch `mod-api-input-ui-render-world` at the commit in `engine/BASE.txt`. That GitHub repo is
-  not ours to push to, so the changes are kept here as patches.
-- **Aurora source:** in the engine fork (`gfx/aurora.rs`, `gfx/sunrays.rs`, `gfx/glow.rs` and their shaders,
-  `aurora.wgsl` and `terrain.wgsl`), kept here as patches 0016 to 0021.
-
-## First-time setup
-
-1. **Minecraft and Horizon.** You need Minecraft: Java Edition. Install the Horizon launcher and open it once, so it
-   prepares the 26.3 resources from your copy of the game. A GPU with Vulkan or DirectX 12 is needed.
-2. **Tools.** Git; Rust from rustup (stable, 1.85 or newer, MSVC toolchain) plus
-   `rustup target add wasm32-unknown-unknown`; Visual Studio Build Tools with "Desktop development with C++";
-   Python 3 from python.org with "Add to PATH" ticked.
-3. **The engine**, cloned next to this repo in your user folder:
-   ```
-   cd %USERPROFILE%
-   git clone -b mod-api-input-ui-render-world https://github.com/Stink-O/horizon horizon-orbital
-   cd horizon-orbital
-   set /p BASE=<"<this repo>\engine\BASE.txt"
-   git switch -c big-skies %BASE%
-   for %f in ("<this repo>\engine\patches\*.patch") do git am "%f"
-   ```
-4. **Build:** `tools\build.cmd`. It finds the Visual Studio tools itself; the first build takes a while.
-5. **Play:** double-click `play.cmd`, or run `add-to-launcher.cmd` once and play **Big Skies** from the Horizon
-   launcher.
-
-## Troubleshooting
-
-- **"The game is not built yet"** or **"Horizon Skies is not built yet"**: run `tools\build.cmd` and read its first
-  error. The usual causes are a missing `wasm32-unknown-unknown` target or missing C++ build tools.
-- **"No prepared 26.3 resources found"**: open the Horizon launcher and let it finish preparing 26.3, or set
-  `HORIZON_RESOURCES` to `%APPDATA%\horizon-launcher\versions\<version>\.local\horizon-client\26.3`.
-- **"Python 3 is needed"**, or the Microsoft Store opens: install Python from python.org with "Add to PATH", or turn
-  off the `python.exe` App execution alias in Windows settings.
-- **"... is on X, not big-skies"**: `git -C %USERPROFILE%\horizon-orbital switch big-skies`.
-- **The game will not start or closes**: see `%APPDATA%\horizon-skies\logs\latest.log`. Extra game arguments go in
-  `HORIZON_EXTRA`, for example `set HORIZON_EXTRA=--render-distance 16`.
-- **Starting over**: delete `saves\<world>` in the game home to make that world again, or rename the whole game home
-  to get the first-run settings back. `python ranges\make_world.py --world NAME --refresh` re-applies Ranges to an
-  existing world's new chunks only.
-- **Rivers turned off** (`rivers=off`, or `/rivers off` until the next start) leaves the rivers still water.
-- **Skies on or off:** `play.cmd` turns vanilla's clouds, fog and weather off or on to match whenever the `skies`
-  setting changes; between changes your own choices in Options stand.
-
-## Working on it
-
-- **Engine changes:** commit them on `big-skies` in the fork, then run `engine\export.cmd` and commit here, so this
-  repo's history shows every engine change. Rebuild with `tools\build.cmd`.
-- **Skies:** edit `skies/mod`, then `tools\build.cmd` (or `python skies\tools\build.py` in a Visual Studio prompt).
-  `tools\build.cmd` writes `skies/mod/.cargo/config.toml` so the mod builds against the local engine checkout.
-- **Rivers:** edit `rivers/mod`, then `tools\build.cmd` (or `python rivers\tools\build.py`).
-- **Ranges tuning:** see [the legacy Ranges preset](ranges/LEGACY.md). For Continents, see [the native Ranges mod](ranges/README.md).
-- **Aurora:** an engine change like any other (see Engine changes). `horizon-ctl aurora off|low|medium|high`
-  switches it in a running game, and `horizon-ctl aurora debug` shows the light alone on terrain.
-- **Skies on upstream Horizon:** `python skies\tools\build_native.py` makes `skies\dist\skies.hnmod`, a native mod
-  for the official launcher (weather only; see `skies/README.md`, "On native Horizon").
-- `git status` here shows source changes only: `bin/`, `skies/dist/`, `rivers/dist/` and the generated cargo
-  configs are ignored.
-
-## Credits
-
-See `NOTICES.md`.
+**AI disclosure.** The code, tools and documentation in Hydrology were written with Claude (Anthropic), directed, tested and played by James Vickers. The project welcomes AI-assisted contributions.

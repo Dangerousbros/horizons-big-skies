@@ -17,7 +17,7 @@ from pathlib import Path
 # the horizon-mixins commit that Nightly's launcher builds with (its native_mods::MIXINS_REV).
 HORIZON = "fdc87aecdbd116bf1e08adcd062fcbaea8c2e2ca"
 MIXINS = "5a64af938ec86b00d53d16a408aabc0038fb3e57"
-DEFAULT_VERSION = "0.1.0"
+DEFAULT_VERSION = "1.0.0"
 
 HERE = Path(__file__).resolve().parent.parent
 NATIVE = HERE / "native"

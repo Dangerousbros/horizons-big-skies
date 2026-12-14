@@ -1,6 +1,6 @@
 [package]
 name = "mod-big-skies"
-version = "0.1.0"
+version = "1.0.0"
 edition = "2024"
 description = "The face Big Skies shows the other mods of the pack: the weather here, and the land handed to the sky."
 license = "MIT"

@@ -1,0 +1,77 @@
+# Hydrology 1.0
+
+*Paste this as the GitHub release's notes. The registry reads the release notes as the changelog.*
+
+Hydrology is three native mods for [Horizon](https://github.com/horizon-rust/horizon) (Minecraft: Java Edition 26.3),
+made to be played together. Each also works alone. Everything is built from vanilla blocks, or drawn and played on your
+client: no new blocks, items, mobs or rules, and vanilla worlds are unchanged.
+
+**Needs Horizon Nightly 2026-11-08, commit `fdc87ae`.** Windows. Install from the launcher's Mods page, or drop the
+three files below in an instance's `horizon-native-mods/` folder and build. Steps and settings are in the
+[README](https://github.com/Dangerousbros/horizons-big-skies#readme).
+
+| File | Mod | Version |
+|---|---|---|
+| `ranges.hnmod` | Ranges | 1.0.0 |
+| `big_skies.hnmod` | Big Skies | 1.0.0 |
+| `wilds.hnmod` | Horizon Wilds | 1.0.0 |
+
+SHA-256 of each file: *(fill in from the final build: see `docs/release-checklist.md`)*
+
+## Ranges: terrain
+
+New worlds of the Default type become Ranges worlds while the mod is on.
+
+- Continents in open sea, with long mountain ranges, plateaus, cliffed and sandy coasts, islands, fjords and deltas.
+- Rivers that run from their mountain source to the sea in valleys they cut, with lakes, alpine tarns and waterfalls
+  (fewer and better placed than vanilla's, and no lava falls).
+- Small-scale ground: boulders and erratics, glaciers with moraines and meltwater lakes, shattered summits, scree
+  cones, forest floors, river bars, and plants chosen by the land they grow on.
+- Geothermal country: geysers and hot springs, with surface lava only in small volcanic areas.
+- Features near water (springs, village streets and the like) sit at the right height in Continents worlds: a fix in this release, checked by a 96-chunk test with no mismatches.
+- Caves with a character: lush and dripstone caves widened, and copper, crystal, mushroom, ice, desert and oasis
+  caves, in regions you can find.
+
+## Big Skies: weather and sky
+
+- Weather as a place: storms, showers, fronts and overcast decks are born, drift with the wind and die. You can watch a
+  thunderstorm on the horizon while the sun shines where you are.
+- A physical sky (blue noon, gold sunsets, violet twilight), real-scale volumetric clouds, distant rain shafts, anvils
+  and lightning, and thunder that grows from a far rumble to a crack by distance.
+- Valley fog on calm mornings, rainbows after rain, mist and spray rainbows at waterfalls, the northern lights on clear
+  cold nights, snow on the peaks while it rains in the valleys.
+- It turns the game's own clouds, fog and rain off itself while the sky draws, and back on when it stops. Weather-changing commands need operator level 2.
+- With Ranges, clouds follow the climate under them; on its own it works over any terrain.
+
+## Horizon Wilds: ambience
+
+- A soundscape of 138 CC0 field recordings that follows you from meadow to forest to cave: wind, water by the width of
+  the river, waterfalls, shore, birds, insects, frogs, owls, deserts and savannas, and caves with their own air, drips,
+  creaks and underground rivers.
+- Undergrowth (grass, ferns, bushes, flowers) drawn on bare ground that bends with the wind and parts for your feet,
+  and drifting life: pollen, fireflies, butterflies, leaves, dust.
+- Waves and surf on shores, a water look that works without shaders, and shells, starfish and driftwood on beaches.
+- With Big Skies the wind that bends the grass is the sky's wind; with Ranges the sounds follow the real map.
+
+## Known issues
+
+- No shared sky in multiplayer: each player runs their own weather and hears their own birds.
+- New terrain only in new worlds; saved chunks never change.
+- Ranges tiles take a few seconds to generate the first time; the far terrain shows rivers dry and none of the small
+  plants.
+- Wilds' waves, plant wind and the newest cave sounds were tuned mostly on test scenes, not much in the real game.
+- Wilds keeps about 200 MB of sound in memory; no echo yet on the game's own sounds in caves.
+- Gravel can hang at cave roofs, as in vanilla.
+- Nether and End have had little testing with the mods on.
+- A one-sided rock wall can stand beside small streams in layered dry country (candidate at 5332 4936 on seed 20261112, unconfirmed).
+- Not yet seen in game: the sky on then off then the Nether and back; birds going quiet when walking into a cave from a pit; village streets and springs by streams after the water-height fix.
+- If you keep vanilla clouds off on purpose, you get them back when Big Skies stops.
+
+## Credits
+
+By James Vickers, MIT licence. Sounds: 138 CC0 recordings from Freesound and OpenGameArt, credited file by file in
+`horizon-wilds/mod/api/data/sounds/NOTICE.md`. Libraries (cpal, symphonia, bytemuck, glam, log, pollster), the sky's
+published techniques and Orbital Laser's native glue (Stink-O, MIT) are in `NOTICES.md`. Built on Horizon by Ludovic
+Marie and the Horizon contributors (MIT), and on horizon-mixins (levzzz, MIT).
+
+**AI disclosure.** The code, tools and documentation in Hydrology were written with Claude (Anthropic), directed, tested and played by James Vickers. The project welcomes AI-assisted contributions.
