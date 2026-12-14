@@ -127,12 +127,17 @@ The Python scripts here are the design. The game runs a Rust port of them in the
 Choose it with `terrain=continents` in settings.txt, or `play.cmd MyWorld continents`; `make_world.py --preset
 continents` makes such a world on its own.
 
-- **Tiles.** The world is laid out in tiles 256 km square, each made the first time the game needs it (about 9 s
-  on one core) and the same wherever generation starts. Tiles meet in open ocean.
-- **The spawn.** The map is placed so the world's 0 0 is the home continent's best place to start: the spot
-  nearest its centre that is inland (about 4 km or more from the sea), lowland, temperate and dry, with no lake
-  within 2 km. Vanilla's spawn search starts there. (On seed 1 the home continent's centre is a lake 40 km long, so
-  without this the player started on its bed.)
+- **Tiles.** (Corrected 2026-12-14: the 256 km tile above is the Python design's.) The game's map is laid out in
+  tiles of 512 cells of 32 blocks, 16,384 blocks (about 16 km) square (`tile.rs` `N`, `CELL`, `SIZE`), each made the
+  first time the game needs it (a few seconds) and the same wherever generation starts. Each tile keeps its land at
+  least 900 blocks from its edge (`MARGIN`), and the last 300 blocks of a tile are open sea 26 blocks deep, easing in
+  over 500 more (`mod.rs` `EDGE`, `BLEND`, `EDGE_DEPTH`). **The map continues as sea between 16 km tiles**: a player
+  who travels far meets open sea about every 16 km, then the next tile's land. Tiles go on to vanilla's world border
+  (30 million blocks out); nothing else changes there.
+- **The spawn.** The map is placed so the world's 0 0 is the best place to start in tile 0 0: the land cell nearest
+  the tile's centre that is lowland (4 to 45 blocks up), 120 blocks or more from the sea, temperate and not on a
+  stream; failing that, the nearest land; and if tile 0 0 had no land at all, the same search in the eight tiles round
+  it (`mod.rs` `find_home`). Vanilla's spawn search starts there. `tests/release.rs` checks 50 seeds.
 - **Vanilla, steered.** The preset is vanilla's overworld with six of its inputs read from the map: the ground's
   height, and continentalness, erosion, weirdness, temperature and humidity. Vanilla's biomes, caves, ores,
   structures and surface all follow. Vanilla's jagged peaks are kept at 0.4 of their height, as crags on the map's

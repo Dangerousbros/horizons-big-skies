@@ -37,10 +37,15 @@ How each was taken:
 
 ## Biomes (palette-ground.md, stage 1)
 
+The stage-1 numbers below were measured then. Since, the smoothed run median on 20261112 fell to 56 with stage 6's coast and water
+forms (b8ecf62), and to 48 with bacab24's bigger deserts and their patchy dry fringe (bisected in docs/ranges-release-fixes.md);
+the test's floor is now 45.
+
 | Measure | Target | Eulyxian | 20261112 | 42 | 777 | 1 |
 |---|---|---|---|---|---|---|
 | Biome run along a line, median (smoothed) | 60–150 | 80 | 64 | 60 | 68 | 64 |
 | Biome run, p90 (smoothed) | < 450 | 336 | 240 | 228 | 236 | 232 |
+| (2026-12-14, 88ca848) run median / p90, smoothed, 8 km square of tile 0 0 | median ≥ 45 since bacab24 | | 48 / 176 | | | |
 | Distinct biomes on a tile's land | ≥ 30 | – | 45 | 47 | 44 | 44 |
 | Family reach, warm land p90 | | | **1646** | 1177 | 1165 | 1208 |
 

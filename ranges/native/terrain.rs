@@ -1404,7 +1404,37 @@ const LOW_BANK: f32 = 2.0;
 ///
 /// Where the water's surface stands over a lower neighbour (a fall's lip), the top block is marked for a fluid update,
 /// so it pours over once the chunk is in place.
+///
+/// Then the chunk's two worldgen heightmaps (WORLD_SURFACE_WG, OCEAN_FLOOR_WG) are made again from its blocks. The
+/// engine primed them before this fill, and from the Terrain stage on `set_block_worldgen` updates only the four final
+/// maps, so without this they would still show the ground as it stood before the streams, banks, sea and caves were
+/// made here; features (springs, lava, vanilla's own) and structure pieces that read them would stand a few blocks off
+/// near the water. One pass over the chunk, and Continents worlds only: vanilla's chunks never come here.
 pub fn fill_proto(
+    context: (&str, i64, bool),
+    data: &crate::worldgen::generator::GeneratorData,
+    chunk: &mut crate::worldgen::generator::ProtoChunk,
+) {
+    let (dimension, seed, flat) = context;
+    if flat || dimension != OVERWORLD || continents_world(seed).is_none() {
+        return;
+    }
+    fill_proto_blocks(context, data, chunk);
+    if !wg_heightmaps_left_stale() {
+        use crate::heightmap::HeightmapType;
+        let _ = chunk.terrain.prime_heightmaps(&[HeightmapType::WorldSurfaceWg, HeightmapType::OceanFloorWg]);
+    }
+}
+
+/// `RANGES_WG_HEIGHTMAPS=stale`: the worldgen heightmaps left as the engine primed them, before the fill (for the
+/// measure only: tools/probe/heightmap_probe.rs runs itself again with it to count what the re-prime changes).
+fn wg_heightmaps_left_stale() -> bool {
+    static STALE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *STALE.get_or_init(|| std::env::var("RANGES_WG_HEIGHTMAPS").is_ok_and(|v| v.trim() == "stale"))
+}
+
+/// The blocks of `fill_proto`.
+fn fill_proto_blocks(
     (dimension, seed, flat): (&str, i64, bool),
     data: &crate::worldgen::generator::GeneratorData,
     chunk: &mut crate::worldgen::generator::ProtoChunk,
