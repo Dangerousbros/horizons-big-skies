@@ -75,7 +75,29 @@ layered dry country".
 - **Ranges suite, after:** **76 passed, 0 failed** (the 74 before plus the two new `release.rs` tests; `cargo test --offline --release --no-fail-fast --manifest-path ranges/tools/preview/Cargo.toml -- --include-ignored`).
 - **Bisects:** tile hashes at 15 commits 689570b..88ca848; palette median at 8 commits (numbers above).
 - **Seed sweep (CLI, 88ca848 binary):** 30 seeds x (`streams`, `tile`): 60/60 clean.
-- **Game build:** BUILD_RESULTS
+- **Game build:** on 61546ff, `python tools/build_modpack.py --probe --server-tick --tick-at 232,120 --tick-at -2058,2789
+  --heightmap-probe --wait 60 --session ranges-release-fixes` (no install). The lock was held 333 s; the whole run took 926 s.
+  - `features_probe`: **24 of 24** vanilla chunks identical after Continents. These are decorated chunks, each a 3x3
+    generated, so vanilla's features and structure pieces are in the hashes. Ranges features the game can't run: 0.
+    The Wg re-prime runs only after `continents_world(seed)` says the world is Continents, so vanilla chunks never
+    reach it.
+  - Server tick, 60 s a run, **no tick over 50 ms in any new run**:
+    - spawn: Skies' max 3.2 ms;
+    - copper region 232,120: Skies' max 4.7 ms;
+    - desert oasis -2058,2789: Skies' max 9.5 ms, 1090 ticks;
+    - `off`: Skies' max 0.03 ms.
+    - `old` (Big Skies' former server half, kept as the reference) still holds one tick for the whole run, as it always
+      has; the shipped mode is `new`.
+  - `heightmap_probe`, 96 chunks on seed 20261112 (24 each of stream, coast, hollow and dry), 24,576 columns:
+
+    | Class | Before (`RANGES_WG_HEIGHTMAPS=stale`) | After |
+    |---|---|---|
+    | coast | 5,183 of 6,144 off (84.4%), up to 25 blocks | 0 |
+    | stream | 2,153 of 6,144 (35.0%), up to 20 blocks | 0 |
+    | hollow | 1,227 of 6,144 (20.0%), up to 18 blocks | 0 |
+    | dry | 112 of 6,144 (1.8%), up to 8 blocks | 0 |
+
+    `HEIGHTMAPS OK: every Wg map true to its blocks`.
 
 ## Gaps
 
