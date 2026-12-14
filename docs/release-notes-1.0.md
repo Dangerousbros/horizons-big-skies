@@ -4,7 +4,9 @@
 
 Hydrology is three native mods for [Horizon](https://github.com/horizon-rust/horizon) (Minecraft: Java Edition 26.3),
 made to be played together. Each also works alone. Everything is built from vanilla blocks, or drawn and played on your
-client: no new blocks, items, mobs or rules, and vanilla worlds are unchanged.
+client: no new blocks, items or mobs, and vanilla worlds are unchanged. One small, deliberate gameplay addition: in
+Ranges worlds a vanilla sniffer now and then spawns on the deep lush caves' mossy floors (vanilla sniffers never spawn
+on their own).
 
 **Needs Horizon Nightly 2026-11-08, commit `fdc87ae`.** Windows. Install from the launcher's Mods page, or drop the
 three files below in an instance's `horizon-native-mods/` folder and build. Steps and settings are in the
@@ -37,6 +39,12 @@ New worlds of the Default type become Ranges worlds while the mod is on.
 - Features near water (springs, village streets and the like) sit at the right height in Continents worlds: a fix in this release, checked by a 96-chunk test with no mismatches.
 - Caves with a character: lush and dripstone caves widened, and copper, crystal, mushroom, ice, desert and oasis
   caves, in regions you can find.
+- Deep lush caves with life in them: deep clay-bedded pools where axolotls spawn, dark water deep down for glow squid,
+  torchflowers and pitcher plants on the moss, and now and then a sniffer on the mossy floors (a deliberate small
+  addition: vanilla sniffers never spawn on their own; at most two within 96 blocks).
+- Copper caves with slag streams: lava channels banked with basalt and blackstone, welling up at a magma fissure and
+  ending in a small pool, now and then with a block of raw copper or raw iron at the end. Their steam vents stand
+  taller, on chimneys of grates over beds of magma.
 
 ## Big Skies: weather and sky
 
@@ -67,6 +75,9 @@ New worlds of the Default type become Ranges worlds while the mod is on.
   keeps the surface sounds. A cave echo that follows the room's size without bending pitch, and copper caves a little
   quieter (−4.4 dB).
 - Waves and surf on shores, a water look that works without shaders, and shells, starfish and driftwood on beaches.
+  The copper caves' slag streams are drawn as molten metal (a dark crust drifting in plates over glowing seams, the
+  air shimmering over it) and glop and hiss; their steam vents burst every 9 to 16 seconds in a roaring jet of steam
+  that catches the bulbs' light. Like the water look, it needs no shader pack.
   The water look stays out of the Nether and the End, so the lava sea's edges are the game's own, and the overworld's
   map of rivers and sea is no longer heard there.
 - With Big Skies the wind that bends the grass is the sky's wind; with Ranges the sounds follow the real map.

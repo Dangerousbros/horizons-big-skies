@@ -50,7 +50,11 @@ files, cut and credited in `mod/api/data/sounds/NOTICE.md`), looped without a se
 - *Caves*: the open-air layers fall away as rock closes overhead, the cave's own air takes their place, drops fall,
   and what is left echoes. Only the land's own rock and soil make a cave: under trees, or in a house built into a
   hillside near the open, you keep the surface sounds. The echo follows the room's size in steps you can't hear,
-  never bending its pitch. Under water everything goes dull.
+  never bending its pitch. In Ranges' copper caves the steam vents hiss and, every 9 to 16 seconds, burst with a
+  roar, and the slag streams glop and hiss. Under water everything goes dull.
+- *Slag* (with the water look on): the lava of Ranges' copper-cave slag streams, and only that lava, is drawn as
+  molten metal: a dark crust in plates drifting down the channel over bright, breathing seams, the air shimmering over
+  it. The vents' steam jets up in their bursts and catches the bulbs' light. No shader pack needed.
 - Rain hushes the birds and the crickets; a pause silences it all.
 
 **Undergrowth.** Grass tufts, ferns, bushes, dry grass, mushrooms and patches of wildflowers on ground vanilla

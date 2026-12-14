@@ -7,17 +7,21 @@ Hydrology is three native mods that were made to be played together. **Each one 
 
 | Mod | What it does | Folder |
 |---|---|---|
-| **Ranges** | New terrain for new worlds: great continents in open sea, long mountain ranges, rivers that run from source to sea, lakes, waterfalls, fjords and beaches, glaciers, geysers and hot springs, and fantasy caves (copper, crystal, mushroom, ice, desert and lush) | [`ranges/`](ranges/README.md) |
+| **Ranges** | New terrain for new worlds: great continents in open sea, long mountain ranges, rivers that run from source to sea, lakes, waterfalls, fjords and beaches, glaciers, geysers and hot springs, and fantasy caves (copper caves with slag streams and steam vents, crystal, mushroom, ice, desert, and deep lush caves with axolotl pools and sniffers) | [`ranges/`](ranges/README.md) |
 | **Big Skies** | Weather as a place on the map: storms you watch arrive from kilometres away, showers and fronts, a physical sky with volumetric clouds, valley fog, thunder that depends on distance, rainbows and the northern lights | [`skies/`](skies/README.md) |
-| **Horizon Wilds** | Ambience: recorded wind, water, birds, insects and cave sounds that follow where you stand; grass and ferns that bend in the wind; drifting pollen and fireflies; waves on the shore; shells and starfish on beaches | [`horizon-wilds/`](horizon-wilds/README.md) |
+| **Horizon Wilds** | Ambience: recorded wind, water, birds, insects and cave sounds that follow where you stand; grass and ferns that bend in the wind; drifting pollen and fireflies; waves on the shore; shells and starfish on beaches; molten slag and bursting steam vents in the copper caves | [`horizon-wilds/`](horizon-wilds/README.md) |
 
 Together they share what they know: the weather reads the land (storms form over wet country, snow settles on peaks),
 and Wilds reads both (the wind that bends the grass is the sky's wind, a river sounds as wide as it is). How they fit
 is in [docs/modpack-synergy.md](docs/modpack-synergy.md).
 
-**Vanilla blocks only.** No new blocks, items, mobs or rules, and nothing that changes how survival plays. Everything
+**Vanilla blocks only.** No new blocks, items or mobs, and almost nothing that changes how survival plays. Everything
 Hydrology adds to a world is made of the game's own blocks, and everything Wilds adds (plants, motes, shells, waves,
 sound) is drawn or played on your own client. Vanilla worlds are left exactly as they were. It needs no shader pack.
+
+One small, deliberate gameplay addition: in Ranges worlds, now and then a **sniffer** (vanilla's own mob) spawns on the
+mossy floors of the deep lush caves, at most two within 96 blocks. Vanilla sniffers never spawn on their own; nothing
+else about them changes.
 
 ## Requirements
 
