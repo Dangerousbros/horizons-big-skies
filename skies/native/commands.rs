@@ -24,6 +24,21 @@ const PLACED: &[&str] = &["shower", "front", "overcast", "fair"];
 /// The commands without arguments.
 const PLAIN: &[&str] = &["status", "clear", "dawn", "fog", "aurora", "rainbow", "falls", "on", "off", "reset"];
 
+/// The words of `/skies` that change the world's weather, its sky or its clock (vanilla's weather follows the sky,
+/// and `dawn` sets the time): an operator's only, at OPS_LEVEL as vanilla's `/weather` and `/time` (in a single
+/// player world, with cheats on). The rest only print (`status`, `falls`) or change what this player's own screen
+/// draws (`on`, `off`, `quality`), and stay everyone's.
+pub const FOR_OPS: &[&str] = &[
+    "storm", "shower", "front", "overcast", "fair", "deck", "clear", "weather", "mood", "day", "wind", "speed",
+    "timelapse", "dawn", "fog", "aurora", "rainbow", "bolt", "sync", "reset",
+];
+pub const OPS_LEVEL: u8 = 2;
+
+/// Whether `/skies <args>` (the words after `skies`) is an operator's (FOR_OPS).
+pub fn for_ops(args: &str) -> bool {
+    args.split_whitespace().next().is_some_and(|w| FOR_OPS.contains(&w))
+}
+
 /// `base`, then `base` with each value after it, then `base <name:number>` beside them.
 fn numbers(out: &mut Vec<String>, base: &str, name: &str, values: &[&str]) {
     out.push(format!("{base} <{name}:number>"));
@@ -37,7 +52,7 @@ fn distance(out: &mut Vec<String>, base: &str) {
     numbers(out, base, "km_0-45", KM);
 }
 
-/// Every usage of `/skies`, as the engine's `NativeCommand::new` takes them.
+/// Every usage of `/skies`, as the engine's `NativeCommand::new` (or `op`, for `for_ops`' words) takes them.
 pub fn usages() -> Vec<String> {
     let mut out = vec!["skies".to_owned()];
     out.extend(PLAIN.iter().map(|w| format!("skies {w}")));

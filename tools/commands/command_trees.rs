@@ -354,3 +354,23 @@ fn river_coordinates_read_as_a_block_position_does() {
         assert!(ranges::column(bad, at).is_err(), "{bad:?}");
     }
 }
+
+/// Every `/skies` word that changes the world's weather, its sky or its clock is an operator's, `dawn` above all;
+/// the ones that only print or change this player's own screen stay everyone's; and every usage is one or the other.
+#[test]
+fn the_sky_s_weather_and_clock_are_for_operators() {
+    for word in ["storm", "shower", "front", "overcast", "fair", "clear", "weather", "wind", "speed", "dawn", "fog", "aurora", "rainbow", "bolt", "sync", "reset"] {
+        assert!(skies::for_ops(&format!(" {word}")), "{word}");
+    }
+    for open in ["", " status", " falls", " on", " off", " quality low"] {
+        assert!(!skies::for_ops(open), "{open:?}");
+    }
+    let mut gated = 0;
+    for usage in skies::usages() {
+        let args = usage.strip_prefix("skies").unwrap();
+        let word = args.split_whitespace().next().unwrap_or("");
+        assert!(skies::FOR_OPS.contains(&word) || ["", "status", "falls", "on", "off", "quality"].contains(&word), "{usage}");
+        gated += skies::for_ops(args) as usize;
+    }
+    assert!(gated > 50, "{gated}");
+}

@@ -38,6 +38,10 @@ const RASTER_ROWS: usize = 16;
 pub const THUNDER_RANGE: f64 = 12_000.0;
 /// Seconds a rainbow lingers after the rain stops.
 const RAINBOW_FOR: f32 = 150.0;
+/// Ticks the vanilla weather Skies sets lasts (2 minutes), and how often it is set again while the sky runs (every
+/// minute). Short, so a world left while it rains (the game quit, the mod off) does not keep the rain for hours.
+const VANILLA_FOR: u64 = 2400;
+const VANILLA_RENEW: u64 = 1200;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Vanilla {
@@ -269,8 +273,19 @@ impl Skies {
             self.pass_live = false;
             self.lit = None;
         }
+        self.release_vanilla();
         #[cfg(feature = "native")]
         world::publish_weather(None);
+    }
+
+    /// The sky has stopped (`/skies off`, sync off, out of the overworld): if the last weather Skies set was rain or
+    /// thunder, vanilla gets a clear spell of its own length and its own cycle after it. Weather Skies did not set
+    /// is left alone, and a clear Skies set simply runs out (VANILLA_FOR).
+    fn release_vanilla(&mut self) {
+        if matches!(self.vanilla, Some(Vanilla::Rain | Vanilla::Thunder)) {
+            world::run_commands(&["weather clear".to_string()]);
+        }
+        self.vanilla = None;
     }
 
     /// The land from the pack's terrain mod (land.rs): the grids asked for and applied, the floors' fog and the vents
@@ -513,18 +528,21 @@ impl Skies {
         } else {
             Vanilla::Clear
         };
-        if self.vanilla != Some(want) {
-            if raining && want == Vanilla::Clear && !silent {
+        // (renewed every minute, so it outlasts nothing: after the game quits or the mod is gone, the world's own
+        // weather is back within VANILLA_FOR)
+        let renew = self.ticks % VANILLA_RENEW == 5;
+        if self.vanilla != Some(want) || renew {
+            if self.vanilla.is_some_and(|v| v != want) && raining && want == Vanilla::Clear && !silent {
                 // the shower has passed: a rainbow, if the sun is out behind you
                 self.rainbow = RAINBOW_FOR;
             }
             self.vanilla = Some(want);
             let cmd = match want {
-                Vanilla::Clear => "weather clear 1000000",
-                Vanilla::Rain => "weather rain 1000000",
-                Vanilla::Thunder => "weather thunder 1000000",
+                Vanilla::Clear => "clear",
+                Vanilla::Rain => "rain",
+                Vanilla::Thunder => "thunder",
             };
-            world::run_commands(&[cmd.to_string()]);
+            world::run_commands(&[format!("weather {cmd} {VANILLA_FOR}")]);
         }
     }
 
@@ -1121,7 +1139,7 @@ impl Mod for Skies {
             }
             "sync" => {
                 self.sync = !matches!(it.next(), Some("off"));
-                self.vanilla = None;
+                self.release_vanilla();
                 Ok(format!("Vanilla weather {} the sky overhead", if self.sync { "follows" } else { "no longer follows" }))
             }
             "quality" => {
@@ -1145,7 +1163,7 @@ impl Mod for Skies {
             "off" => {
                 self.on = false;
                 self.stop_pass();
-                Ok("Big Skies paused (vanilla weather is left as it is)".into())
+                Ok("Big Skies paused (vanilla's weather, clouds and fog are back)".into())
             }
             "on" => {
                 self.on = true;
