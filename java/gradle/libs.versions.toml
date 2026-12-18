@@ -1,0 +1,18 @@
+# The one place the pack's versions live. Every module reads these (see gradle/fabric-mod.gradle).
+# Chosen in java-proof/SETUP.md: Minecraft 26.4 is the newest stable with released Sodium and Fabric API builds.
+[versions]
+minecraft = "26.4"
+fabric-loader = "0.20.1"
+fabric-api = "0.169.4+26.4"
+loom = "1.19.7"
+sodium = "mc26.4-0.9.4-fabric"
+java = "25"
+
+[libraries]
+minecraft = { module = "com.mojang:minecraft", version.ref = "minecraft" }
+fabric-loader = { module = "net.fabricmc:fabric-loader", version.ref = "fabric-loader" }
+fabric-api = { module = "net.fabricmc.fabric-api:fabric-api", version.ref = "fabric-api" }
+sodium = { module = "maven.modrinth:sodium", version.ref = "sodium" }
+
+[plugins]
+loom = { id = "net.fabricmc.fabric-loom", version.ref = "loom" }

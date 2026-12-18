@@ -1,0 +1,21 @@
+{
+	"required": true,
+	"package": "horizons.wilds.client.mixin",
+	"compatibilityLevel": "JAVA_25",
+	"plugin": "horizons.wilds.client.mixin.WildsMixinPlugin",
+	"client": [
+		"ShaderConfigsMixin",
+		"CachedIncludeSourceMixin",
+		"GameRendererMixin",
+		"ClientLevelMixin",
+		"audio.ChannelMixin",
+		"audio.SoundEngineAccessor",
+		"audio.SoundManagerAccessor",
+		"sodium.BlockRendererMixin",
+		"sodium.UniformBufferManagerMixin",
+		"sodium.GlobalUniformsMixin"
+	],
+	"injectors": {
+		"defaultRequire": 1
+	}
+}

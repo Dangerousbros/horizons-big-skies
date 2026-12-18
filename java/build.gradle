@@ -1,0 +1,13 @@
+plugins {
+	alias(libs.plugins.loom) apply false
+}
+
+// One command for everything headless: every module's build (compile, jar and its own checks: the map's parity with
+// the Rust tiles, Wilds' Sodium and shader checks) and the whole-pack tests (vanilla worlds unchanged, the server tick
+// in a Ranges world, the mods degrading without each other). See README.md.
+tasks.register('verifyAll') {
+	group = 'verification'
+	description = 'Builds every mod and runs every headless test, the whole-pack ones included.'
+	dependsOn ':ranges:build', ':big-skies:build', ':wilds:build', ':pack-tests:build',
+		':pack-tests:vanillaUnchanged', ':pack-tests:serverTick'
+}

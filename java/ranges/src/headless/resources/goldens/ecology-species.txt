@@ -1,0 +1,833 @@
+cell "minecraft:air" 0
+cell "cave_air" 0
+cell "void_air" 0
+cell "" 0
+cell "minecraft:water" 2
+cell "minecraft:bubble_column" 2
+cell "minecraft:grass_block" 5
+cell "minecraft:dirt" 5
+cell "minecraft:coarse_dirt" 5
+cell "minecraft:podzol" 5
+cell "minecraft:rooted_dirt" 5
+cell "minecraft:mud" 5
+cell "minecraft:moss_block" 5
+cell "minecraft:mycelium" 5
+cell "minecraft:farmland" 5
+cell "minecraft:muddy_mangrove_roots" 5
+cell "minecraft:pale_moss_block" 5
+cell "minecraft:dirt_path" 5
+cell "minecraft:clay" 5
+cell "minecraft:sand" 6
+cell "minecraft:red_sand" 6
+cell "minecraft:suspicious_sand" 6
+cell "minecraft:snow" 1
+cell "minecraft:vine" 1
+cell "minecraft:short_grass" 1
+cell "minecraft:tall_grass" 1
+cell "minecraft:fern" 1
+cell "minecraft:large_fern" 1
+cell "minecraft:dead_bush" 1
+cell "minecraft:bush" 1
+cell "minecraft:short_dry_grass" 1
+cell "minecraft:tall_dry_grass" 1
+cell "minecraft:leaf_litter" 1
+cell "minecraft:moss_carpet" 1
+cell "minecraft:pale_moss_carpet" 1
+cell "minecraft:pink_petals" 1
+cell "minecraft:wildflowers" 1
+cell "minecraft:sweet_berry_bush" 1
+cell "minecraft:firefly_bush" 1
+cell "minecraft:seagrass" 1
+cell "minecraft:tall_seagrass" 1
+cell "minecraft:lily_pad" 1
+cell "minecraft:glow_lichen" 1
+cell "minecraft:oak_leaves" 3
+cell "minecraft:oak_leaves[persistent=true]" 8
+cell "minecraft:jungle_leaves" 3
+cell "minecraft:oak_log" 4
+cell "minecraft:oak_log[axis=x]" 8
+cell "minecraft:acacia_wood" 4
+cell "minecraft:crimson_stem" 4
+cell "minecraft:mangrove_roots" 4
+cell "minecraft:poppy" 1
+cell "minecraft:dandelion" 1
+cell "minecraft:cornflower" 1
+cell "minecraft:red_tulip" 1
+cell "minecraft:oak_sapling" 1
+cell "minecraft:brown_mushroom" 1
+cell "minecraft:blue_orchid" 1
+cell "minecraft:allium" 1
+cell "minecraft:azure_bluet" 1
+cell "minecraft:oxeye_daisy" 1
+cell "minecraft:lily_of_the_valley" 1
+cell "minecraft:rose_bush" 1
+cell "minecraft:peony" 1
+cell "minecraft:lilac" 1
+cell "minecraft:sunflower" 1
+cell "minecraft:open_eyeblossom" 1
+cell "minecraft:cactus_flower" 1
+cell "minecraft:stone" 7
+cell "minecraft:cobblestone" 7
+cell "minecraft:mossy_cobblestone" 7
+cell "minecraft:gravel" 7
+cell "minecraft:terracotta" 7
+cell "minecraft:red_terracotta" 7
+cell "minecraft:snow_block" 7
+cell "minecraft:andesite" 7
+cell "minecraft:diorite" 7
+cell "minecraft:granite" 7
+cell "minecraft:tuff" 7
+cell "minecraft:calcite" 7
+cell "minecraft:sandstone" 7
+cell "minecraft:smooth_sandstone" 7
+cell "minecraft:deepslate" 7
+cell "minecraft:packed_ice" 7
+cell "minecraft:ice" 7
+cell "minecraft:blue_ice" 8
+cell "minecraft:lava" 8
+cell "minecraft:magma_block" 8
+cell "minecraft:bedrock" 8
+cell "minecraft:hanging_roots" 8
+cell "minecraft:mushroom_stem" 4
+cell "minecraft:red_mushroom_block" 1
+cell "minecraft:pale_hanging_moss" 8
+cell "minecraft:blackstone" 7
+cell "minecraft:basalt" 8
+species 0 ranges:tree/acacia/baobab 1
+plan 0 0 none
+plan 0 1 none
+plan 0 2 none
+plan 0 3 none
+plan 0 4 none
+plan 0 5 none
+plan 0 6 none
+plan 0 7 none
+plan 0 8 none
+plan 0 9 none
+plan 0 10 none
+plan 0 11 none
+plan 0 12 none
+plan 0 13 none
+plan 0 14 none
+plan 0 15 none
+plan 0 16 none
+plan 0 17 none
+plan 0 18 none
+plan 0 19 none
+plan 0 20 none
+plan 0 21 none
+plan 0 22 none
+plan 0 23 none
+plan 0 24 none
+plan 0 25 none
+plan 0 26 none
+plan 0 27 none
+plan 0 28 none
+plan 0 29 none
+plan 0 30 none
+plan 0 31 none
+plan 0 32 none
+plan 0 33 none
+plan 0 34 none
+plan 0 35 none
+plan 0 36 none
+plan 0 37 none
+plan 0 38 none
+plan 0 39 none
+species 1 ranges:tree/acacia/umbrella_thorn 1
+plan 1 0 339 ef546ddf738a63d2 -197 66 161 minecraft:acacia_log
+plan 1 1 333 fff3a77e228f6337 -160 64 132 minecraft:acacia_log
+plan 1 2 300 048e1026842f9991 -123 65 103 minecraft:acacia_log
+plan 1 3 326 402a1dc6bae3e056 -86 66 74 minecraft:acacia_log
+plan 1 4 254 46b909755eeafe47 -49 64 45 minecraft:acacia_log
+plan 1 5 263 8dafb04f0f228be3 -12 65 16 minecraft:acacia_log
+plan 1 6 269 4ab793ba44c3a2ea 25 65 -13 minecraft:acacia_log
+plan 1 7 313 d301eb09f46fb957 62 65 -42 minecraft:acacia_log
+plan 1 8 309 fec932fd998c22a5 99 64 -71 minecraft:acacia_log
+plan 1 9 261 cdf75cbde3fc9d24 136 66 -100 minecraft:acacia_log
+plan 1 10 none
+plan 1 11 278 ff2476a8fcbb95fe 210 64 -158 minecraft:acacia_log
+plan 1 12 240 0b44dc3b0ffdc3da 247 66 -187 minecraft:acacia_log
+plan 1 13 none
+plan 1 14 none
+plan 1 15 320 50d1ca2044dfe0b5 358 65 -274 minecraft:acacia_log
+plan 1 16 none
+plan 1 17 287 bd1a51485409e3c6 432 65 -332 minecraft:acacia_log
+plan 1 18 none
+plan 1 19 none
+plan 1 20 346 7bd538b5e0284850 543 64 -419 minecraft:acacia_log
+plan 1 21 266 52f72314bf86590a 580 64 -448 minecraft:acacia_log
+plan 1 22 328 0b35d5e3801d8c32 617 64 -477 minecraft:acacia_log
+plan 1 23 none
+plan 1 24 none
+plan 1 25 271 12c52ad017c425ff 728 64 -564 minecraft:acacia_log
+plan 1 26 281 6ab442da675d8069 765 64 -593 minecraft:acacia_log
+plan 1 27 none
+plan 1 28 284 8ce3a9322ca5d075 839 64 -651 minecraft:acacia_log
+plan 1 29 none
+plan 1 30 none
+plan 1 31 314 16ac0e7e9214c29f 950 65 -738 minecraft:acacia_log
+plan 1 32 none
+plan 1 33 238 c9704ac8966c9888 1024 65 -796 minecraft:acacia_log
+plan 1 34 298 c1f31fb8ed92b9fc 1061 66 -825 minecraft:acacia_log
+plan 1 35 none
+plan 1 36 none
+plan 1 37 272 8f48114662d54a06 1172 65 -912 minecraft:acacia_log
+plan 1 38 243 6591c3922081a826 1209 66 -941 minecraft:acacia_log
+plan 1 39 259 ad8db3e3924493c3 1246 65 -970 minecraft:acacia_log
+species 2 ranges:tree/jungle/kapok 1
+plan 2 0 none
+plan 2 1 none
+plan 2 2 none
+plan 2 3 none
+plan 2 4 none
+plan 2 5 none
+plan 2 6 none
+plan 2 7 none
+plan 2 8 none
+plan 2 9 none
+plan 2 10 none
+plan 2 11 none
+plan 2 12 none
+plan 2 13 none
+plan 2 14 none
+plan 2 15 none
+plan 2 16 none
+plan 2 17 none
+plan 2 18 none
+plan 2 19 none
+plan 2 20 none
+plan 2 21 none
+plan 2 22 none
+plan 2 23 none
+plan 2 24 none
+plan 2 25 none
+plan 2 26 none
+plan 2 27 none
+plan 2 28 none
+plan 2 29 none
+plan 2 30 none
+plan 2 31 none
+plan 2 32 none
+plan 2 33 none
+plan 2 34 none
+plan 2 35 none
+plan 2 36 none
+plan 2 37 none
+plan 2 38 none
+plan 2 39 1067 704b49028e1a2847 1246 63 -965 minecraft:jungle_wood
+species 3 ranges:tree/jungle/banyan 1
+plan 3 0 637 efb49bffb8c0d70a -191 64 184 minecraft:jungle_wood
+plan 3 1 none
+plan 3 2 639 bb2e00387f6df73d -118 64 125 minecraft:jungle_wood
+plan 3 3 none
+plan 3 4 none
+plan 3 5 none
+plan 3 6 none
+plan 3 7 543 d9d5cc1136357b9a 65 65 -24 minecraft:jungle_log
+plan 3 8 none
+plan 3 9 656 e96893a88e3eb25e 141 63 -84 minecraft:jungle_log
+plan 3 10 none
+plan 3 11 none
+plan 3 12 none
+plan 3 13 none
+plan 3 14 none
+plan 3 15 none
+plan 3 16 none
+plan 3 17 none
+plan 3 18 none
+plan 3 19 none
+plan 3 20 none
+plan 3 21 none
+plan 3 22 none
+plan 3 23 none
+plan 3 24 none
+plan 3 25 none
+plan 3 26 none
+plan 3 27 none
+plan 3 28 552 5fe1536ee3e207b3 844 65 -629 minecraft:jungle_wood
+plan 3 29 none
+plan 3 30 none
+plan 3 31 none
+plan 3 32 617 f242c6a833280105 993 63 -744 minecraft:jungle_wood
+plan 3 33 705 dab6ee2b08c7d641 1035 63 -772 minecraft:jungle_log
+plan 3 34 none
+plan 3 35 none
+plan 3 36 645 fa499746f144f097 1140 64 -866 minecraft:jungle_log
+plan 3 37 566 8f1c333260ff14be 1175 64 -888 minecraft:jungle_log
+plan 3 38 666 885c5f17bc519876 1220 64 -921 minecraft:jungle_log
+plan 3 39 593 e3ff785fd277af47 1257 64 -945 minecraft:jungle_log
+species 4 ranges:tree/spruce/bald_cypress 1
+plan 4 0 363 ed09e93b5c03c03a -184 63 193 minecraft:spruce_wood
+plan 4 1 349 a77eca4de1afb112 -154 64 168 minecraft:spruce_wood
+plan 4 2 335 2f452329b61f7b86 -112 63 136 minecraft:spruce_wood
+plan 4 3 none
+plan 4 4 333 179f49f7eee415be -44 64 82 minecraft:spruce_wood
+plan 4 5 none
+plan 4 6 349 c44794aeefaa3103 31 63 25 minecraft:spruce_wood
+plan 4 7 none
+plan 4 8 332 3a43ccf4da2e7360 104 64 -37 minecraft:spruce_wood
+plan 4 9 343 38cef46753d32fd9 141 64 -67 minecraft:spruce_wood
+plan 4 10 357 bb8abfb273d97af2 177 65 -93 minecraft:spruce_wood
+plan 4 11 none
+plan 4 12 372 ec5c25f7b019659b 251 63 -153 minecraft:spruce_wood
+plan 4 13 357 ea53cdac6d64a015 290 63 -189 minecraft:spruce_wood
+plan 4 14 404 91a4544a3ebb1254 328 64 -215 minecraft:spruce_wood
+plan 4 15 404 711e529301ef877b 363 63 -240 minecraft:spruce_wood
+plan 4 16 356 6362fc7d0edd8e72 399 63 -270 minecraft:spruce_wood
+plan 4 17 none
+plan 4 18 351 9221efd968d59786 480 63 -328 minecraft:spruce_wood
+plan 4 19 354 c1684d31d4c7d97c 513 63 -351 minecraft:spruce_wood
+plan 4 20 none
+plan 4 21 303 6a1892a81917ed83 585 64 -413 minecraft:spruce_wood
+plan 4 22 363 889dffb1ec62d0c0 623 63 -446 minecraft:spruce_wood
+plan 4 23 334 ca5f99973119d346 664 65 -472 minecraft:spruce_wood
+plan 4 24 330 2675fcafa96b7f69 704 63 -506 minecraft:spruce_wood
+plan 4 25 none
+plan 4 26 363 6fd272e199aa6aae 776 63 -560 minecraft:spruce_wood
+plan 4 27 365 3bbed69a0314794c 816 64 -585 minecraft:spruce_wood
+plan 4 28 394 03ee91bfc48cd3a8 844 63 -616 minecraft:spruce_wood
+plan 4 29 367 38f818cd1e653d95 890 63 -649 minecraft:spruce_wood
+plan 4 30 377 8ba777a8d18aca77 917 63 -675 minecraft:spruce_wood
+plan 4 31 367 de98641053dcaee2 960 64 -707 minecraft:spruce_wood
+plan 4 32 412 252200960099b451 995 63 -738 minecraft:spruce_wood
+plan 4 33 409 15d38394378078bf 1027 65 -764 minecraft:spruce_wood
+plan 4 34 355 a69df0551517664b 1072 63 -793 minecraft:spruce_wood
+plan 4 35 none
+plan 4 36 none
+plan 4 37 none
+plan 4 38 339 446dbca4f8d13b2b 1213 63 -908 minecraft:spruce_wood
+plan 4 39 447 e4232b82b891420e 1252 63 -934 minecraft:spruce_wood
+species 5 ranges:tree/oak/weeping_willow 1
+plan 5 0 none
+plan 5 1 455 dd857082d37276ec -148 66 176 minecraft:oak_wood
+plan 5 2 445 16549a2a37d0f77f -111 64 147 minecraft:oak_wood
+plan 5 3 437 46e89223ce6b11a9 -74 64 118 minecraft:oak_wood
+plan 5 4 none
+plan 5 5 525 9ff65af7f76ab511 0 66 60 minecraft:oak_wood
+plan 5 6 none
+plan 5 7 556 36b83346dcbd4424 74 64 2 minecraft:oak_wood
+plan 5 8 455 b50744fba983f3cb 111 64 -27 minecraft:oak_wood
+plan 5 9 none
+plan 5 10 532 416f832a7e63fc9a 185 65 -85 minecraft:oak_wood
+plan 5 11 449 c23fa04e4c18dd06 222 65 -114 minecraft:oak_wood
+plan 5 12 426 c656c15b8d9f9680 259 64 -143 minecraft:oak_wood
+plan 5 13 none
+plan 5 14 512 4be9b5f2a42ae3e3 333 65 -201 minecraft:oak_wood
+plan 5 15 none
+plan 5 16 492 d5b4712a97881249 407 65 -259 minecraft:oak_wood
+plan 5 17 509 161935c73bc2942c 444 66 -288 minecraft:oak_wood
+plan 5 18 528 e82ce547cd88af18 481 64 -317 minecraft:oak_wood
+plan 5 19 none
+plan 5 20 none
+plan 5 21 394 8f965fe86e2ebdd0 592 66 -404 minecraft:oak_wood
+plan 5 22 492 81313c192b855650 629 64 -433 minecraft:oak_wood
+plan 5 23 546 846370a8cd25514b 666 65 -462 minecraft:oak_wood
+plan 5 24 422 4a665a6c456817ce 703 64 -491 minecraft:oak_wood
+plan 5 25 547 2de5403ed1c47889 740 65 -520 minecraft:oak_wood
+plan 5 26 373 10c9e2df4ae162cb 777 64 -549 minecraft:oak_wood
+plan 5 27 493 8ad0e107a4d80ce3 814 65 -578 minecraft:oak_wood
+plan 5 28 471 19cd809fec321930 851 66 -607 minecraft:oak_wood
+plan 5 29 542 9f29848d3b52cf17 888 65 -636 minecraft:oak_wood
+plan 5 30 466 14e448807adb189e 925 66 -665 minecraft:oak_wood
+plan 5 31 none
+plan 5 32 504 307e9b1a33595b2b 999 66 -723 minecraft:oak_wood
+plan 5 33 402 5ff0450f87ba6fd1 1036 66 -752 minecraft:oak_wood
+plan 5 34 435 ba6054a3a01efd8c 1073 64 -781 minecraft:oak_wood
+plan 5 35 509 e71a830012e98f4e 1110 65 -810 minecraft:oak_wood
+plan 5 36 406 998a3994f726b0ff 1147 67 -839 minecraft:oak_wood
+plan 5 37 397 ee01ff764ba403d9 1184 64 -868 minecraft:oak_wood
+plan 5 38 476 13e626e01799f91e 1221 66 -897 minecraft:oak_wood
+plan 5 39 446 c3caaee9ce47880c 1258 65 -926 minecraft:oak_wood
+species 6 ranges:tree/mangrove/red_mangrove 1
+plan 6 0 207 981fed0a50c08047 -182 69 216 minecraft:mangrove_log
+plan 6 1 192 d217456c88a9c519 -145 66 187 minecraft:mangrove_log
+plan 6 2 210 0b8bed191da40a08 -108 69 158 minecraft:mangrove_log
+plan 6 3 202 8a098a398cb315f9 -71 69 129 minecraft:mangrove_log
+plan 6 4 187 2b999de815bf6dea -34 68 100 minecraft:mangrove_log
+plan 6 5 none
+plan 6 6 235 c474d12f4123556b 40 69 42 minecraft:mangrove_log
+plan 6 7 none
+plan 6 8 none
+plan 6 9 197 9adcc29725cea1bc 151 66 -45 minecraft:mangrove_log
+plan 6 10 175 bfbf48afd931b937 188 66 -74 minecraft:mangrove_log
+plan 6 11 none
+plan 6 12 none
+plan 6 13 175 81c74aebf25d899b 299 67 -161 minecraft:mangrove_log
+plan 6 14 none
+plan 6 15 216 465e5786e1fcfd10 373 68 -219 minecraft:mangrove_log
+plan 6 16 none
+plan 6 17 237 eb87885d357ce169 447 71 -277 minecraft:mangrove_log
+plan 6 18 none
+plan 6 19 none
+plan 6 20 183 73ade34597cad2ac 558 68 -364 minecraft:mangrove_log
+plan 6 21 none
+plan 6 22 none
+plan 6 23 none
+plan 6 24 213 4d1b8ab675578cf6 706 68 -480 minecraft:mangrove_log
+plan 6 25 none
+plan 6 26 165 fea2f4b7eb5698a0 780 66 -538 minecraft:mangrove_log
+plan 6 27 none
+plan 6 28 none
+plan 6 29 none
+plan 6 30 196 60c88374f5786aac 928 67 -654 minecraft:mangrove_log
+plan 6 31 none
+plan 6 32 183 67aec68f8c7bd3be 1002 67 -712 minecraft:mangrove_log
+plan 6 33 228 4ac77d2c047e7e47 1039 70 -741 minecraft:mangrove_log
+plan 6 34 none
+plan 6 35 none
+plan 6 36 none
+plan 6 37 none
+plan 6 38 214 639b19c9d57fe707 1224 68 -886 minecraft:mangrove_log
+plan 6 39 none
+species 7 ranges:tree/oak/english_oak 1
+plan 7 0 754 c616348edda79062 -180 65 227 minecraft:oak_wood
+plan 7 1 none
+plan 7 2 none
+plan 7 3 none
+plan 7 4 none
+plan 7 5 none
+plan 7 6 none
+plan 7 7 none
+plan 7 8 none
+plan 7 9 none
+plan 7 10 none
+plan 7 11 none
+plan 7 12 none
+plan 7 13 none
+plan 7 14 none
+plan 7 15 none
+plan 7 16 none
+plan 7 17 none
+plan 7 18 none
+plan 7 19 702 5780ef637a3f0dbf 523 64 -324 minecraft:oak_wood
+plan 7 20 none
+plan 7 21 759 fdcef31a4ee63cc3 597 66 -382 minecraft:oak_wood
+plan 7 22 none
+plan 7 23 none
+plan 7 24 none
+plan 7 25 none
+plan 7 26 none
+plan 7 27 none
+plan 7 28 none
+plan 7 29 none
+plan 7 30 none
+plan 7 31 none
+plan 7 32 none
+plan 7 33 none
+plan 7 34 none
+plan 7 35 none
+plan 7 36 713 104b1dd5562191bb 1152 65 -817 minecraft:oak_wood
+plan 7 37 none
+plan 7 38 none
+plan 7 39 none
+species 8 ranges:tree/oak/lombardy_poplar 1
+plan 8 0 348 be5743e92748f58f -184 65 230 minecraft:oak_log
+plan 8 1 none
+plan 8 2 290 45b312455fc69359 -106 64 180 minecraft:oak_log
+plan 8 3 none
+plan 8 4 none
+plan 8 5 374 a53edd89dbf64b47 -3 64 105 minecraft:oak_log
+plan 8 6 405 6896e1e95c9b8b4d 38 66 72 minecraft:oak_log
+plan 8 7 208 b54ba5d8ceb10378 87 64 35 minecraft:oak_log
+plan 8 8 273 c4f5ead1b5b32553 120 65 -6 minecraft:oak_log
+plan 8 9 301 44573f3a7a55760e 145 66 -23 minecraft:oak_log
+plan 8 10 477 895efaaf90c9dd32 194 64 -64 minecraft:oak_log
+plan 8 11 none
+plan 8 12 270 e6e682b9552aa862 260 64 -118 minecraft:oak_log
+plan 8 13 365 7ba471391193152f 305 64 -143 minecraft:oak_log
+plan 8 14 167 62c2e2be9a0bf65d 342 64 -172 minecraft:oak_log
+plan 8 15 265 8df31f187477d0d9 375 65 -197 minecraft:oak_log
+plan 8 16 284 487bc2e117fb64a3 416 65 -230 minecraft:oak_log
+plan 8 17 389 86d0305d1778ab8f 449 65 -259 minecraft:oak_log
+plan 8 18 none
+plan 8 19 183 773711102c1324c1 527 64 -321 minecraft:oak_log
+plan 8 20 178 aeff900aaef676d6 568 65 -346 minecraft:oak_log
+plan 8 21 317 52985f6a0ea9d440 609 64 -363 minecraft:oak_log
+plan 8 22 373 b9970c497eb1c62f 630 64 -408 minecraft:oak_log
+plan 8 23 none
+plan 8 24 291 19726de3565d54e1 712 64 -462 minecraft:oak_log
+plan 8 25 none
+plan 8 26 384 fd7954abd5963d50 778 64 -516 minecraft:oak_log
+plan 8 27 370 bff2a03e7aa31f15 823 64 -545 minecraft:oak_log
+plan 8 28 none
+plan 8 29 265 9bf78806e3ca5d18 897 65 -603 minecraft:oak_log
+plan 8 30 375 d8f8e22446657320 934 64 -640 minecraft:oak_log
+plan 8 31 none
+plan 8 32 288 d7a26b2bace6b417 1000 64 -698 minecraft:oak_log
+plan 8 33 189 ed99632146552967 1041 64 -723 minecraft:oak_log
+plan 8 34 none
+plan 8 35 189 2fce2eaa65927e85 1115 65 -781 minecraft:oak_log
+plan 8 36 245 081ef92e28bf7335 1156 65 -806 minecraft:oak_log
+plan 8 37 none
+plan 8 38 none
+plan 8 39 203 11f6453c600e0a65 1271 65 -897 minecraft:oak_log
+species 9 ranges:tree/pale_oak/beech 1
+plan 9 0 none
+plan 9 1 none
+plan 9 2 none
+plan 9 3 757 2e731fde99f38725 -63 65 162 minecraft:pale_oak_wood
+plan 9 4 none
+plan 9 5 none
+plan 9 6 none
+plan 9 7 none
+plan 9 8 none
+plan 9 9 none
+plan 9 10 650 8be6b3e7bef43213 196 65 -41 minecraft:pale_oak_wood
+plan 9 11 none
+plan 9 12 none
+plan 9 13 none
+plan 9 14 none
+plan 9 15 none
+plan 9 16 none
+plan 9 17 none
+plan 9 18 none
+plan 9 19 none
+plan 9 20 none
+plan 9 21 none
+plan 9 22 none
+plan 9 23 none
+plan 9 24 none
+plan 9 25 none
+plan 9 26 none
+plan 9 27 none
+plan 9 28 none
+plan 9 29 none
+plan 9 30 none
+plan 9 31 none
+plan 9 32 none
+plan 9 33 none
+plan 9 34 none
+plan 9 35 none
+plan 9 36 none
+plan 9 37 641 db0682eb43671f72 1196 65 -825 minecraft:pale_oak_wood
+plan 9 38 none
+plan 9 39 770 14be35537c04ee34 1269 64 -882 minecraft:pale_oak_wood
+species 10 ranges:tree/birch/paper_birch 1
+plan 10 0 323 b993758498907660 -171 65 259 minecraft:birch_log
+plan 10 1 265 15bb94f4579f05fd -134 64 231 minecraft:birch_log
+plan 10 2 none
+plan 10 3 257 f82796927bcfd2ef -60 66 173 minecraft:birch_log
+plan 10 4 none
+plan 10 5 265 aa38ac5a7085346a 14 65 115 minecraft:birch_log
+plan 10 6 379 4c55ba5241d45149 51 66 86 minecraft:birch_log
+plan 10 7 308 58547afea514781b 88 65 57 minecraft:birch_log
+plan 10 8 none
+plan 10 9 292 c506a128a1c20452 162 66 -1 minecraft:birch_log
+plan 10 10 none
+plan 10 11 309 2391ebcc758c31c0 237 64 -60 minecraft:birch_log
+plan 10 12 328 665219ff35681601 273 66 -88 minecraft:birch_log
+plan 10 13 none
+plan 10 14 none
+plan 10 15 258 b3391caab23bd29f 384 65 -176 minecraft:birch_log
+plan 10 16 332 e6a76890340534d0 421 65 -204 minecraft:birch_log
+plan 10 17 333 5a9500542b72e69c 458 64 -233 minecraft:birch_log
+plan 10 18 308 b8abe0eec76d8cb8 496 65 -263 minecraft:birch_log
+plan 10 19 323 b471d46fa8d289ee 532 64 -292 minecraft:birch_log
+plan 10 20 none
+plan 10 21 324 2b1ccac9b77f266e 606 64 -349 minecraft:birch_log
+plan 10 22 313 7f6f7c9c9f30737d 643 64 -378 minecraft:birch_log
+plan 10 23 none
+plan 10 24 364 a412e77560531f26 717 64 -437 minecraft:birch_log
+plan 10 25 none
+plan 10 26 333 4932c3c5dbe7cb33 791 64 -494 minecraft:birch_log
+plan 10 27 250 0585b1a0d97d1bb0 828 66 -522 minecraft:birch_log
+plan 10 28 none
+plan 10 29 360 25ed7a662bf17db4 902 65 -582 minecraft:birch_log
+plan 10 30 355 d75ca6e804aab5e8 939 64 -610 minecraft:birch_log
+plan 10 31 none
+plan 10 32 none
+plan 10 33 none
+plan 10 34 262 95c5c9b4502a0a4a 1087 66 -725 minecraft:birch_log
+plan 10 35 none
+plan 10 36 255 3aefd856afcd9c26 1161 65 -783 minecraft:birch_log
+plan 10 37 320 2550ce2bf2f15ed2 1198 66 -813 minecraft:birch_log
+plan 10 38 none
+plan 10 39 none
+species 11 ranges:tree/dark_oak/yew 1
+plan 11 0 none
+plan 11 1 none
+plan 11 2 none
+plan 11 3 none
+plan 11 4 none
+plan 11 5 none
+plan 11 6 none
+plan 11 7 none
+plan 11 8 none
+plan 11 9 none
+plan 11 10 none
+plan 11 11 none
+plan 11 12 none
+plan 11 13 none
+plan 11 14 none
+plan 11 15 none
+plan 11 16 none
+plan 11 17 none
+plan 11 18 none
+plan 11 19 none
+plan 11 20 none
+plan 11 21 none
+plan 11 22 none
+plan 11 23 none
+plan 11 24 none
+plan 11 25 none
+plan 11 26 none
+plan 11 27 none
+plan 11 28 none
+plan 11 29 none
+plan 11 30 none
+plan 11 31 none
+plan 11 32 none
+plan 11 33 none
+plan 11 34 none
+plan 11 35 none
+plan 11 36 none
+plan 11 37 none
+plan 11 38 none
+plan 11 39 none
+species 12 ranges:tree/spruce/sequoia 1
+plan 12 0 none
+plan 12 1 none
+plan 12 2 none
+plan 12 3 none
+plan 12 4 none
+plan 12 5 none
+plan 12 6 none
+plan 12 7 none
+plan 12 8 none
+plan 12 9 none
+plan 12 10 none
+plan 12 11 none
+plan 12 12 none
+plan 12 13 none
+plan 12 14 none
+plan 12 15 none
+plan 12 16 none
+plan 12 17 none
+plan 12 18 none
+plan 12 19 none
+plan 12 20 none
+plan 12 21 none
+plan 12 22 none
+plan 12 23 none
+plan 12 24 none
+plan 12 25 none
+plan 12 26 none
+plan 12 27 none
+plan 12 28 none
+plan 12 29 none
+plan 12 30 none
+plan 12 31 none
+plan 12 32 none
+plan 12 33 none
+plan 12 34 none
+plan 12 35 none
+plan 12 36 none
+plan 12 37 none
+plan 12 38 none
+plan 12 39 none
+species 13 ranges:tree/spruce/scots_pine 1
+plan 13 0 none
+plan 13 1 134 8c9cf193ae9c515e -124 66 264 minecraft:spruce_log
+plan 13 2 151 0c82710dad810e50 -87 65 235 minecraft:spruce_log
+plan 13 3 159 f81d3980990d7bf6 -50 66 206 minecraft:spruce_log
+plan 13 4 none
+plan 13 5 none
+plan 13 6 156 99e5202de0a70214 61 66 119 minecraft:spruce_log
+plan 13 7 166 e19a3c56fa635dba 98 65 90 minecraft:spruce_log
+plan 13 8 none
+plan 13 9 158 3e9da4d3ee77c157 172 64 32 minecraft:spruce_log
+plan 13 10 none
+plan 13 11 145 5e51e4abdb35a032 246 64 -26 minecraft:spruce_log
+plan 13 12 none
+plan 13 13 none
+plan 13 14 none
+plan 13 15 none
+plan 13 16 111 cfd3308442e04d63 431 66 -171 minecraft:spruce_log
+plan 13 17 173 5a5518aca098f060 468 66 -200 minecraft:spruce_log
+plan 13 18 138 6b04005e36b87f28 505 66 -229 minecraft:spruce_log
+plan 13 19 131 0525eeec1898ef09 542 65 -258 minecraft:spruce_log
+plan 13 20 none
+plan 13 21 none
+plan 13 22 none
+plan 13 23 none
+plan 13 24 none
+plan 13 25 152 aabfb6f279dc2cad 764 65 -432 minecraft:spruce_log
+plan 13 26 none
+plan 13 27 none
+plan 13 28 170 451ec8e7faf71c71 875 65 -519 minecraft:spruce_log
+plan 13 29 162 7fb3ab1110e5ecfb 912 64 -548 minecraft:spruce_log
+plan 13 30 none
+plan 13 31 none
+plan 13 32 127 56af968d675c132d 1023 66 -635 minecraft:spruce_log
+plan 13 33 none
+plan 13 34 none
+plan 13 35 none
+plan 13 36 151 0c7283c7bf843253 1171 66 -751 minecraft:spruce_log
+plan 13 37 154 4d904e9d6f9ab332 1208 65 -780 minecraft:spruce_log
+plan 13 38 none
+plan 13 39 none
+species 14 ranges:tree/spruce/monterey_cypress 1
+plan 14 0 182 c6790c06dc605d28 -158 65 304 minecraft:spruce_wood
+plan 14 1 168 6f3f07f749ee1438 -121 66 275 minecraft:spruce_wood
+plan 14 2 183 5b7a0c73eca15c0f -85 65 246 minecraft:spruce_wood
+plan 14 3 none
+plan 14 4 none
+plan 14 5 189 8ea4ba3f897b6018 27 65 159 minecraft:spruce_wood
+plan 14 6 180 623da8c36cce5408 64 65 130 minecraft:spruce_wood
+plan 14 7 165 8c559ad8789cd9cd 101 65 101 minecraft:spruce_wood
+plan 14 8 183 d8dc4ef2be647ff2 138 65 72 minecraft:spruce_wood
+plan 14 9 none
+plan 14 10 156 3810166ffa23f2b4 211 66 14 minecraft:spruce_wood
+plan 14 11 193 ce04ff32493db16c 249 67 -16 minecraft:spruce_wood
+plan 14 12 174 b3e95a001bafd8ad 286 65 -44 minecraft:spruce_wood
+plan 14 13 163 7928cca28d3d027a 323 65 -73 minecraft:spruce_wood
+plan 14 14 none
+plan 14 15 179 41ba662a30c7caba 397 66 -131 minecraft:spruce_wood
+plan 14 16 187 b513ca6f28e60490 433 66 -160 minecraft:spruce_wood
+plan 14 17 189 ffacb61bed6ad3ac 470 66 -189 minecraft:spruce_wood
+plan 14 18 197 8a7e19d7bd7fa38e 508 66 -218 minecraft:spruce_wood
+plan 14 19 169 b98e6f4856b7947b 545 65 -247 minecraft:spruce_wood
+plan 14 20 187 fc3cc89755417095 582 64 -276 minecraft:spruce_wood
+plan 14 21 165 a6a34ac6fb000e51 618 66 -305 minecraft:spruce_wood
+plan 14 22 none
+plan 14 23 none
+plan 14 24 180 1788aed4494833e7 730 65 -393 minecraft:spruce_wood
+plan 14 25 none
+plan 14 26 182 38b88da48e6a9d5f 804 65 -450 minecraft:spruce_wood
+plan 14 27 162 411b81fecf7b7351 841 64 -479 minecraft:spruce_wood
+plan 14 28 157 c6289d5462d2ae53 878 64 -509 minecraft:spruce_wood
+plan 14 29 180 2062a690961b53ff 915 66 -537 minecraft:spruce_wood
+plan 14 30 none
+plan 14 31 157 7cbddace607d96df 989 66 -595 minecraft:spruce_wood
+plan 14 32 none
+plan 14 33 161 d3209676d194dec9 1063 66 -653 minecraft:spruce_wood
+plan 14 34 173 7a93a9c1d0f40dc2 1099 65 -682 minecraft:spruce_wood
+plan 14 35 189 80a6800ccad57976 1137 64 -711 minecraft:spruce_wood
+plan 14 36 193 3ba45345e83cbf86 1174 66 -740 minecraft:spruce_wood
+plan 14 37 170 298b5ce875eaac41 1211 65 -769 minecraft:spruce_wood
+plan 14 38 none
+plan 14 39 186 b3c78e3c0b5d89fe 1285 65 -827 minecraft:spruce_wood
+species 15 ranges:tree/spruce/bristlecone 1
+plan 15 0 none
+plan 15 1 none
+plan 15 2 none
+plan 15 3 92 207c31985ae61fa6 -44 66 228 minecraft:spruce_wood
+plan 15 4 90 9cf6afc07fd6de39 -7 64 199 minecraft:spruce_wood
+plan 15 5 89 7d1569d9b4132ae4 30 65 170 minecraft:spruce_wood
+plan 15 6 89 3a582c186ad02518 67 64 141 minecraft:spruce_wood
+plan 15 7 none
+plan 15 8 86 95436065b1940f03 141 64 83 minecraft:spruce_wood
+plan 15 9 89 80cc6acf02125694 178 65 55 minecraft:spruce_wood
+plan 15 10 none
+plan 15 11 89 d016f14ad11a0dd7 252 65 -4 minecraft:spruce_wood
+plan 15 12 none
+plan 15 13 82 8e478f6b026077c4 326 65 -62 minecraft:spruce_wood
+plan 15 14 89 91d8fef8fae059fa 364 64 -91 minecraft:spruce_wood
+plan 15 15 none
+plan 15 16 none
+plan 15 17 none
+plan 15 18 none
+plan 15 19 none
+plan 15 20 none
+plan 15 21 none
+plan 15 22 90 0641c75c5e2812e1 659 64 -323 minecraft:spruce_wood
+plan 15 23 none
+plan 15 24 none
+plan 15 25 90 945ec464b55c0f04 770 64 -410 minecraft:spruce_wood
+plan 15 26 89 6d640d24b70291e1 807 65 -439 minecraft:spruce_wood
+plan 15 27 none
+plan 15 28 none
+plan 15 29 84 f54ae2bf227f173a 918 64 -526 minecraft:spruce_wood
+plan 15 30 88 a89fef84cda90ebc 955 65 -555 minecraft:spruce_wood
+plan 15 31 none
+plan 15 32 85 ab51f1ef479b95f0 1029 66 -613 minecraft:spruce_wood
+plan 15 33 90 b7c38adcc875fb50 1066 65 -642 minecraft:spruce_wood
+plan 15 34 none
+plan 15 35 87 84d5081180ec1053 1140 65 -700 minecraft:spruce_wood
+plan 15 36 none
+plan 15 37 88 b3fd8881344f38fc 1214 65 -758 minecraft:spruce_wood
+plan 15 38 none
+plan 15 39 none
+species 16 ranges:tree/jungle/joshua 1
+plan 16 0 57 e50581195c5632ca -152 65 326 minecraft:spruce_wood
+plan 16 1 none
+plan 16 2 none
+plan 16 3 none
+plan 16 4 56 652167ab6c4a0ecc -4 65 210 minecraft:spruce_wood
+plan 16 5 none
+plan 16 6 58 46ae4e14854551ad 70 65 152 minecraft:spruce_wood
+plan 16 7 56 43319440c5d57fdc 107 64 123 minecraft:spruce_wood
+plan 16 8 none
+plan 16 9 none
+plan 16 10 54 ae9b9ae0b33b59f5 218 65 36 minecraft:spruce_wood
+plan 16 11 54 4206e959c29e4f49 255 65 7 minecraft:spruce_wood
+plan 16 12 54 98b00610abbb9674 292 66 -22 minecraft:spruce_wood
+plan 16 13 57 76162878b7128779 329 66 -51 minecraft:spruce_wood
+plan 16 14 53 2a00f6b2e131da21 366 64 -80 minecraft:spruce_wood
+plan 16 15 57 f0b03c91f73f5bea 403 65 -109 minecraft:spruce_wood
+plan 16 16 65 99a9912f70ed4787 440 64 -138 minecraft:spruce_wood
+plan 16 17 57 9bd3004c4ea2f8a5 477 64 -167 minecraft:spruce_wood
+plan 16 18 53 68f400d1593a806d 514 66 -196 minecraft:spruce_wood
+plan 16 19 57 a5256f133f606bcb 551 65 -225 minecraft:spruce_wood
+plan 16 20 57 de3be34f8878fd49 588 66 -254 minecraft:spruce_wood
+plan 16 21 none
+plan 16 22 none
+plan 16 23 55 2bfea8a493b9b0c6 699 64 -341 minecraft:spruce_wood
+plan 16 24 56 f8dc87e2ec4407a1 736 64 -370 minecraft:spruce_wood
+plan 16 25 51 9bab1b334cc4b2fe 773 66 -399 minecraft:spruce_wood
+plan 16 26 none
+plan 16 27 55 fdb435fe58c7b999 847 65 -457 minecraft:spruce_wood
+plan 16 28 none
+plan 16 29 55 d56f6f81bba37b9f 921 65 -515 minecraft:spruce_wood
+plan 16 30 56 9434ce4dc51c6df8 958 64 -544 minecraft:spruce_wood
+plan 16 31 56 de5e629491af6f67 995 65 -573 minecraft:spruce_wood
+plan 16 32 68 c4b2ab50b0d5e63a 1032 64 -602 minecraft:spruce_wood
+plan 16 33 50 71899406a93eb471 1069 65 -631 minecraft:spruce_wood
+plan 16 34 54 108f4c59e7b1b36b 1106 67 -660 minecraft:spruce_wood
+plan 16 35 56 7c051e395d994328 1143 65 -689 minecraft:spruce_wood
+plan 16 36 59 6531eb5cea39154f 1180 65 -718 minecraft:spruce_wood
+plan 16 37 56 dc882b1c28ff4cfb 1217 65 -747 minecraft:spruce_wood
+plan 16 38 55 2a763d9b19037af3 1254 65 -776 minecraft:spruce_wood
+plan 16 39 none
+species 17 ranges:tree/cherry/weeping_cherry 1
+plan 17 0 none
+plan 17 1 234 db66fbc510fded2d -112 66 308 minecraft:cherry_log
+plan 17 2 none
+plan 17 3 224 bd84826eb3ba3ba0 -38 64 250 minecraft:cherry_log
+plan 17 4 none
+plan 17 5 none
+plan 17 6 217 7e30206e86056baf 73 66 163 minecraft:cherry_log
+plan 17 7 none
+plan 17 8 none
+plan 17 9 none
+plan 17 10 218 d40df7b7630242d6 221 65 47 minecraft:cherry_log
+plan 17 11 233 5dd63970d0dba2b7 258 65 18 minecraft:cherry_log
+plan 17 12 229 f7f4bb4cc6e47fd2 295 65 -11 minecraft:cherry_log
+plan 17 13 231 dbe9a82294bf3541 332 64 -40 minecraft:cherry_log
+plan 17 14 none
+plan 17 15 222 813effacfdc8e33a 406 65 -98 minecraft:cherry_log
+plan 17 16 none
+plan 17 17 none
+plan 17 18 223 b90f55d03fa889ae 517 66 -185 minecraft:cherry_log
+plan 17 19 225 3d76a833115928b3 554 66 -214 minecraft:cherry_log
+plan 17 20 233 727b14cbc2bb4b04 591 64 -243 minecraft:cherry_log
+plan 17 21 228 3bac7f96e7d273f8 628 65 -272 minecraft:cherry_log
+plan 17 22 none
+plan 17 23 none
+plan 17 24 none
+plan 17 25 none
+plan 17 26 232 479624ef2dc0fb91 813 66 -417 minecraft:cherry_log
+plan 17 27 none
+plan 17 28 none
+plan 17 29 none
+plan 17 30 none
+plan 17 31 none
+plan 17 32 218 e6fddb8826baea3e 1035 67 -591 minecraft:cherry_log
+plan 17 33 248 ed11a40566a3b627 1072 66 -620 minecraft:cherry_log
+plan 17 34 209 ef9558c178b4b6c4 1109 65 -649 minecraft:cherry_log
+plan 17 35 202 36b6ae74a4066a7c 1146 65 -678 minecraft:cherry_log
+plan 17 36 230 bee0f2b1596e0efa 1183 66 -707 minecraft:cherry_log
+plan 17 37 214 7b92531afaebd771 1220 67 -736 minecraft:cherry_log
+plan 17 38 none
+plan 17 39 234 38fc7385a3f1128d 1294 64 -794 minecraft:cherry_log

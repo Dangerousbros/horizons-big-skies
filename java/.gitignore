@@ -1,0 +1,29 @@
+# Gradle and Loom
+.gradle/
+build/
+out/
+classes/
+.kotlin/
+
+# dev runs (servers, client gametests, logs, worlds)
+run/
+logs/
+
+# IDEs
+.idea/
+*.iml
+*.ipr
+*.iws
+.vscode/
+.settings/
+bin/
+.classpath
+.project
+*.launch
+
+# JVM
+hs_err_*.log
+replay_*.log
+*.hprof
+*.jfr
+.DS_Store

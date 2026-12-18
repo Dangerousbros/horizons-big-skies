@@ -1,0 +1,18 @@
+{
+	"schemaVersion": 1,
+	"id": "pack_tests",
+	"version": "${version}",
+	"name": "Hydrology pack tests",
+	"description": "Test harness only, never released: does nothing unless the pack_tests.mode system property is set.",
+	"license": "MIT",
+	"environment": "*",
+	"entrypoints": {
+		"main": ["horizons.packtests.Harness"]
+	},
+	"depends": {
+		"fabricloader": ">=${loader_version}",
+		"minecraft": "~${minecraft_version}",
+		"java": ">=25",
+		"fabric-api": "*"
+	}
+}

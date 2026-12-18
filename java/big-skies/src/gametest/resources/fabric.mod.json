@@ -1,0 +1,15 @@
+{
+	"schemaVersion": 1,
+	"id": "big_skies-gametest",
+	"version": "1.0.0",
+	"name": "Big Skies client game test",
+	"environment": "client",
+	"entrypoints": {
+		"fabric-client-gametest": ["horizons.bigskies.gametest.SkyGameTest"]
+	},
+	"depends": {
+		"big_skies": "*",
+		"sodium": "*",
+		"fabric-client-gametest-api-v1": "*"
+	}
+}

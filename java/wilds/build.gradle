@@ -1,0 +1,137 @@
+// Horizon Wilds: ambience. Owner: the Wilds session. See ../README.md and ../../docs/java-port.md.
+plugins {
+	alias(libs.plugins.loom)
+}
+
+version = '1.0.0+mc26.4'
+apply from: rootProject.file('gradle/fabric-mod.gradle')
+base { archivesName = 'wilds' }
+
+// (Loom declares the project's repositories, so the repositories are declared per project, not in settings.gradle.)
+repositories {
+	exclusiveContent {
+		forRepository { maven { name = 'Modrinth'; url = 'https://api.modrinth.com/maven' } }
+		filter { includeGroup 'maven.modrinth' }
+	}
+}
+
+loom {
+	splitEnvironmentSourceSets()
+	mods {
+		wilds {
+			sourceSet sourceSets.main
+			sourceSet sourceSets.client
+		}
+	}
+}
+
+// The client game test (src/gametest). Run with: gradlew :wilds:runClientGameTest  (OPENS A GAME WINDOW for about two
+// minutes; not part of verifyAll. See PROOF-RESULTS.md.)
+fabricApi {
+	configureTests {
+		createSourceSet = true
+		modId = "wilds-gametest"
+		enableGameTests = false
+		enableClientGameTests = true
+		eula = true
+	}
+}
+
+sourceSets {
+	// Headless checks (no game window, no GPU): run by `check` through the headlessCheck task below.
+	headless {
+		compileClasspath += main.output + client.output + client.compileClasspath
+		runtimeClasspath += main.output + client.output + client.runtimeClasspath
+	}
+	gametest {
+		compileClasspath += client.output + client.compileClasspath
+		runtimeClasspath += client.output
+	}
+}
+
+configurations {
+	headlessImplementation.extendsFrom(clientImplementation)
+}
+
+dependencies {
+	// Ranges and Big Skies are optional: compiled against (their api packages), never bundled or required.
+	compileOnly project(':ranges')
+	compileOnly project(':big-skies')
+	// Distant Horizons is optional too: its API only, compiled against (horizons.wilds.client.dh, loaded only when DH is
+	// installed), never bundled, never required. The same API jar Ranges and Big Skies compile against (approved by James).
+	clientCompileOnly 'maven.modrinth:distanthorizonsapi:7.3.0'
+
+	// Sodium: compiled against and present in the dev runs; not bundled. The mod's Sodium mixins only apply when
+	// Sodium is loaded (WildsMixinPlugin).
+	compileOnly libs.sodium
+	runtimeOnly libs.sodium
+	headlessImplementation libs.sodium
+	gametestImplementation libs.sodium
+	// (the rivers gametest reads Ranges' map to know where its streams are; loaded only with -PwildsWithRanges)
+	gametestCompileOnly project(':ranges')
+}
+
+// Headless proof: checks the mixin targets against the Sodium 0.9.4 and Minecraft 26.4 jars on the classpath,
+// patches Sodium's real shaders and compiles them with Minecraft's own GLSL-to-SPIR-V compiler (shaderc, CPU only),
+// checks the uniform block layout, and tests the sway maths. No window, no GPU.
+tasks.register('headlessCheck', JavaExec) {
+	group = 'verification'
+	description = 'Headless checks of the Sodium hooks, the patched shaders and the sway maths.'
+	dependsOn 'headlessClasses'
+	classpath = sourceSets.headless.runtimeClasspath
+	mainClass = 'horizons.wilds.headless.HeadlessCheck'
+	jvmArgs '--enable-native-access=ALL-UNNAMED', '--sun-misc-unsafe-memory-access=allow'
+	systemProperty 'wilds.mixinConfigs', 'wilds.client.mixins.json'
+	// (-PheadlessOnly=a,b: only the sections whose names hold one of them)
+	if (project.hasProperty('headlessOnly')) {
+		systemProperty 'wilds.headless.only', project.property('headlessOnly')
+		outputs.upToDateWhen { false }
+	}
+	inputs.files(sourceSets.headless.runtimeClasspath)
+	def report = layout.buildDirectory.file('headless/report.txt')
+	outputs.file(report)
+	systemProperty 'wilds.report', report.get().asFile.absolutePath
+}
+tasks.named('check') { dependsOn 'headlessCheck' }
+
+// Which client gametests run: gradlew :wilds:runClientGameTest -PwildsTests=water (a comma list of wind, water, motes, slag, beach, flora, river, cavepool, landing (only with -PwildsWithSkies), rivers (only with -PwildsWithRanges), dh (only with -PwildsWithDh);
+// all when not given)
+if (project.hasProperty('wildsTests')) {
+	tasks.withType(JavaExec).configureEach { systemProperty 'wilds.gametests', project.property('wildsTests') }
+}
+// With Big Skies loaded in the client gametest (its sky pass, then Wilds' over it): -PwildsWithSkies
+if (project.hasProperty('wildsWithSkies')) {
+	dependencies { gametestRuntimeOnly project(':big-skies') }
+}
+// With Ranges and Distant Horizons in the client gametest (the near water's fade into DH's far water): -PwildsWithDh.
+// The full DH mod (approved by James for automated testing only, as for Ranges' and Big Skies' DH tests) and its API
+// are on this test's classpath alone: Wilds never depends on DH.
+if (project.hasProperty('wildsWithDh')) {
+	dependencies {
+		gametestCompileOnly 'maven.modrinth:distanthorizonsapi:7.3.0'
+		gametestRuntimeOnly project(':ranges')
+		gametestRuntimeOnly 'maven.modrinth:distanthorizons:3.4.1-26.4'
+	}
+	sourceSets.gametest.java.srcDir 'src/gametestDh/java'
+	// (a smaller heap: DH's far land lives in native memory, and on a 16 GB machine the default 4 GB heap left it
+	// short, the game stopping with "Native memory allocation (malloc) failed")
+	tasks.withType(JavaExec).configureEach { maxHeapSize = '3g' }
+}
+// With Ranges loaded in the client gametest (a Ranges world of James's seed, its rivers): -PwildsWithRanges
+if (project.hasProperty('wildsWithRanges')) {
+	dependencies { gametestRuntimeOnly project(':ranges') }
+	// (one river only: -PriversAt=24,39)
+	if (project.hasProperty('riversAt')) {
+		tasks.withType(JavaExec).configureEach { systemProperty 'wilds.riversAt', project.property('riversAt') }
+	}
+}
+
+// A copy of a player's save to open in the oasis gametest (its level.dat and region folder): -PwildsSave=<folder>
+if (project.hasProperty('wildsSave')) {
+	tasks.withType(JavaExec).configureEach { systemProperty 'wilds.save', project.property('wildsSave') }
+}
+
+// Debug: gradlew :wilds:runClientGameTest -PwildsDebug=1 tints and lifts the plants (see wind.glsl)
+if (project.hasProperty('wildsDebug')) {
+	tasks.withType(JavaExec).configureEach { systemProperty 'wilds.debug', project.property('wildsDebug') }
+}

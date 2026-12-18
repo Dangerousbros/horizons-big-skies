@@ -1,0 +1,41 @@
+{
+	"schemaVersion": 1,
+	"id": "big_skies",
+	"version": "${version}",
+	"name": "Big Skies",
+	"description": "Weather as a place on the map: storms you watch arrive, showers and fronts, a physical sky with clouds, valley fog and the northern lights. No shader pack needed.",
+	"authors": [
+		"James Vickers"
+	],
+	"contact": {
+		"sources": "https://github.com/Dangerousbros/horizons-big-skies",
+		"issues": "https://github.com/Dangerousbros/horizons-big-skies/issues"
+	},
+	"license": "MIT",
+	"icon": "assets/big_skies/icon.png",
+	"environment": "*",
+	"entrypoints": {
+		"main": [
+			"horizons.bigskies.BigSkiesMod"
+		],
+		"client": [
+			"horizons.bigskies.BigSkiesClient"
+		]
+	},
+	"depends": {
+		"fabricloader": ">=${loader_version}",
+		"minecraft": "~${minecraft_version}",
+		"java": ">=25",
+		"fabric-api": "*"
+	},
+	"suggests": {
+		"ranges": "*",
+		"wilds": "*"
+	},
+	"mixins": [
+		{
+			"config": "big_skies.client.mixins.json",
+			"environment": "client"
+		}
+	]
+}

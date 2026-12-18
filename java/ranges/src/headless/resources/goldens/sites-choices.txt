@@ -1,0 +1,1644 @@
+# structure sites goldens (java/ranges/rust-probe/sites): ranges-sites-probe base
+mode base
+set village 10387312 34 8
+set outpost 165745296 32 8
+set desert_pyramid 14357617 32 8
+set igloo 14357618 32 8
+set jungle_temple 14357619 32 8
+set swamp_hut 14357620 32 8
+set camp 91231127 37 8
+seed 20261112
+cell village -3 -3 vanilla -90 -85 drop
+site village -1432 -1352 0 119988 57692 1131 1632 0 1 1 34973 15552
+cell village -2 -3 vanilla -51 -78 drop
+site village -808 -1240 0 233330 30676 403 492 336696 0 0 21111 -3082
+cell village -1 -3 vanilla -22 -96 drop
+site village -344 -1528 0 175370 144606 1794 2158 34104 0 0 74188 12973
+cell village 0 -3 vanilla 19 -83 drop
+site village 312 -1320 0 299040 74419 2655 2901 449685 0 0 98727 -29149
+cell village 1 -3 vanilla 47 -90 drop
+site village 760 -1432 0 103414 79267 909 1086 0 1 1 13854 26442
+cell village 2 -3 vanilla 84 -99 keep
+site village 1352 -1576 0 60305 6231 96 152 0 0 1 -3183 3194
+cell village -3 -2 vanilla -79 -45 drop
+site village -1256 -712 0 84038 33860 718 1144 5926 0 0 18723 4631
+cell village -2 -2 vanilla -66 -64 drop
+site village -1048 -1016 0 105542 56195 899 1519 0 1 1 18618 19985
+cell village -1 -2 vanilla -33 -58 drop
+site village -520 -920 0 130568 80149 1346 1639 15910 0 0 34836 12577
+cell village 0 -2 vanilla 14 -54 move 10 -48
+site village 232 -856 0 241739 57806 916 1055 72799 0 0 42374 1080
+site village 168 -760 1 248578 11664 240 352 252454 0 0 12339 -4079
+cell village 1 -2 vanilla 34 -50 move 36 -52
+site village 552 -792 0 89279 24583 167 288 20198 0 0 8015 1662
+site village 584 -824 1 82492 8747 71 103 39925 0 0 3989 1832
+cell village 2 -2 vanilla 93 -65 move 86 -68
+site village 1496 -1032 0 83873 17866 96 224 0 1 1 19361 4639
+site village 1384 -1080 1 75731 5583 94 128 27418 0 0 10259 883
+cell village -3 -1 vanilla -79 -10 keep
+site village -1256 -152 0 50087 2794 49 51 0 0 1 -13401 13400
+cell village -2 -1 vanilla -59 -21 move -55 -25
+site village -936 -328 0 69656 21575 220 271 0 0 1 6168 -643
+site village -872 -392 1 84425 11801 318 352 65498 0 0 11218 -1267
+cell village -1 -1 vanilla -9 -24 keep
+site village -136 -376 0 55858 27118 315 684 0 0 1 -7630 10906
+cell village 0 -1 vanilla 25 -33 drop
+site village 408 -520 0 139490 74898 805 886 430 0 0 50761 7801
+cell village 1 -1 vanilla 54 -26 drop
+site village 872 -408 0 190723 91820 1348 1673 41454 0 0 76182 -17106
+cell village 2 -1 vanilla 71 -10 drop
+site village 1144 -152 0 272725 77767 1370 1471 576041 0 0 61583 -8130
+cell village -3 0 vanilla -84 1 keep
+site village -1336 24 0 45372 3365 43 44 0 0 1 -18116 18115
+cell village -2 0 vanilla -48 9 keep
+site village -760 152 0 45394 2760 42 43 0 0 1 -18094 18093
+cell village -1 0 vanilla -29 18 keep
+site village -456 296 0 41084 2981 39 45 0 0 1 -22404 22403
+cell village 0 0 vanilla 2 14 move 5 9
+site village 40 232 0 66908 22123 231 254 0 0 1 3420 1446
+site village 88 152 1 78069 4900 283 310 59270 0 0 5739 -915
+cell village 1 0 vanilla 36 12 move 38 15
+site village 584 200 0 76384 10715 73 110 0 1 1 7320 925
+site village 616 248 1 75545 2319 89 122 33988 0 0 2908 548
+cell village 2 0 vanilla 73 22 move 71 21
+site village 1176 360 0 73647 11851 129 139 2290 0 0 8513 -1943
+site village 1144 344 1 74718 4802 99 107 37718 0 0 4653 302
+cell village -3 1 vanilla -86 37 move -85 38
+site village -1368 600 0 76501 16783 40 41 18621 0 0 12614 -2854
+site village -1352 616 1 77875 8521 39 41 40959 0 0 10992 -4871
+cell village -2 1 vanilla -45 42 keep
+site village -712 680 0 63536 13673 35 38 0 0 1 48 2078
+cell village -1 1 vanilla -10 57 keep
+site village -152 920 0 38155 2436 33 34 0 0 1 -25333 25332
+cell village 0 1 vanilla 17 41 keep
+site village 280 664 0 45054 3594 42 43 0 0 1 -18434 18433
+cell village 1 1 vanilla 53 42 keep
+site village 856 680 0 56930 4775 79 89 0 0 1 -6558 6557
+cell village 2 1 vanilla 80 41 keep
+site village 1288 664 0 51905 5951 49 52 0 0 1 -11583 11582
+cell village -3 2 vanilla -102 93 drop
+site village -1624 1496 0 65722 13555 134 142 0 0 1 2234 649
+cell village -2 2 vanilla -52 80 keep
+site village -824 1288 0 44017 3777 40 41 0 0 1 -19471 19470
+cell village -1 2 vanilla -28 87 keep
+site village -440 1400 0 42667 2807 40 41 0 0 1 -20821 20820
+cell village 0 2 vanilla 25 87 keep
+site village 408 1400 0 34118 2811 36 38 0 0 1 -29370 29369
+cell village 1 2 vanilla 43 76 keep
+site village 696 1224 0 41301 2592 31 31 0 0 1 -22187 22186
+cell village 2 2 vanilla 90 75 keep
+site village 1448 1208 0 52846 7298 62 89 0 0 1 -10642 10641
+tally village 20261112 kept 16 moved 8 dropped 12
+judge village -1500 1400 0 56621 4245 37 42 0 0 1 -6867 6866
+judge village -1103 1047 0 43915 3101 40 41 0 0 1 -19573 19572
+judge village -706 694 0 62716 13061 35 38 0 0 1 -772 2705
+judge village -309 341 0 43622 2475 37 43 0 0 1 -19866 19865
+judge village 88 -12 0 132192 46836 550 563 177988 0 0 47081 -4876
+judge village 485 -365 0 146570 52433 454 542 1451 0 0 31327 1199
+judge village 882 -718 0 74817 9493 145 157 19284 0 0 10545 -823
+judge village 1279 -1071 0 72056 7028 136 141 44462 0 0 8568 -466
+cell outpost -4 -4 vanilla -128 -119 keep
+site outpost -2040 -1896 1 75708 8622 120 195 41560 0 0 4604 -1147
+cell outpost -3 -4 vanilla -79 -109 drop
+site outpost -1256 -1736 0 162672 41594 1056 1132 55637 0 0 50105 -10221
+cell outpost -2 -4 vanilla -43 -105 keep
+site outpost -680 -1672 0 59613 2144 47 57 0 0 1 -3875 3874
+cell outpost -1 -4 vanilla -13 -122 keep
+site outpost -200 -1944 0 56165 2841 35 36 0 0 1 -7323 7322
+cell outpost 0 -4 vanilla 20 -125 drop
+site outpost 328 -1992 0 249208 48793 1359 1602 84921 0 0 70536 -19824
+cell outpost 1 -4 vanilla 48 -128 drop
+site outpost 776 -2040 0 105165 25138 664 769 15246 0 0 26317 324
+cell outpost 2 -4 vanilla 87 -114 keep
+site outpost 1400 -1816 1 72741 1559 130 132 91035 0 0 1121 -87
+cell outpost -4 -3 vanilla -114 -81 move -118 -86
+site outpost -1816 -1288 0 119081 18229 229 248 0 1 1 14884 960
+site outpost -1880 -1368 1 116849 5875 239 264 408279 0 0 6575 -1936
+cell outpost -3 -3 vanilla -89 -76 drop
+site outpost -1416 -1208 0 87841 16482 46 78 270 0 0 15441 2761
+cell outpost -2 -3 vanilla -51 -77 move -50 -78
+site outpost -808 -1224 0 228977 19122 403 442 374302 0 0 17570 1948
+site outpost -792 -1240 1 233666 9156 248 303 354387 0 0 12762 871
+cell outpost -1 -3 vanilla -19 -84 move -17 -84
+site outpost -296 -1336 0 288451 15953 558 606 426233 0 0 19244 -2091
+site outpost -264 -1336 1 291923 4677 221 262 448321 0 0 12767 -680
+cell outpost 0 -3 vanilla 20 -84 move 16 -83
+site outpost 328 -1336 0 286959 70154 2834 2901 468938 0 0 88747 -17174
+site outpost 264 -1320 1 313370 1460 218 396 509249 0 0 3523 -1432
+cell outpost 1 -3 vanilla 52 -80 move 51 -80
+site outpost 840 -1272 0 74926 8159 149 152 2179 0 0 6830 -212
+site outpost 824 -1272 1 76744 4734 147 149 14887 0 0 6017 -859
+cell outpost 2 -3 vanilla 75 -88 keep
+site outpost 1208 -1400 0 62312 4835 269 283 0 0 1 -1176 3119
+cell outpost -4 -2 vanilla -120 -55 move -121 -56
+site outpost -1912 -872 0 161648 9905 371 409 651985 0 0 20960 -1015
+site outpost -1928 -888 1 164930 4350 175 214 674334 0 0 6316 1043
+cell outpost -3 -2 vanilla -80 -55 move -84 -51
+site outpost -1272 -872 0 64821 886 11 11 0 1 1 309 1247
+site outpost -1336 -808 1 88083 4736 176 241 39686 0 0 11426 -261
+cell outpost -2 -2 vanilla -51 -49 move -52 -48
+site outpost -808 -776 0 93321 4170 59 110 37237 0 0 15802 -1281
+site outpost -824 -760 1 91655 3259 59 110 38799 0 0 10166 -508
+cell outpost -1 -2 vanilla -25 -51 drop
+site outpost -392 -808 0 215719 24580 1006 1047 186452 0 0 58389 -12082
+cell outpost 0 -2 vanilla 15 -58 move 14 -57
+site outpost 248 -920 0 258307 10793 331 454 426868 0 0 23896 -4839
+site outpost 232 -904 1 261978 7794 275 302 404217 0 0 11349 -3130
+cell outpost 1 -2 vanilla 45 -53 keep
+site outpost 728 -840 0 65065 6978 190 191 0 0 1 1577 284
+cell outpost 2 -2 vanilla 66 -55 keep
+site outpost 1064 -872 1 70249 4246 135 160 21249 0 0 6761 -2328
+cell outpost -4 -1 vanilla -111 -9 keep
+site outpost -1768 -136 0 60754 3192 81 83 0 0 1 -2734 2804
+cell outpost -3 -1 vanilla -96 -24 keep
+site outpost -1528 -376 1 78799 8839 167 173 94806 0 0 12636 -2730
+cell outpost -2 -1 vanilla -45 -27 move -50 -32
+site outpost -712 -424 0 147906 21141 642 678 66928 0 0 27269 -5089
+site outpost -792 -504 1 84370 1860 278 406 53395 0 0 471 2732
+cell outpost -1 -1 vanilla -10 -15 move -10 -11
+site outpost -152 -232 0 115542 33145 888 1026 44796 0 0 38820 -16708
+site outpost -152 -168 1 83130 2473 344 357 85991 0 0 3478 2401
+cell outpost 0 -1 vanilla 18 -31 move 16 -29
+site outpost 296 -488 0 224053 23414 795 923 62394 0 0 54326 -8599
+site outpost 264 -456 1 238235 7826 161 175 323949 0 0 12519 -2868
+cell outpost 1 -1 vanilla 45 -26 drop
+site outpost 728 -408 0 111675 29804 753 786 7189 0 0 30779 8424
+cell outpost 2 -1 vanilla 66 -14 drop
+site outpost 1064 -216 0 268089 34409 1073 1176 586574 0 0 34462 -3155
+cell outpost -4 0 vanilla -125 15 keep
+site outpost -1992 248 0 54736 4654 80 82 0 0 1 -8752 8751
+cell outpost -3 0 vanilla -78 9 keep
+site outpost -1240 152 0 39528 1216 37 37 0 0 1 -23960 23959
+cell outpost -2 0 vanilla -42 14 keep
+site outpost -664 232 0 42620 1103 40 40 0 0 1 -20868 20867
+cell outpost -1 0 vanilla -22 20 keep
+site outpost -344 328 0 42590 1277 37 38 0 0 1 -20898 20897
+cell outpost 0 0 vanilla 4 14 keep
+site outpost 72 232 0 66848 18247 221 229 0 0 1 3360 2409
+cell outpost 1 0 vanilla 53 3 drop
+site outpost 856 56 0 113840 25872 691 776 39753 0 0 14719 6944
+cell outpost 2 0 vanilla 77 21 move 78 22
+site outpost 1240 344 0 71909 9576 152 159 0 1 1 4760 2167
+site outpost 1256 360 1 74244 2677 148 149 15083 0 0 7684 -1988
+cell outpost -4 1 vanilla -114 53 keep
+site outpost -1816 856 0 57787 3362 51 54 0 0 1 -5701 5700
+cell outpost -3 1 vanilla -75 34 move -76 35
+site outpost -1192 552 0 63914 3986 36 37 0 0 1 426 1681
+site outpost -1208 568 1 67428 7368 37 37 7418 0 0 3940 783
+cell outpost -2 1 vanilla -47 47 keep
+site outpost -744 760 0 63487 3956 35 37 0 0 1 -1 1573
+cell outpost -1 1 vanilla -10 33 keep
+site outpost -152 536 0 50571 1814 40 42 0 0 1 -12917 12916
+cell outpost 0 1 vanilla 16 44 keep
+site outpost 264 712 0 43681 1232 40 40 0 0 1 -19807 19806
+cell outpost 1 1 vanilla 41 51 keep
+site outpost 664 824 0 45347 1614 41 42 0 0 1 -18141 18140
+cell outpost 2 1 vanilla 80 45 keep
+site outpost 1288 728 0 49309 2175 49 49 0 0 1 -14179 14178
+cell outpost -4 2 vanilla -112 65 keep
+site outpost -1784 1048 0 59298 2613 51 53 0 0 1 -4190 4189
+cell outpost -3 2 vanilla -85 85 keep
+site outpost -1352 1368 0 53546 1981 74 77 0 0 1 -9942 9941
+cell outpost -2 2 vanilla -48 66 keep
+site outpost -760 1064 0 35788 1142 34 34 0 0 1 -27700 27699
+cell outpost -1 2 vanilla -31 71 keep
+site outpost -488 1144 0 36628 1294 35 35 0 0 1 -26860 26859
+cell outpost 0 2 vanilla 19 69 keep
+site outpost 312 1112 0 31029 1072 34 35 0 0 1 -32459 32458
+cell outpost 1 2 vanilla 54 81 keep
+site outpost 872 1304 0 47074 1151 31 31 0 0 1 -16414 16413
+cell outpost 2 2 vanilla 77 72 keep
+site outpost 1240 1160 0 45754 2493 46 47 0 0 1 -17734 17733
+tally outpost 20261112 kept 27 moved 14 dropped 8
+judge outpost -1500 1400 0 56694 3209 32 35 0 0 1 -6794 6793
+judge outpost -1103 1047 0 43837 1522 40 40 0 0 1 -19651 19650
+judge outpost -706 694 0 62917 3528 38 38 0 0 1 -571 1812
+judge outpost -309 341 0 43450 1524 35 35 0 0 1 -20038 20037
+judge outpost 88 -12 0 129885 39111 548 556 195377 0 0 16424 3090
+judge outpost 485 -365 0 143780 24231 424 426 12849 0 0 25119 4914
+judge outpost 882 -718 1 74298 5235 152 154 36112 0 0 4236 496
+judge outpost 1279 -1071 1 71048 5784 133 136 67013 0 0 3639 1714
+cell desert_pyramid -4 -4 vanilla -107 -124 keep
+site desert_pyramid -1704 -1976 1 93821 4791 61 61 20005 0 0 1661 1933
+cell desert_pyramid -3 -4 vanilla -84 -115 move -81 -119
+site desert_pyramid -1336 -1832 0 121610 23905 546 546 957 0 0 19413 10471
+site desert_pyramid -1288 -1896 1 100117 2935 112 112 31930 0 0 6223 1272
+cell desert_pyramid -2 -4 vanilla -64 -126 move -63 -128
+site desert_pyramid -1016 -2008 0 73991 8333 177 177 11451 0 0 9479 -3743
+site desert_pyramid -1000 -2040 1 65425 1933 248 248 11964 0 0 1937 1047
+cell desert_pyramid -1 -4 vanilla -11 -120 keep
+site desert_pyramid -168 -1912 0 54410 3572 87 87 0 0 1 -9078 9077
+cell desert_pyramid 0 -4 vanilla 15 -114 move 13 -109
+site desert_pyramid 248 -1816 0 185054 44555 677 677 31001 0 0 37389 8251
+site desert_pyramid 216 -1736 1 298134 5665 257 257 314883 0 0 11838 -3354
+cell desert_pyramid 1 -4 vanilla 47 -113 drop
+site desert_pyramid 760 -1800 0 91357 22019 728 728 1124 0 0 8127 12409
+cell desert_pyramid 2 -4 vanilla 77 -108 move 78 -109
+site desert_pyramid 1240 -1720 0 71951 9410 70 70 25978 0 0 7084 -1432
+site desert_pyramid 1256 -1736 1 74478 376 72 72 48923 0 0 8891 -885
+cell desert_pyramid -4 -3 vanilla -122 -90 keep
+site desert_pyramid -1944 -1432 1 77049 781 65 65 323249 0 0 1049 2462
+cell desert_pyramid -3 -3 vanilla -76 -89 move -78 -87
+site desert_pyramid -1208 -1416 0 213735 15312 630 630 509838 0 0 26342 -2660
+site desert_pyramid -1240 -1384 1 228792 4864 182 182 556263 0 0 6103 101
+cell desert_pyramid -2 -3 vanilla -50 -94 move -47 -94
+site desert_pyramid -792 -1496 0 129663 22021 1100 1100 63259 0 0 29361 7910
+site desert_pyramid -744 -1496 1 100065 1697 61 61 21521 0 0 8816 991
+cell desert_pyramid -1 -3 vanilla -10 -78 move -15 -83
+site desert_pyramid -152 -1240 0 251034 30382 1689 1689 56639 0 0 81527 -6021
+site desert_pyramid -232 -1320 1 294398 3915 250 250 479071 0 0 2764 -51
+cell desert_pyramid 0 -3 vanilla 6 -85 move 9 -80
+site desert_pyramid 104 -1352 0 268207 23727 924 924 48600 0 0 93585 -16566
+site desert_pyramid 152 -1272 1 302715 1404 251 251 584520 0 0 5085 -1053
+cell desert_pyramid 1 -3 vanilla 45 -74 keep
+site desert_pyramid 728 -1176 1 81604 5140 169 169 101567 0 0 5173 -690
+cell desert_pyramid 2 -3 vanilla 85 -81 keep
+site desert_pyramid 1368 -1288 0 59753 2174 59 59 0 0 1 -3735 3734
+cell desert_pyramid -4 -2 vanilla -115 -56 move -117 -59
+site desert_pyramid -1832 -888 0 149908 7381 356 356 640073 0 0 14899 2433
+site desert_pyramid -1864 -936 1 170678 2891 194 194 697112 0 0 6614 -3748
+cell desert_pyramid -3 -2 vanilla -81 -64 move -80 -63
+site desert_pyramid -1288 -1016 0 98662 3005 32 32 47866 0 0 30588 -7399
+site desert_pyramid -1272 -1000 1 97786 2536 66 66 66561 0 0 12903 -571
+cell desert_pyramid -2 -2 vanilla -48 -45 move -45 -44
+site desert_pyramid -760 -712 0 67782 10186 42 42 53 0 0 3270 6652
+site desert_pyramid -712 -696 1 94499 2380 40 40 23828 0 0 10854 -2698
+cell desert_pyramid -1 -2 vanilla -15 -64 move -19 -64
+site desert_pyramid -232 -1016 0 91715 20504 302 302 1155 0 0 8771 7435
+site desert_pyramid -296 -1016 1 102417 3975 43 43 9304 0 0 11545 -2511
+cell desert_pyramid 0 -2 vanilla 2 -62 move 6 -64
+site desert_pyramid 40 -984 0 240991 20117 620 620 42955 0 0 74516 -12740
+site desert_pyramid 104 -1016 1 275712 4282 260 260 411472 0 0 12353 -4006
+cell desert_pyramid 1 -2 vanilla 36 -46 move 36 -48
+site desert_pyramid 584 -728 0 79516 20243 30 30 18982 0 0 15004 -2932
+site desert_pyramid 584 -760 1 84217 2058 44 44 46675 0 0 4428 -128
+cell desert_pyramid 2 -2 vanilla 84 -60 move 82 -62
+site desert_pyramid 1352 -952 0 99072 14177 338 338 215388 0 0 18930 -2167
+site desert_pyramid 1320 -984 1 78116 3465 166 166 167123 0 0 2355 1662
+cell desert_pyramid -4 -1 vanilla -113 -27 keep
+site desert_pyramid -1800 -424 1 81537 1155 13 13 25337 0 0 10281 -1918
+cell desert_pyramid -3 -1 vanilla -86 -30 move -87 -29
+site desert_pyramid -1368 -472 0 73488 7699 231 231 27620 0 0 9089 -2323
+site desert_pyramid -1384 -456 1 65958 5097 169 169 8842 0 0 1648 1744
+cell desert_pyramid -2 -1 vanilla -41 -12 keep
+site desert_pyramid -648 -184 0 64166 12621 179 179 0 0 1 678 3355
+cell desert_pyramid -1 -1 vanilla -10 -27 keep
+site desert_pyramid -152 -424 0 55662 3252 33 33 0 0 1 -7826 7825
+cell desert_pyramid 0 -1 vanilla 21 -18 keep
+site desert_pyramid 344 -280 1 226651 6114 82 82 434871 0 0 7712 790
+cell desert_pyramid 1 -1 vanilla 54 -23 drop
+site desert_pyramid 872 -360 0 225341 11648 587 587 439888 0 0 35827 -11187
+cell desert_pyramid 2 -1 vanilla 79 -23 move 75 -27
+site desert_pyramid 1272 -360 0 142064 26308 1345 1345 0 1 1 34930 11707
+site desert_pyramid 1208 -424 1 99940 1458 128 128 23861 0 0 8725 1814
+cell desert_pyramid -4 0 vanilla -123 10 keep
+site desert_pyramid -1960 168 0 60192 1031 51 51 0 0 1 -3296 3295
+cell desert_pyramid -3 0 vanilla -75 12 keep
+site desert_pyramid -1192 200 0 37331 710 34 34 0 0 1 -26157 26156
+cell desert_pyramid -2 0 vanilla -60 6 keep
+site desert_pyramid -952 104 0 42629 575 41 41 0 0 1 -20859 20858
+cell desert_pyramid -1 0 vanilla -27 13 keep
+site desert_pyramid -424 216 0 43746 666 36 36 0 0 1 -19742 19741
+cell desert_pyramid 0 0 vanilla 15 8 keep
+site desert_pyramid 248 136 1 76699 900 77 77 32870 0 0 4327 -996
+cell desert_pyramid 1 0 vanilla 44 17 keep
+site desert_pyramid 712 280 1 75129 533 75 75 151420 0 0 459 610
+cell desert_pyramid 2 0 vanilla 81 23 keep
+site desert_pyramid 1304 376 1 74415 2746 161 161 66036 0 0 4340 -597
+cell desert_pyramid -4 1 vanilla -125 40 keep
+site desert_pyramid -1992 648 0 53510 1453 25 25 0 0 1 -9978 9977
+cell desert_pyramid -3 1 vanilla -83 33 keep
+site desert_pyramid -1320 536 1 89295 2693 37 37 91251 0 0 4691 -1386
+cell desert_pyramid -2 1 vanilla -59 51 keep
+site desert_pyramid -936 824 0 60015 5153 34 34 0 0 1 -3473 3472
+cell desert_pyramid -1 1 vanilla -9 40 keep
+site desert_pyramid -136 648 0 46335 680 38 38 0 0 1 -17153 17152
+cell desert_pyramid 0 1 vanilla 8 50 keep
+site desert_pyramid 136 808 0 40715 696 34 34 0 0 1 -22773 22772
+cell desert_pyramid 1 1 vanilla 41 51 keep
+site desert_pyramid 664 824 0 45229 917 41 41 0 0 1 -18259 18258
+cell desert_pyramid 2 1 vanilla 85 48 keep
+site desert_pyramid 1368 776 0 49747 1200 52 52 0 0 1 -13741 13740
+cell desert_pyramid -4 2 vanilla -119 65 keep
+site desert_pyramid -1896 1048 0 53463 2465 89 89 0 0 1 -10025 10024
+cell desert_pyramid -3 2 vanilla -89 64 keep
+site desert_pyramid -1416 1032 0 59023 1524 43 43 0 0 1 -4465 4464
+cell desert_pyramid -2 2 vanilla -41 81 keep
+site desert_pyramid -648 1304 0 44394 1064 40 40 0 0 1 -19094 19093
+cell desert_pyramid -1 2 vanilla -26 73 keep
+site desert_pyramid -408 1176 0 35967 846 34 34 0 0 1 -27521 27520
+cell desert_pyramid 0 2 vanilla 9 68 keep
+site desert_pyramid 152 1096 0 31478 656 32 32 0 0 1 -32010 32009
+cell desert_pyramid 1 2 vanilla 40 68 keep
+site desert_pyramid 648 1096 0 38662 672 32 32 0 0 1 -24826 24825
+cell desert_pyramid 2 2 vanilla 76 79 keep
+site desert_pyramid 1224 1272 0 44696 1179 29 29 0 0 1 -18792 18791
+tally desert_pyramid 20261112 kept 30 moved 17 dropped 2
+judge desert_pyramid -1500 1400 0 57170 687 29 29 0 0 1 -6318 6317
+judge desert_pyramid -1103 1047 0 43754 813 40 40 0 0 1 -19734 19733
+judge desert_pyramid -706 694 0 62540 1854 36 36 0 0 1 -948 2034
+judge desert_pyramid -309 341 0 43547 1260 33 33 0 0 1 -19941 19940
+judge desert_pyramid 88 -12 0 125210 6152 546 546 206291 0 0 9444 8225
+judge desert_pyramid 485 -365 0 145182 17801 424 426 17855 0 0 23921 2382
+judge desert_pyramid 882 -718 1 73768 1655 150 150 44504 0 0 3513 941
+judge desert_pyramid 1279 -1071 1 70614 3867 133 133 73766 0 0 2859 1677
+cell igloo -4 -4 vanilla -112 -116 move -113 -114
+site igloo -1784 -1848 0 89746 6820 94 94 20779 0 0 17623 -3079
+site igloo -1800 -1816 1 95574 2059 64 64 55956 0 0 4618 -1502
+cell igloo -3 -4 vanilla -89 -107 move -90 -106
+site igloo -1416 -1704 0 220320 6771 431 431 576564 0 0 15271 -2098
+site igloo -1432 -1688 1 227696 3615 233 233 595422 0 0 8898 -2359
+cell igloo -2 -4 vanilla -45 -118 keep
+site igloo -712 -1880 0 53392 2223 37 37 0 0 1 -10096 10095
+cell igloo -1 -4 vanilla -16 -112 move -20 -108
+site igloo -248 -1784 0 87070 18263 1309 1309 24334 0 0 22007 9479
+site igloo -312 -1720 1 258652 3718 270 270 119968 0 0 8324 876
+cell igloo 0 -4 vanilla 10 -114 move 13 -109
+site igloo 168 -1816 0 278557 17133 1706 1706 262823 0 0 46021 -13749
+site igloo 216 -1736 1 298123 3704 202 202 316464 0 0 6696 -952
+cell igloo 1 -4 vanilla 42 -105 move 40 -106
+site igloo 680 -1672 0 295552 5698 395 395 498257 0 0 6699 246
+site igloo 648 -1688 1 303544 2799 308 308 532001 0 0 6908 -76
+cell igloo 2 -4 vanilla 72 -124 move 69 -121
+site igloo 1160 -1976 0 118724 12175 790 790 324680 0 0 15294 4534
+site igloo 1112 -1928 1 171755 3121 249 249 378311 0 0 10368 -1364
+cell igloo -4 -3 vanilla -112 -82 move -112 -80
+site igloo -1784 -1304 0 130440 5198 344 344 32383 0 0 8211 2571
+site igloo -1784 -1272 1 130329 2368 328 328 20020 0 0 10595 769
+cell igloo -3 -3 vanilla -91 -81 move -90 -81
+site igloo -1448 -1288 0 99751 5044 109 109 11879 0 0 15783 -5188
+site igloo -1432 -1288 1 102040 667 79 79 27413 0 0 6065 -1815
+cell igloo -2 -3 vanilla -41 -86 keep
+site igloo -648 -1368 1 101711 1281 94 94 20974 0 0 2689 -892
+cell igloo -1 -3 vanilla -24 -94 move -29 -93
+site igloo -376 -1496 0 115791 11880 542 542 31780 0 0 17173 1650
+site igloo -456 -1480 1 100708 3122 271 271 27976 0 0 8575 1621
+cell igloo 0 -3 vanilla 15 -77 move 15 -82
+site igloo 248 -1224 0 271309 16382 1123 1123 492697 0 0 23449 3769
+site igloo 248 -1304 1 313453 851 232 232 525814 0 0 3305 -1306
+cell igloo 1 -3 vanilla 55 -90 drop
+site igloo 888 -1432 0 148983 33816 876 876 172613 0 0 28132 -946
+cell igloo 2 -3 vanilla 71 -73 keep
+site igloo 1144 -1160 0 57835 1735 120 120 0 0 1 -5653 5652
+cell igloo -4 -2 vanilla -121 -57 keep
+site igloo -1928 -904 1 165255 2549 69 69 693364 0 0 2041 446
+cell igloo -3 -2 vanilla -82 -56 keep
+site igloo -1304 -888 1 65199 463 12 12 6655 0 0 687 555
+cell igloo -2 -2 vanilla -42 -61 move -43 -57
+site igloo -664 -968 0 120476 13105 962 962 36793 0 0 18912 6537
+site igloo -680 -904 1 102198 981 81 81 28725 0 0 9015 -688
+cell igloo -1 -2 vanilla -15 -41 keep
+site igloo -232 -648 0 58281 819 74 74 0 0 1 -5207 5206
+cell igloo 0 -2 vanilla 19 -63 move 21 -63
+site igloo 312 -1000 0 109775 10467 840 840 33586 0 0 10587 4641
+site igloo 344 -1000 1 99924 3896 265 265 23608 0 0 9852 2566
+cell igloo 1 -2 vanilla 35 -46 move 35 -47
+site igloo 568 -728 0 85948 4307 34 34 18706 0 0 20323 -6662
+site igloo 568 -744 1 86509 1894 41 41 29064 0 0 5140 -429
+cell igloo 2 -2 vanilla 66 -43 keep
+site igloo 1064 -680 1 82586 600 102 102 39791 0 0 11729 -1934
+cell igloo -4 -1 vanilla -128 -27 move -126 -28
+site igloo -2040 -424 0 96609 9640 9 9 1818 0 0 4912 -1266
+site igloo -2008 -440 1 90841 1476 155 155 34213 0 0 2466 3712
+cell igloo -3 -1 vanilla -77 -30 move -78 -30
+site igloo -1224 -472 0 82529 2443 534 534 29979 0 0 7622 -1180
+site igloo -1240 -472 1 83110 2091 284 284 46054 0 0 7845 -1455
+cell igloo -2 -1 vanilla -55 -12 keep
+site igloo -872 -184 0 58749 991 117 117 0 0 1 -4739 4738
+cell igloo -1 -1 vanilla -24 -19 keep
+site igloo -376 -296 0 53287 2625 65 65 0 0 1 -10201 10200
+cell igloo 0 -1 vanilla 6 -18 move 8 -16
+site igloo 104 -280 0 219872 18993 344 344 219353 0 0 16219 140
+site igloo 136 -248 1 234030 1071 102 102 264447 0 0 3383 -1197
+cell igloo 1 -1 vanilla 39 -23 move 41 -25
+site igloo 632 -360 0 117563 8245 650 650 45317 0 0 13185 2896
+site igloo 664 -392 1 100401 1778 158 158 24590 0 0 11895 -746
+cell igloo 2 -1 vanilla 65 -23 drop
+site igloo 1048 -360 0 120255 17760 626 626 2986 0 0 26328 -202
+cell igloo -4 0 vanilla -128 10 keep
+site igloo -2040 168 0 59817 1193 55 55 0 0 1 -3671 3670
+cell igloo -3 0 vanilla -80 12 keep
+site igloo -1272 200 0 38494 515 36 36 0 0 1 -24994 24993
+cell igloo -2 0 vanilla -64 14 keep
+site igloo -1016 232 0 38079 537 37 37 0 0 1 -25409 25408
+cell igloo -1 0 vanilla -32 21 keep
+site igloo -504 344 0 39285 528 34 34 0 0 1 -24203 24202
+cell igloo 0 0 vanilla 10 17 keep
+site igloo 168 280 0 60945 1683 185 185 0 0 1 -2543 5903
+cell igloo 1 0 vanilla 40 2 move 39 5
+site igloo 648 40 0 107728 7518 525 525 35816 0 0 12504 621
+site igloo 632 88 1 91674 2211 256 256 12912 0 0 10778 -834
+cell igloo 2 0 vanilla 76 7 move 71 2
+site igloo 1224 120 0 124790 14336 796 796 48557 0 0 23208 -1622
+site igloo 1144 40 1 177891 1308 284 284 420605 0 0 10860 -1458
+cell igloo -4 1 vanilla -116 40 keep
+site igloo -1848 648 0 55448 2537 35 35 0 0 1 -8040 8039
+cell igloo -3 1 vanilla -74 33 keep
+site igloo -1176 536 0 61952 0 35 35 0 0 1 -1536 1743
+cell igloo -2 1 vanilla -49 35 keep
+site igloo -776 568 0 59624 5695 33 33 0 0 1 -3864 3863
+cell igloo -1 1 vanilla -24 48 keep
+site igloo -376 776 0 38082 377 33 33 0 0 1 -25406 25405
+cell igloo 0 1 vanilla 17 34 keep
+site igloo 280 552 0 50068 723 48 48 0 0 1 -13420 13419
+cell igloo 1 1 vanilla 51 35 keep
+site igloo 824 568 0 60276 771 61 61 0 0 1 -3212 3211
+cell igloo 2 1 vanilla 70 32 keep
+site igloo 1128 520 0 60187 1637 75 75 0 0 1 -3301 3300
+cell igloo -4 2 vanilla -119 65 keep
+site igloo -1896 1048 0 53712 1830 88 88 0 0 1 -9776 9775
+cell igloo -3 2 vanilla -89 64 keep
+site igloo -1416 1032 0 59024 918 42 42 0 0 1 -4464 4463
+cell igloo -2 2 vanilla -41 65 keep
+site igloo -648 1048 0 35141 549 34 34 0 0 1 -28347 28346
+cell igloo -1 2 vanilla -26 81 keep
+site igloo -408 1304 0 39625 434 36 36 0 0 1 -23863 23862
+cell igloo 0 2 vanilla 9 68 keep
+site igloo 152 1096 0 31478 480 32 32 0 0 1 -32010 32009
+cell igloo 1 2 vanilla 40 68 keep
+site igloo 648 1096 0 38660 423 32 32 0 0 1 -24828 24827
+cell igloo 2 2 vanilla 75 87 keep
+site igloo 1208 1400 0 45814 420 23 23 0 0 1 -17674 17673
+tally igloo 20261112 kept 28 moved 19 dropped 2
+judge igloo -1500 1400 0 57364 29 26 26 0 0 1 -6124 6123
+judge igloo -1103 1047 0 43672 340 39 39 0 0 1 -19816 19815
+judge igloo -706 694 0 62570 1854 35 35 0 0 1 -918 1700
+judge igloo -309 341 0 43626 598 32 32 0 0 1 -19862 19861
+judge igloo 88 -12 0 125239 3061 527 527 212695 0 0 7457 8092
+judge igloo 485 -365 0 144950 7382 420 420 24795 0 0 21511 1429
+judge igloo 882 -718 1 73782 664 145 145 52861 0 0 3723 713
+judge igloo 1279 -1071 1 70217 2575 129 129 78891 0 0 2042 1334
+cell jungle_temple -4 -4 vanilla -127 -108 keep
+site jungle_temple -2024 -1720 1 69748 6356 0 0 18570 0 0 5236 -654
+cell jungle_temple -3 -4 vanilla -79 -107 move -80 -111
+site jungle_temple -1256 -1704 0 123800 31004 1126 1126 34675 0 0 26500 5076
+site jungle_temple -1272 -1768 1 176568 6299 225 225 78599 0 0 8595 -510
+cell jungle_temple -2 -4 vanilla -59 -118 move -59 -117
+site jungle_temple -936 -1880 0 64890 746 166 166 0 1 1 148 686
+site jungle_temple -936 -1864 1 65202 684 181 181 6251 0 0 690 3199
+cell jungle_temple -1 -4 vanilla -30 -128 keep
+site jungle_temple -472 -2040 0 52000 2638 95 95 0 0 1 -11488 11487
+cell jungle_temple 0 -4 vanilla 20 -106 keep
+site jungle_temple 328 -1688 1 303670 4896 315 315 439639 0 0 7775 -121
+cell jungle_temple 1 -4 vanilla 52 -105 drop
+site jungle_temple 840 -1672 0 211089 23120 886 886 405093 0 0 30026 -3641
+cell jungle_temple 2 -4 vanilla 82 -116 keep
+site jungle_temple 1320 -1848 1 77461 5959 300 300 174828 0 0 4447 5131
+cell jungle_temple -4 -3 vanilla -112 -74 move -116 -78
+site jungle_temple -1784 -1176 0 109349 24330 411 411 0 1 1 15653 5400
+site jungle_temple -1848 -1240 1 108662 6821 270 270 26137 0 0 6455 74
+cell jungle_temple -3 -3 vanilla -91 -81 keep
+site jungle_temple -1448 -1288 1 99545 5747 152 152 10825 0 0 15567 -4443
+cell jungle_temple -2 -3 vanilla -41 -86 keep
+site jungle_temple -648 -1368 1 101503 1893 94 94 19318 0 0 5225 -679
+cell jungle_temple -1 -3 vanilla -25 -94 move -27 -92
+site jungle_temple -392 -1496 0 107178 11992 437 437 14131 0 0 23301 -1621
+site jungle_temple -424 -1464 1 107068 7611 379 379 7236 0 0 13219 292
+cell jungle_temple 0 -3 vanilla 15 -93 keep
+site jungle_temple 248 -1480 1 309490 2541 122 122 483918 0 0 5271 -959
+cell jungle_temple 1 -3 vanilla 55 -90 drop
+site jungle_temple 888 -1432 0 150508 38416 913 913 167155 0 0 31961 -3740
+cell jungle_temple 2 -3 vanilla 70 -73 keep
+site jungle_temple 1128 -1160 0 55964 2439 120 120 0 0 1 -7524 7523
+cell jungle_temple -4 -2 vanilla -112 -49 move -113 -48
+site jungle_temple -1784 -776 0 111101 14046 481 481 50380 0 0 9728 3245
+site jungle_temple -1800 -760 1 102562 3209 262 262 34418 0 0 3094 3209
+cell jungle_temple -3 -2 vanilla -96 -48 keep
+site jungle_temple -1528 -760 1 93330 2107 51 51 26583 0 0 1612 951
+cell jungle_temple -2 -2 vanilla -56 -53 move -57 -54
+site jungle_temple -888 -840 0 104587 20182 842 842 54851 0 0 11913 4806
+site jungle_temple -904 -856 1 95619 2748 240 240 35911 0 0 3058 3421
+cell jungle_temple -1 -2 vanilla -29 -57 move -31 -54
+site jungle_temple -456 -904 0 196830 6455 552 552 306940 0 0 22508 -508
+site jungle_temple -488 -856 1 182675 4485 302 302 296335 0 0 9719 584
+cell jungle_temple 0 -2 vanilla 4 -63 move 5 -62
+site jungle_temple 72 -1000 0 261832 13328 423 423 380214 0 0 15710 -1782
+site jungle_temple 88 -984 1 261552 8072 375 375 375291 0 0 9817 1177
+cell jungle_temple 1 -2 vanilla 45 -62 keep
+site jungle_temple 728 -984 0 59305 2470 62 62 0 0 1 -4183 4182
+cell jungle_temple 2 -2 vanilla 76 -43 move 75 -42
+site jungle_temple 1224 -680 0 86286 10770 30 30 0 1 1 2513 5575
+site jungle_temple 1208 -664 1 93262 2607 22 22 13796 0 0 10318 -2760
+cell jungle_temple -4 -1 vanilla -108 -19 keep
+site jungle_temple -1720 -296 1 69791 3465 164 164 31240 0 0 4706 886
+cell jungle_temple -3 -1 vanilla -81 -22 keep
+site jungle_temple -1288 -344 0 59311 1001 49 49 0 0 1 -4177 4176
+cell jungle_temple -2 -1 vanilla -60 -28 move -59 -26
+site jungle_temple -952 -440 0 68610 17566 788 788 0 0 1 5122 3706
+site jungle_temple -936 -408 1 77218 5084 278 278 40476 0 0 5935 1569
+cell jungle_temple -1 -1 vanilla -29 -11 keep
+site jungle_temple -456 -168 0 56610 1986 144 144 0 0 1 -6878 6877
+cell jungle_temple 0 -1 vanilla 1 -10 move 5 -13
+site jungle_temple 24 -152 0 159907 7334 588 588 215665 0 0 35900 -7461
+site jungle_temple 88 -200 1 207094 6386 392 392 255742 0 0 6730 4630
+cell jungle_temple 1 -1 vanilla 35 -15 move 36 -13
+site jungle_temple 568 -232 0 210620 16663 657 657 569233 0 0 21811 134
+site jungle_temple 584 -200 1 229550 7558 394 394 548428 0 0 16102 -2201
+cell jungle_temple 2 -1 vanilla 84 -15 move 83 -14
+site jungle_temple 1352 -232 0 292074 10604 844 844 678042 0 0 13082 -1009
+site jungle_temple 1336 -216 1 296882 2355 317 317 668745 0 0 10417 -1712
+cell jungle_temple -4 0 vanilla -118 18 keep
+site jungle_temple -1880 296 0 52711 1044 46 46 0 0 1 -10777 10776
+cell jungle_temple -3 0 vanilla -94 20 keep
+site jungle_temple -1496 328 0 40381 616 32 32 0 0 1 -23107 23106
+cell jungle_temple -2 0 vanilla -55 22 keep
+site jungle_temple -872 360 0 35967 776 35 35 0 0 1 -27521 27520
+cell jungle_temple -1 0 vanilla -22 5 keep
+site jungle_temple -344 88 0 48000 967 50 50 0 0 1 -15488 15487
+cell jungle_temple 0 0 vanilla 20 0 keep
+site jungle_temple 328 8 1 82772 2787 45 45 24508 0 0 6776 660
+cell jungle_temple 1 0 vanilla 49 10 move 49 11
+site jungle_temple 792 168 0 112157 11152 329 329 273759 0 0 11341 151
+site jungle_temple 792 184 1 105469 7837 327 327 258214 0 0 15414 -1061
+cell jungle_temple 2 0 vanilla 85 7 keep
+site jungle_temple 1368 120 1 132926 3791 242 242 325752 0 0 13933 -2926
+cell jungle_temple -4 1 vanilla -122 39 keep
+site jungle_temple -1944 632 0 55111 973 27 27 0 0 1 -8377 8376
+cell jungle_temple -3 1 vanilla -74 41 keep
+site jungle_temple -1176 664 0 61885 554 37 37 0 0 1 -1603 1602
+cell jungle_temple -2 1 vanilla -43 43 keep
+site jungle_temple -680 696 0 59537 5071 32 32 0 0 1 -3951 3950
+cell jungle_temple -1 1 vanilla -24 48 keep
+site jungle_temple -376 776 0 38080 731 33 33 0 0 1 -25408 25407
+cell jungle_temple 0 1 vanilla 11 33 keep
+site jungle_temple 184 536 0 47958 819 43 43 0 0 1 -15530 15529
+cell jungle_temple 1 1 vanilla 50 43 keep
+site jungle_temple 808 696 0 53636 2478 74 74 0 0 1 -9852 9851
+cell jungle_temple 2 1 vanilla 76 40 keep
+site jungle_temple 1224 648 0 50100 1168 56 56 0 0 1 -13388 13387
+cell jungle_temple -4 2 vanilla -109 73 move -109 72
+site jungle_temple -1736 1176 0 65073 2973 68 68 0 0 1 965 1592
+site jungle_temple -1736 1160 1 66302 1715 71 71 39796 0 0 2131 100
+cell jungle_temple -3 2 vanilla -79 72 keep
+site jungle_temple -1256 1160 0 50423 1762 45 45 0 0 1 -13065 13064
+cell jungle_temple -2 2 vanilla -56 73 keep
+site jungle_temple -888 1176 0 39525 651 36 36 0 0 1 -23963 23962
+cell jungle_temple -1 2 vanilla -17 65 keep
+site jungle_temple -264 1048 0 33088 601 29 29 0 0 1 -30400 30399
+cell jungle_temple 0 2 vanilla 19 76 keep
+site jungle_temple 312 1224 0 29578 548 33 33 0 0 1 -33910 33909
+cell jungle_temple 1 2 vanilla 49 76 keep
+site jungle_temple 792 1224 0 44097 635 30 30 0 0 1 -19391 19390
+cell jungle_temple 2 2 vanilla 85 87 keep
+site jungle_temple 1368 1400 0 47848 1226 43 43 0 0 1 -15640 15639
+tally jungle_temple 20261112 kept 32 moved 15 dropped 2
+judge jungle_temple -1500 1400 0 57170 687 29 29 0 0 1 -6318 6317
+judge jungle_temple -1103 1047 0 43726 813 40 40 0 0 1 -19762 19761
+judge jungle_temple -706 694 0 62540 1854 36 36 0 0 1 -948 1959
+judge jungle_temple -309 341 0 43430 1070 33 33 0 0 1 -20058 20057
+judge jungle_temple 88 -12 0 125210 6152 546 546 206291 0 0 7828 7850
+judge jungle_temple 485 -365 0 142380 12607 420 420 17855 0 0 22433 4700
+judge jungle_temple 882 -718 1 73768 1655 150 150 44504 0 0 3513 949
+judge jungle_temple 1279 -1071 1 70630 3867 133 133 73766 0 0 2173 1525
+cell swamp_hut -4 -4 vanilla -127 -124 move -128 -125
+site swamp_hut -2024 -1976 0 71823 22351 748 748 0 0 1 8335 -3171
+site swamp_hut -2040 -1992 1 57062 2106 290 290 0 0 1 -6426 8588
+cell swamp_hut -3 -4 vanilla -83 -110 move -81 -111
+site swamp_hut -1320 -1752 0 193245 15281 398 398 471389 0 0 19047 -2632
+site swamp_hut -1288 -1768 1 180111 3674 224 224 71650 0 0 7662 -731
+cell swamp_hut -2 -4 vanilla -60 -110 move -59 -109
+site swamp_hut -952 -1752 0 91839 4140 16 16 3668 0 0 21183 -3804
+site swamp_hut -936 -1736 1 87913 1945 21 21 23977 0 0 2544 1796
+cell swamp_hut -1 -4 vanilla -24 -119 move -22 -121
+site swamp_hut -376 -1896 0 91120 22822 1521 1521 34422 0 0 27632 8028
+site swamp_hut -344 -1928 1 54324 1580 204 204 0 0 1 -9164 9721
+cell swamp_hut 0 -4 vanilla 20 -122 drop
+site swamp_hut 328 -1944 0 232600 31251 1790 1790 62082 0 0 58853 -4414
+cell swamp_hut 1 -4 vanilla 45 -105 move 40 -106
+site swamp_hut 728 -1672 0 274796 15409 799 799 467177 0 0 20137 1775
+site swamp_hut 648 -1688 1 303544 2799 308 308 532001 0 0 6908 -76
+cell swamp_hut 2 -4 vanilla 82 -108 keep
+site swamp_hut 1320 -1720 1 74088 682 126 126 84569 0 0 736 87
+cell swamp_hut -4 -3 vanilla -127 -74 move -127 -75
+site swamp_hut -2024 -1176 0 69169 1106 30 30 0 1 1 269 4897
+site swamp_hut -2024 -1192 1 69029 642 11 11 373 0 0 421 3342
+cell swamp_hut -3 -3 vanilla -82 -73 move -77 -78
+site swamp_hut -1304 -1160 0 105682 8180 574 574 40380 0 0 9121 3049
+site swamp_hut -1224 -1240 1 216709 2222 193 193 514989 0 0 3161 468
+cell swamp_hut -2 -3 vanilla -56 -78 move -54 -80
+site swamp_hut -888 -1240 0 237212 14317 422 422 402398 0 0 17368 -2418
+site swamp_hut -856 -1272 1 241238 3977 61 61 355592 0 0 4136 1279
+cell swamp_hut -1 -3 vanilla -15 -86 move -16 -84
+site swamp_hut -232 -1368 0 290842 4100 528 528 432007 0 0 13319 -130
+site swamp_hut -248 -1336 1 292312 1450 186 186 464812 0 0 2631 590
+cell swamp_hut 0 -3 vanilla 1 -85 drop
+site swamp_hut 24 -1352 0 199585 46165 1801 1801 22791 0 0 52422 7537
+cell swamp_hut 1 -3 vanilla 40 -82 move 40 -83
+site swamp_hut 648 -1304 0 109890 5628 229 229 74574 0 0 7680 -2517
+site swamp_hut 648 -1320 1 112306 551 152 152 249618 0 0 5909 -1621
+cell swamp_hut 2 -3 vanilla 80 -89 keep
+site swamp_hut 1288 -1416 1 57183 526 65 65 0 0 1 -6305 6304
+cell swamp_hut -4 -2 vanilla -116 -41 move -118 -41
+site swamp_hut -1848 -648 0 91733 11723 44 44 3746 0 0 7390 1434
+site swamp_hut -1880 -648 1 98070 1212 72 72 24511 0 0 10032 -983
+cell swamp_hut -3 -2 vanilla -77 -48 keep
+site swamp_hut -1224 -760 1 65743 1371 10 10 2455 0 0 849 3094
+cell swamp_hut -2 -2 vanilla -61 -53 move -59 -51
+site swamp_hut -968 -840 0 81693 10887 5 5 1922 0 0 6941 1986
+site swamp_hut -936 -808 1 96964 843 92 92 44236 0 0 2678 -653
+cell swamp_hut -1 -2 vanilla -10 -48 move -11 -52
+site swamp_hut -152 -760 0 78574 17817 127 127 10242 0 0 14062 -330
+site swamp_hut -168 -824 1 102183 1521 155 155 29594 0 0 12055 -3515
+cell swamp_hut 0 -2 vanilla 0 -55 drop
+site swamp_hut 8 -872 0 156669 34810 1480 1480 50083 0 0 44583 -4968
+cell swamp_hut 1 -2 vanilla 40 -54 keep
+site swamp_hut 648 -856 1 77892 1543 118 118 34832 0 0 5300 -1100
+cell swamp_hut 2 -2 vanilla 71 -59 keep
+site swamp_hut 1144 -936 1 66312 1867 137 137 203 0 0 2824 1154
+cell swamp_hut -4 -1 vanilla -123 -11 keep
+site swamp_hut -1960 -168 1 69450 1762 93 93 2870 0 0 2646 441
+cell swamp_hut -3 -1 vanilla -96 -14 keep
+site swamp_hut -1528 -216 1 59392 540 45 45 0 0 1 -4096 4095
+cell swamp_hut -2 -1 vanilla -50 -20 keep
+site swamp_hut -792 -312 1 81515 4742 322 322 75481 0 0 11873 -692
+cell swamp_hut -1 -1 vanilla -19 -11 keep
+site swamp_hut -296 -168 1 55526 762 128 128 0 0 1 -7962 7961
+cell swamp_hut 0 -1 vanilla 11 -26 move 12 -23
+site swamp_hut 184 -408 0 211638 7610 435 435 250130 0 0 15840 1756
+site swamp_hut 200 -360 1 218874 2871 136 136 272999 0 0 4576 1911
+cell swamp_hut 1 -1 vanilla 44 -31 move 42 -29
+site swamp_hut 712 -488 0 92150 12426 391 391 29370 0 0 26642 -2487
+site swamp_hut 680 -456 1 70284 5044 60 60 1485 0 0 5588 6596
+cell swamp_hut 2 -1 vanilla 69 -31 keep
+site swamp_hut 1112 -488 1 101674 3660 296 296 9459 0 0 9172 2061
+cell swamp_hut -4 0 vanilla -118 1 keep
+site swamp_hut -1880 24 0 58140 6567 86 86 0 0 1 -5348 5347
+cell swamp_hut -3 0 vanilla -95 4 keep
+site swamp_hut -1512 72 1 47151 1321 44 44 0 0 1 -16337 16336
+cell swamp_hut -2 0 vanilla -55 6 keep
+site swamp_hut -872 104 1 44668 1157 41 41 0 0 1 -18820 18819
+cell swamp_hut -1 0 vanilla -22 13 keep
+site swamp_hut -344 216 1 46083 847 47 47 0 0 1 -17405 17404
+cell swamp_hut 0 0 vanilla 20 0 keep
+site swamp_hut 328 8 1 82621 1952 41 41 27512 0 0 4359 1148
+cell swamp_hut 1 0 vanilla 49 9 move 51 10
+site swamp_hut 792 152 0 119104 6825 320 320 289702 0 0 10370 -204
+site swamp_hut 824 168 1 105954 4951 275 275 275314 0 0 9645 384
+cell swamp_hut 2 0 vanilla 85 15 keep
+site swamp_hut 1368 248 1 100053 3228 270 270 196936 0 0 5877 888
+cell swamp_hut -4 1 vanilla -113 47 keep
+site swamp_hut -1800 760 1 61777 659 42 42 0 0 1 -1711 1710
+cell swamp_hut -3 1 vanilla -88 49 keep
+site swamp_hut -1400 792 1 49248 1447 46 46 0 0 1 -14240 14239
+cell swamp_hut -2 1 vanilla -58 51 keep
+site swamp_hut -920 824 1 61895 191 34 34 0 0 1 -1593 1592
+cell swamp_hut -1 1 vanilla -15 32 keep
+site swamp_hut -232 520 1 47525 420 37 37 0 0 1 -15963 15962
+cell swamp_hut 0 1 vanilla 20 41 keep
+site swamp_hut 328 664 1 44885 376 42 42 0 0 1 -18603 18602
+cell swamp_hut 1 1 vanilla 36 43 keep
+site swamp_hut 584 696 1 47024 1341 45 45 0 0 1 -16464 16463
+cell swamp_hut 2 1 vanilla 86 48 keep
+site swamp_hut 1384 776 1 50444 1062 52 52 0 0 1 -13044 13043
+cell swamp_hut -4 2 vanilla -114 81 keep
+site swamp_hut -1816 1304 1 65549 3266 88 88 32275 0 0 2061 379
+cell swamp_hut -3 2 vanilla -84 80 keep
+site swamp_hut -1336 1288 1 52004 926 43 43 0 0 1 -11484 11483
+cell swamp_hut -2 2 vanilla -60 73 keep
+site swamp_hut -952 1176 1 39995 541 39 39 0 0 1 -23493 23492
+cell swamp_hut -1 2 vanilla -21 65 keep
+site swamp_hut -328 1048 1 32213 345 30 30 0 0 1 -31275 31274
+cell swamp_hut 0 2 vanilla 14 84 keep
+site swamp_hut 232 1352 1 29886 511 33 33 0 0 1 -33602 33601
+cell swamp_hut 1 2 vanilla 45 84 keep
+site swamp_hut 728 1352 1 42366 352 30 30 0 0 1 -21122 21121
+cell swamp_hut 2 2 vanilla 80 71 keep
+site swamp_hut 1288 1144 1 48693 1192 44 44 0 0 1 -14795 14794
+tally swamp_hut 20261112 kept 30 moved 16 dropped 3
+judge swamp_hut -1500 1400 1 57364 29 26 26 0 0 1 -6124 6123
+judge swamp_hut -1103 1047 1 43672 340 39 39 0 0 1 -19816 19815
+judge swamp_hut -706 694 1 62570 1854 35 35 0 0 1 -918 1700
+judge swamp_hut -309 341 1 43626 598 32 32 0 0 1 -19862 19861
+judge swamp_hut 88 -12 0 125239 3061 527 527 212695 0 0 7457 8092
+judge swamp_hut 485 -365 0 144950 7382 420 420 24795 0 0 21511 1429
+judge swamp_hut 882 -718 1 73782 664 145 145 52861 0 0 3723 713
+judge swamp_hut 1279 -1071 1 70217 2575 129 129 78891 0 0 2042 1334
+cell camp -3 -3 vanilla -86 -84 move -89 -83
+site camp -1368 -1336 0 130933 39975 1838 1838 21988 0 0 27428 22192
+site camp -1416 -1320 1 104556 5311 348 348 11766 0 0 10347 2108
+cell camp -2 -3 vanilla -55 -92 drop
+site camp -872 -1464 0 195826 11200 300 300 203089 0 0 17845 -1938
+cell camp -1 -3 vanilla -31 -105 drop
+site camp -488 -1672 0 144424 22547 1145 1145 100055 0 0 27338 1933
+cell camp 0 -3 vanilla 17 -88 move 15 -86
+site camp 280 -1400 0 304225 9527 1330 1330 547487 0 0 27822 -4110
+site camp 248 -1368 1 312349 1813 217 217 552355 0 0 3119 -1643
+cell camp 1 -3 vanilla 48 -87 move 46 -86
+site camp 776 -1384 0 90998 19351 61 61 206 0 0 11005 -200
+site camp 744 -1368 1 99641 3037 174 174 33188 0 0 6122 3363
+cell camp 2 -3 vanilla 101 -102 keep
+site camp 1624 -1624 0 60975 1566 130 130 0 0 1 -2513 3547
+cell camp -3 -2 vanilla -111 -60 move -111 -61
+site camp -1768 -952 0 169608 6319 140 140 660080 0 0 6222 -432
+site camp -1768 -968 1 169465 3865 109 109 666584 0 0 3884 6245
+cell camp -2 -2 vanilla -65 -52 move -67 -52
+site camp -1032 -824 0 101217 11855 406 406 29687 0 0 24022 -2726
+site camp -1064 -824 1 112294 2960 225 225 63844 0 0 8884 -4043
+cell camp -1 -2 vanilla -11 -70 move -13 -68
+site camp -168 -1112 0 116633 22619 575 575 15733 0 0 31641 -1271
+site camp -200 -1080 1 104143 2471 256 256 34050 0 0 5258 2473
+cell camp 0 -2 vanilla 17 -61 move 14 -58
+site camp 280 -968 0 185282 54958 2077 2077 75249 0 0 57522 3807
+site camp 232 -920 1 263090 4933 236 236 421058 0 0 8651 -1956
+cell camp 1 -2 vanilla 45 -57 keep
+site camp 728 -904 0 60923 2490 165 165 0 0 1 -2565 2581
+cell camp 2 -2 vanilla 96 -66 move 94 -64
+site camp 1544 -1048 0 79890 8843 2 2 0 1 1 2066 7463
+site camp 1512 -1016 1 89482 3855 61 61 24452 0 0 11629 -1395
+cell camp -3 -1 vanilla -99 -32 keep
+site camp -1576 -504 1 84743 1167 67 67 217985 0 0 1056 54
+cell camp -2 -1 vanilla -54 -21 move -55 -20
+site camp -856 -328 0 75357 10530 233 233 61357 0 0 8468 582
+site camp -872 -312 1 68164 5775 210 210 40273 0 0 4676 2542
+cell camp -1 -1 vanilla -10 -21 keep
+site camp -152 -328 0 53183 5688 444 444 0 0 1 -10305 10636
+cell camp 0 -1 vanilla 26 -20 move 27 -22
+site camp 424 -312 0 192300 27879 872 872 508201 0 0 21978 3020
+site camp 440 -344 1 169802 5789 300 300 519285 0 0 10210 3193
+cell camp 1 -1 vanilla 60 -27 move 61 -25
+site camp 968 -424 0 95340 8786 107 107 0 1 1 11200 1777
+site camp 984 -392 1 99434 1409 189 189 11152 0 0 5986 1479
+cell camp 2 -1 vanilla 89 -28 move 88 -23
+site camp 1432 -440 0 232086 26301 425 425 572175 0 0 17200 -759
+site camp 1416 -360 1 267095 3849 255 255 612302 0 0 6122 1600
+cell camp -3 0 vanilla -97 2 keep
+site camp -1544 40 0 48922 644 46 46 0 0 1 -14566 14565
+cell camp -2 0 vanilla -51 14 keep
+site camp -808 232 0 41703 1006 38 38 0 0 1 -21785 21784
+cell camp -1 0 vanilla -9 23 keep
+site camp -136 376 0 50000 640 36 36 0 0 1 -13488 13487
+cell camp 0 0 vanilla 0 3 keep
+site camp 8 56 1 79363 1015 282 282 96879 0 0 542 240
+cell camp 1 0 vanilla 54 6 move 55 7
+site camp 872 104 0 100654 8256 451 451 36371 0 0 6706 2635
+site camp 888 120 1 95240 3402 292 292 25466 0 0 4472 1908
+cell camp 2 0 vanilla 79 5 drop
+site camp 1272 88 0 94149 13554 103 103 4077 0 0 11205 1515
+cell camp -3 1 vanilla -103 53 keep
+site camp -1640 856 0 57541 4430 71 71 0 0 1 -5947 5946
+cell camp -2 1 vanilla -71 40 keep
+site camp -1128 648 0 51310 8336 36 36 0 0 1 -12178 12177
+cell camp -1 1 vanilla -26 50 keep
+site camp -408 808 0 36608 741 33 33 0 0 1 -26880 26879
+cell camp 0 1 vanilla 18 45 keep
+site camp 296 728 0 43225 866 40 40 0 0 1 -20263 20262
+cell camp 1 1 vanilla 58 65 keep
+site camp 936 1048 0 43958 1222 26 26 0 0 1 -19530 19529
+cell camp 2 1 vanilla 80 41 keep
+site camp 1288 664 0 52471 1504 46 46 0 0 1 -11017 11016
+cell camp -3 2 vanilla -83 89 keep
+site camp -1320 1432 0 56040 2298 83 83 0 0 1 -7448 7447
+cell camp -2 2 vanilla -54 74 keep
+site camp -856 1192 0 40280 676 36 36 0 0 1 -23208 23207
+cell camp -1 2 vanilla -14 102 keep
+site camp -216 1640 0 37855 618 39 39 0 0 1 -25633 25632
+cell camp 0 2 vanilla 11 85 keep
+site camp 184 1368 0 30319 523 32 32 0 0 1 -33169 33168
+cell camp 1 2 vanilla 62 95 keep
+site camp 1000 1528 0 46298 788 30 30 0 0 1 -17190 17189
+cell camp 2 2 vanilla 76 93 keep
+site camp 1224 1496 0 46154 438 46 46 0 0 1 -17334 17333
+tally camp 20261112 kept 20 moved 13 dropped 3
+judge camp -1500 1400 0 57170 687 29 29 0 0 1 -6318 6317
+judge camp -1103 1047 0 43726 813 40 40 0 0 1 -19762 19761
+judge camp -706 694 0 62540 1854 36 36 0 0 1 -948 1959
+judge camp -309 341 0 43430 1070 33 33 0 0 1 -20058 20057
+judge camp 88 -12 0 125210 6152 546 546 206291 0 0 7828 7850
+judge camp 485 -365 0 142380 12607 420 420 17855 0 0 22433 4700
+judge camp 882 -718 1 73768 1655 150 150 44504 0 0 3513 949
+judge camp 1279 -1071 1 70630 3867 133 133 73766 0 0 2173 1525
+seed 7932
+cell village -3 -3 vanilla -92 -101 keep
+site village -1464 -1608 0 50696 4290 56 61 0 0 1 -12792 12791
+cell village -2 -3 vanilla -67 -96 keep
+site village -1064 -1528 0 56995 4518 87 96 0 0 1 -6493 6492
+cell village -1 -3 vanilla -33 -84 move -28 -85
+site village -520 -1336 0 71706 16747 73 128 0 1 1 7031 3929
+site village -440 -1352 1 78734 4256 111 144 19057 0 0 2867 603
+cell village 0 -3 vanilla 16 -79 drop
+site village 264 -1256 0 192461 112798 1547 2170 86170 0 0 80594 -13783
+cell village 1 -3 vanilla 52 -96 move 57 -98
+site village 840 -1528 0 302268 29608 967 1181 293427 0 0 46557 -8791
+site village 920 -1560 1 305710 6445 311 574 375321 0 0 13777 -6356
+cell village 2 -3 vanilla 89 -83 drop
+site village 1432 -1320 0 70367 8743 160 204 0 1 1 6369 4238
+cell village -3 -2 vanilla -88 -52 keep
+site village -1400 -824 0 64653 18483 217 230 0 0 1 1165 1467
+cell village -2 -2 vanilla -52 -55 move -56 -53
+site village -824 -872 0 165791 81813 1139 1261 13939 0 0 72607 -5650
+site village -888 -840 1 194783 5184 252 299 461229 0 0 7315 -2462
+cell village -1 -2 vanilla -28 -62 drop
+site village -440 -984 0 118101 78170 1458 1645 23819 0 0 27403 10910
+cell village 0 -2 vanilla 11 -53 drop
+site village 184 -840 0 196826 145057 1382 1575 0 1 1 80258 3693
+cell village 1 -2 vanilla 46 -65 drop
+site village 744 -1032 0 247456 88078 1328 1476 486431 0 0 76299 -2297
+cell village 2 -2 vanilla 69 -66 move 70 -62
+site village 1112 -1048 0 83386 30051 52 82 4931 0 0 18716 -5004
+site village 1128 -984 1 96907 9137 112 222 40427 0 0 14324 -2853
+cell village -3 -1 vanilla -96 -12 move -89 -11
+site village -1528 -184 0 82699 42094 179 199 0 1 1 16916 16135
+site village -1416 -168 1 112713 6011 225 267 46393 0 0 9316 1813
+cell village -2 -1 vanilla -59 -22 move -60 -25
+site village -936 -344 0 183569 47957 235 296 12594 0 0 43354 -7852
+site village -952 -392 1 198386 11087 193 197 53970 0 0 9589 -1235
+cell village -1 -1 vanilla -10 -34 move -17 -32
+site village -152 -536 0 212244 64012 1596 1913 64384 0 0 80866 -19082
+site village -264 -504 1 218481 11953 261 291 990250 0 0 13367 1765
+cell village 0 -1 vanilla 13 -21 drop
+site village 216 -328 0 102230 80318 949 1351 240 0 0 37718 9260
+cell village 1 -1 vanilla 39 -12 drop
+site village 632 -184 0 164564 131866 1563 2013 0 1 1 52533 30624
+cell village 2 -1 vanilla 69 -32 move 70 -28
+site village 1112 -504 0 97389 20509 74 142 0 1 1 13421 3006
+site village 1128 -440 1 104212 6540 120 135 38399 0 0 3578 -1440
+cell village -3 0 vanilla -81 21 move -84 19
+site village -1288 344 0 108168 20123 95 110 0 1 1 9033 -1785
+site village -1336 312 1 108281 10504 127 138 14124 0 0 7714 -422
+cell village -2 0 vanilla -60 7 move -64 3
+site village -952 120 0 133642 35769 148 157 2136 0 0 24355 191
+site village -1016 56 1 154490 10572 155 158 765534 0 0 9486 -1269
+cell village -1 0 vanilla -15 2 drop
+site village -232 40 0 114814 46144 702 778 20668 0 0 48604 -8566
+cell village 0 0 vanilla 20 22 move 18 24
+site village 328 360 0 86297 27243 235 267 49956 0 0 9727 2155
+site village 296 392 1 77952 6958 99 143 59584 0 0 2666 1024
+cell village 1 0 vanilla 45 16 drop
+site village 728 264 0 111673 120046 1535 1567 18750 0 0 46924 5553
+cell village 2 0 vanilla 82 20 move 79 24
+site village 1320 328 0 263379 57495 963 1556 566473 0 0 76158 -8246
+site village 1272 392 1 276178 8369 253 394 501377 0 0 13627 -5507
+cell village -3 1 vanilla -82 42 move -83 41
+site village -1304 680 1 81053 12263 91 100 21750 0 0 8332 613
+site village -1320 664 1 81762 10531 83 91 32131 0 0 7954 53
+cell village -2 1 vanilla -52 53 keep
+site village -824 856 1 76234 9205 72 78 94326 0 0 6276 -998
+cell village -1 1 vanilla -16 59 keep
+site village -248 952 0 53525 4537 64 69 0 0 1 -9963 9962
+cell village 0 1 vanilla 11 53 keep
+site village 184 856 0 47316 3118 48 49 0 0 1 -16172 16171
+cell village 1 1 vanilla 54 41 drop
+site village 872 664 0 70414 15851 165 173 0 1 1 6926 2996
+cell village 2 1 vanilla 83 40 drop
+site village 1336 648 0 153551 100286 938 991 1293 0 0 60881 2770
+cell village -3 2 vanilla -83 89 keep
+site village -1320 1432 0 48371 4899 43 44 0 0 1 -15117 15116
+cell village -2 2 vanilla -47 70 keep
+site village -744 1128 0 58148 5227 50 51 0 0 1 -5340 5339
+cell village -1 2 vanilla -20 72 keep
+site village -312 1160 0 49223 16543 41 41 0 0 1 -14265 14264
+cell village 0 2 vanilla 14 93 keep
+site village 232 1496 0 34835 2213 33 33 0 0 1 -28653 28652
+cell village 1 2 vanilla 58 74 keep
+site village 936 1192 0 57640 9797 169 211 0 0 1 -5848 6547
+cell village 2 2 vanilla 84 92 keep
+site village 1352 1480 0 49386 4006 52 55 0 0 1 -14102 14101
+tally village 7932 kept 12 moved 13 dropped 11
+judge village -1500 1400 0 46189 4088 42 43 0 0 1 -17299 17298
+judge village -1103 1047 0 59378 5293 64 81 0 0 1 -4110 4211
+judge village -706 694 0 65038 8553 70 74 0 1 1 742 1087
+judge village -309 341 0 68792 17462 2 5 0 1 1 4280 2049
+judge village 88 -12 0 152044 33628 709 1150 91735 0 0 39250 -20251
+judge village 485 -365 0 224546 146273 1049 1184 3295 0 0 109858 2161
+judge village 882 -718 0 150629 143065 1940 2439 18466 0 0 68332 -411
+judge village 1279 -1071 0 74997 24329 312 469 14954 0 0 10485 1115
+cell outpost -4 -4 vanilla -121 -128 keep
+site outpost -1928 -2040 0 55315 2448 81 82 0 0 1 -8173 8172
+cell outpost -3 -4 vanilla -79 -119 keep
+site outpost -1256 -1896 1 70281 5581 104 106 59180 0 0 3363 -379
+cell outpost -2 -4 vanilla -43 -114 keep
+site outpost -680 -1816 0 56571 2183 54 55 0 0 1 -6917 6916
+cell outpost -1 -4 vanilla -32 -115 keep
+site outpost -504 -1832 0 58324 3873 58 65 0 0 1 -5164 5163
+cell outpost 0 -4 vanilla 15 -115 keep
+site outpost 248 -1832 0 52648 2819 41 51 0 0 1 -10840 10839
+cell outpost 1 -4 vanilla 34 -105 move 35 -105
+site outpost 552 -1672 0 97776 6702 441 611 31402 0 0 23312 -6690
+site outpost 568 -1672 1 98095 3706 127 154 25928 0 0 13163 -3510
+cell outpost 2 -4 vanilla 81 -112 move 82 -114
+site outpost 1304 -1784 0 103859 23696 367 397 28329 0 0 31715 -2397
+site outpost 1320 -1816 1 102787 5103 157 222 10498 0 0 3793 3590
+cell outpost -4 -3 vanilla -108 -83 keep
+site outpost -1720 -1320 1 72742 7974 126 131 68710 0 0 4599 -756
+cell outpost -3 -3 vanilla -96 -76 keep
+site outpost -1528 -1208 1 76685 3101 162 164 73064 0 0 7437 -3950
+cell outpost -2 -3 vanilla -52 -79 keep
+site outpost -824 -1256 1 82439 3227 141 143 28707 0 0 6040 -1216
+cell outpost -1 -3 vanilla -29 -86 keep
+site outpost -456 -1368 1 77674 1881 66 75 24561 0 0 2114 71
+cell outpost 0 -3 vanilla 5 -84 move 6 -87
+site outpost 88 -1336 0 65358 5951 16 25 0 1 1 846 5600
+site outpost 104 -1384 1 78147 3521 195 274 31486 0 0 12976 -1135
+cell outpost 1 -3 vanilla 51 -90 move 52 -89
+site outpost 824 -1432 0 285276 4182 380 406 313084 0 0 12442 -1853
+site outpost 840 -1416 1 285241 4138 195 200 333472 0 0 4210 -245
+cell outpost 2 -3 vanilla 66 -81 drop
+site outpost 1064 -1288 0 171471 62538 1808 1967 56551 0 0 58309 -4767
+cell outpost -4 -2 vanilla -112 -57 keep
+site outpost -1784 -904 0 52380 3231 59 70 0 0 1 -11108 11107
+cell outpost -3 -2 vanilla -84 -60 keep
+site outpost -1336 -952 1 73086 7665 159 162 34710 0 0 2338 2176
+cell outpost -2 -2 vanilla -57 -45 drop
+site outpost -904 -712 0 118030 40656 1097 1111 3158 0 0 21979 14338
+cell outpost -1 -2 vanilla -18 -53 move -20 -51
+site outpost -280 -840 0 222035 23233 364 392 42596 0 0 59272 -12945
+site outpost -312 -808 1 214343 7731 196 240 701504 0 0 13344 289
+cell outpost 0 -2 vanilla 13 -63 drop
+site outpost 216 -1000 0 90582 19073 352 398 0 1 1 9429 6127
+cell outpost 1 -2 vanilla 32 -58 move 36 -54
+site outpost 520 -920 0 188578 82614 1580 1709 28992 0 0 62622 5161
+site outpost 584 -856 1 299415 5280 275 390 606487 0 0 14067 -3071
+cell outpost 2 -2 vanilla 70 -48 move 69 -49
+site outpost 1128 -760 0 105609 18676 641 722 24601 0 0 10319 8919
+site outpost 1112 -776 1 100973 4553 216 302 9082 0 0 9425 212
+cell outpost -4 -1 vanilla -124 -23 keep
+site outpost -1976 -360 0 54394 2819 69 84 0 0 1 -9094 9093
+cell outpost -3 -1 vanilla -76 -9 move -78 -9
+site outpost -1208 -136 0 148815 3619 128 132 44710 0 0 28346 -4406
+site outpost -1240 -136 1 150762 3172 137 151 70071 0 0 4150 -972
+cell outpost -2 -1 vanilla -55 -13 move -52 -9
+site outpost -872 -200 0 131356 36519 246 274 0 1 1 21788 16289
+site outpost -824 -136 1 186040 3241 118 123 76958 0 0 3029 -16
+cell outpost -1 -1 vanilla -12 -24 move -16 -28
+site outpost -184 -376 0 127256 42267 1463 1565 75109 0 0 26852 10570
+site outpost -248 -440 1 210736 8119 296 316 964169 0 0 13304 -1087
+cell outpost 0 -1 vanilla 0 -25 move 0 -26
+site outpost 8 -392 0 107470 13946 546 729 19895 0 0 17069 3908
+site outpost 8 -408 1 105123 6032 216 332 21394 0 0 11782 2457
+cell outpost 1 -1 vanilla 43 -28 move 42 -27
+site outpost 696 -440 0 303164 6257 436 525 1027404 0 0 7185 -1740
+site outpost 680 -424 1 305434 5317 238 261 1012464 0 0 4827 -1509
+cell outpost 2 -1 vanilla 75 -14 move 72 -17
+site outpost 1208 -216 0 167231 65813 1613 1668 98650 0 0 54896 3064
+site outpost 1160 -264 1 103479 6611 344 444 29757 0 0 14335 3063
+cell outpost -4 0 vanilla -121 2 keep
+site outpost -1928 40 1 73462 6997 56 57 14687 0 0 2781 2435
+cell outpost -3 0 vanilla -75 3 keep
+site outpost -1192 56 1 149850 5463 105 108 60342 0 0 4830 328
+cell outpost -2 0 vanilla -63 9 move -64 8
+site outpost -1000 152 0 136424 22561 144 148 729774 0 0 21776 -3551
+site outpost -1016 136 1 143609 7907 156 157 752798 0 0 13717 -902
+cell outpost -1 0 vanilla -22 3 move -19 0
+site outpost -344 56 0 83183 23722 379 410 10288 0 0 18671 5651
+site outpost -296 8 1 127633 6070 314 343 78151 0 0 7343 -373
+cell outpost 0 0 vanilla 10 5 move 8 6
+site outpost 168 88 0 118370 14887 494 553 85702 0 0 24948 -1490
+site outpost 136 104 1 117988 7089 276 288 338376 0 0 9271 -1200
+cell outpost 1 0 vanilla 44 2 drop
+site outpost 712 40 0 75713 23320 57 103 0 1 1 11201 10028
+cell outpost 2 0 vanilla 65 9 drop
+site outpost 1048 152 0 121202 30220 963 1013 4593 0 0 31511 14598
+cell outpost -4 1 vanilla -120 35 keep
+site outpost -1912 568 1 70682 6758 170 174 22052 0 0 7194 -1595
+cell outpost -3 1 vanilla -96 52 keep
+site outpost -1528 840 0 56382 5888 67 68 0 0 1 -7106 7105
+cell outpost -2 1 vanilla -46 42 keep
+site outpost -728 680 1 66209 7746 60 64 14682 0 0 2275 1329
+cell outpost -1 1 vanilla -22 44 keep
+site outpost -344 712 1 69046 5253 62 65 64573 0 0 2865 890
+cell outpost 0 1 vanilla 20 53 keep
+site outpost 328 856 0 48395 1695 52 53 0 0 1 -15093 15092
+cell outpost 1 1 vanilla 55 42 move 54 43
+site outpost 888 680 0 71482 6833 126 131 0 1 1 5464 1529
+site outpost 872 696 1 70022 4717 134 136 14170 0 0 6534 -503
+cell outpost 2 1 vanilla 75 49 drop
+site outpost 1208 792 0 167668 21526 386 392 353269 0 0 24226 362
+cell outpost -4 2 vanilla -113 71 drop
+site outpost -1800 1144 0 64001 3220 38 39 0 0 1 513 -412
+cell outpost -3 2 vanilla -87 75 keep
+site outpost -1384 1208 0 56672 2327 44 47 0 0 1 -6816 6815
+cell outpost -2 2 vanilla -52 65 keep
+site outpost -824 1048 0 62290 3873 119 122 0 0 1 -1198 1489
+cell outpost -1 2 vanilla -21 65 keep
+site outpost -328 1048 0 53886 11314 45 45 0 0 1 -9602 9601
+cell outpost 0 2 vanilla 9 75 keep
+site outpost 152 1208 0 37645 1168 33 33 0 0 1 -25843 25842
+cell outpost 1 2 vanilla 42 77 keep
+site outpost 680 1240 0 49181 1966 53 54 0 0 1 -14307 14306
+cell outpost 2 2 vanilla 76 86 keep
+site outpost 1224 1384 0 50487 2582 54 56 0 0 1 -13001 13000
+tally outpost 7932 kept 25 moved 17 dropped 7
+judge outpost -1500 1400 0 46005 2038 41 42 0 0 1 -17483 17482
+judge outpost -1103 1047 0 59486 2562 66 67 0 0 1 -4002 4001
+judge outpost -706 694 0 64720 1218 64 68 0 1 1 1232 706
+judge outpost -309 341 0 66670 14643 0 1 1527 0 0 2158 2866
+judge outpost 88 -12 0 156663 9053 417 454 448354 0 0 29518 -11002
+judge outpost 485 -365 0 224848 97368 1008 1036 21415 0 0 82568 903
+judge outpost 882 -718 0 150067 71432 1940 2139 36245 0 0 47905 4963
+judge outpost 1279 -1071 1 72717 4179 157 245 31460 0 0 1568 3345
+cell desert_pyramid -4 -4 vanilla -120 -121 keep
+site desert_pyramid -1912 -1928 0 53174 1896 54 54 0 0 1 -10314 10313
+cell desert_pyramid -3 -4 vanilla -93 -124 keep
+site desert_pyramid -1480 -1976 0 58297 636 56 56 0 0 1 -5191 5190
+cell desert_pyramid -2 -4 vanilla -44 -107 keep
+site desert_pyramid -696 -1704 0 52423 2041 60 60 0 0 1 -11065 11064
+cell desert_pyramid -1 -4 vanilla -29 -112 keep
+site desert_pyramid -456 -1784 0 53452 1675 75 75 0 0 1 -10036 10035
+cell desert_pyramid 0 -4 vanilla 13 -116 keep
+site desert_pyramid 216 -1848 0 53074 1717 104 104 0 0 1 -10414 10413
+cell desert_pyramid 1 -4 vanilla 40 -114 move 37 -110
+site desert_pyramid 648 -1816 0 166944 30429 1565 1565 72975 0 0 48083 -17299
+site desert_pyramid 600 -1752 1 96196 3769 207 207 12045 0 0 5002 4875
+cell desert_pyramid 2 -4 vanilla 80 -121 move 80 -120
+site desert_pyramid 1288 -1928 0 95788 11541 211 211 2447 0 0 6279 9547
+site desert_pyramid 1288 -1912 1 102657 5905 228 228 9776 0 0 12469 2522
+cell desert_pyramid -4 -3 vanilla -115 -92 keep
+site desert_pyramid -1832 -1464 1 70303 2233 85 85 72546 0 0 3306 -1048
+cell desert_pyramid -3 -3 vanilla -78 -91 keep
+site desert_pyramid -1240 -1448 0 61295 3196 123 123 0 0 1 -2193 2264
+cell desert_pyramid -2 -3 vanilla -60 -88 keep
+site desert_pyramid -952 -1400 0 62372 1955 153 153 0 0 1 -1116 2717
+cell desert_pyramid -1 -3 vanilla -12 -96 keep
+site desert_pyramid -184 -1528 1 66335 4685 187 187 12955 0 0 2847 2155
+cell desert_pyramid 0 -3 vanilla 14 -77 drop
+site desert_pyramid 232 -1224 0 127991 41452 1547 1547 69711 0 0 28401 12316
+cell desert_pyramid 1 -3 vanilla 36 -84 move 35 -84
+site desert_pyramid 584 -1336 0 77895 5037 435 435 4901 0 0 4420 4039
+site desert_pyramid 568 -1336 1 77125 1523 110 110 6053 0 0 4750 1297
+cell desert_pyramid 2 -3 vanilla 84 -91 move 85 -89
+site desert_pyramid 1352 -1448 0 116351 19992 1200 1200 71714 0 0 16463 16739
+site desert_pyramid 1368 -1416 1 100681 4060 106 106 38051 0 0 7402 5303
+cell desert_pyramid -4 -2 vanilla -126 -46 keep
+site desert_pyramid -2008 -728 0 57516 1048 79 79 0 0 1 -5972 5971
+cell desert_pyramid -3 -2 vanilla -93 -61 keep
+site desert_pyramid -1480 -968 0 56583 2158 41 41 0 0 1 -6905 6904
+cell desert_pyramid -2 -2 vanilla -43 -63 move -42 -63
+site desert_pyramid -680 -1000 0 97103 6037 410 410 379273 0 0 3090 1686
+site desert_pyramid -664 -1000 1 94260 1785 123 123 50487 0 0 210 2526
+cell desert_pyramid -1 -2 vanilla -12 -54 move -11 -52
+site desert_pyramid -184 -856 0 251629 6560 136 136 702825 0 0 10098 -695
+site desert_pyramid -168 -824 1 248530 5734 101 101 736776 0 0 6556 1115
+cell desert_pyramid 0 -2 vanilla 15 -44 move 11 -49
+site desert_pyramid 248 -696 0 224335 28862 657 657 42152 0 0 55473 -2618
+site desert_pyramid 184 -776 1 262173 4990 186 186 74932 0 0 9013 -2489
+cell desert_pyramid 1 -2 vanilla 34 -47 move 35 -48
+site desert_pyramid 552 -744 0 306859 1195 425 425 721766 0 0 5735 -798
+site desert_pyramid 568 -760 1 307156 2150 269 269 709757 0 0 6471 -2781
+cell desert_pyramid 2 -2 vanilla 73 -45 move 69 -49
+site desert_pyramid 1176 -712 0 163584 21515 745 745 51134 0 0 65537 -16809
+site desert_pyramid 1112 -776 1 100842 2668 186 186 16699 0 0 9192 -544
+cell desert_pyramid -4 -1 vanilla -123 -21 keep
+site desert_pyramid -1960 -328 0 56872 1316 94 94 0 0 1 -6616 6615
+cell desert_pyramid -3 -1 vanilla -78 -12 move -80 -9
+site desert_pyramid -1240 -184 0 127431 33825 355 355 46725 0 0 35695 -6523
+site desert_pyramid -1272 -136 1 150867 2042 159 159 485134 0 0 2083 212
+cell desert_pyramid -2 -1 vanilla -42 -30 keep
+site desert_pyramid -664 -472 1 228940 5454 153 153 815206 0 0 5289 -1133
+cell desert_pyramid -1 -1 vanilla -13 -21 drop
+site desert_pyramid -200 -328 0 137286 27284 1161 1161 36842 0 0 25391 -1207
+cell desert_pyramid 0 -1 vanilla 21 -10 drop
+site desert_pyramid 344 -152 0 228004 6356 448 448 656186 0 0 38093 -10041
+cell desert_pyramid 1 -1 vanilla 54 -26 drop
+site desert_pyramid 872 -408 0 177799 39780 935 935 9580 0 0 32086 21420
+cell desert_pyramid 2 -1 vanilla 85 -9 drop
+site desert_pyramid 1368 -136 0 181044 29889 1317 1317 57738 0 0 33436 4951
+cell desert_pyramid -4 0 vanilla -126 22 keep
+site desert_pyramid -2008 360 1 98615 2997 121 121 244595 0 0 6838 -875
+cell desert_pyramid -3 0 vanilla -77 11 move -76 10
+site desert_pyramid -1224 184 0 140264 10604 155 155 635030 0 0 21643 -3676
+site desert_pyramid -1208 168 1 144615 2355 152 152 658468 0 0 13029 510
+cell desert_pyramid -2 0 vanilla -41 16 keep
+site desert_pyramid -648 264 1 93578 2203 87 87 481806 0 0 2916 709
+cell desert_pyramid -1 0 vanilla -26 21 keep
+site desert_pyramid -408 344 1 83111 4980 0 0 52592 0 0 10196 -1925
+cell desert_pyramid 0 0 vanilla 9 11 move 8 11
+site desert_pyramid 152 184 0 86033 5354 249 249 46445 0 0 20795 -3089
+site desert_pyramid 136 184 1 88131 2741 249 249 59102 0 0 10131 -587
+cell desert_pyramid 1 0 vanilla 51 8 move 55 4
+site desert_pyramid 824 136 0 292789 11724 1235 1235 441634 0 0 46017 -16232
+site desert_pyramid 888 72 1 305785 1733 302 302 516431 0 0 5314 -910
+cell desert_pyramid 2 0 vanilla 73 7 move 75 5
+site desert_pyramid 1176 120 0 294029 12125 1196 1196 610346 0 0 44654 -7964
+site desert_pyramid 1208 88 1 304002 1733 190 190 656621 0 0 4966 -1228
+cell desert_pyramid -4 1 vanilla -128 51 keep
+site desert_pyramid -2040 824 0 56462 682 67 67 0 0 1 -7026 7025
+cell desert_pyramid -3 1 vanilla -89 43 keep
+site desert_pyramid -1416 696 1 77099 1511 59 59 45654 0 0 5698 -1577
+cell desert_pyramid -2 1 vanilla -62 42 keep
+site desert_pyramid -984 680 1 85799 2378 112 112 60064 0 0 4157 -388
+cell desert_pyramid -1 1 vanilla -9 39 keep
+site desert_pyramid -136 632 0 57511 1597 58 58 0 0 1 -5977 5976
+cell desert_pyramid 0 1 vanilla 21 44 keep
+site desert_pyramid 344 712 0 60232 3991 158 158 0 0 1 -3256 3319
+cell desert_pyramid 1 1 vanilla 51 37 keep
+site desert_pyramid 824 600 1 70515 2266 188 188 39265 0 0 7027 -2402
+cell desert_pyramid 2 1 vanilla 79 52 move 80 53
+site desert_pyramid 1272 840 0 143426 6052 308 308 309971 0 0 9867 -52
+site desert_pyramid 1288 856 1 137926 5568 263 263 294089 0 0 8130 -230
+cell desert_pyramid -4 2 vanilla -126 73 keep
+site desert_pyramid -2008 1176 0 61976 399 41 41 0 0 1 -1512 1929
+cell desert_pyramid -3 2 vanilla -82 78 keep
+site desert_pyramid -1304 1256 0 56335 1887 34 34 0 0 1 -7153 7152
+cell desert_pyramid -2 2 vanilla -43 87 keep
+site desert_pyramid -680 1400 0 48063 1355 41 41 0 0 1 -15425 15424
+cell desert_pyramid -1 2 vanilla -30 80 keep
+site desert_pyramid -472 1288 0 54277 10984 40 40 0 0 1 -9211 9210
+cell desert_pyramid 0 2 vanilla 20 70 keep
+site desert_pyramid 328 1128 0 59620 5858 41 41 0 0 1 -3868 3867
+cell desert_pyramid 1 2 vanilla 55 66 keep
+site desert_pyramid 888 1064 1 76413 5609 252 252 91271 0 0 4781 304
+cell desert_pyramid 2 2 vanilla 70 81 keep
+site desert_pyramid 1128 1304 0 52810 2237 52 52 0 0 1 -10678 10677
+tally desert_pyramid 7932 kept 29 moved 15 dropped 5
+judge desert_pyramid -1500 1400 0 45837 1123 40 40 0 0 1 -17651 17650
+judge desert_pyramid -1103 1047 0 59442 1592 67 67 0 0 1 -4046 4045
+judge desert_pyramid -706 694 0 64692 573 56 56 0 1 1 896 143
+judge desert_pyramid -309 341 0 66554 11131 0 0 9953 0 0 2042 2613
+judge desert_pyramid 88 -12 0 157147 5990 426 426 456170 0 0 26957 -5972
+judge desert_pyramid 485 -365 0 218312 70232 817 869 25789 0 0 72734 6462
+judge desert_pyramid 882 -718 0 153364 36010 1884 1884 47847 0 0 46892 3000
+judge desert_pyramid 1279 -1071 1 72062 2550 100 100 37538 0 0 441 2521
+cell igloo -4 -4 vanilla -125 -113 keep
+site igloo -1992 -1800 0 61408 2357 151 151 0 0 1 -2080 2328
+cell igloo -3 -4 vanilla -73 -116 move -75 -118
+site igloo -1160 -1848 0 67787 9179 128 128 0 0 1 4299 -915
+site igloo -1192 -1880 1 70122 3473 163 163 29585 0 0 5500 -75
+cell igloo -2 -4 vanilla -49 -123 keep
+site igloo -776 -1960 1 76480 843 175 175 37185 0 0 2017 -54
+cell igloo -1 -4 vanilla -10 -128 keep
+site igloo -152 -2040 1 73694 1174 65 65 66351 0 0 1180 -195
+cell igloo 0 -4 vanilla 9 -108 keep
+site igloo 152 -1720 0 60434 2133 55 55 0 0 1 -3054 3053
+cell igloo 1 -4 vanilla 36 -106 keep
+site igloo 584 -1688 1 97272 384 16 16 13598 0 0 7160 -1027
+cell igloo 2 -4 vanilla 75 -113 drop
+site igloo 1208 -1800 0 172458 19033 877 877 58782 0 0 25157 -1011
+cell igloo -4 -3 vanilla -106 -84 keep
+site igloo -1688 -1336 1 71093 961 57 57 110104 0 0 1298 879
+cell igloo -3 -3 vanilla -92 -83 keep
+site igloo -1464 -1320 1 78012 1270 143 143 90873 0 0 5216 -979
+cell igloo -2 -3 vanilla -50 -88 keep
+site igloo -792 -1400 0 60687 1512 93 93 0 0 1 -2801 4051
+cell igloo -1 -3 vanilla -26 -96 move -25 -96
+site igloo -408 -1528 0 74316 2940 207 207 0 0 0 10828 -6277
+site igloo -392 -1528 1 73138 2548 177 177 24089 0 0 9650 -3336
+cell igloo 0 -3 vanilla 0 -93 move 1 -92
+site igloo 8 -1480 0 64617 300 190 190 0 1 1 229 229
+site igloo 24 -1464 1 64942 381 225 225 3915 0 0 430 62
+cell igloo 1 -3 vanilla 45 -84 move 48 -81
+site igloo 728 -1336 0 229362 30946 1491 1491 276970 0 0 45126 -1188
+site igloo 776 -1288 1 279123 994 169 169 345762 0 0 1710 -138
+cell igloo 2 -3 vanilla 69 -83 move 71 -87
+site igloo 1112 -1320 0 100535 12246 658 658 17985 0 0 23735 -1496
+site igloo 1144 -1384 1 99736 1090 106 106 21667 0 0 3316 2896
+cell igloo -4 -2 vanilla -126 -46 keep
+site igloo -2008 -728 0 57511 779 79 79 0 0 1 -5977 5976
+cell igloo -3 -2 vanilla -94 -61 keep
+site igloo -1496 -968 0 56051 668 51 51 0 0 1 -7437 7436
+cell igloo -2 -2 vanilla -44 -55 move -41 -51
+site igloo -696 -872 0 174653 17275 884 884 79454 0 0 27570 -2121
+site igloo -648 -808 1 226050 929 129 129 588744 0 0 2293 428
+cell igloo -1 -2 vanilla -12 -54 move -11 -52
+site igloo -184 -856 0 251569 5107 131 131 705605 0 0 7799 -168
+site igloo -168 -824 1 248451 4023 93 93 737353 0 0 8379 394
+cell igloo 0 -2 vanilla 15 -60 move 11 -62
+site igloo 248 -952 0 110586 15655 1345 1345 17787 0 0 26606 8257
+site igloo 184 -984 1 101699 1265 53 53 19556 0 0 12215 -4151
+cell igloo 1 -2 vanilla 34 -48 move 34 -47
+site igloo 552 -760 0 306370 2859 469 469 707554 0 0 7262 -1523
+site igloo 552 -744 1 306877 380 334 334 723937 0 0 4127 -383
+cell igloo 2 -2 vanilla 73 -45 move 70 -49
+site igloo 1176 -712 0 164930 18745 705 705 51656 0 0 59557 -12518
+site igloo 1128 -776 1 100242 2855 262 262 32108 0 0 864 2574
+cell igloo -4 -1 vanilla -113 -13 keep
+site igloo -1800 -200 1 69808 723 177 177 55544 0 0 303 220
+cell igloo -3 -1 vanilla -93 -28 move -92 -27
+site igloo -1480 -440 0 90201 4488 227 227 51612 0 0 6899 1110
+site igloo -1464 -424 1 93852 3806 225 225 49977 0 0 9886 98
+cell igloo -2 -1 vanilla -57 -30 keep
+site igloo -904 -472 1 204608 1445 201 201 618354 0 0 5143 -1261
+cell igloo -1 -1 vanilla -27 -13 move -24 -12
+site igloo -424 -200 0 137874 13413 269 269 19341 0 0 22162 10280
+site igloo -376 -184 1 177835 762 236 236 755091 0 0 3866 1301
+cell igloo 0 -1 vanilla 7 -10 move 12 -11
+site igloo 120 -152 0 113373 9552 849 849 30280 0 0 16131 3744
+site igloo 200 -168 1 65744 2439 15 15 9170 0 0 1232 6541
+cell igloo 1 -1 vanilla 39 -18 move 37 -20
+site igloo 632 -280 0 280217 7811 310 310 874017 0 0 8430 1005
+site igloo 600 -312 1 291110 1788 307 307 913995 0 0 7880 391
+cell igloo 2 -1 vanilla 71 -25 move 71 -26
+site igloo 1144 -392 0 103366 2604 13 13 26512 0 0 12446 -3144
+site igloo 1144 -408 1 102806 1494 14 14 38997 0 0 1906 -11
+cell igloo -4 0 vanilla -107 22 keep
+site igloo -1704 360 1 100643 1820 209 209 264614 0 0 3912 125
+cell igloo -3 0 vanilla -82 19 keep
+site igloo -1304 312 1 110058 1904 109 109 14124 0 0 1497 -101
+cell igloo -2 0 vanilla -46 0 keep
+site igloo -728 8 1 151115 2428 195 195 769944 0 0 4184 2976
+cell igloo -1 0 vanilla -31 5 keep
+site igloo -488 88 1 120739 2703 183 183 39966 0 0 3506 5206
+cell igloo 0 0 vanilla 5 19 move 4 20
+site igloo 88 312 0 75987 11960 45 45 41505 0 0 10923 -2102
+site igloo 72 328 1 65123 237 71 71 19683 0 0 427 3383
+cell igloo 1 0 vanilla 46 8 move 41 7
+site igloo 744 136 0 141665 23354 1252 1252 53981 0 0 47519 -5325
+site igloo 664 120 1 65187 667 13 13 3713 0 0 675 2522
+cell igloo 2 0 vanilla 68 15 move 67 14
+site igloo 1096 248 0 104158 5917 539 539 26496 0 0 4303 3741
+site igloo 1080 232 1 100445 1505 97 97 21688 0 0 6168 213
+cell igloo -4 1 vanilla -118 35 keep
+site igloo -1880 568 1 70522 2801 130 130 32102 0 0 2471 -517
+cell igloo -3 1 vanilla -79 43 keep
+site igloo -1256 696 1 85166 2561 111 111 173701 0 0 6250 -412
+cell igloo -2 1 vanilla -52 50 keep
+site igloo -824 808 1 79831 2284 69 69 92109 0 0 3488 -944
+cell igloo -1 1 vanilla -24 47 move -25 47
+site igloo -376 760 0 67659 4290 84 84 41366 0 0 3920 -72
+site igloo -392 760 1 65298 1087 83 83 42149 0 0 1810 1680
+cell igloo 0 1 vanilla 6 52 keep
+site igloo 104 840 0 47268 935 37 37 0 0 1 -16220 16219
+cell igloo 1 1 vanilla 37 45 keep
+site igloo 600 728 0 55045 252 61 61 0 0 1 -8443 8442
+cell igloo 2 1 vanilla 65 36 drop
+site igloo 1048 584 0 115032 13088 439 439 1045 0 0 17752 5020
+cell igloo -4 2 vanilla -126 81 keep
+site igloo -2008 1304 0 49854 6352 37 37 0 0 1 -13634 13633
+cell igloo -3 2 vanilla -75 70 keep
+site igloo -1192 1128 0 60058 870 66 66 0 0 1 -3430 3429
+cell igloo -2 2 vanilla -43 71 keep
+site igloo -680 1144 0 56685 696 38 38 0 0 1 -6803 6802
+cell igloo -1 2 vanilla -24 65 keep
+site igloo -376 1048 0 62077 625 45 45 0 0 1 -1411 1851
+cell igloo 0 2 vanilla 19 78 keep
+site igloo 312 1256 0 49624 2611 37 37 0 0 1 -13864 13863
+cell igloo 1 2 vanilla 48 66 keep
+site igloo 776 1064 1 65645 3116 152 152 23394 0 0 2157 -87
+cell igloo 2 2 vanilla 70 81 keep
+site igloo 1128 1304 0 52841 1404 51 51 0 0 1 -10647 10646
+tally igloo 7932 kept 28 moved 19 dropped 2
+judge igloo -1500 1400 0 45668 375 39 39 0 0 1 -17820 17819
+judge igloo -1103 1047 0 59493 842 64 64 0 0 1 -3995 3994
+judge igloo -706 694 1 64780 95 53 53 8791 0 0 1095 7
+judge igloo -309 341 1 65394 340 0 0 18300 0 0 882 3784
+judge igloo 88 -12 0 157355 2554 412 412 463989 0 0 13978 -2259
+judge igloo 485 -365 0 218497 39666 760 760 32706 0 0 69627 3971
+judge igloo 882 -718 0 147998 8955 1593 1593 53307 0 0 36925 6308
+judge igloo 1279 -1071 1 71756 2368 84 84 48931 0 0 413 2155
+cell jungle_temple -4 -4 vanilla -116 -113 keep
+site jungle_temple -1848 -1800 0 51918 3906 79 79 0 0 1 -11570 11569
+cell jungle_temple -3 -4 vanilla -88 -108 keep
+site jungle_temple -1400 -1720 0 54377 703 79 79 0 0 1 -9111 9110
+cell jungle_temple -2 -4 vanilla -63 -115 keep
+site jungle_temple -1000 -1832 0 62063 1541 154 154 0 0 1 -1425 2085
+cell jungle_temple -1 -4 vanilla -25 -120 keep
+site jungle_temple -392 -1912 0 60709 1534 67 67 0 0 1 -2779 2778
+cell jungle_temple 0 -4 vanilla 18 -108 keep
+site jungle_temple 296 -1720 0 56146 831 115 115 0 0 1 -7342 7341
+cell jungle_temple 1 -4 vanilla 45 -122 keep
+site jungle_temple 728 -1944 1 98715 4308 124 124 32295 0 0 7785 824
+cell jungle_temple 2 -4 vanilla 85 -105 drop
+site jungle_temple 1368 -1672 0 102399 8509 771 771 45054 0 0 16335 4971
+cell jungle_temple -4 -3 vanilla -124 -75 keep
+site jungle_temple -1976 -1192 0 50198 1069 51 51 0 0 1 -13290 13289
+cell jungle_temple -3 -3 vanilla -93 -83 keep
+site jungle_temple -1480 -1320 1 77533 1692 140 140 91694 0 0 6678 -1456
+cell jungle_temple -2 -3 vanilla -57 -88 keep
+site jungle_temple -904 -1400 0 62017 882 124 124 0 0 1 -1471 1470
+cell jungle_temple -1 -3 vanilla -26 -88 keep
+site jungle_temple -408 -1400 1 78377 1365 134 134 32272 0 0 2418 -24
+cell jungle_temple 0 -3 vanilla 6 -84 move 6 -83
+site jungle_temple 104 -1336 0 69042 12270 67 67 10293 0 0 4530 3625
+site jungle_temple 104 -1320 1 66675 6311 87 87 5556 0 0 1983 5380
+cell jungle_temple 1 -3 vanilla 45 -76 keep
+site jungle_temple 728 -1208 1 276816 1395 326 326 358932 0 0 3583 -601
+cell jungle_temple 2 -3 vanilla 77 -91 move 72 -96
+site jungle_temple 1240 -1448 0 192530 24680 899 899 319031 0 0 29919 4478
+site jungle_temple 1160 -1528 1 287190 3682 296 296 368951 0 0 4363 -1167
+cell jungle_temple -4 -2 vanilla -117 -62 keep
+site jungle_temple -1864 -984 0 57418 3589 44 44 0 0 1 -6070 6069
+cell jungle_temple -3 -2 vanilla -84 -53 move -83 -52
+site jungle_temple -1336 -840 0 64795 1102 213 213 1106 0 0 1307 934
+site jungle_temple -1320 -824 1 66336 3740 221 221 14282 0 0 2408 3839
+cell jungle_temple -2 -2 vanilla -58 -47 move -54 -51
+site jungle_temple -920 -744 0 138901 25132 753 753 30898 0 0 34276 -1359
+site jungle_temple -856 -808 1 196356 1697 235 235 529445 0 0 4281 -1271
+cell jungle_temple -1 -2 vanilla -26 -46 move -28 -44
+site jungle_temple -408 -728 0 96939 17943 335 335 1578 0 0 10539 5848
+site jungle_temple -440 -696 1 104288 7067 372 372 10035 0 0 14176 174
+cell jungle_temple 0 -2 vanilla 1 -60 keep
+site jungle_temple 24 -952 1 259928 3338 151 151 587531 0 0 10051 -2653
+cell jungle_temple 1 -2 vanilla 43 -64 move 42 -63
+site jungle_temple 696 -1016 0 278411 5395 611 611 506407 0 0 23442 -2786
+site jungle_temple 680 -1000 1 281120 6258 400 400 514040 0 0 10598 1995
+cell jungle_temple 2 -2 vanilla 82 -61 keep
+site jungle_temple 1320 -968 1 80916 5018 4 4 16210 0 0 11284 -4034
+cell jungle_temple -4 -1 vanilla -118 -13 keep
+site jungle_temple -1880 -200 1 68244 4468 143 143 12419 0 0 4756 -94
+cell jungle_temple -3 -1 vanilla -74 -20 move -75 -24
+site jungle_temple -1176 -312 0 99039 17992 668 668 0 1 1 23850 3303
+site jungle_temple -1192 -376 1 155026 1422 223 223 43884 0 0 12385 -1742
+cell jungle_temple -2 -1 vanilla -61 -22 keep
+site jungle_temple -968 -344 1 191229 2862 184 184 58906 0 0 7793 113
+cell jungle_temple -1 -1 vanilla -32 -29 keep
+site jungle_temple -504 -456 1 237317 4772 68 68 964041 0 0 8680 -3981
+cell jungle_temple 0 -1 vanilla 2 -25 move 0 -27
+site jungle_temple 40 -392 0 124329 32843 1336 1336 851333 0 0 19354 6679
+site jungle_temple 8 -424 1 103771 3026 67 67 37183 0 0 2930 1085
+cell jungle_temple 1 -1 vanilla 35 -10 move 34 -12
+site jungle_temple 568 -152 0 267851 37213 1436 1436 55611 0 0 75527 -12571
+site jungle_temple 552 -184 1 285414 4670 355 355 783746 0 0 13962 -3660
+cell jungle_temple 2 -1 vanilla 66 -17 move 71 -17
+site jungle_temple 1064 -264 0 145773 66705 1734 1734 31499 0 0 48853 11082
+site jungle_temple 1144 -264 1 103074 2329 87 87 22373 0 0 13930 -4227
+cell jungle_temple -4 0 vanilla -121 6 keep
+site jungle_temple -1928 104 1 78316 2988 80 80 41046 0 0 6016 3285
+cell jungle_temple -3 0 vanilla -96 3 keep
+site jungle_temple -1528 56 1 116207 3592 173 173 30466 0 0 4016 685
+cell jungle_temple -2 0 vanilla -60 8 move -61 10
+site jungle_temple -952 136 0 131163 13158 115 115 21812 0 0 19341 -4521
+site jungle_temple -968 168 1 114952 3317 103 103 39230 0 0 3007 8072
+cell jungle_temple -1 0 vanilla -22 13 move -24 14
+site jungle_temple -344 216 0 65277 1379 5 5 2883 0 0 557 5423
+site jungle_temple -376 232 1 65245 944 0 0 4398 0 0 733 5294
+cell jungle_temple 0 0 vanilla 14 3 move 16 4
+site jungle_temple 232 56 0 95781 13652 276 276 40681 0 0 30527 -6101
+site jungle_temple 264 72 1 65581 4250 25 25 9082 0 0 1069 5736
+cell jungle_temple 1 0 vanilla 32 16 move 36 19
+site jungle_temple 520 264 0 135222 15405 948 948 376413 0 0 31274 -4948
+site jungle_temple 584 312 1 90709 5065 117 117 9419 0 0 12885 -579
+cell jungle_temple 2 0 vanilla 78 15 move 81 12
+site jungle_temple 1256 248 0 262394 12897 770 770 576855 0 0 21303 3360
+site jungle_temple 1304 200 1 300700 2612 407 407 645452 0 0 9257 -1906
+cell jungle_temple -4 1 vanilla -118 35 keep
+site jungle_temple -1880 568 1 70379 5492 134 134 31837 0 0 2534 -553
+cell jungle_temple -3 1 vanilla -79 51 keep
+site jungle_temple -1256 824 1 71381 1600 89 89 53044 0 0 2356 -68
+cell jungle_temple -2 1 vanilla -53 34 move -52 33
+site jungle_temple -840 552 0 77529 16801 5 5 31543 0 0 12333 -2101
+site jungle_temple -824 536 1 65339 523 1 1 12716 0 0 827 5857
+cell jungle_temple -1 1 vanilla -24 47 keep
+site jungle_temple -376 760 1 67837 5835 84 84 40914 0 0 4349 -601
+cell jungle_temple 0 1 vanilla 6 36 keep
+site jungle_temple 104 584 0 56932 3983 52 52 0 0 1 -6556 6555
+cell jungle_temple 1 1 vanilla 37 45 keep
+site jungle_temple 600 728 0 55104 316 62 62 0 0 1 -8384 8383
+cell jungle_temple 2 1 vanilla 65 44 move 64 45
+site jungle_temple 1048 712 0 121271 10520 411 411 47566 0 0 13552 732
+site jungle_temple 1032 728 1 112925 6903 368 368 34482 0 0 15256 310
+cell jungle_temple -4 2 vanilla -117 65 keep
+site jungle_temple -1864 1048 0 45885 2465 38 38 0 0 1 -17603 17602
+cell jungle_temple -3 2 vanilla -89 78 keep
+site jungle_temple -1416 1256 0 52381 4147 72 72 0 0 1 -11107 11106
+cell jungle_temple -2 2 vanilla -57 79 keep
+site jungle_temple -904 1272 0 50528 1222 50 50 0 0 1 -12960 12959
+cell jungle_temple -1 2 vanilla -15 73 keep
+site jungle_temple -232 1176 0 44077 830 39 39 0 0 1 -19411 19410
+cell jungle_temple 0 2 vanilla 5 78 keep
+site jungle_temple 88 1256 0 37762 754 35 35 0 0 1 -25726 25725
+cell jungle_temple 1 2 vanilla 33 74 keep
+site jungle_temple 536 1192 0 45625 1161 47 47 0 0 1 -17863 17862
+cell jungle_temple 2 2 vanilla 79 65 keep
+site jungle_temple 1272 1048 1 76789 773 119 119 42481 0 0 2518 -441
+tally jungle_temple 7932 kept 31 moved 17 dropped 1
+judge jungle_temple -1500 1400 0 45837 1123 40 40 0 0 1 -17651 17650
+judge jungle_temple -1103 1047 0 59433 1592 67 67 0 0 1 -4055 4054
+judge jungle_temple -706 694 0 64692 573 56 56 0 1 1 896 131
+judge jungle_temple -309 341 1 65277 597 0 0 9953 0 0 765 3677
+judge jungle_temple 88 -12 0 157147 5990 426 426 456170 0 0 18343 -4113
+judge jungle_temple 485 -365 0 227570 48827 817 817 32706 0 0 81346 -3545
+judge jungle_temple 882 -718 0 153364 36010 1884 1884 47847 0 0 46892 2474
+judge jungle_temple 1279 -1071 1 72081 2550 100 100 43024 0 0 460 2384
+cell swamp_hut -4 -4 vanilla -116 -105 keep
+site swamp_hut -1848 -1672 1 60204 1378 121 121 0 0 1 -3284 3381
+cell swamp_hut -3 -4 vanilla -88 -124 keep
+site swamp_hut -1400 -1976 1 62278 1366 113 113 0 0 1 -1210 1556
+cell swamp_hut -2 -4 vanilla -64 -115 keep
+site swamp_hut -1016 -1832 1 60795 2245 152 152 0 0 1 -2693 3127
+cell swamp_hut -1 -4 vanilla -25 -120 keep
+site swamp_hut -392 -1912 1 60729 832 67 67 0 0 1 -2759 2758
+cell swamp_hut 0 -4 vanilla 18 -124 keep
+site swamp_hut 296 -1976 1 54802 1866 116 116 0 0 1 -8686 8685
+cell swamp_hut 1 -4 vanilla 45 -114 move 43 -118
+site swamp_hut 728 -1816 0 159239 16927 1717 1717 44315 0 0 62817 -8876
+site swamp_hut 696 -1880 1 70082 576 46 46 607 0 0 5570 6808
+cell swamp_hut 2 -4 vanilla 85 -105 move 84 -109
+site swamp_hut 1368 -1672 0 102101 6950 764 764 49416 0 0 13114 3042
+site swamp_hut 1352 -1736 1 68075 953 25 25 981 0 0 491 7666
+cell swamp_hut -4 -3 vanilla -114 -91 keep
+site swamp_hut -1816 -1448 1 69424 2937 73 73 78397 0 0 1581 -451
+cell swamp_hut -3 -3 vanilla -83 -75 keep
+site swamp_hut -1320 -1192 1 90124 2831 202 202 173913 0 0 7203 -1799
+cell swamp_hut -2 -3 vanilla -48 -80 keep
+site swamp_hut -760 -1272 1 77331 4334 199 199 8191 0 0 8942 -2034
+cell swamp_hut -1 -3 vanilla -17 -80 move -20 -80
+site swamp_hut -264 -1272 0 133232 6664 609 609 60500 0 0 17346 -1961
+site swamp_hut -312 -1272 1 133313 4559 340 340 274759 0 0 7325 -1091
+cell swamp_hut 0 -3 vanilla 16 -76 move 12 -76
+site swamp_hut 264 -1208 0 189530 42572 2170 2170 273609 0 0 64608 -7636
+site swamp_hut 200 -1208 1 98407 2443 336 336 42207 0 0 7929 2283
+cell swamp_hut 1 -3 vanilla 55 -92 move 53 -90
+site swamp_hut 888 -1464 0 292224 14308 565 565 378414 0 0 8186 2828
+site swamp_hut 856 -1432 1 287792 2580 179 179 354147 0 0 2573 137
+cell swamp_hut 2 -3 vanilla 86 -91 move 85 -89
+site swamp_hut 1384 -1448 0 108590 12528 751 751 55762 0 0 8702 6567
+site swamp_hut 1368 -1416 1 100397 2104 106 106 42973 0 0 3772 3477
+cell swamp_hut -4 -2 vanilla -121 -54 keep
+site swamp_hut -1928 -856 1 51350 645 26 26 0 0 1 -12138 12137
+cell swamp_hut -3 -2 vanilla -89 -45 move -90 -45
+site swamp_hut -1416 -712 0 71976 5786 180 180 8713 0 0 6440 -1363
+site swamp_hut -1432 -712 1 67129 3089 157 157 438 0 0 1693 2435
+cell swamp_hut -2 -2 vanilla -63 -63 move -62 -63
+site swamp_hut -1000 -1000 0 191235 1212 98 98 394058 0 0 35367 -8708
+site swamp_hut -984 -1000 1 192419 1524 85 85 393791 0 0 3631 -1624
+cell swamp_hut -1 -2 vanilla -31 -62 keep
+site swamp_hut -488 -984 1 97208 1841 75 75 30044 0 0 3876 1196
+cell swamp_hut 0 -2 vanilla 20 -52 move 22 -54
+site swamp_hut 328 -824 0 252508 34299 401 401 29363 0 0 57492 -6263
+site swamp_hut 360 -856 1 291686 1585 277 277 76708 0 0 10835 -2366
+cell swamp_hut 1 -2 vanilla 39 -55 keep
+site swamp_hut 632 -872 1 297280 1886 268 268 620086 0 0 7873 -1788
+cell swamp_hut 2 -2 vanilla 78 -53 move 77 -54
+site swamp_hut 1256 -840 0 98902 6053 260 260 80173 0 0 7172 1436
+site swamp_hut 1240 -856 1 92410 2094 240 240 59789 0 0 2639 2226
+cell swamp_hut -4 -1 vanilla -108 -29 keep
+site swamp_hut -1720 -456 1 59752 616 70 70 0 0 1 -3736 3735
+cell swamp_hut -3 -1 vanilla -88 -12 keep
+site swamp_hut -1400 -184 1 112542 1401 240 240 362346 0 0 2410 -221
+cell swamp_hut -2 -1 vanilla -52 -14 move -50 -12
+site swamp_hut -824 -216 0 160503 25576 206 206 12014 0 0 15506 664
+site swamp_hut -792 -184 1 188196 1224 156 156 50784 0 0 7371 -1224
+cell swamp_hut -1 -1 vanilla -22 -21 keep
+site swamp_hut -344 -328 1 214457 2560 269 269 886706 0 0 5813 -1025
+cell swamp_hut 0 -1 vanilla 12 -17 move 12 -16
+site swamp_hut 200 -264 0 69698 12149 50 50 11404 0 0 5186 6923
+site swamp_hut 200 -248 1 65264 686 12 12 4056 0 0 752 8231
+cell swamp_hut 1 -1 vanilla 44 -10 move 49 -14
+site swamp_hut 712 -152 0 123510 21391 1564 1564 4262 0 0 17526 9468
+site swamp_hut 792 -216 1 287218 2916 195 195 794903 0 0 3570 1348
+cell swamp_hut 2 -1 vanilla 76 -9 drop
+site swamp_hut 1224 -136 0 247574 12570 938 938 47352 0 0 58536 -12922
+cell swamp_hut -4 0 vanilla -115 14 keep
+site swamp_hut -1832 232 1 104625 1820 190 190 58724 0 0 3307 221
+cell swamp_hut -3 0 vanilla -96 3 keep
+site swamp_hut -1528 56 1 116236 2536 169 169 30466 0 0 3346 -48
+cell swamp_hut -2 0 vanilla -43 7 keep
+site swamp_hut -680 120 1 137512 2328 171 171 639234 0 0 4233 -63
+cell swamp_hut -1 0 vanilla -22 21 keep
+site swamp_hut -344 344 1 64946 528 0 0 677 0 0 434 1528
+cell swamp_hut 0 0 vanilla 20 11 move 18 9
+site swamp_hut 328 184 0 93219 2406 141 141 49188 0 0 28021 -5586
+site swamp_hut 296 152 1 64877 244 2 2 4493 0 0 365 232
+cell swamp_hut 1 0 vanilla 55 0 move 55 1
+site swamp_hut 888 8 0 307168 2339 415 415 582826 0 0 8146 -2781
+site swamp_hut 888 24 1 308325 2180 269 269 566915 0 0 8261 -2552
+cell swamp_hut 2 0 vanilla 74 11 move 77 8
+site swamp_hut 1192 184 0 265676 20138 1692 1692 577520 0 0 48609 -7520
+site swamp_hut 1240 136 1 303535 1444 196 196 646538 0 0 4035 -703
+cell swamp_hut -4 1 vanilla -109 42 keep
+site swamp_hut -1736 680 1 61622 1063 79 79 0 0 1 -1866 1960
+cell swamp_hut -3 1 vanilla -94 35 keep
+site swamp_hut -1496 568 1 84160 3091 91 91 55391 0 0 4659 391
+cell swamp_hut -2 1 vanilla -43 41 keep
+site swamp_hut -680 664 1 64957 360 52 52 5904 0 0 445 20
+cell swamp_hut -1 1 vanilla -15 55 keep
+site swamp_hut -232 888 1 56288 2022 36 36 0 0 1 -7200 7199
+cell swamp_hut 0 1 vanilla 15 44 keep
+site swamp_hut 248 712 1 56869 1403 71 71 0 0 1 -6619 6618
+cell swamp_hut 1 1 vanilla 46 53 keep
+site swamp_hut 744 856 1 61088 3810 197 197 0 0 1 -2400 2915
+cell swamp_hut 2 1 vanilla 74 44 move 75 43
+site swamp_hut 1192 712 0 194372 7646 333 333 392994 0 0 16597 -1083
+site swamp_hut 1208 696 1 202613 4688 308 308 409755 0 0 10075 1198
+cell swamp_hut -4 2 vanilla -121 73 keep
+site swamp_hut -1928 1176 1 63003 2118 38 38 0 0 1 -485 1783
+cell swamp_hut -3 2 vanilla -94 78 keep
+site swamp_hut -1496 1256 1 48797 660 44 44 0 0 1 -14691 14690
+cell swamp_hut -2 2 vanilla -62 79 keep
+site swamp_hut -984 1272 1 49491 1210 44 44 0 0 1 -13997 13996
+cell swamp_hut -1 2 vanilla -19 81 keep
+site swamp_hut -296 1304 1 40783 79 15 15 0 0 1 -22705 22704
+cell swamp_hut 0 2 vanilla 0 86 keep
+site swamp_hut 8 1384 1 38015 391 32 32 0 0 1 -25473 25472
+cell swamp_hut 1 2 vanilla 53 82 keep
+site swamp_hut 856 1320 1 49935 865 54 54 0 0 1 -13553 13552
+cell swamp_hut 2 2 vanilla 75 73 keep
+site swamp_hut 1208 1176 1 61265 752 63 63 0 0 1 -2223 2222
+tally swamp_hut 7932 kept 31 moved 17 dropped 1
+judge swamp_hut -1500 1400 1 45668 375 39 39 0 0 1 -17820 17819
+judge swamp_hut -1103 1047 1 59493 842 64 64 0 0 1 -3995 3994
+judge swamp_hut -706 694 1 64780 95 53 53 8791 0 0 1095 7
+judge swamp_hut -309 341 1 65394 340 0 0 18300 0 0 882 3784
+judge swamp_hut 88 -12 0 157355 2554 412 412 463989 0 0 13978 -2259
+judge swamp_hut 485 -365 0 218497 39666 760 760 32706 0 0 69627 3971
+judge swamp_hut 882 -718 0 147998 8955 1593 1593 53307 0 0 36925 6308
+judge swamp_hut 1279 -1071 1 71756 2368 84 84 48931 0 0 413 2155
+cell camp -3 -3 vanilla -105 -86 keep
+site camp -1672 -1368 1 75032 1828 117 117 69776 0 0 6038 -2938
+cell camp -2 -3 vanilla -69 -87 keep
+site camp -1096 -1384 1 74172 2059 104 104 51067 0 0 5076 -1169
+cell camp -1 -3 vanilla -31 -109 keep
+site camp -488 -1736 0 52254 741 62 62 0 0 1 -11234 11233
+cell camp 0 -3 vanilla 7 -84 move 7 -87
+site camp 120 -1336 0 78893 11822 376 376 26099 0 0 13939 3971
+site camp 120 -1384 1 77536 2876 345 345 51041 0 0 -245 8482
+cell camp 1 -3 vanilla 54 -90 move 53 -89
+site camp 872 -1432 0 288011 2908 615 615 367799 0 0 13910 -2277
+site camp 856 -1416 1 286687 2700 178 178 356537 0 0 4940 -1312
+cell camp 2 -3 vanilla 87 -107 drop
+site camp 1400 -1704 0 71121 16929 134 134 789 0 0 6609 5872
+cell camp -3 -2 vanilla -109 -53 keep
+site camp -1736 -840 0 51241 578 30 30 0 0 1 -12247 12246
+cell camp -2 -2 vanilla -58 -66 move -57 -67
+site camp -920 -1048 0 156225 29281 472 472 338927 0 0 14559 6150
+site camp -904 -1064 1 147121 4174 325 325 320107 0 0 6923 4627
+cell camp -1 -2 vanilla -13 -60 move -12 -61
+site camp -200 -952 0 254082 8737 299 299 606161 0 0 21767 -2424
+site camp -184 -968 1 256755 4612 103 103 597538 0 0 5483 -362
+cell camp 0 -2 vanilla 6 -53 move 5 -53
+site camp 104 -840 0 255139 5408 434 434 682522 0 0 17500 -2309
+site camp 88 -840 1 253674 2519 333 333 689740 0 0 5001 -247
+cell camp 1 -2 vanilla 40 -50 move 37 -51
+site camp 648 -792 0 278527 27174 1119 1119 51071 0 0 47625 -5407
+site camp 600 -808 1 300911 2535 250 250 98402 0 0 5128 -93
+cell camp 2 -2 vanilla 78 -72 move 76 -74
+site camp 1256 -1144 0 67139 7628 0 0 2859 0 0 2627 481
+site camp 1224 -1176 1 74746 406 0 0 14926 0 0 10234 -2994
+cell camp -3 -1 vanilla -110 -25 keep
+site camp -1752 -392 0 61360 1377 87 87 0 0 1 -2128 2232
+cell camp -2 -1 vanilla -48 -13 keep
+site camp -760 -200 1 190937 2397 172 172 57785 0 0 5325 -364
+cell camp -1 -1 vanilla -20 -30 keep
+site camp -312 -472 1 219611 4562 95 95 1014381 0 0 3355 -279
+cell camp 0 -1 vanilla 19 -24 drop
+site camp 312 -376 0 110307 13693 1096 1096 20855 0 0 23598 6035
+cell camp 1 -1 vanilla 43 -25 keep
+site camp 696 -392 1 303177 2729 199 199 984594 0 0 3772 -1131
+cell camp 2 -1 vanilla 76 -36 move 74 -33
+site camp 1224 -568 0 89055 13584 18 18 1653 0 0 9183 -2226
+site camp 1192 -520 1 103430 4079 78 78 38417 0 0 6301 -1268
+cell camp -3 0 vanilla -92 10 move -91 9
+site camp -1464 168 0 142231 6897 114 114 526440 0 0 21966 -3997
+site camp -1448 152 1 145371 3573 82 82 547160 0 0 7658 -850
+cell camp -2 0 vanilla -49 16 move -47 15
+site camp -776 264 0 86004 22120 14 14 11458 0 0 21492 -2570
+site camp -744 248 1 97349 1882 27 27 47058 0 0 4652 -872
+cell camp -1 0 vanilla -25 6 move -26 7
+site camp -392 104 0 90458 14871 45 45 11276 0 0 23648 -5624
+site camp -408 120 1 95380 2434 113 113 36186 0 0 8866 -2294
+cell camp 0 0 vanilla 28 0 drop
+site camp 456 8 0 186666 25187 757 757 579820 0 0 21759 4355
+cell camp 1 0 vanilla 58 22 drop
+site camp 936 360 0 78469 13011 195 195 1355 0 0 13319 -743
+cell camp 2 0 vanilla 97 13 drop
+site camp 1560 216 0 254612 16949 1185 1185 589691 0 0 37014 -10865
+cell camp -3 1 vanilla -95 63 keep
+site camp -1512 1016 0 54573 592 66 66 0 0 1 -8915 8914
+cell camp -2 1 vanilla -62 42 keep
+site camp -984 680 1 85799 2378 112 112 60064 0 0 4408 -442
+cell camp -1 1 vanilla -32 60 keep
+site camp -504 968 0 55335 788 53 53 0 0 1 -8153 8152
+cell camp 0 1 vanilla 22 61 keep
+site camp 360 984 0 44636 1178 44 44 0 0 1 -18852 18851
+cell camp 1 1 vanilla 52 45 move 53 45
+site camp 840 728 0 66184 5187 152 152 0 0 1 2696 -336
+site camp 856 728 1 68862 2200 130 130 13153 0 0 5374 -1617
+cell camp 2 1 vanilla 83 58 keep
+site camp 1336 936 1 109403 4518 303 303 226536 0 0 9104 -1305
+cell camp -3 2 vanilla -83 75 keep
+site camp -1320 1208 0 57463 1182 41 41 0 0 1 -6025 6024
+cell camp -2 2 vanilla -48 82 keep
+site camp -760 1320 0 50694 1152 44 44 0 0 1 -12794 12793
+cell camp -1 2 vanilla -29 97 keep
+site camp -456 1560 0 48827 1094 41 41 0 0 1 -14661 14660
+cell camp 0 2 vanilla 27 78 keep
+site camp 440 1256 0 56544 7729 41 41 0 0 1 -6944 6943
+cell camp 1 2 vanilla 46 88 keep
+site camp 744 1416 0 44831 791 46 46 0 0 1 -18657 18656
+cell camp 2 2 vanilla 86 74 keep
+site camp 1384 1192 1 71985 1950 132 132 58523 0 0 5026 239
+tally camp 7932 kept 19 moved 12 dropped 5
+judge camp -1500 1400 0 45837 1123 40 40 0 0 1 -17651 17650
+judge camp -1103 1047 0 59433 1592 67 67 0 0 1 -4055 4054
+judge camp -706 694 0 64692 573 56 56 0 1 1 896 131
+judge camp -309 341 1 65277 597 0 0 9953 0 0 765 3677
+judge camp 88 -12 0 157147 5990 426 426 456170 0 0 18343 -4113
+judge camp 485 -365 0 227570 48827 817 817 32706 0 0 81346 -3545
+judge camp 882 -718 0 153364 36010 1884 1884 47847 0 0 46892 2474
+judge camp 1279 -1071 1 72081 2550 100 100 43024 0 0 460 2384
+kind village
+kind outpost
+kind desert_pyramid
+kind jungle_temple
+kind igloo
+kind swamp_hut
+kind camp
+of_set minecraft:villages village
+of_set minecraft:pillager_outposts outpost
+of_set minecraft:desert_pyramids desert_pyramid
+of_set minecraft:jungle_temples jungle_temple
+of_set minecraft:igloos igloo
+of_set minecraft:swamp_huts swamp_hut
+of_set minecraft:abandoned_camp camp
+of_set minecraft:strongholds none
+of_set minecraft:mineshafts none
+of_structure minecraft:village_taiga village
+of_structure village_plains village
+of_structure minecraft:pillager_outpost outpost
+of_structure minecraft:desert_pyramid desert_pyramid
+of_structure minecraft:jungle_pyramid jungle_temple
+of_structure minecraft:igloo igloo
+of_structure minecraft:swamp_hut swamp_hut
+of_structure minecraft:abandoned_camp_taiga camp
+of_structure minecraft:stronghold none
+of_structure minecraft:trail_ruins none
+potential df6fd82d3d882237

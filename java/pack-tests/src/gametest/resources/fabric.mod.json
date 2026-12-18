@@ -1,0 +1,18 @@
+{
+	"schemaVersion": 1,
+	"id": "pack_tests-gametest",
+	"version": "1.0.0",
+	"name": "Hydrology whole-pack client game test",
+	"environment": "client",
+	"entrypoints": {
+		"fabric-client-gametest": ["horizons.packtests.gametest.PackGameTest"]
+	},
+	"mixins": ["pack_tests_gametest.mixins.json"],
+	"depends": {
+		"ranges": "*",
+		"big_skies": "*",
+		"wilds": "*",
+		"sodium": "*",
+		"fabric-client-gametest-api-v1": "*"
+	}
+}

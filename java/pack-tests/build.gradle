@@ -1,0 +1,248 @@
+// Whole-pack tests: every session keeps these green (README.md "Safety tests"). Never released.
+plugins {
+	alias(libs.plugins.loom)
+}
+
+version = '1.0.0+mc26.4'
+apply from: rootProject.file('gradle/fabric-mod.gradle')
+
+sourceSets {
+	// The harness with the pack's three mods beside it (no code of its own: a classpath for the "modded" runs).
+	modded {
+		compileClasspath += main.compileClasspath
+		runtimeClasspath += main.output + main.runtimeClasspath
+	}
+	// Headless checks of the mods without each other (no game).
+	headless {
+		compileClasspath += main.compileClasspath
+	}
+}
+
+configurations {
+	packMods { transitive = false }          // the three mods' jars, as a player installs them
+	alone { transitive = false }             // Big Skies and Wilds, without Ranges
+}
+
+dependencies {
+	packMods project(':ranges')
+	packMods project(':big-skies')
+	packMods project(':wilds')
+	alone project(':big-skies')
+	alone project(':wilds')
+	headlessCompileOnly project(':ranges')
+	headlessCompileOnly project(':big-skies')
+	headlessCompileOnly project(':wilds')
+}
+sourceSets.modded.runtimeClasspath += configurations.packMods
+
+loom {
+	mods {
+		pack_tests { sourceSet sourceSets.main }
+	}
+	runs {
+		// The vanilla-unchanged probe: the same 24 chunks of a vanilla world, without and with the pack.
+		probePlain {
+			server()
+			name 'pack-tests: vanilla world, no pack'
+			source sourceSets.main
+			runDir 'run/probe-plain'
+			vmArgs '-Xmx4G'
+			property 'pack_tests.mode', 'hash'
+			// one worldgen thread: vanilla's decoration order across chunk borders depends on thread timing
+			property 'max.bg.threads', '1'
+			// -PpackDump=X,Z writes that chunk's every block to dump.txt in the run folder, to find what differs
+			if (project.hasProperty('packDump')) property 'pack_tests.dump', project.property('packDump').toString()
+		}
+		probeModded {
+			server()
+			name 'pack-tests: vanilla world, with the pack'
+			source sourceSets.modded
+			runDir 'run/probe-modded'
+			vmArgs '-Xmx4G'
+			property 'pack_tests.mode', 'hash'
+			// one worldgen thread: vanilla's decoration order across chunk borders depends on thread timing
+			property 'max.bg.threads', '1'
+			// -PpackDump=X,Z writes that chunk's every block to dump.txt in the run folder, to find what differs
+			if (project.hasProperty('packDump')) property 'pack_tests.dump', project.property('packDump').toString()
+		}
+		// The server tick in a Ranges world, with the pack.
+		tickRanges {
+			server()
+			name 'pack-tests: server tick in a Ranges world'
+			source sourceSets.modded
+			runDir 'run/tick-ranges'
+			vmArgs '-Xmx8G'
+			property 'pack_tests.mode', 'tick'
+			// -PtickStart=trial (or spawn) starts elsewhere than before a new map tile (TickCheck)
+			if (project.hasProperty('tickStart')) property 'pack_tests.start', project.property('tickStart').toString()
+		}
+		// The vanilla baseline for the server tick: the same moving area, speed and seed in a vanilla world without
+		// the pack, through the trial chamber nearest spawn (its vaults' and spawners' waits are vanilla's own).
+		tickVanilla {
+			server()
+			name 'pack-tests: server tick in a vanilla world, no pack'
+			source sourceSets.main
+			runDir 'run/tick-vanilla'
+			vmArgs '-Xmx8G'
+			property 'pack_tests.mode', 'tick'
+			property 'pack_tests.start', 'trial'
+		}
+		// The proof's pre-generation timer (not a test): gradlew :pack-tests:runPregen
+		pregen {
+			server()
+			name 'pack-tests: pre-generation timer (Ranges)'
+			source sourceSets.modded
+			runDir 'run/pregen'
+			vmArgs '-Xmx8G'
+			property 'pack_tests.mode', 'pregen'
+		}
+	}
+}
+
+// Each run starts from a fresh world: its folder's world removed, the EULA accepted (dev run folders only), and
+// server.properties written for the test.
+def serverProps = { String levelType ->
+	"""level-seed=20261112
+level-type=${levelType.replace(':', '\\:')}
+level-name=world
+online-mode=false
+spawn-protection=0
+pause-when-empty-seconds=0
+view-distance=10
+simulation-distance=10
+generate-structures=true
+sync-chunk-writes=false
+"""
+}
+def prepare = [
+	runProbePlain : [dir: 'run/probe-plain', type: 'minecraft:normal'],
+	runProbeModded: [dir: 'run/probe-modded', type: 'minecraft:normal'],
+	runTickRanges : [dir: 'run/tick-ranges', type: 'ranges:ranges'],
+	runTickVanilla: [dir: 'run/tick-vanilla', type: 'minecraft:normal'],
+	runPregen     : [dir: 'run/pregen', type: 'ranges:ranges'],
+]
+prepare.each { taskName, p ->
+	def dir = file(p.dir)
+	def text = serverProps(p.type)
+	tasks.matching { it.name == taskName }.configureEach { t ->
+		t.dependsOn configurations.packMods
+		t.doFirst {
+			dir.mkdirs()
+			project.delete(new File(dir, 'world'))
+			new File(dir, 'eula.txt').text = 'eula=true\n'
+			// A free port of its own: sessions in other worktrees run these servers at the same time, and all on
+			// 25565 the second one failed to bind.
+			def port = new ServerSocket(0).withCloseable { it.localPort }
+			new File(dir, 'server.properties').text = text + "server-port=${port}\nquery.port=${port}\n"
+		}
+		t.outputs.upToDateWhen { false }
+	}
+}
+
+def result = { String dir -> file("${dir}/pack-tests-result.txt") }
+// Worldgen kept to vanilla's write radius: fails on any "unsafe terrain read" or far setBlock 26.4 logged in a run
+def unsafeWorldgen = { String what, String dir ->
+	def log = file("${dir}/logs/latest.log")
+	if (!log.exists()) throw new GradleException("${what}: no server log at ${log}")
+	def far = log.readLines().findAll { it.contains('Detected unsafe terrain read') || it.contains('Detected setBlock in a far chunk') }
+	println "${what}: ${far.size()} unsafe worldgen reads or far writes in ${dir}"
+	far.take(3).each { println "  ${it}" }
+	if (!far.isEmpty()) throw new GradleException("${what}: ${far.size()} unsafe worldgen reads or far writes (${log})")
+}
+
+tasks.register('vanillaUnchanged') {
+	group = 'verification'
+	description = 'The same 24 chunks of a vanilla world (seed 20261112) hash identically with and without the pack.'
+	dependsOn 'runProbePlain', 'runProbeModded'
+	def plain = result('run/probe-plain'), modded = result('run/probe-modded')
+	doLast {
+		def a = plain.exists() ? plain.readLines() : ['(no result)']
+		def b = modded.exists() ? modded.readLines() : ['(no result)']
+		def chunks = { List<String> lines -> lines.findAll { it ==~ /^\S+:\S+ -?\d+ -?\d+ [0-9a-f]{16}$/ } }
+		def ca = chunks(a), cb = chunks(b)
+		int same = 0
+		ca.eachWithIndex { line, i -> if (i < cb.size() && cb[i] == line) same++ }
+		println "vanilla world without the pack: ${a[0]}; ${a[-1]}"
+		println "vanilla world with the pack:    ${b[0]}; ${b[-1]}"
+		ca.eachWithIndex { line, i ->
+			if (i >= cb.size() || cb[i] != line) println "  DIFFERS: ${line}  vs  ${i < cb.size() ? cb[i] : '(missing)'}"
+		}
+		println "vanillaUnchanged: ${same}/24 chunks identical"
+		if (!b[0].contains('ranges') || !b[0].contains('big_skies')) throw new GradleException("vanillaUnchanged: the modded run did not load the pack (${b[0]})")
+		if (ca.size() != 24 || same != 24) throw new GradleException("vanillaUnchanged: FAIL, ${same}/24")
+		unsafeWorldgen('vanillaUnchanged', 'run/probe-plain')
+		unsafeWorldgen('vanillaUnchanged', 'run/probe-modded')
+	}
+}
+
+// (one server at a time: the two runs share the port)
+tasks.matching { it.name == 'runTickVanilla' }.configureEach { mustRunAfter 'runTickRanges' }
+
+tasks.register('serverTick') {
+	group = 'verification'
+	description = 'Ticks a Ranges world with the pack while new chunks generate, beside a vanilla baseline; fails on any tick over 50 ms after warm-up that is not vanilla\'s trial-chamber wait (TickCheck).'
+	dependsOn 'runTickRanges', 'runTickVanilla'
+	def r = result('run/tick-ranges'), v = result('run/tick-vanilla')
+	doLast {
+		def lines = r.exists() ? r.readLines() : ['(no result)']
+		def base = v.exists() ? v.readLines() : ['(no result)']
+		println 'Ranges world, with the pack:'
+		lines.each { println "  ${it}" }
+		println 'vanilla world, no pack (the baseline):'
+		base.each { println "  ${it}" }
+		// trial-chamber waits, Ranges against vanilla: over twice the count or the longest is said (not failed)
+		def waits = { List<String> l -> def m = l.find { it.startsWith('trial-chamber waits') } =~ /: (\d+), max ([\d.]+) ms/; m ? [m[0][1] as int, m[0][2] as double] : [0, 0d] }
+		def (rn, rmax) = waits(lines)
+		def (vn, vmax) = waits(base)
+		println "trial-chamber waits: Ranges ${rn} (longest ${rmax} ms), vanilla ${vn} (longest ${vmax} ms)"
+		if (rn > 2 * Math.max(vn, 1) || rmax > 2 * Math.max(vmax, 50d)) println "NOTE: Ranges' trial-chamber waits are over twice vanilla's"
+		if (!lines[0].contains('RangesChunkGenerator')) throw new GradleException('serverTick: the world was not a Ranges world')
+		if (lines[-1] != 'PASS') throw new GradleException("serverTick: ${lines[-1]}")
+		unsafeWorldgen('serverTick', 'run/tick-ranges')
+		unsafeWorldgen('serverTick', 'run/tick-vanilla')
+	}
+}
+
+// The whole-pack client gametest (src/gametest, horizons.packtests.gametest.PackGameTest): the three mods' jars, as a
+// player installs them, with Sodium, in a Ranges world and a vanilla one. Run with: gradlew :pack-tests:runClientGameTest
+// (OPENS A GAME WINDOW for some minutes; not part of verifyAll). Pictures and pack_results.txt are copied to docs/.
+repositories {
+	exclusiveContent {
+		forRepository { maven { name = 'Modrinth'; url = 'https://api.modrinth.com/maven' } }
+		filter { includeGroup 'maven.modrinth' }
+	}
+}
+fabricApi {
+	configureTests {
+		createSourceSet = true
+		modId = "pack_tests-gametest"
+		enableGameTests = false
+		enableClientGameTests = true
+		eula = true
+	}
+}
+dependencies {
+	// (the jars hold each mod's client classes too: Big Skies' and Wilds' split source sets)
+	gametestCompileOnly files(configurations.packMods)
+	gametestImplementation libs.sodium
+}
+sourceSets.gametest.runtimeClasspath += configurations.packMods
+tasks.matching { it.name == 'runClientGameTest' }.configureEach {
+	dependsOn configurations.packMods
+	systemProperty 'pack.docs', file('docs').absolutePath
+}
+
+// The mods without each other (headless, no game): see horizons.packtests.headless.Degraded.
+def degraded = { String name, String mode, cp ->
+	tasks.register(name, JavaExec) {
+		group = 'verification'
+		description = "Big Skies and Wilds ${mode == 'alone' ? 'without Ranges' : 'with all three'}: they load and answer, degraded."
+		dependsOn 'headlessClasses'
+		mainClass = 'horizons.packtests.headless.Degraded'
+		args mode
+		classpath = sourceSets.headless.output + sourceSets.main.compileClasspath + cp
+	}
+}
+degraded('degradedAlone', 'alone', configurations.alone)
+degraded('degradedTogether', 'together', configurations.packMods)
+tasks.named('check') { dependsOn 'degradedAlone', 'degradedTogether' }

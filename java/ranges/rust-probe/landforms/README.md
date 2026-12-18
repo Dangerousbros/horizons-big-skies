@@ -1,0 +1,1 @@
+﻿The landforms area's Rust probe: writes java/ranges/src/headless/resources/goldens/landforms-*.txt from the Rust tree. Run from the repository root with an outside target dir: `cargo run --offline --release --manifest-path java/ranges/rust-probe/landforms/Cargo.toml -- java/ranges/src/headless/resources/goldens [sites|peaks|arches|misc]` (about 2 minutes in all).

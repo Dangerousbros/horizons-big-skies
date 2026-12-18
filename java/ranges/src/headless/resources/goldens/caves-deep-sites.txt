@@ -1,0 +1,68 @@
+# caves/deep sites of seed 20261112, cells i (8, 15) j (-16, -9) (rust-probe/caves-deep)
+# site i j type min(3) max(3) columns-hash (every 2nd column) | or: site i j ! why
+# Java's own output since the deep rivers' ways (Ways: passages, sinkholes, a second round of river sites; Java only, not in Horizon's Rust), 2026-12-17
+# Java's own output since the underground rivers run higher (y 0-40 under the surface: River HIGH_*), the sinkhole shaft cut open through fluid, and villages kept clear (2026-12-17)
+site 8 -16 river -3896 -41 -16176 -3786 -10 -15964 44b09431f2b308e9
+site 9 -16 ! dark plan: vanilla biome
+site 10 -16 ! dark plan: structures
+site 11 -16 ! river plan: crosses itself
+site 12 -16 ! sea
+site 13 -16 ! river plan: ground
+site 14 -16 ! sea
+site 15 -16 ! sea
+site 8 -15 dark -3927 -45 -15735 -3872 -16 -15611 111ae5bf3715691b
+site 9 -15 river -3335 7 -15751 -3142 47 -15602 6535a6da0bb3662b
+site 10 -15 ! dark plan: floor
+site 11 -15 river -2441 -40 -15699 -2141 -10 -15589 8f89bba9ab2e5563
+site 12 -15 river -1720 -50 -15714 -1644 -10 -15475 f41e9f38f3ff3367
+site 13 -15 river -1322 -46 -15756 -1121 -10 -15480 c42d729d3993a3e4
+site 14 -15 ! sea
+site 15 -15 ! sea
+site 8 -14 ! dark plan: structures
+site 9 -14 ! sea
+site 10 -14 ! sea
+site 11 -14 dark -2269 -47 -15056 -2225 -16 -14963 eee14571ebb9d047
+site 12 -14 river -1825 8 -15119 -1633 49 -14945 2073cb31a7d69282
+site 13 -14 ! river heart
+site 14 -14 ! sea
+site 15 -14 ! sea
+site 8 -13 ! river heart
+site 9 -13 river -3330 -3 -14663 -3158 37 -14458 3dc443670570a291
+site 10 -13 ! river plan: structures
+site 11 -13 dark -2328 -41 -14712 -2274 -14 -14622 a6a406ad92135fed
+site 12 -13 river -1887 -42 -14757 -1774 -10 -14608 85b0bbd74721f24b
+site 13 -13 river -1447 -50 -14632 -1253 -10 -14449 583f127d1b0015d9
+site 14 -13 ! sea
+site 15 -13 ! sea
+site 8 -12 ! dark plan: floor
+site 9 -12 ! river plan: ground
+site 10 -12 dark -2754 -40 -14284 -2710 -15 -14176 c1d3d7d9b70d4cdb
+site 11 -12 ! sea
+site 12 -12 ! sea
+site 13 -12 river -1440 -50 -14260 -1185 -10 -14130 0ff4949d29d7f525
+site 14 -12 ! river plan: ground
+site 15 -12 ! river plan: ground
+site 8 -11 ! dark plan: structures
+site 9 -11 ! dark plan: structures
+site 10 -11 ! sea
+site 11 -11 ! sea
+site 12 -11 river -1961 -45 -13732 -1632 -10 -13529 bb573bdc6ad1fc8f
+site 13 -11 ! river plan: structures
+site 14 -11 river -928 2 -13731 -606 47 -13402 8ea8489f6df3f863
+site 15 -11 dark -162 -47 -13569 -87 -16 -13467 9ae78578b21355f1
+site 8 -10 ! dark plan: structures
+site 9 -10 dark -3337 -54 -12979 -3202 -25 -12920 9866cfff2c9fd152
+site 10 -10 ! dark plan: structures
+site 11 -10 dark -2272 -39 -13002 -2206 -11 -12902 8422ba1a06dfa093
+site 12 -10 dark -1805 -48 -13189 -1762 -16 -13100 a2a48803584f4d10
+site 13 -10 river -1444 -51 -13096 -1274 -10 -12893 ed4aa630da4c9d8d
+site 14 -10 river -759 -1 -13131 -609 35 -12950 4fbf168b1edcd285
+site 15 -10 ! dark plan: structures
+site 8 -9 ! river plan: ground
+site 9 -9 ! river plan: ground
+site 10 -9 ! river plan: ground
+site 11 -9 ! river plan: ground
+site 12 -9 river -1952 -47 -12709 -1756 -10 -12460 217febac1b11f56c
+site 13 -9 ! river plan: ground
+site 14 -9 ! sea
+site 15 -9 river -416 -46 -12703 -208 -10 -12570 b09ebc2c0d799d99

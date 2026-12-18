@@ -1,0 +1,15 @@
+{
+  "type": "minecraft:max",
+  "right": {
+    "type": "ranges:continents",
+    "field": "arch"
+  },
+  "left": {
+    "type": "minecraft:min",
+    "right": {
+      "type": "ranges:continents",
+      "field": "opening"
+    },
+    "left": "ranges:continents/terrain"
+  }
+}

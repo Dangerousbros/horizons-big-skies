@@ -1,0 +1,13 @@
+{
+	"required": true,
+	"package": "horizons.packtests.gametest.mixin",
+	"compatibilityLevel": "JAVA_25",
+	"client": [
+		"FrameStartMixin",
+		"SkyPassMixin",
+		"WorldDrawnMixin"
+	],
+	"injectors": {
+		"defaultRequire": 1
+	}
+}

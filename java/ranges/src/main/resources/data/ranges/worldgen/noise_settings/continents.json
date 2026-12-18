@@ -1,0 +1,167 @@
+{
+  "aquifers": {
+    "barrier": {
+      "type": "minecraft:noise",
+      "noise": "minecraft:aquifer_barrier",
+      "xz_scale": 1.0,
+      "y_scale": 0.5
+    },
+    "exclusion": {
+      "type": "minecraft:min",
+      "left": {
+        "type": "minecraft:sub",
+        "left": -0.225,
+        "right": "ranges:continents/erosion"
+      },
+      "right": {
+        "type": "minecraft:max",
+        "left": {
+          "type": "minecraft:sub",
+          "left": "ranges:continents/depth",
+          "right": 0.9
+        },
+        "right": 0.0
+      }
+    },
+    "fluid_level_floodedness": {
+      "type": "minecraft:noise",
+      "noise": "minecraft:aquifer_fluid_level_floodedness",
+      "xz_scale": 1.0,
+      "y_scale": 0.67
+    },
+    "fluid_level_spread": {
+      "type": "minecraft:noise",
+      "noise": "minecraft:aquifer_fluid_level_spread",
+      "xz_scale": 1.0,
+      "y_scale": 0.7142857142857143
+    },
+    "lava": {
+      "type": "minecraft:noise",
+      "noise": "minecraft:aquifer_lava",
+      "xz_scale": 1.0,
+      "y_scale": 1.0
+    },
+    "surface_level": "ranges:continents/preliminary_surface_level"
+  },
+  "debug_functions": [
+    {
+      "function": "ranges:continents/final_density",
+      "label": "Final Density"
+    },
+    {
+      "function": "ranges:continents/temperature",
+      "label": "Temperature"
+    },
+    {
+      "function": "ranges:continents/vegetation",
+      "label": "Vegetation"
+    },
+    {
+      "function": "ranges:continents/continents",
+      "label": "Continents"
+    },
+    {
+      "function": "ranges:continents/erosion",
+      "label": "Erosion"
+    },
+    {
+      "function": "ranges:continents/depth",
+      "label": "Depth"
+    },
+    {
+      "function": "ranges:continents/ridges",
+      "label": "Ridges"
+    },
+    {
+      "function": {
+        "type": "minecraft:mul",
+        "left": {
+          "type": "minecraft:add",
+          "left": {
+            "type": "minecraft:abs",
+            "input": {
+              "type": "minecraft:add",
+              "left": {
+                "type": "minecraft:abs",
+                "input": "ranges:continents/ridges"
+              },
+              "right": -0.6666667
+            }
+          },
+          "right": -0.33333334
+        },
+        "right": -3.0
+      },
+      "label": "Peaks/Valleys"
+    },
+    {
+      "function": "ranges:continents/preliminary_surface_level",
+      "label": "Prelim Surface"
+    }
+  ],
+  "default_fluid": "minecraft:water",
+  "disable_mob_generation": false,
+  "legacy_random_source": false,
+  "material_rule": "ranges:continents",
+  "noise": {
+    "height": 384,
+    "min_y": -64
+  },
+  "noise_router": {
+    "chunk_surface_level": "ranges:continents/chunk_surface_level",
+    "continents": "ranges:continents/continents",
+    "depth": "ranges:continents/depth",
+    "erosion": "ranges:continents/erosion",
+    "final_density": "ranges:continents/final_density",
+    "ridges": "ranges:continents/ridges",
+    "temperature": "ranges:continents/temperature",
+    "vegetation": "ranges:continents/vegetation"
+  },
+  "sea_level": 63,
+  "spawn_target": [
+    {
+      "ranges:continents/continents": [
+        -0.11,
+        1.0
+      ],
+      "ranges:continents/erosion": [
+        -1.0,
+        1.0
+      ],
+      "ranges:continents/ridges": [
+        -1.0,
+        -0.16
+      ],
+      "ranges:continents/temperature": [
+        -1.0,
+        1.0
+      ],
+      "ranges:continents/vegetation": [
+        -1.0,
+        1.0
+      ]
+    },
+    {
+      "ranges:continents/continents": [
+        -0.11,
+        1.0
+      ],
+      "ranges:continents/erosion": [
+        -1.0,
+        1.0
+      ],
+      "ranges:continents/ridges": [
+        0.16,
+        1.0
+      ],
+      "ranges:continents/temperature": [
+        -1.0,
+        1.0
+      ],
+      "ranges:continents/vegetation": [
+        -1.0,
+        1.0
+      ]
+    }
+  ]
+}

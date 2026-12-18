@@ -1,0 +1,106 @@
+# Generated from ranges/native/continents/trees.rs (tools/trees.py) by java/ranges/rust-probe/ecology: do not edit.
+minecraft:oak_log	minecraft:oak_leaves	1	0	1
+minecraft:oak_log	minecraft:oak_leaves	3	2	2
+minecraft:oak_log	minecraft:oak_leaves	4	2	2
+minecraft:oak_log	minecraft:oak_leaves	5	3	3
+minecraft:oak_log	minecraft:oak_leaves	4	7	2
+minecraft:oak_log	minecraft:oak_leaves	9	5	4
+minecraft:oak_log	minecraft:oak_leaves	5	4	1
+		0	0	0
+		0	0	0
+minecraft:oak_log	minecraft:oak_leaves	3	1	2
+minecraft:oak_log	minecraft:oak_leaves	3	2	2
+minecraft:oak_log	minecraft:oak_leaves	1	0	3
+minecraft:oak_log	minecraft:oak_leaves	4	2	3
+minecraft:oak_log	minecraft:oak_leaves	4	2	3
+minecraft:birch_log	minecraft:birch_leaves	1	0	1
+minecraft:birch_log	minecraft:birch_leaves	3	2	1
+minecraft:birch_log	minecraft:birch_leaves	5	2	2
+minecraft:birch_log	minecraft:birch_leaves	9	7	2
+minecraft:birch_log	minecraft:birch_leaves	11	3	3
+minecraft:birch_log	minecraft:birch_leaves	4	4	1
+		0	0	0
+		0	0	0
+minecraft:birch_log	minecraft:birch_leaves	4	2	1
+minecraft:birch_log	minecraft:birch_leaves	3	2	2
+minecraft:birch_log	minecraft:birch_leaves	3	2	2
+minecraft:spruce_log	minecraft:spruce_leaves	1	0	1
+minecraft:spruce_log	minecraft:spruce_leaves	1	0	2
+minecraft:spruce_log	minecraft:spruce_leaves	2	1	1
+minecraft:spruce_log	minecraft:spruce_leaves	5	4	2
+minecraft:spruce_log	minecraft:spruce_leaves	7	4	1
+minecraft:spruce_log	minecraft:spruce_leaves	14	6	1
+minecraft:spruce_log	minecraft:spruce_leaves	15	14	1
+minecraft:spruce_log	minecraft:spruce_leaves	6	8	1
+		0	0	0
+		0	0	0
+minecraft:spruce_log	minecraft:spruce_leaves	3	2	1
+minecraft:spruce_log	minecraft:spruce_leaves	2	2	1
+minecraft:dark_oak_log	minecraft:dark_oak_leaves	1	0	1
+minecraft:dark_oak_log	minecraft:dark_oak_leaves	3	1	2
+minecraft:dark_oak_log	minecraft:dark_oak_leaves	5	3	1
+minecraft:dark_oak_log	minecraft:dark_oak_leaves	7	4	1
+minecraft:dark_oak_log	minecraft:dark_oak_leaves	11	5	1
+minecraft:dark_oak_log	minecraft:dark_oak_leaves	4	4	1
+		0	0	0
+		0	0	0
+minecraft:jungle_log	minecraft:jungle_leaves	1	0	2
+minecraft:jungle_log	minecraft:jungle_leaves	4	3	2
+minecraft:jungle_log	minecraft:jungle_leaves	5	8	2
+minecraft:jungle_log	minecraft:jungle_leaves	10	14	2
+minecraft:jungle_log	minecraft:jungle_leaves	22	16	3
+minecraft:jungle_log	minecraft:jungle_leaves	6	8	1
+		0	0	0
+		0	0	0
+minecraft:jungle_log	minecraft:jungle_leaves	5	3	2
+minecraft:acacia_log	minecraft:acacia_leaves	1	0	1
+minecraft:acacia_log	minecraft:acacia_leaves	2	2	1
+minecraft:acacia_log	minecraft:acacia_leaves	5	4	2
+minecraft:acacia_log	minecraft:acacia_leaves	7	4	3
+minecraft:acacia_log	minecraft:acacia_leaves	9	10	3
+minecraft:stripped_acacia_log	minecraft:acacia_leaves	3	3	1
+		0	0	0
+		0	0	0
+minecraft:acacia_log	minecraft:acacia_leaves	3	2	2
+minecraft:cherry_log	minecraft:cherry_leaves	4	1	2
+minecraft:cherry_log	minecraft:cherry_leaves	8	2	3
+minecraft:cherry_log	minecraft:cherry_leaves	11	3	4
+minecraft:cherry_log	minecraft:cherry_leaves	14	3	4
+minecraft:cherry_log	minecraft:cherry_leaves	16	4	5
+		0	0	0
+		0	0	0
+minecraft:mangrove_log	minecraft:mangrove_leaves	1	0	2
+minecraft:mangrove_log	minecraft:mangrove_leaves	3	4	2
+minecraft:mangrove_log	minecraft:mangrove_leaves	14	10	3
+minecraft:mangrove_log	minecraft:mangrove_leaves	22	20	4
+minecraft:mangrove_log	minecraft:mangrove_leaves	6	9	1
+		0	0	0
+minecraft:pale_oak_log	minecraft:pale_oak_leaves	4	2	2
+minecraft:pale_oak_log	minecraft:pale_oak_leaves	6	3	1
+minecraft:pale_oak_log	minecraft:pale_oak_leaves	10	5	1
+minecraft:pale_oak_log	minecraft:pale_oak_leaves	5	4	1
+		0	0	0
+		0	0	0
+minecraft:oak_log	minecraft:azalea_leaves	1	0	2
+minecraft:oak_log	minecraft:azalea_leaves	3	2	3
+minecraft:oak_log	minecraft:azalea_leaves	9	4	4
+minecraft:acacia_log	minecraft:acacia_leaves	12	4	4
+minecraft:acacia_log	minecraft:acacia_leaves	8	2	6
+minecraft:jungle_log	minecraft:jungle_leaves	38	8	6
+minecraft:jungle_log	minecraft:jungle_leaves	11	3	7
+minecraft:spruce_log	minecraft:jungle_leaves	21	3	3
+minecraft:oak_log	minecraft:oak_leaves	8	2	6
+minecraft:mangrove_log	minecraft:mangrove_leaves	11	2	5
+minecraft:oak_log	minecraft:oak_leaves	8	2	7
+minecraft:oak_log	minecraft:birch_leaves	14	4	1
+minecraft:pale_oak_log	minecraft:oak_leaves	11	2	6
+minecraft:birch_log	minecraft:birch_leaves	11	4	3
+minecraft:dark_oak_log	minecraft:spruce_leaves	8	2	6
+minecraft:mangrove_log	minecraft:spruce_leaves	48	12	5
+minecraft:spruce_log	minecraft:spruce_leaves	16	4	3
+minecraft:spruce_log	minecraft:spruce_leaves	8	2	6
+minecraft:spruce_log	minecraft:spruce_leaves	7	2	4
+minecraft:spruce_log	minecraft:jungle_leaves	7	2	3
+minecraft:cherry_log	minecraft:cherry_leaves	6	2	5
+		0	0	0
+		0	0	0

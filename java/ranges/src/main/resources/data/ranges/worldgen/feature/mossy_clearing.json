@@ -1,0 +1,47 @@
+{
+  "type": "minecraft:sequence",
+  "features": [
+    {
+      "feature": "ranges:clearing_floor",
+      "placement": []
+    },
+    {
+      "feature": {
+        "type": "minecraft:block_blob",
+        "can_place_on": {
+          "type": "minecraft:matching_block_tag",
+          "tag": "minecraft:forest_rock_can_place_on"
+        },
+        "state": "minecraft:andesite"
+      },
+      "placement": [
+        {
+          "type": "minecraft:heightmap",
+          "heightmap": "MOTION_BLOCKING"
+        }
+      ]
+    },
+    {
+      "feature": {
+        "type": "minecraft:block_blob",
+        "can_place_on": {
+          "type": "minecraft:matching_block_tag",
+          "tag": "minecraft:forest_rock_can_place_on"
+        },
+        "state": "minecraft:mossy_cobblestone"
+      },
+      "placement": [
+        {
+          "type": "minecraft:offset",
+          "x": 2,
+          "y": 0,
+          "z": 1
+        },
+        {
+          "type": "minecraft:heightmap",
+          "heightmap": "MOTION_BLOCKING"
+        }
+      ]
+    }
+  ]
+}

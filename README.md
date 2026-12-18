@@ -19,6 +19,10 @@ is in [docs/modpack-synergy.md](docs/modpack-synergy.md).
 Hydrology adds to a world is made of the game's own blocks, and everything Wilds adds (plants, motes, shells, waves,
 sound) is drawn or played on your own client. Vanilla worlds are left exactly as they were. It needs no shader pack.
 
+> **Minecraft Java Edition 26.4 (Fabric):** Hydrology 1.0.0 is also out for Java, and the Java version is now the
+> main one. Its source and build are in [`java/`](java/README.md); what it needs and where it differs from this
+> Horizon version are in [docs/release-notes-java-1.0.md](docs/release-notes-java-1.0.md).
+
 One small, deliberate gameplay addition: in Ranges worlds, now and then a **sniffer** (vanilla's own mob) spawns on the
 mossy floors of the deep lush caves, at most two within 96 blocks. Vanilla sniffers never spawn on their own; nothing
 else about them changes.

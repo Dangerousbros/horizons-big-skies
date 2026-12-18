@@ -1,0 +1,20 @@
+[package]
+name = "caves-deep-probe"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[[bin]]
+name = "caves-deep-probe"
+path = "src/main.rs"
+
+[features]
+# The real map: the columns with the landforms and the geothermal sites. Off by default (see README.md).
+full = []
+
+[profile.release]
+debug = false
+
+[dependencies]
+png = "0.18.1"
+serde_json = "1"

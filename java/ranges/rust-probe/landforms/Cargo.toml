@@ -1,0 +1,16 @@
+[package]
+name = "ranges-probe-landforms"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[[bin]]
+name = "ranges-probe-landforms"
+path = "main.rs"
+
+[profile.release]
+debug = false
+
+[dependencies]
+png = "0.18.1"
+serde_json = "1"

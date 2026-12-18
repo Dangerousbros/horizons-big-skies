@@ -1,0 +1,38 @@
+// The shared convention for every module (applied after the Loom plugin): Java 25, Minecraft, Fabric Loader and
+// Fabric API from the version catalog, the versions put into fabric.mod.json, and the MIT licence in each jar.
+def libs = extensions.getByType(VersionCatalogsExtension).named('libs')
+def v = { String name -> libs.findVersion(name).get().requiredVersion }
+
+group = 'horizons.hydrology'
+
+dependencies {
+	minecraft libs.findLibrary('minecraft').get()
+	implementation libs.findLibrary('fabric-loader').get()
+	implementation libs.findLibrary('fabric-api').get()
+}
+
+def javaVersion = v('java') as int
+java {
+	sourceCompatibility = JavaVersion.toVersion(javaVersion)
+	targetCompatibility = JavaVersion.toVersion(javaVersion)
+}
+tasks.withType(JavaCompile).configureEach {
+	options.release = javaVersion
+	options.encoding = 'UTF-8'
+}
+
+def expandProps = [
+	version          : project.version.toString(),
+	loader_version   : v('fabric-loader'),
+	minecraft_version: v('minecraft'),
+]
+processResources {
+	inputs.properties(expandProps)
+	filesMatching('fabric.mod.json') { expand(expandProps) }
+}
+
+def licence = rootProject.file('../LICENSE')
+def jarName = project.name
+jar {
+	from(licence) { rename { "LICENSE_${jarName}" } }
+}

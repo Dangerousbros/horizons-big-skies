@@ -1,0 +1,12 @@
+{
+  "replace": false,
+  "values": [
+    "ranges:copper_caves",
+    "ranges:crystal_caves",
+    "ranges:desert_caves",
+    "ranges:ice_caves",
+    "ranges:mushroom_caves",
+    "ranges:oasis_caves",
+    "ranges:riverwood"
+  ]
+}

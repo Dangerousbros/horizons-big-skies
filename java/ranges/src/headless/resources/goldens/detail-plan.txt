@@ -1,0 +1,42 @@
+# detail::plan with the probe's made-up look, seed 20261112, landforms on: name x0 z0 blocks fnv
+glacier 4496 -5232 3763 46edec3e7f4b76e4
+glacier2 3216 -3952 693 be56e62a362d17fc
+cirque -4208 -5232 804 72e68f48b765f024
+lake 4208 -4960 663 4844b73d17187e75
+# (Java's own since RC1, not Rust's: summits and scree in patches, docs/java-ranges.md)
+summit 1424 -368 306 0c749ef3fecbefc7
+# (Java's own since RC1, not Rust's: summits and scree in patches, docs/java-ranges.md)
+summit2 3472 2448 273 a631c145e2a26e22
+# (Java's own since RC1, not Rust's: summits and scree in patches, docs/java-ranges.md)
+scree -368 -3696 404 175014ee7e88505d
+# (Java's own since RC1, not Rust's: summits and scree in patches, docs/java-ranges.md)
+scree2 4752 -3696 130 f25fb26b304e213a
+forest 3728 -5488 164 5915c4dd9d482601
+forest2 5264 -5744 143 5636d4dcb2b6376e
+# (Java's own since RC1, not Rust's: summits and scree in patches, docs/java-ranges.md)
+river 3984 2704 362 66a848f3810a9b4f
+# (Java's own since RC1, not Rust's: summits and scree in patches, docs/java-ranges.md)
+river2 4240 -2160 134 ff0202af6213d6ba
+rivice 4496 -3184 30 c4660a5cccec4209
+jam 4064 -5696 104 9c088f06f3fb03ea
+jam2 3024 -4512 19 217b713c9ccb10c6
+palm 4464 3328 111 7844d31bd2af0f72
+palm2 -4320 -240 39 9aa6f9f7fc783f64
+seaice 4240 -5744 171 0dbda92aa21c7a39
+reef -4208 -368 84 957a5a397fd81304
+kelp 3472 -6000 1222 7d21c46aa0401539
+pool 2448 2704 32 b00115497f17c980
+pool2 -5088 96 280 a26fd045196f822e
+stack -1408 -5440 547 a3c54fce00881fd2
+arch -672 -3248 1750 1b6344a0bbece08f
+islet -4160 -64 334 aebc733273f6533f
+skerry -5472 -240 254 a27d93e9a28a6bef
+# (Java's own since RC1, not Rust's: summits and scree in patches, docs/java-ranges.md)
+rocky 2448 -1136 532 c7803db6fc85111d
+iceberg -5488 -6000 3556 46df627ff83b4767
+boulders 4752 -5744 97 a2c9f0ac6f9edb57
+erratic 4496 -5488 289 57b3c90bb0ee23fb
+geothermal -1696 -4928 66 3e5d0ec17bec56c1
+cave -1616 -4304 127 f07b1a3c25af9e38
+dune 2832 -3376 180 c0e874d5ba1a2be9
+origin 0 0 94 b28912b655adef43

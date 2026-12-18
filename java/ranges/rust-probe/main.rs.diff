@@ -1,0 +1,26 @@
+diff --git a/ranges/tools/preview/src/main.rs b/ranges/tools/preview/src/main.rs
+index f4665e0..1f94f94 100644
+--- a/ranges/tools/preview/src/main.rs
++++ b/ranges/tools/preview/src/main.rs
+@@ -4,6 +4,7 @@ mod bench;
+ mod caves;
+ mod biomes;
+ mod coasts;
++mod javaproof;
+ mod deep;
+ mod landforms;
+ #[path = "../../../native/continents/mod.rs"]
+@@ -369,6 +370,13 @@ fn run(args: &[String]) -> Result<(), Box<dyn Error>> {
+             let cold = counts.get(1).map_or(Ok(3), |n| number(n, "cold tiles"))?;
+             bench::run(number(seed, "seed")?, warm, cold)?;
+         }
++        ["jdump", seed, x0, z0, step, nx, nz, out] => javaproof::dump(
++            number(seed, "seed")?, number(x0, "x0")?, number(z0, "z0")?, number(step, "step")?, number(nx, "nx")?,
++            number(nz, "nz")?, out)?,
++        ["jtile", seed, tx, tz, out] => javaproof::tile_dump(number(seed, "seed")?, number(tx, "tx")?, number(tz, "tz")?, out)?,
++        ["jcheck"] => javaproof::check(),
++        ["jthreads", seed, warm, threads] => javaproof::bench_threads(number(seed, "seed")?, number(warm, "warm")?, number(threads, "threads")?)?,
++        ["jbench", seed, warm, rounds] => javaproof::bench_base(number(seed, "seed")?, number(warm, "warm")?, number(rounds, "rounds")?)?,
+         ["grid", seed, x, z, r, step] => {
+             let world = continents::world(number(seed, "seed")?);
+             let (x, z, r, step): (i32, i32, i32, i32) = (number(x, "x")?, number(z, "z")?, number(r, "r")?, number(step, "step")?);

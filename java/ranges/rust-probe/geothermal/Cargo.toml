@@ -1,0 +1,16 @@
+[package]
+name = "geothermal-probe"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# The goldens of the Java port's geothermal area (java/ranges/src/headless/resources/goldens/geothermal-*.txt), from
+# the Rust map itself (ranges/native/continents, included by path, read-only). See README.md.
+[workspace]
+
+[profile.release]
+debug = false
+
+[dependencies]
+png = "0.18.1"
+serde_json = "1"

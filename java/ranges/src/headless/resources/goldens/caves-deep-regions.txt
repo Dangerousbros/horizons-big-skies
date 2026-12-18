@@ -1,0 +1,66 @@
+# caves/deep regions of seed 20261112, cells i (8, 15) j (-16, -9) (rust-probe/caves-deep; floats to 1/1024)
+# region i j style cx cz r | heart cx cz ax az yf lake bounds(6) columns-hash dark-share
+region 8 -16 -
+region 9 -16 -
+region 10 -16 -
+region 11 -16 -
+region 12 -16 -
+region 13 -16 -
+region 14 -16 -
+region 15 -16 -
+region 8 -15 -
+region 9 -15 -
+region 10 -15 -
+region 11 -15 -
+region 12 -15 -
+region 13 -15 -
+region 14 -15 -
+region 15 -15 -
+region 8 -14 -
+region 9 -14 -
+region 10 -14 -
+region 11 -14 -
+region 12 -14 -
+region 13 -14 -
+region 14 -14 -
+region 15 -14 -
+region 8 -13 -
+region 9 -13 -
+region 10 -13 -
+region 11 -13 -
+region 12 -13 -
+region 13 -13 -
+region 14 -13 -
+region 15 -13 -
+region 8 -12 -
+region 9 -12 crystal 5068959 -5976750 201023 | -
+region 10 -12 -
+region 11 -12 -
+region 12 -12 -
+region 13 -12 -
+region 14 -12 -
+region 15 -12 -
+region 8 -11 mushroom 4535825 -5616649 198824 | heart 4482785 -5697044 46278 60964 -49 - 4315 -55 -5644 4441 -10 -5483 689bacceb4ca8392 541
+region 9 -11 lush 4824605 -5628461 193214 | -
+region 10 -11 -
+region 11 -11 -
+region 12 -11 -
+region 13 -11 -
+region 14 -11 -
+region 15 -11 -
+region 8 -10 -
+region 9 -10 -
+region 10 -10 -
+region 11 -10 mushroom 6042163 -4953743 223165 | -
+region 12 -10 -
+region 13 -10 -
+region 14 -10 -
+region 15 -10 -
+region 8 -9 crystal 4616322 -4372629 217192 | heart 4656774 -4431594 34790 47788 -48 - 4499 -54 -4393 4597 -10 -4263 d6170a74104aa30c 115
+region 9 -9 crystal 4914653 -4543091 233664 | heart 4914653 -4543091 52158 42173 -49 - 4729 -55 -4495 4870 -10 -4379 d6a70977f4d7935b 77
+region 10 -9 crystal 5362372 -4332145 187328 | heart 5267227 -4297684 52192 40689 -47 - 5074 -53 -4253 5214 -10 -4141 2d308737c4704c01 83
+region 11 -9 -
+region 12 -9 -
+region 13 -9 -
+region 14 -9 -
+region 15 -9 -

@@ -1,0 +1,18 @@
+# Goldens for the Java port's structure sites (horizons.ranges.map.Sites): see README.md.
+[package]
+name = "ranges-sites-probe"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[[bin]]
+name = "ranges-sites-probe"
+path = "src/main.rs"
+
+[profile.release]
+debug = false
+
+# The same dependencies as ranges/tools/preview (and its Cargo.lock), so it builds offline from the same cache.
+[dependencies]
+png = "0.18.1"
+serde_json = "1"

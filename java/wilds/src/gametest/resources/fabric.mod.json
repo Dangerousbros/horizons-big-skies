@@ -1,0 +1,16 @@
+{
+	"schemaVersion": 1,
+	"id": "wilds-gametest",
+	"version": "1.0.0",
+	"name": "Horizon Wilds client game test",
+	"environment": "client",
+	"entrypoints": {
+		"fabric-client-gametest": ["horizons.wilds.gametest.WindInPlantsGameTest", "horizons.wilds.gametest.WaterGameTest", "horizons.wilds.gametest.MotesGameTest", "horizons.wilds.gametest.SlagGameTest", "horizons.wilds.gametest.BeachGameTest", "horizons.wilds.gametest.FloraGameTest", "horizons.wilds.gametest.RiverFlowGameTest", "horizons.wilds.gametest.LandingGameTest", "horizons.wilds.gametest.CavePoolGameTest", "horizons.wilds.gametest.OasisSaveGameTest",
+			"horizons.wilds.gametest.NightShrubsGameTest", "horizons.wilds.gametest.RangesRiversGameTest", "horizons.wilds.gametest.DistantWaterGameTest"]
+	},
+	"depends": {
+		"wilds": "*",
+		"sodium": "*",
+		"fabric-client-gametest-api-v1": "*"
+	}
+}

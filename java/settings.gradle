@@ -1,0 +1,24 @@
+// Hydrology on Java/Fabric: three mods released separately, as on Horizon, plus whole-pack tests.
+pluginManagement {
+	repositories {
+		maven { name = 'Fabric'; url = 'https://maven.fabricmc.net/' }
+		mavenCentral()
+		gradlePluginPortal()
+	}
+	// Loom is pinned to an exact release (the proof's "1.19-SNAPSHOT" resolved to 1.19.7); the plugin id maps to its
+	// module directly, so no plugin-marker lookup is needed.
+	resolutionStrategy {
+		eachPlugin {
+			if (requested.id.id == 'net.fabricmc.fabric-loom') {
+				useModule("net.fabricmc:fabric-loom:${requested.version}")
+			}
+		}
+	}
+}
+
+rootProject.name = 'hydrology'
+
+include 'ranges'        // mod id ranges     (Ranges session)
+include 'big-skies'     // mod id big_skies  (Big Skies session)
+include 'wilds'         // mod id wilds      (Horizon Wilds session)
+include 'pack-tests'    // whole-pack safety tests (everyone keeps them green)

@@ -1,0 +1,13 @@
+# the detail modules' own functions over their areas, seed 20261112
+glaciers.ice e5c191b34e554a91
+glaciers.lakes 1 5852f895c659760c
+# (Java's own since RC1, not Rust's: summits and scree in patches, docs/java-ranges.md)
+summits.height 781679e705d5635d
+scree.cones 16 5725605c7084ec82
+rivers.site 49 999786ab7b565ca0
+rivers.jams 1 2ff75fa914de9b42
+shores.palm 11 c85d813a0f9c7d39
+shores.pool 4 db2136ed06ea3752
+shores.stack 5 8e5d3a632650f987
+shores.iceberg 47 89ad2058f9f4152d
+boulders.near 18 7bc46ca81c1ba842

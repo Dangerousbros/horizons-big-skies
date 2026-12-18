@@ -1,0 +1,72 @@
+{
+  "type": "minecraft:tree",
+  "below_trunk_provider": {
+    "id": "minecraft:rooted_dirt"
+  },
+  "decorators": [
+    {
+      "type": "minecraft:attached_to_leaves",
+      "block_provider": {
+        "id": "minecraft:hanging_roots",
+        "properties": {
+          "waterlogged": "false"
+        }
+      },
+      "directions": [
+        "down"
+      ],
+      "exclusion_radius_xz": 1,
+      "exclusion_radius_y": 0,
+      "probability": 0.12,
+      "required_empty_blocks": 1
+    },
+    {
+      "type": "minecraft:trunk_vine"
+    }
+  ],
+  "foliage_placer": {
+    "type": "minecraft:random_spread_foliage_placer",
+    "radius": 4,
+    "offset": 0,
+    "foliage_height": 3,
+    "leaf_placement_attempts": 90
+  },
+  "foliage_provider": {
+    "type": "minecraft:weighted",
+    "entries": [
+      {
+        "data": "minecraft:azalea_leaves",
+        "weight": 3
+      },
+      {
+        "data": "minecraft:flowering_azalea_leaves",
+        "weight": 1
+      }
+    ]
+  },
+  "ignore_vines": true,
+  "minimum_size": {
+    "type": "minecraft:two_layers_feature_size",
+    "limit": 1,
+    "lower_size": 1,
+    "upper_size": 1
+  },
+  "trunk_placer": {
+    "type": "minecraft:bending_trunk_placer",
+    "base_height": 9,
+    "height_rand_a": 4,
+    "height_rand_b": 0,
+    "bend_length": {
+      "type": "minecraft:uniform",
+      "min_inclusive": 2,
+      "max_inclusive": 3
+    },
+    "min_height_for_leaves": 3
+  },
+  "trunk_provider": {
+    "id": "minecraft:oak_log",
+    "properties": {
+      "axis": "y"
+    }
+  }
+}

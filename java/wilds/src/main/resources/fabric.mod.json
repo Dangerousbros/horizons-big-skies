@@ -1,0 +1,34 @@
+{
+	"schemaVersion": 1,
+	"id": "wilds",
+	"version": "${version}",
+	"name": "Horizon Wilds",
+	"description": "Ambience without a shader pack: wind in plants and leaves, living water with waves and flowing rivers, layered sound with echo, and beach finds.",
+	"authors": ["James Vickers"],
+	"contact": { "sources": "https://github.com/Dangerousbros/horizons-big-skies", "issues": "https://github.com/Dangerousbros/horizons-big-skies/issues" },
+	"license": "MIT",
+	"icon": "assets/wilds/icon.png",
+	"environment": "client",
+	"entrypoints": {
+		"client": ["horizons.wilds.client.WildsClient"]
+	},
+	"mixins": [
+		{ "config": "wilds.client.mixins.json", "environment": "client" }
+	],
+	"depends": {
+		"fabricloader": ">=${loader_version}",
+		"minecraft": "~${minecraft_version}",
+		"java": ">=25",
+		"fabric-api": "*"
+	},
+	"recommends": {
+		"sodium": "0.9.4"
+	},
+	"suggests": {
+		"ranges": "*",
+		"big_skies": "*"
+	},
+	"breaks": {
+		"sodium": "<0.9.4 || >=0.10"
+	}
+}

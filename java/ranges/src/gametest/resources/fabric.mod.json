@@ -1,0 +1,15 @@
+{
+	"schemaVersion": 1,
+	"id": "ranges-gametest",
+	"version": "1.0.0",
+	"name": "Ranges client game test",
+	"environment": "client",
+	"entrypoints": {
+		"fabric-client-gametest": ["horizons.ranges.gametest.DistantGameTest"]
+	},
+	"depends": {
+		"ranges": "*",
+		"distanthorizons": "*",
+		"fabric-client-gametest-api-v1": "*"
+	}
+}

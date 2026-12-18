@@ -1,0 +1,275 @@
+// Ranges: terrain. Owner: the Ranges session. See ../README.md and ../../docs/java-port.md.
+plugins {
+	alias(libs.plugins.loom)
+}
+
+version = '1.0.0+mc26.4'
+apply from: rootProject.file('gradle/fabric-mod.gradle')
+base { archivesName = 'ranges' }
+
+loom {
+	mods {
+		ranges { sourceSet sourceSets.main }
+	}
+	runs {
+		server { vmArgs '-Xmx8G' }
+		// The hand-over's renders of seed 20261112 (horizons.ranges.mc.Render): never the client
+		render {
+			server()
+			name 'ranges: renders'
+			runDir 'run/render'
+			// -PrenderHeap=4G: a smaller heap where the machine is short of memory
+			vmArgs "-Xmx${project.findProperty('renderHeap') ?: '8G'}"
+			property 'ranges.render', file('renders').absolutePath
+			// other places and seed: -PrenderPlaces=... -PrenderSeed=N (Render.places)
+			property 'ranges.render.places', (project.findProperty('renderPlaces') ?: '').toString()
+			// -PrenderWays=off: the deep rivers' ways planned but not cut (Ways.ON), for before-and-after renders
+			property 'ranges.ways', (project.findProperty('renderWays') ?: '').toString()
+		}
+		// The supports check's server (horizons.ranges.mc.SupportCheck): never the client
+		supports {
+			server()
+			name 'ranges: supports check'
+			runDir 'run/supports'
+			vmArgs "-Xmx${project.findProperty('supportsXmx') ?: '3G'}"
+			property 'ranges.supportCheck', file('run/supports/supports-result.txt').absolutePath
+			// -Psupports=off: the oasis floor laid only on rock and no supports sweep (Supports.ON), the world as before
+			property 'ranges.supports', (project.findProperty('supports') ?: '').toString()
+		}
+		// The ways check's server (horizons.ranges.mc.WaysCheck, Render's places of mode ways): never the client
+		ways {
+			server()
+			name 'ranges: ways check'
+			runDir 'run/ways'
+			vmArgs "-Xmx${project.findProperty('waysXmx') ?: '4G'}"
+			property 'ranges.render', file('run/ways').absolutePath
+			// James's RC3 world: the square round its spawn, and the sinkhole he found closed (131 76 2860)
+			property 'ranges.render.places', 'rc3,0,0,1500,ways;rc3-sinkhole,131,2860,600,ways'
+		}
+	}
+}
+
+// Distant Horizons' API (Q8, approved by James): compile-only, so Ranges runs with DH absent and only its far
+// terrain generator is registered when DH is there (horizons.ranges.mc.dh). The API jar alone, never the DH mod.
+repositories {
+	maven {
+		name = 'Modrinth'
+		url = 'https://api.modrinth.com/maven'
+		content { includeGroup 'maven.modrinth' }
+	}
+}
+dependencies {
+	compileOnly 'maven.modrinth:distanthorizonsapi:7.3.0'
+}
+
+// The client game test of Distant Horizons' far terrain (src/gametest, horizons.ranges.gametest.DistantGameTest). Run
+// with: gradlew :ranges:runClientGameTest  (OPENS A GAME WINDOW for some minutes; not part of verifyAll). The full DH
+// mod (approved by James for automated testing only) is on this test's runtime classpath alone: never a dependency of
+// Ranges, never bundled; Ranges runs without it.
+fabricApi {
+	configureTests {
+		createSourceSet = true
+		modId = "ranges-gametest"
+		enableGameTests = false
+		enableClientGameTests = true
+		eula = true
+	}
+}
+dependencies {
+	gametestCompileOnly 'maven.modrinth:distanthorizonsapi:7.3.0'
+	gametestRuntimeOnly 'maven.modrinth:distanthorizons:3.4.1-26.4'
+	gametestImplementation libs.sodium
+}
+
+sourceSets {
+	// Headless checks and tools (no game): the map against the Rust tiles, the proof's bench, parity and render.
+	headless {
+		compileClasspath += main.output + main.compileClasspath
+		runtimeClasspath += main.output + main.runtimeClasspath
+	}
+}
+
+// The map against Rust: the nine golden tiles of ranges/tools/preview/tests/tile_hashes.txt (the same hashes the
+// Rust test tile_golden.rs checks), a grid of base columns against the Java golden, and Ops spot values.
+def rustTiles = rootProject.file('../ranges/tools/preview/tests/tile_hashes.txt')
+// The released mod's worldgen recipes (biome copies), read by DataGen.
+def rustWorldgen = rootProject.file('../ranges/native/worldgen')
+tasks.register('mapCheck', JavaExec) {
+	group = 'verification'
+	description = 'Checks the Java map core against the Rust golden tile hashes and the base-column golden.'
+	dependsOn 'headlessClasses'
+	classpath = sourceSets.headless.runtimeClasspath
+	mainClass = 'horizons.ranges.headless.MapCheck'
+	maxHeapSize = '6g'
+	args rustTiles.absolutePath
+	inputs.file(rustTiles)
+	inputs.files(sourceSets.main.output, sourceSets.headless.output)
+	def stamp = layout.buildDirectory.file('headless/map-check.txt')
+	outputs.file(stamp)
+	systemProperty 'ranges.report', stamp.get().asFile.absolutePath
+	systemProperty 'ranges.rustWorldgen', rustWorldgen.absolutePath
+	inputs.dir(rustWorldgen)
+	// -PgoldensOut=DIR -PgoldensWhy=...: the caves-deep goldens that differ written there from Java's output (CavesDeepParity.same)
+	if (project.findProperty('goldensOut')) {
+		systemProperty 'ranges.goldens.out', project.findProperty('goldensOut').toString()
+		systemProperty 'ranges.goldens.why', (project.findProperty('goldensWhy') ?: '').toString()
+		outputs.upToDateWhen { false }
+	}
+}
+tasks.named('check') { dependsOn 'mapCheck' }
+
+// The underground rivers' reach and the salt lakes at a seed (not part of check):
+// gradlew :ranges:riverReach -PreachArgs="seed x z half"
+tasks.register('riverReach', JavaExec) {
+	group = 'verification'
+	dependsOn 'headlessClasses'
+	classpath = sourceSets.headless.runtimeClasspath
+	mainClass = 'horizons.ranges.headless.RiverReach'
+	maxHeapSize = '6g'
+	args((project.findProperty('reachArgs') ?: '-6103709017890052448 0 0 5000').toString().split(' '))
+}
+
+// The proof's microbenchmark (not part of check): gradlew :ranges:bench
+tasks.register('bench', JavaExec) {
+	group = 'ranges'
+	description = 'Warm and cold timings of the map core (horizons.ranges.proof.Bench).'
+	dependsOn 'headlessClasses'
+	classpath = sourceSets.headless.runtimeClasspath
+	mainClass = 'horizons.ranges.proof.Bench'
+	maxHeapSize = '6g'
+	args '20261112', '2000000', '10', '4', '14'
+}
+
+// The generated worldgen data (density functions, noise settings, material rules, biome copies and tags, the stock
+// tree features), from vanilla's data in the Minecraft jar and the Rust recipes: gradlew :ranges:dataGen, then commit
+// src/main/resources/data. mapCheck's DataGenCheck fails while the committed files differ from a fresh run.
+tasks.register('dataGen', JavaExec) {
+	group = 'ranges'
+	description = 'Writes Ranges worldgen data under src/main/resources/data (horizons.ranges.headless.DataGen).'
+	dependsOn 'headlessClasses'
+	classpath = sourceSets.headless.runtimeClasspath
+	mainClass = 'horizons.ranges.headless.DataGen'
+	args rustWorldgen.absolutePath, file('src/main/resources').absolutePath
+}
+
+// A fresh Ranges world for each render run. Seed 20261112's places unless -PrenderSeed=, -PrenderPlaces= (Render.places)
+// and -PrenderCaves= (RANGES_CAVES: off, upper or deep, for the measures) say otherwise; -PrenderOut= another folder,
+// -PrenderPort= another server port (beside another session's server).
+tasks.matching { it.name == 'runRender' }.configureEach { t ->
+	def seed = project.findProperty('renderSeed') ?: '20261112'
+	def port = project.findProperty('renderPort') ?: '25565'
+	if (project.findProperty('renderPlaces')) t.systemProperty 'ranges.render.places', project.findProperty('renderPlaces')
+	if (project.findProperty('renderOut')) t.systemProperty 'ranges.render.out', project.findProperty('renderOut')
+	if (project.findProperty('renderCaves')) t.systemProperty 'ranges.caves', project.findProperty('renderCaves')
+	t.doFirst {
+		def dir = file('run/render')
+		dir.mkdirs()
+		project.delete(new File(dir, 'world'))
+		new File(dir, 'eula.txt').text = 'eula=true\n'
+		new File(dir, 'server.properties').text = """level-seed=${seed}
+level-type=ranges\\:ranges
+level-name=world
+online-mode=false
+view-distance=6
+simulation-distance=6
+generate-structures=true
+sync-chunk-writes=false
+server-port=${port}
+max-tick-time=-1
+"""
+	}
+	t.outputs.upToDateWhen { false }
+}
+
+// The supports check (part of check): a fresh Ranges world at James's RC2 seed (SupportCheck.SEED), boxes round the
+// caves' and summits' places, every block whose own canSurvive is false counted; it must be none.
+tasks.matching { it.name == 'runSupports' }.configureEach { t ->
+	t.doFirst {
+		def dir = file('run/supports')
+		dir.mkdirs()
+		project.delete(new File(dir, 'world'))
+		project.delete(new File(dir, 'supports-result.txt'))
+		new File(dir, 'eula.txt').text = 'eula=true\n'
+		// a free port of its own (other sessions run servers at the same time)
+		def port = new ServerSocket(0).withCloseable { it.localPort }
+		new File(dir, 'server.properties').text = """level-seed=2121785244108835989
+level-type=ranges\\:ranges
+level-name=world
+online-mode=false
+view-distance=4
+simulation-distance=4
+generate-structures=true
+sync-chunk-writes=false
+server-port=${port}
+query.port=${port}
+"""
+	}
+	t.outputs.upToDateWhen { false }
+}
+tasks.register('supportCheck') {
+	group = 'verification'
+	description = 'No plant or attached block left unsupported in a Ranges world (horizons.ranges.mc.SupportCheck).'
+	dependsOn 'runSupports'
+	def result = file('run/supports/supports-result.txt')
+	def log = file('run/supports/logs/latest.log')
+	doLast {
+		def lines = result.exists() ? result.readLines() : ['(no result)']
+		lines.each { println "  ${it}" }
+		if (lines[-1] != 'PASS') throw new GradleException("supportCheck: ${lines[-1]}")
+		// and the decoration kept to vanilla's write radius (Supports.sweepAround): no unsafe read or far write logged
+		def far = log.exists() ? log.readLines().findAll { it.contains('Detected unsafe terrain read') || it.contains('Detected setBlock in a far chunk') } : null
+		if (far == null) throw new GradleException("supportCheck: no server log at ${log}")
+		println "supportCheck: ${far.size()} unsafe worldgen reads or far writes in the server log"
+		far.take(3).each { println "  ${it}" }
+		if (!far.isEmpty()) throw new GradleException("supportCheck: ${far.size()} unsafe worldgen reads or far writes (${log})")
+		println 'supportCheck: PASS'
+	}
+}
+tasks.named('check') { dependsOn 'supportCheck' }
+
+// The ways check (part of check): a fresh Ranges world at James's RC3 seed; every sinkhole and passage of the rivers
+// starting in the places' squares walked down to the river's water on the real blocks, every sinkhole's shaft open
+// right across at every height (WaysCheck). Each ways-*.txt must end PASS.
+tasks.matching { it.name == 'runWays' }.configureEach { t ->
+	t.doFirst {
+		def dir = file('run/ways')
+		dir.mkdirs()
+		project.delete(new File(dir, 'world'))
+		project.fileTree(dir) { include 'ways-*.txt' }.each { it.delete() }
+		new File(dir, 'eula.txt').text = 'eula=true\n'
+		def port = new ServerSocket(0).withCloseable { it.localPort }
+		new File(dir, 'server.properties').text = """level-seed=-6103709017890052448
+level-type=ranges\\:ranges
+level-name=world
+online-mode=false
+view-distance=4
+simulation-distance=4
+generate-structures=true
+sync-chunk-writes=false
+server-port=${port}
+query.port=${port}
+max-tick-time=-1
+"""
+	}
+	t.outputs.upToDateWhen { false }
+}
+tasks.register('waysCheck') {
+	group = 'verification'
+	description = 'Every way to an underground river leads to its water (horizons.ranges.mc.WaysCheck).'
+	dependsOn 'runWays'
+	doLast {
+		def files = project.fileTree(file('run/ways')) { include 'ways-*.txt' }.files.sort { it.name }
+		if (files.size() != 2) throw new GradleException("waysCheck: ${files.size()} results, not 2")
+		files.each { f ->
+			def lines = f.readLines()
+			println "  ${f.name}: ${lines[-2]}"
+			lines.findAll { it.contains('FAIL') }.each { println "    ${it.take(400)}" }
+			if (lines[-1] != 'PASS') throw new GradleException("waysCheck: ${f.name} ${lines[-1]}")
+		}
+		println 'waysCheck: PASS'
+	}
+}
+tasks.named('check') { dependsOn 'waysCheck' }
+
+// every error at once (the port's areas meet here)
+tasks.withType(JavaCompile).configureEach { options.compilerArgs += ['-Xmaxerrs', '1000'] }

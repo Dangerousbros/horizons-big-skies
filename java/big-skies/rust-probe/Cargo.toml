@@ -1,0 +1,20 @@
+[package]
+name = "skies-sim-probe"
+version = "0.1.0"
+edition = "2024"
+description = "Big Skies' weather (sim.rs, noise.rs) run through fixed scripts: the golden the Java port is checked against."
+publish = false
+
+# On its own, outside any workspace; no dependencies, so it builds offline.
+[workspace]
+
+[features]
+# Keep the Windows CRT's own sinf, cosf and atan2f (not correctly rounded) instead of the pinned ones (main.rs).
+crt = []
+
+[[bin]]
+name = "sim_probe"
+path = "main.rs"
+
+[profile.release]
+opt-level = 3

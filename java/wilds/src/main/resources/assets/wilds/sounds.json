@@ -1,0 +1,1106 @@
+{
+  "wind_alpine": {
+    "sounds": [
+      {
+        "name": "wilds:wind_alpine",
+        "stream": false
+      }
+    ]
+  },
+  "leaves_wind": {
+    "sounds": [
+      {
+        "name": "wilds:leaves_wind",
+        "stream": false
+      }
+    ]
+  },
+  "gusts_trees": {
+    "sounds": [
+      {
+        "name": "wilds:gusts_trees",
+        "stream": false
+      }
+    ]
+  },
+  "cave_air": {
+    "sounds": [
+      {
+        "name": "wilds:cave_air",
+        "stream": false
+      }
+    ]
+  },
+  "brook": {
+    "sounds": [
+      {
+        "name": "wilds:brook",
+        "stream": false
+      }
+    ]
+  },
+  "mountain_stream": {
+    "sounds": [
+      {
+        "name": "wilds:mountain_stream",
+        "stream": false
+      }
+    ]
+  },
+  "shore_lapping": {
+    "sounds": [
+      {
+        "name": "wilds:shore_lapping",
+        "stream": false
+      }
+    ]
+  },
+  "snow_blizzard": {
+    "sounds": [
+      {
+        "name": "wilds:snow_blizzard",
+        "stream": false
+      }
+    ]
+  },
+  "falls_near": {
+    "sounds": [
+      {
+        "name": "wilds:falls_near",
+        "stream": false
+      }
+    ]
+  },
+  "falls_far": {
+    "sounds": [
+      {
+        "name": "wilds:falls_far",
+        "stream": false
+      }
+    ]
+  },
+  "surf_rocky": {
+    "sounds": [
+      {
+        "name": "wilds:surf_rocky",
+        "stream": false
+      }
+    ]
+  },
+  "rain_leaves": {
+    "sounds": [
+      {
+        "name": "wilds:rain_leaves",
+        "stream": false
+      }
+    ]
+  },
+  "rain_rock": {
+    "sounds": [
+      {
+        "name": "wilds:rain_rock",
+        "stream": false
+      }
+    ]
+  },
+  "spring_hiss": {
+    "sounds": [
+      {
+        "name": "wilds:spring_hiss",
+        "stream": false
+      }
+    ]
+  },
+  "spring_bubbles": {
+    "sounds": [
+      {
+        "name": "wilds:spring_bubbles",
+        "stream": false
+      }
+    ]
+  },
+  "mud_bubbles": {
+    "sounds": [
+      {
+        "name": "wilds:mud_bubbles",
+        "stream": false
+      }
+    ]
+  },
+  "geyser_roar": {
+    "sounds": [
+      {
+        "name": "wilds:geyser_roar",
+        "stream": false
+      }
+    ]
+  },
+  "crickets": {
+    "sounds": [
+      {
+        "name": "wilds:crickets",
+        "stream": false
+      }
+    ]
+  },
+  "frogs_marsh": {
+    "sounds": [
+      {
+        "name": "wilds:frogs_marsh",
+        "stream": false
+      }
+    ]
+  },
+  "jungle_day": {
+    "sounds": [
+      {
+        "name": "wilds:jungle_day",
+        "stream": false
+      }
+    ]
+  },
+  "jungle_night": {
+    "sounds": [
+      {
+        "name": "wilds:jungle_night",
+        "stream": false
+      }
+    ]
+  },
+  "taiga_quiet": {
+    "sounds": [
+      {
+        "name": "wilds:taiga_quiet",
+        "stream": false
+      }
+    ]
+  },
+  "steppe_quiet": {
+    "sounds": [
+      {
+        "name": "wilds:steppe_quiet",
+        "stream": false
+      }
+    ]
+  },
+  "songbirds": {
+    "sounds": [
+      {
+        "name": "wilds:songbirds",
+        "stream": false
+      }
+    ]
+  },
+  "dawn_chorus": {
+    "sounds": [
+      {
+        "name": "wilds:dawn_chorus",
+        "stream": false
+      }
+    ]
+  },
+  "ice_fractures": {
+    "sounds": [
+      {
+        "name": "wilds:ice_fractures",
+        "stream": false
+      }
+    ]
+  },
+  "desert_still": {
+    "sounds": [
+      {
+        "name": "wilds:desert_still",
+        "stream": false
+      }
+    ]
+  },
+  "sand_hiss": {
+    "sounds": [
+      {
+        "name": "wilds:sand_hiss",
+        "stream": false
+      }
+    ]
+  },
+  "savanna_grass": {
+    "sounds": [
+      {
+        "name": "wilds:savanna_grass",
+        "stream": false
+      }
+    ]
+  },
+  "savanna_day": {
+    "sounds": [
+      {
+        "name": "wilds:savanna_day",
+        "stream": false
+      }
+    ]
+  },
+  "savanna_dusk": {
+    "sounds": [
+      {
+        "name": "wilds:savanna_dusk",
+        "stream": false
+      }
+    ]
+  },
+  "surf_storm": {
+    "sounds": [
+      {
+        "name": "wilds:surf_storm",
+        "stream": false
+      }
+    ]
+  },
+  "river_babble": {
+    "sounds": [
+      {
+        "name": "wilds:river_babble",
+        "stream": false
+      }
+    ]
+  },
+  "river_rush": {
+    "sounds": [
+      {
+        "name": "wilds:river_rush",
+        "stream": false
+      }
+    ]
+  },
+  "river_roar": {
+    "sounds": [
+      {
+        "name": "wilds:river_roar",
+        "stream": false
+      }
+    ]
+  },
+  "falls_big": {
+    "sounds": [
+      {
+        "name": "wilds:falls_big",
+        "stream": false
+      }
+    ]
+  },
+  "cave_drips": {
+    "sounds": [
+      {
+        "name": "wilds:cave_drips",
+        "stream": false
+      }
+    ]
+  },
+  "lush_drips": {
+    "sounds": [
+      {
+        "name": "wilds:lush_drips",
+        "stream": false
+      }
+    ]
+  },
+  "soft_drips": {
+    "sounds": [
+      {
+        "name": "wilds:soft_drips",
+        "stream": false
+      }
+    ]
+  },
+  "cave_river": {
+    "sounds": [
+      {
+        "name": "wilds:cave_river",
+        "stream": false
+      }
+    ]
+  },
+  "calving_1": {
+    "sounds": [
+      {
+        "name": "wilds:calving_1",
+        "stream": false
+      }
+    ]
+  },
+  "calving_2": {
+    "sounds": [
+      {
+        "name": "wilds:calving_2",
+        "stream": false
+      }
+    ]
+  },
+  "calving_3": {
+    "sounds": [
+      {
+        "name": "wilds:calving_3",
+        "stream": false
+      }
+    ]
+  },
+  "calving_4": {
+    "sounds": [
+      {
+        "name": "wilds:calving_4",
+        "stream": false
+      }
+    ]
+  },
+  "calving_5": {
+    "sounds": [
+      {
+        "name": "wilds:calving_5",
+        "stream": false
+      }
+    ]
+  },
+  "blowhole_1": {
+    "sounds": [
+      {
+        "name": "wilds:blowhole_1",
+        "stream": false
+      }
+    ]
+  },
+  "blowhole_2": {
+    "sounds": [
+      {
+        "name": "wilds:blowhole_2",
+        "stream": false
+      }
+    ]
+  },
+  "woodpecker_a": {
+    "sounds": [
+      {
+        "name": "wilds:woodpecker_a",
+        "stream": false
+      }
+    ]
+  },
+  "woodpecker_b": {
+    "sounds": [
+      {
+        "name": "wilds:woodpecker_b",
+        "stream": false
+      }
+    ]
+  },
+  "crow": {
+    "sounds": [
+      {
+        "name": "wilds:crow",
+        "stream": false
+      }
+    ]
+  },
+  "crow_call_1": {
+    "sounds": [
+      {
+        "name": "wilds:crow_call_1",
+        "stream": false
+      }
+    ]
+  },
+  "crow_call_2": {
+    "sounds": [
+      {
+        "name": "wilds:crow_call_2",
+        "stream": false
+      }
+    ]
+  },
+  "crow_call_3": {
+    "sounds": [
+      {
+        "name": "wilds:crow_call_3",
+        "stream": false
+      }
+    ]
+  },
+  "duck_1": {
+    "sounds": [
+      {
+        "name": "wilds:duck_1",
+        "stream": false
+      }
+    ]
+  },
+  "duck_2": {
+    "sounds": [
+      {
+        "name": "wilds:duck_2",
+        "stream": false
+      }
+    ]
+  },
+  "duck_3": {
+    "sounds": [
+      {
+        "name": "wilds:duck_3",
+        "stream": false
+      }
+    ]
+  },
+  "owl_a": {
+    "sounds": [
+      {
+        "name": "wilds:owl_a",
+        "stream": false
+      }
+    ]
+  },
+  "owl_b": {
+    "sounds": [
+      {
+        "name": "wilds:owl_b",
+        "stream": false
+      }
+    ]
+  },
+  "drip_a_1": {
+    "sounds": [
+      {
+        "name": "wilds:drip_a_1",
+        "stream": false
+      }
+    ]
+  },
+  "drip_a_2": {
+    "sounds": [
+      {
+        "name": "wilds:drip_a_2",
+        "stream": false
+      }
+    ]
+  },
+  "drip_a_3": {
+    "sounds": [
+      {
+        "name": "wilds:drip_a_3",
+        "stream": false
+      }
+    ]
+  },
+  "drip_a_4": {
+    "sounds": [
+      {
+        "name": "wilds:drip_a_4",
+        "stream": false
+      }
+    ]
+  },
+  "drip_a_5": {
+    "sounds": [
+      {
+        "name": "wilds:drip_a_5",
+        "stream": false
+      }
+    ]
+  },
+  "drip_a_6": {
+    "sounds": [
+      {
+        "name": "wilds:drip_a_6",
+        "stream": false
+      }
+    ]
+  },
+  "drip_a_7": {
+    "sounds": [
+      {
+        "name": "wilds:drip_a_7",
+        "stream": false
+      }
+    ]
+  },
+  "drip_a_8": {
+    "sounds": [
+      {
+        "name": "wilds:drip_a_8",
+        "stream": false
+      }
+    ]
+  },
+  "drip_b_1": {
+    "sounds": [
+      {
+        "name": "wilds:drip_b_1",
+        "stream": false
+      }
+    ]
+  },
+  "drip_b_2": {
+    "sounds": [
+      {
+        "name": "wilds:drip_b_2",
+        "stream": false
+      }
+    ]
+  },
+  "drip_b_3": {
+    "sounds": [
+      {
+        "name": "wilds:drip_b_3",
+        "stream": false
+      }
+    ]
+  },
+  "drip_b_4": {
+    "sounds": [
+      {
+        "name": "wilds:drip_b_4",
+        "stream": false
+      }
+    ]
+  },
+  "drip_b_5": {
+    "sounds": [
+      {
+        "name": "wilds:drip_b_5",
+        "stream": false
+      }
+    ]
+  },
+  "drip_b_6": {
+    "sounds": [
+      {
+        "name": "wilds:drip_b_6",
+        "stream": false
+      }
+    ]
+  },
+  "crack_a": {
+    "sounds": [
+      {
+        "name": "wilds:crack_a",
+        "stream": false
+      }
+    ]
+  },
+  "crack_b_1": {
+    "sounds": [
+      {
+        "name": "wilds:crack_b_1",
+        "stream": false
+      }
+    ]
+  },
+  "crack_b_2": {
+    "sounds": [
+      {
+        "name": "wilds:crack_b_2",
+        "stream": false
+      }
+    ]
+  },
+  "crack_b_3": {
+    "sounds": [
+      {
+        "name": "wilds:crack_b_3",
+        "stream": false
+      }
+    ]
+  },
+  "egret_1": {
+    "sounds": [
+      {
+        "name": "wilds:egret_1",
+        "stream": false
+      }
+    ]
+  },
+  "egret_2": {
+    "sounds": [
+      {
+        "name": "wilds:egret_2",
+        "stream": false
+      }
+    ]
+  },
+  "gull_1": {
+    "sounds": [
+      {
+        "name": "wilds:gull_1",
+        "stream": false
+      }
+    ]
+  },
+  "gull_2": {
+    "sounds": [
+      {
+        "name": "wilds:gull_2",
+        "stream": false
+      }
+    ]
+  },
+  "gull_3": {
+    "sounds": [
+      {
+        "name": "wilds:gull_3",
+        "stream": false
+      }
+    ]
+  },
+  "gull_4": {
+    "sounds": [
+      {
+        "name": "wilds:gull_4",
+        "stream": false
+      }
+    ]
+  },
+  "gull_5": {
+    "sounds": [
+      {
+        "name": "wilds:gull_5",
+        "stream": false
+      }
+    ]
+  },
+  "gull_6": {
+    "sounds": [
+      {
+        "name": "wilds:gull_6",
+        "stream": false
+      }
+    ]
+  },
+  "gull_7": {
+    "sounds": [
+      {
+        "name": "wilds:gull_7",
+        "stream": false
+      }
+    ]
+  },
+  "gull_big_1": {
+    "sounds": [
+      {
+        "name": "wilds:gull_big_1",
+        "stream": false
+      }
+    ]
+  },
+  "gull_big_2": {
+    "sounds": [
+      {
+        "name": "wilds:gull_big_2",
+        "stream": false
+      }
+    ]
+  },
+  "gull_harbour_1": {
+    "sounds": [
+      {
+        "name": "wilds:gull_harbour_1",
+        "stream": false
+      }
+    ]
+  },
+  "gull_harbour_2": {
+    "sounds": [
+      {
+        "name": "wilds:gull_harbour_2",
+        "stream": false
+      }
+    ]
+  },
+  "gull_harbour_3": {
+    "sounds": [
+      {
+        "name": "wilds:gull_harbour_3",
+        "stream": false
+      }
+    ]
+  },
+  "gull_harbour_4": {
+    "sounds": [
+      {
+        "name": "wilds:gull_harbour_4",
+        "stream": false
+      }
+    ]
+  },
+  "lark_1": {
+    "sounds": [
+      {
+        "name": "wilds:lark_1",
+        "stream": false
+      }
+    ]
+  },
+  "lark_2": {
+    "sounds": [
+      {
+        "name": "wilds:lark_2",
+        "stream": false
+      }
+    ]
+  },
+  "lark_3": {
+    "sounds": [
+      {
+        "name": "wilds:lark_3",
+        "stream": false
+      }
+    ]
+  },
+  "lark_4": {
+    "sounds": [
+      {
+        "name": "wilds:lark_4",
+        "stream": false
+      }
+    ]
+  },
+  "lark_5": {
+    "sounds": [
+      {
+        "name": "wilds:lark_5",
+        "stream": false
+      }
+    ]
+  },
+  "lark_6": {
+    "sounds": [
+      {
+        "name": "wilds:lark_6",
+        "stream": false
+      }
+    ]
+  },
+  "lark_7": {
+    "sounds": [
+      {
+        "name": "wilds:lark_7",
+        "stream": false
+      }
+    ]
+  },
+  "lark_8": {
+    "sounds": [
+      {
+        "name": "wilds:lark_8",
+        "stream": false
+      }
+    ]
+  },
+  "hawk_1": {
+    "sounds": [
+      {
+        "name": "wilds:hawk_1",
+        "stream": false
+      }
+    ]
+  },
+  "hawk_2": {
+    "sounds": [
+      {
+        "name": "wilds:hawk_2",
+        "stream": false
+      }
+    ]
+  },
+  "hawk_3": {
+    "sounds": [
+      {
+        "name": "wilds:hawk_3",
+        "stream": false
+      }
+    ]
+  },
+  "desert_bird_1": {
+    "sounds": [
+      {
+        "name": "wilds:desert_bird_1",
+        "stream": false
+      }
+    ]
+  },
+  "desert_bird_2": {
+    "sounds": [
+      {
+        "name": "wilds:desert_bird_2",
+        "stream": false
+      }
+    ]
+  },
+  "desert_bird_3": {
+    "sounds": [
+      {
+        "name": "wilds:desert_bird_3",
+        "stream": false
+      }
+    ]
+  },
+  "hornbill_1": {
+    "sounds": [
+      {
+        "name": "wilds:hornbill_1",
+        "stream": false
+      }
+    ]
+  },
+  "hornbill_2": {
+    "sounds": [
+      {
+        "name": "wilds:hornbill_2",
+        "stream": false
+      }
+    ]
+  },
+  "hornbill_b": {
+    "sounds": [
+      {
+        "name": "wilds:hornbill_b",
+        "stream": false
+      }
+    ]
+  },
+  "guineafowl_1": {
+    "sounds": [
+      {
+        "name": "wilds:guineafowl_1",
+        "stream": false
+      }
+    ]
+  },
+  "guineafowl_2": {
+    "sounds": [
+      {
+        "name": "wilds:guineafowl_2",
+        "stream": false
+      }
+    ]
+  },
+  "guineafowl_3": {
+    "sounds": [
+      {
+        "name": "wilds:guineafowl_3",
+        "stream": false
+      }
+    ]
+  },
+  "spurfowl": {
+    "sounds": [
+      {
+        "name": "wilds:spurfowl",
+        "stream": false
+      }
+    ]
+  },
+  "weaver_1": {
+    "sounds": [
+      {
+        "name": "wilds:weaver_1",
+        "stream": false
+      }
+    ]
+  },
+  "weaver_2": {
+    "sounds": [
+      {
+        "name": "wilds:weaver_2",
+        "stream": false
+      }
+    ]
+  },
+  "weaver_3": {
+    "sounds": [
+      {
+        "name": "wilds:weaver_3",
+        "stream": false
+      }
+    ]
+  },
+  "weaver_4": {
+    "sounds": [
+      {
+        "name": "wilds:weaver_4",
+        "stream": false
+      }
+    ]
+  },
+  "cicada_1": {
+    "sounds": [
+      {
+        "name": "wilds:cicada_1",
+        "stream": false
+      }
+    ]
+  },
+  "cicada_2": {
+    "sounds": [
+      {
+        "name": "wilds:cicada_2",
+        "stream": false
+      }
+    ]
+  },
+  "cicada_3": {
+    "sounds": [
+      {
+        "name": "wilds:cicada_3",
+        "stream": false
+      }
+    ]
+  },
+  "cicada_4": {
+    "sounds": [
+      {
+        "name": "wilds:cicada_4",
+        "stream": false
+      }
+    ]
+  },
+  "cicada_b_1": {
+    "sounds": [
+      {
+        "name": "wilds:cicada_b_1",
+        "stream": false
+      }
+    ]
+  },
+  "cicada_b_2": {
+    "sounds": [
+      {
+        "name": "wilds:cicada_b_2",
+        "stream": false
+      }
+    ]
+  },
+  "chirp_1": {
+    "sounds": [
+      {
+        "name": "wilds:chirp_1",
+        "stream": false
+      }
+    ]
+  },
+  "chirp_2": {
+    "sounds": [
+      {
+        "name": "wilds:chirp_2",
+        "stream": false
+      }
+    ]
+  },
+  "chirp_3": {
+    "sounds": [
+      {
+        "name": "wilds:chirp_3",
+        "stream": false
+      }
+    ]
+  },
+  "chirp_4": {
+    "sounds": [
+      {
+        "name": "wilds:chirp_4",
+        "stream": false
+      }
+    ]
+  },
+  "katydid": {
+    "sounds": [
+      {
+        "name": "wilds:katydid",
+        "stream": false
+      }
+    ]
+  },
+  "serengeti": {
+    "sounds": [
+      {
+        "name": "wilds:serengeti",
+        "stream": false
+      }
+    ]
+  },
+  "crystal_a": {
+    "sounds": [
+      {
+        "name": "wilds:crystal_a",
+        "stream": false
+      }
+    ]
+  },
+  "crystal_b": {
+    "sounds": [
+      {
+        "name": "wilds:crystal_b",
+        "stream": false
+      }
+    ]
+  },
+  "metal_creak_a": {
+    "sounds": [
+      {
+        "name": "wilds:metal_creak_a",
+        "stream": false
+      }
+    ]
+  },
+  "metal_creak_b": {
+    "sounds": [
+      {
+        "name": "wilds:metal_creak_b",
+        "stream": false
+      }
+    ]
+  },
+  "metal_drip_1": {
+    "sounds": [
+      {
+        "name": "wilds:metal_drip_1",
+        "stream": false
+      }
+    ]
+  },
+  "metal_drip_2": {
+    "sounds": [
+      {
+        "name": "wilds:metal_drip_2",
+        "stream": false
+      }
+    ]
+  },
+  "metal_drip_3": {
+    "sounds": [
+      {
+        "name": "wilds:metal_drip_3",
+        "stream": false
+      }
+    ]
+  },
+  "metal_drip_4": {
+    "sounds": [
+      {
+        "name": "wilds:metal_drip_4",
+        "stream": false
+      }
+    ]
+  },
+  "metal_drip_5": {
+    "sounds": [
+      {
+        "name": "wilds:metal_drip_5",
+        "stream": false
+      }
+    ]
+  },
+  "metal_drip_6": {
+    "sounds": [
+      {
+        "name": "wilds:metal_drip_6",
+        "stream": false
+      }
+    ]
+  }
+}

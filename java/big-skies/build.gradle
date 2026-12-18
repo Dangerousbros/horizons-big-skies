@@ -1,0 +1,96 @@
+// Big Skies: weather and sky. Owner: the Big Skies session. See ../README.md and ../../docs/java-port.md.
+plugins {
+	alias(libs.plugins.loom)
+}
+
+version = '1.0.0+mc26.4'
+apply from: rootProject.file('gradle/fabric-mod.gradle')
+base { archivesName = 'big_skies' }
+
+// (Loom declares the project's repositories, so the repositories are declared per project, not in settings.gradle.)
+repositories {
+	exclusiveContent {
+		forRepository { maven { name = 'Modrinth'; url = 'https://api.modrinth.com/maven' } }
+		filter { includeGroup 'maven.modrinth' }
+	}
+}
+
+loom {
+	splitEnvironmentSourceSets()
+	mods {
+		big_skies {
+			sourceSet sourceSets.main
+			sourceSet sourceSets.client
+		}
+	}
+}
+
+// The client game test (src/gametest): the sky drawn in the real game, under Sodium, with screenshots and frame
+// times. Run with: gradlew :big-skies:runClientGameTest  (OPENS A GAME WINDOW; not part of verifyAll.)
+fabricApi {
+	configureTests {
+		createSourceSet = true
+		modId = "big_skies-gametest"
+		enableGameTests = false
+		enableClientGameTests = true
+		eula = true
+	}
+}
+
+sourceSets {
+	// Headless checks and the parity tests (no window, no GPU): run by `check`.
+	headless {
+		compileClasspath += main.output + client.output + client.compileClasspath
+		runtimeClasspath += main.output + client.output + client.runtimeClasspath
+	}
+	gametest {
+		compileClasspath += client.output + client.compileClasspath
+		runtimeClasspath += client.output
+	}
+}
+
+configurations {
+	headlessImplementation.extendsFrom(clientImplementation)
+}
+
+dependencies {
+	// Ranges is optional: compiled against (its horizons.ranges.api package), never bundled, never required at run time.
+	compileOnly project(':ranges')
+	// Distant Horizons is optional too: its API only, compiled against (horizons.bigskies.client.dh, loaded only when DH
+	// is installed), never bundled, never required. The same API jar Ranges compiles against (approved by James).
+	clientCompileOnly 'maven.modrinth:distanthorizonsapi:7.3.0'
+	// Sodium: present in the dev runs and the gametest only (Big Skies does not need it; the sky is drawn under it).
+	runtimeOnly libs.sodium
+	gametestImplementation libs.sodium
+}
+
+// The sky with Distant Horizons' far terrain in a Ranges world: gradlew :big-skies:runClientGameTest -Pdh. Ranges, the
+// full DH mod (approved by James for automated testing only, as for Ranges' own DH test) and DH's API are on this test's
+// classpath alone, only with -Pdh: Big Skies never depends on DH, and the usual run is the six skies without them.
+if (project.hasProperty('dh')) {
+	dependencies {
+		gametestCompileOnly project(':ranges')
+		gametestRuntimeOnly project(':ranges')
+		gametestRuntimeOnly 'maven.modrinth:distanthorizons:3.4.1-26.4'
+	}
+	sourceSets.gametest.java.srcDir 'src/gametestDh/java'
+	loom.runs.matching { it.name == 'clientGameTest' }.configureEach { property 'bigskies.gametest', 'dh' }
+}
+
+// Headless checks: the sky's shaders compile with Minecraft's own GLSL compiler, the mixin targets exist, and the
+// simulation matches the Rust (the same weather from the same seed). No window, no GPU.
+tasks.register('headlessCheck', JavaExec) {
+	group = 'verification'
+	description = 'Big Skies: shaders compile, mixin targets, the simulation against Rust.'
+	dependsOn 'headlessClasses'
+	classpath = sourceSets.headless.runtimeClasspath
+	mainClass = 'horizons.bigskies.headless.HeadlessCheck'
+	jvmArgs '--enable-native-access=ALL-UNNAMED', '--sun-misc-unsafe-memory-access=allow'
+	inputs.files(sourceSets.headless.runtimeClasspath)
+	inputs.dir(file('src/client/resources/assets/big_skies/shaders'))
+	def report = layout.buildDirectory.file('headless/report.txt')
+	outputs.file(report)
+	systemProperty 'bigskies.report', report.get().asFile.absolutePath
+	systemProperty 'bigskies.shaders', file('src/client/resources/assets/big_skies/shaders').absolutePath
+}
+tasks.named('check') { dependsOn 'headlessCheck' }
