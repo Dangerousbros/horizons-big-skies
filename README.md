@@ -49,7 +49,7 @@ You need no Rust or other tools of your own.
 3. Choose **I trust these mods: build**, wait for the build, then **Play**.
 
 Not listed yet, or you want a specific version? Download `ranges.hnmod`, `big_skies.hnmod` and `wilds.hnmod` from the
-[latest release](https://github.com/Dangerousbros/horizons-big-skies/releases/latest), open the instance's Mods page,
+[Horizon native 1.0.0 release](https://github.com/Dangerousbros/horizons-big-skies/releases/tag/v1.0.0), open the instance's Mods page,
 choose **Open folder** for native mods, drop the files in `horizon-native-mods/`, and build.
 
 To remove one, take its file out of that folder (or remove it from the Mods page) and build again.
